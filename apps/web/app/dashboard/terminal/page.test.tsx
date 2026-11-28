@@ -898,6 +898,37 @@ describe('TerminalWorkspacePage (TERM-11)', () => {
       expect(container!.textContent).toContain('Nothing to depart right now');
       expect(container!.textContent).not.toContain('Nothing waiting at your locations');
     });
+
+    /**
+     * TERM-STAFF-SILENT-ZERO-LOCATIONS, defect 1 (Stanley's finding): a
+     * member holding zero active locations has an empty queue for the same
+     * reason a caught-up member does -- but "Everything at your locations
+     * is caught up" is false here, since nothing was ever waitable. Only a
+     * MANAGER sees the self-grant route (the Staff tab, and the grant
+     * control inside it, is hidden from an OPERATOR).
+     */
+    it('tells a manager with zero locations they have no location access, not that they are caught up -- and offers self-grant', async () => {
+      stubFetch({ workspaceBody: { ...MANAGER_WORKSPACE, locations: [] }, queueRows: [] });
+      await mount();
+
+      expect(container!.textContent).toContain('No location access');
+      expect(container!.textContent).toContain(
+        'You hold no active location right now, so there is nothing that could be waiting on you. Another manager or an administrator can grant you one -- fastest is granting it to yourself, on the Staff tab.',
+      );
+      expect(container!.textContent).not.toContain('Everything at your locations is caught up.');
+    });
+
+    it('tells an operator with zero locations to ask a manager or administrator, with no self-grant route offered', async () => {
+      stubFetch({ workspaceBody: { ...WORKSPACE, locations: [] }, queueRows: [] });
+      await mount();
+
+      expect(container!.textContent).toContain('No location access');
+      expect(container!.textContent).toContain(
+        'You hold no active location right now, so there is nothing that could be waiting on you. Ask a manager or an administrator to grant you one.',
+      );
+      expect(container!.textContent).not.toContain('grant it to yourself');
+      expect(container!.textContent).not.toContain('Everything at your locations is caught up.');
+    });
   });
 
   // MDF-702: the MANAGER-only Staff tab consuming GET /terminal/staff
@@ -1360,6 +1391,61 @@ describe('TerminalWorkspacePage (TERM-11)', () => {
       vi.restoreAllMocks();
     });
 
+    /**
+     * TERM-STAFF-SILENT-ZERO-LOCATIONS, defect 2 (Stanley's finding):
+     * removing your OWN last location used to confirm with the exact same
+     * text as removing anyone else's -- no warning the actor was about to
+     * leave themselves with no location access. Not a new restriction --
+     * the owner ruled this stays allowed (role and the Staff tab survive,
+     * recoverable three ways) -- only the confirm text changes, and only
+     * when it is genuinely both self AND their last one.
+     */
+    it('warns in the confirm box when revoking your OWN last location, naming the real consequence', async () => {
+      const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+      const calls = stubFetch({ workspaceBody: MANAGER_WORKSPACE, queueRows: [], staffBody: STAFF_ROSTER, meId: 'user_1' });
+      await mount();
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      await clickTab('Staff');
+
+      const revokeBtn = container!.querySelector('button[aria-label="Remove Edward Broaster\'s access to Belize City Hub"]') as HTMLButtonElement;
+      await act(async () => {
+        revokeBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      });
+
+      expect(confirmSpy).toHaveBeenCalledWith(
+        "Remove your own access to Belize City Hub? This is your last location -- you won't be able to work at any location until you grant yourself one again, or another manager or an administrator does.",
+      );
+      expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+      confirmSpy.mockRestore();
+    });
+
+    it('uses the ordinary (non-self) confirm wording when revoking your OWN location that is NOT your last one', async () => {
+      const edwardTwoLocations = {
+        ...STAFF_ROSTER,
+        members: [
+          { ...STAFF_ROSTER.members[0], locations: [{ id: 'loc_1', hub: HUB }, { id: 'loc_2', hub: HUB_2 }] },
+          STAFF_ROSTER.members[1],
+        ],
+      };
+      const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+      stubFetch({ workspaceBody: MANAGER_WORKSPACE, queueRows: [], staffBody: edwardTwoLocations, meId: 'user_1' });
+      await mount();
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      await clickTab('Staff');
+
+      const revokeBtn = container!.querySelector('button[aria-label="Remove Edward Broaster\'s access to Belize City Hub"]') as HTMLButtonElement;
+      await act(async () => {
+        revokeBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      });
+
+      expect(confirmSpy).toHaveBeenCalledWith("Remove Edward Broaster's access to Belize City Hub? They will no longer be able to work there.");
+      confirmSpy.mockRestore();
+    });
+
     it('the copy next to a location revoke control never blurs it with removing the member', async () => {
       stubFetch({ workspaceBody: MANAGER_WORKSPACE, queueRows: [], staffBody: STAFF_ROSTER });
       await mount();
@@ -1436,7 +1522,8 @@ describe('TerminalWorkspacePage (TERM-11)', () => {
       expect(container!.textContent).not.toContain('Invitation created');
     });
 
-    it('revokes a pending invite with one POST', async () => {
+    it('revokes a pending invite with one POST, once confirmed', async () => {
+      vi.spyOn(window, 'confirm').mockReturnValue(true);
       const calls = stubFetch({ workspaceBody: MANAGER_WORKSPACE, queueRows: [], staffBody: STAFF_ROSTER });
       await mount();
       await act(async () => {
@@ -1446,6 +1533,32 @@ describe('TerminalWorkspacePage (TERM-11)', () => {
       await clickButton('Revoke');
 
       expect(calls.some((c) => c.url.includes('/terminal/staff/invites/inv_1/revoke') && c.method === 'POST')).toBe(true);
+      vi.restoreAllMocks();
+    });
+
+    /**
+     * TERM-STAFF-SILENT-ZERO-LOCATIONS, defect 3 (god's ruling): revoke was
+     * the only one of the three destructive invite/membership/location
+     * actions on this card with no confirm box, even though Stanley showed
+     * it is genuinely irreversible for that specific invite (resend on a
+     * revoked invite 400s; a fresh invite to the same address is a new row,
+     * not an undo). Names the email, matching this file's other confirms.
+     */
+    it('confirms before revoking an invite, naming the email -- and does nothing if cancelled', async () => {
+      const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+      const calls = stubFetch({ workspaceBody: MANAGER_WORKSPACE, queueRows: [], staffBody: STAFF_ROSTER });
+      await mount();
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 0));
+      });
+      await clickTab('Staff');
+      await clickButton('Revoke');
+
+      expect(confirmSpy).toHaveBeenCalledWith(
+        "Revoke the invite to new-operator@tropicair.bz? This invite link stops working -- you'd need to send a new one if you still want to add them.",
+      );
+      expect(calls.some((c) => c.url.includes('/terminal/staff/invites/inv_1/revoke'))).toBe(false);
+      vi.restoreAllMocks();
     });
 
     /**
@@ -1460,6 +1573,7 @@ describe('TerminalWorkspacePage (TERM-11)', () => {
      * above does, rather than relying on the static stubFetch default.
      */
     it('clears the resend-delivery banner once that same invite is revoked -- it must not keep asserting a stale outcome', async () => {
+      vi.spyOn(window, 'confirm').mockReturnValue(true);
       let staffGetCount = 0;
       vi.stubGlobal(
         'fetch',
@@ -1497,6 +1611,7 @@ describe('TerminalWorkspacePage (TERM-11)', () => {
 
       expect(container!.textContent).not.toContain('Invitation resent and the email was accepted by the provider.');
       expect(container!.textContent).toContain('No pending invites.');
+      vi.restoreAllMocks();
     });
 
     it('shows every company location in the invite checklist, including an inactive one marked unselectable, never vanished', async () => {
@@ -1552,6 +1667,7 @@ describe('TerminalWorkspacePage (TERM-11)', () => {
      * reaching across components.
      */
     it("clears the invite-creation banner once that invite is revoked from the sibling Pending Invites list -- god's cross-component finding", async () => {
+      vi.spyOn(window, 'confirm').mockReturnValue(true);
       let staffGetCount = 0;
       const noInvitesYet = { ...STAFF_ROSTER, pendingInvites: [] as typeof STAFF_ROSTER.pendingInvites };
       const oneNewInvite = {
@@ -1603,6 +1719,7 @@ describe('TerminalWorkspacePage (TERM-11)', () => {
       await clickButton('Revoke');
 
       expect(container!.textContent).not.toContain('Invitation created and the email was accepted by the provider.');
+      vi.restoreAllMocks();
     });
 
     it('refuses to send an invite with no location picked, before any request -- there is no whole-company grant', async () => {

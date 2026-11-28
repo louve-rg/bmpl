@@ -1273,11 +1273,31 @@ export default function TerminalWorkspacePage() {
               </div>
             )}
 
+            {/* TERM-STAFF-SILENT-ZERO-LOCATIONS: a member holding zero
+                active locations always has an empty queue, same as a member
+                whose locations are genuinely caught up -- but "caught up"
+                is false for the first case, since there was never anything
+                that could have been waiting. Branch on the real cause
+                rather than let one empty-queue message cover both. Only a
+                MANAGER can self-grant (the Staff tab, and the grant control
+                inside it, is hidden from an OPERATOR entirely), so that
+                route is only offered to the role that actually has it. */}
             {rows && rows.length === 0 && (
-              <EmptyState
-                title="Nothing waiting at your locations"
-                description="Everything at your locations is caught up. New work appears here the moment something needs you."
-              />
+              workspace!.locations.length === 0 ? (
+                <EmptyState
+                  title="No location access"
+                  description={
+                    workspace!.memberRole === 'MANAGER'
+                      ? "You hold no active location right now, so there is nothing that could be waiting on you. Another manager or an administrator can grant you one -- fastest is granting it to yourself, on the Staff tab."
+                      : 'You hold no active location right now, so there is nothing that could be waiting on you. Ask a manager or an administrator to grant you one.'
+                  }
+                />
+              ) : (
+                <EmptyState
+                  title="Nothing waiting at your locations"
+                  description="Everything at your locations is caught up. New work appears here the moment something needs you."
+                />
+              )
             )}
 
             {rows && rows.length > 0 && tab === 'OVERVIEW' && (
@@ -1990,8 +2010,21 @@ function StaffMembersSection({ staff, currentUserId, onChanged }: { staff: Staff
   // CONFIRMATION reasoning applies unchanged: this is the one destructive
   // control here with no undo, so it is the one that confirms, naming both
   // the hub and the member rather than a generic "are you sure".
+  //
+  // TERM-STAFF-SILENT-ZERO-LOCATIONS, defect 2: removing your OWN last
+  // location used to confirm with the exact same text as removing anyone
+  // else's -- no warning that the actor was about to leave themselves with
+  // no location access. Not a new restriction (the owner ruled this stays
+  // allowed, recoverable three ways: self-grant, another manager, or an
+  // admin -- role and the Staff tab are untouched by removing a location),
+  // just the confirm box saying so, matched to this file's existing
+  // name-the-consequence shape rather than a new pattern.
   async function revokeLocation(userId: string, locationId: string, hubName: string, memberName: string) {
-    if (!window.confirm(`Remove ${memberName}'s access to ${hubName}? They will no longer be able to work there.`)) return;
+    const isOwnLastLocation = userId === currentUserId && staff.members.find((m) => m.userId === userId)?.locations.length === 1;
+    const confirmText = isOwnLastLocation
+      ? `Remove your own access to ${hubName}? This is your last location -- you won't be able to work at any location until you grant yourself one again, or another manager or an administrator does.`
+      : `Remove ${memberName}'s access to ${hubName}? They will no longer be able to work there.`;
+    if (!window.confirm(confirmText)) return;
     setLocationBusy(`${userId}:${locationId}`);
     setRowErr(userId, null);
     try {
@@ -2433,7 +2466,17 @@ function StaffPendingInvitesSection({ staff, onChanged }: { staff: StaffRoster; 
     }
   }
 
-  async function revoke(inviteId: string) {
+  // TERM-STAFF-SILENT-ZERO-LOCATIONS, defect 3 (god's ruling, not a
+  // judgement call left to this file): revoke was the only one of the
+  // three destructive actions on this card with no confirm box, and
+  // Stanley established it's the only genuinely irreversible one for THAT
+  // invite -- Resend on a revoked invite refuses 400 ("This invite was
+  // revoked. Issue a new one instead."), the old link stays dead, and a
+  // fresh invite to the same address is a new row, not an undo. Cheap to
+  // redo is not the same as undoable. Wording matched to this file's
+  // existing name-the-consequence confirms, not a new pattern.
+  async function revoke(inviteId: string, email: string) {
+    if (!window.confirm(`Revoke the invite to ${email}? This invite link stops working -- you'd need to send a new one if you still want to add them.`)) return;
     setRevokeBusy(inviteId);
     setErr(null);
     try {
@@ -2470,7 +2513,7 @@ function StaffPendingInvitesSection({ staff, onChanged }: { staff: StaffRoster; 
                 <Button variant="outline" size="sm" disabled={resendBusy === inv.id || revokeBusy === inv.id} onClick={() => void resend(inv.id)}>
                   {resendBusy === inv.id ? 'Resending…' : 'Resend'}
                 </Button>
-                <Button variant="ghost" size="sm" disabled={revokeBusy === inv.id || resendBusy === inv.id} onClick={() => void revoke(inv.id)}>
+                <Button variant="ghost" size="sm" disabled={revokeBusy === inv.id || resendBusy === inv.id} onClick={() => void revoke(inv.id, inv.email)}>
                   {revokeBusy === inv.id ? 'Revoking…' : 'Revoke'}
                 </Button>
               </div>
