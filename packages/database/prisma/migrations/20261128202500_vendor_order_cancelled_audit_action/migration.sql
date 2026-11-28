@@ -1,0 +1,26 @@
+-- VEND-ORDER-DECLINE. VendorOrderStatus has had a CANCELLED value since this
+-- schema's early marketplace work (schema.prisma line ~2074 as of this
+-- writing), but nothing has ever written it: not a vendor route, not an
+-- admin route, not OrdersService.cancelOwn (which flips Order.status and
+-- every PENDING vendor-order to CANCELLED as a group, but only reachable
+-- before any vendor has started preparing). A vendor who is honestly out of
+-- stock on one item had no self-service way to decline just their own
+-- vendor-order, and no administrator could do it for them either -- a whole
+-- missing layer, not an admin-only gap (found auditing WS8-VENDOR-SELF-
+-- SUFFICIENCY).
+--
+-- This migration adds the audit action the fix (VendorFulfilmentService.decline,
+-- apps/api/src/orders/vendor-fulfilment.service.ts) records every time a
+-- vendor-order is actually cancelled -- by the vendor declining it, or (a
+-- separate card, VEND-ORDER-DECLINE's admin twin) an admin cancelling it.
+-- Deliberately one shared action for both actors, distinguished by the
+-- `actorRole` key inside the audit row's own newValue, rather than two
+-- separate enum values -- the fact being recorded ("this vendor-order was
+-- cancelled") is the same fact either way.
+--
+-- Money: this migration touches no money-bearing column, balance or
+-- transaction. The state transition this unblocks ships without any
+-- change to escrow, fees or settlement -- that question (does the customer
+-- get back part of the order's one pooled delivery fee when one of several
+-- vendors drops out) is an open owner decision, tracked separately.
+ALTER TYPE "AuditAction" ADD VALUE IF NOT EXISTS 'VENDOR_ORDER_CANCELLED';

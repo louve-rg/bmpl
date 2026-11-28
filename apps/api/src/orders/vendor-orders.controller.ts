@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, Post, Req } from '@nestjs/common';
 import type { Request } from 'express';
-import { confirmPickupSchema, type ConfirmPickupInput } from '@bmpl/validation';
+import { confirmPickupSchema, declineVendorOrderSchema, type ConfirmPickupInput, type DeclineVendorOrderInput } from '@bmpl/validation';
 import { ZodBody } from '../common/zod-validation.pipe';
 import { CurrentUser, Roles } from '../common/decorators';
 import { StrictThrottle } from '../throttling/throttle.decorators';
@@ -46,6 +46,18 @@ export class VendorOrdersController {
   @Post(':id/ready')
   markReady(@CurrentUser() user: AuthContext, @Param('id') id: string) {
     return this.fulfilment.markReady(user.userId, id);
+  }
+
+  /**
+   * VEND-ORDER-DECLINE: the vendor cannot fulfil THIS vendor-order (out of
+   * stock, etc.) — declines it without an administrator. Releases only this
+   * vendor-order's own reserved stock and delivery; the rest of the order
+   * and every other vendor are untouched. No money moves (see
+   * VendorFulfilmentService.decline's own doc for why).
+   */
+  @Post(':id/decline')
+  decline(@CurrentUser() user: AuthContext, @Param('id') id: string, @Body(ZodBody(declineVendorOrderSchema)) b: DeclineVendorOrderInput) {
+    return this.fulfilment.decline(user.userId, id, b.reason ?? null);
   }
 
   // ---- Pickup fulfilment (M18.1) ----

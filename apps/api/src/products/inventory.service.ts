@@ -411,6 +411,35 @@ export class InventoryService {
     return tx.inventoryLocation.findUnique({ where: { inventoryId_locationId: { inventoryId, locationId } } });
   }
 
+  /**
+   * Release every item's reservation against the ORIGIN it was reserved at
+   * (BMPL-175: the chosen child row if one was chosen, the parent row
+   * otherwise) — the one release unit a whole-order release
+   * (OrdersService.releaseReservationsInTx, looping this per vendor-order)
+   * and a single vendor-order's own decline (VendorFulfilmentService.decline)
+   * both need, so it exists once instead of as two copies that could drift.
+   */
+  async releaseItemsInTx(
+    tx: Prisma.TransactionClient,
+    items: Array<{ productId: string | null; variantId: string | null; quantity: number }>,
+    originLocationId: string | null,
+  ): Promise<number> {
+    let itemsReleased = 0;
+    for (const item of items) {
+      if (!item.productId) continue; // product deleted — nothing tracked to release
+      const inv = await this.rowFor(item.productId, item.variantId, tx);
+      if (!inv) continue; // untracked inventory — nothing reserved
+      const locRow = originLocationId ? await this.rowForLocation(inv.id, originLocationId, tx) : null;
+      if (locRow) {
+        await this.releaseAtLocation(locRow.id, item.quantity, tx);
+      } else {
+        await this.release(inv.id, item.quantity, tx);
+      }
+      itemsReleased += 1;
+    }
+    return itemsReleased;
+  }
+
   /** Get-or-create the child row for one inventory row + location. The first
    *  stock write at a location "adopts" per-location tracking for THAT
    *  product only — every other product at the vendor is untouched. */

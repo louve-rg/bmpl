@@ -641,6 +641,17 @@ export const adminCancelOrderSchema = z.object({
 });
 export type AdminCancelOrderInput = z.infer<typeof adminCancelOrderSchema>;
 
+/**
+ * Vendor declines their own vendor-order (VEND-ORDER-DECLINE) — own scope,
+ * own window, same shape as cancelOrderSchema above: the reason is optional
+ * and shown to the customer; the window and everything it touches are
+ * enforced in VendorFulfilmentService.decline.
+ */
+export const declineVendorOrderSchema = z.object({
+  reason: z.string().trim().max(500).optional(),
+});
+export type DeclineVendorOrderInput = z.infer<typeof declineVendorOrderSchema>;
+
 // ---- Delivery & Shipping Foundation (Phase 4 · M13) -------------------------
 
 /** Vendor delivery zone: a named set of districts with a flat delivery fee. */

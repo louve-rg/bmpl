@@ -493,6 +493,37 @@ export class DispatchService {
     }
   }
 
+  /**
+   * VEND-ORDER-DECLINE: the vendor-order-grain twin of cancelForReleasedOrder
+   * above — same blocking-check (a delivery already physically picked up
+   * refuses outright) and the same per-delivery cancelInTx, but scoped to
+   * ONE vendor-order's own delivery rather than every delivery in the whole
+   * order, so a vendor declining their own vendor-order can never touch a
+   * sibling vendor's delivery. Not shared with cancelForReleasedOrder as a
+   * parameterized method: that one's refusal wording is release-specific and
+   * the two call sites are small enough that forcing them through one
+   * signature would cost more clarity than it saves.
+   */
+  async cancelForDeclinedVendorOrder(tx: Prisma.TransactionClient, vendorOrderId: string, actorId: string | null): Promise<void> {
+    const deliveries = await tx.orderDelivery.findMany({
+      where: { vendorOrderId },
+      include: { vendorOrder: { include: { order: { select: { userId: true, orderNumber: true } }, vendorProfile: { select: { userId: true } } } } },
+    });
+    const blocked = deliveries.find((d) => d.status === 'PICKUP_CONFIRMED' || d.status === 'IN_TRANSIT' || d.status === 'ARRIVING');
+    if (blocked) {
+      throw new ConflictException(
+        `Cannot decline this order: delivery ${blocked.id} has already been picked up and cannot be safely cancelled from "${DELIVERY_STATUS_LABELS[blocked.status]}".`,
+      );
+    }
+    for (const d of deliveries) {
+      if (!canPerform('CANCEL', d.status)) continue; // already terminal (DELIVERED/CANCELLED) — nothing to do
+      const won = await this.cancelInTx(tx, d, 'The vendor could not fulfil this order and declined it.', actorId, 'SYSTEM');
+      if (!won) {
+        throw new ConflictException('This delivery changed state before the decline could be applied — reload and try again.');
+      }
+    }
+  }
+
   // ---- PIN reveal (deliveries.verify) -----------------------------------
 
   /**
