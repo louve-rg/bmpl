@@ -15,6 +15,13 @@ import { defineConfig } from '@playwright/test';
  * Not named `*.config.ts` matched by anything else's testMatch, and never
  * referenced by CI (the spec file itself stays `.local-only.spec.ts`, so the
  * default `playwright.config.ts`'s `testIgnore` still excludes it there).
+ *
+ * USE THE SHARED CONFIG INSTEAD if: this spec gets folded into the general
+ * local-only regression suite rather than staying its own disposable-fixture
+ * journey, or any *new* spec needs the same fixed-port dev server -- don't
+ * clone this file per port collision. This one exists specifically because
+ * WS1's fixtures must never share the common suite's state, not merely
+ * because port 3177 was busy during one run.
  */
 export default defineConfig({
   testDir: './e2e',
