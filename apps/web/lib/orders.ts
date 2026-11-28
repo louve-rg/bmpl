@@ -92,6 +92,17 @@ export interface OrderView {
   placedAt: string;
   deliveryAddress: Address | null;
   vendorOrders: VendorOrderView[];
+  /**
+   * WS1-CHECKOUT-INTEGRITY: only present (and true) on the response to a
+   * `POST /checkout` that replayed an earlier idempotency key instead of
+   * creating a new order -- a plain `GET /orders/:id` never sets it, so it
+   * only ever matters at the moment `placeOrder` reads the response it just
+   * got. Same semantics as `TransferReceipt.replayed` (apps/web/lib/
+   * wallet.ts) -- mirrored on this field by direct request rather than
+   * invented independently, so the two idempotent-replay surfaces in this
+   * codebase do not drift to two different conventions for one concept.
+   */
+  replayed?: boolean;
 }
 
 export interface OrderListItem {

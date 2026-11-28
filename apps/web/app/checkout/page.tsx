@@ -18,6 +18,35 @@ import { api, errorMessage, type ApiError } from '../../lib/api';
 import { affordability, bzd, walletApi, type WalletSummary } from '../../lib/wallet';
 import { Alert, Button, Card, EmptyState, ButtonLink, Input, PageHeader, Spinner } from '../../components/ui';
 import { vendorClosingSoonWarning, type VendorHoursExceptionPublic, type VendorWeeklyHour } from '../../lib/vendor-hours';
+import { clearStoredAttempt, fingerprint, readStoredAttempt, writeStoredAttempt } from '../../lib/attempt-key';
+
+/**
+ * Only `request()` in lib/api throws this shape, and only once it has a real
+ * HTTP response to read (`status` is always a number there). A dropped
+ * connection or an aborted request never reaches that point — `fetch` itself
+ * rejects with a plain `TypeError`/`DOMException`, which has no `status`.
+ * That distinction is what decides which message a customer reads below: a
+ * server-told reason, or an honest "we don't know what happened" (mirrors
+ * the shipping booking client's own local copy of this same check).
+ */
+function isApiError(e: unknown): e is ApiError {
+  return typeof e === 'object' && e !== null && typeof (e as { status?: unknown }).status === 'number';
+}
+
+/**
+ * Shown when the checkout request never got a usable response — connection
+ * dropped, timed out, or the browser aborted it. We do not know whether the
+ * server already created the order (and charged the wallet), so we never
+ * guess and never resubmit automatically: silence is what makes a customer
+ * resubmit and risk paying twice, so this says exactly that, in words, and
+ * leaves the SAME idempotency key in place so a resubmit replays instead of
+ * duplicating (see `placeOrder` below — WS1-CHECKOUT-INTEGRITY, mirrors the
+ * shipping booking client's own WEB-BOOKING-NO-IDEMPOTENCY-KEY fix).
+ */
+const CONNECTION_LOST_MESSAGE =
+  'We lost the connection before we could confirm this order. Please do not submit again — check My Orders to see whether it already went through, or contact us if you are not sure.';
+
+const ATTEMPT_STORAGE_KEY = 'bmpl:checkout-attempt';
 
 type Method = 'PICKUP' | 'DELIVERY';
 
@@ -128,6 +157,27 @@ export default function CheckoutPage() {
    * double-click or double-tap) from posting two real orders/payments.
    */
   const placingRef = useRef(false);
+  /**
+   * WS1-CHECKOUT-INTEGRITY: one key per checkout ATTEMPT (this exact body —
+   * fulfilment choices, address, notes, AND which pay path — however many
+   * times the customer has to try it), not per click and not per page.
+   * Deliberately NOT cleared on a failed submit, so a resubmit after
+   * CONNECTION_LOST_MESSAGE (the one thing a customer does anyway) reuses
+   * the SAME key and the server replays the original order instead of
+   * creating a second one. Checked against the stored fingerprint lazily,
+   * inside `placeOrder` itself, rather than a separate effect — this page
+   * has TWO distinct submit bodies (pay vs. place-without-paying), so "is
+   * this the same attempt" can only be answered once we know which button
+   * was pressed. A fingerprint mismatch (materially different body) is
+   * treated as a new attempt and gets a fresh key — never shares one with
+   * whatever was tried before it, or a genuine second order would silently
+   * replay as the first. Mirrored into sessionStorage (see attempt-key.ts)
+   * so a page reload mid-submit can restore the same key — only when the
+   * reloaded page happens to rebuild the identical body; otherwise this
+   * degrades to today's in-memory-only behaviour, same as the shipping
+   * booking client's own equivalent fix.
+   */
+  const attemptKey = useRef<{ key: string; fingerprint: string } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -222,25 +272,74 @@ export default function CheckoutPage() {
           }
         : undefined,
     };
+    const fullRequest = { ...body, payWithWallet };
+    const fp = fingerprint(fullRequest);
+    // Reuse the in-memory key only if it was minted for this EXACT body --
+    // otherwise this is either a genuinely new attempt (address/method/pay
+    // path changed since the last try) or the first attempt this page load,
+    // and either way a stale key must never be attached to it.
+    let key = attemptKey.current?.fingerprint === fp ? attemptKey.current.key : null;
+    if (!key) {
+      try {
+        const stored = readStoredAttempt(ATTEMPT_STORAGE_KEY);
+        if (stored && stored.fingerprint === fp) key = stored.key;
+      } catch {
+        // Private mode, blocked site data, etc. -- no persisted key to restore.
+      }
+    }
+    if (!key) key = crypto.randomUUID();
+    attemptKey.current = { key, fingerprint: fp };
     try {
-      const order = await api.post<OrderView>('/checkout', { ...body, payWithWallet });
-      router.push(`/orders/${order.id}?placed=1`);
+      // Written BEFORE the request goes out -- a reload can land at any
+      // point while the request is in flight, including before any
+      // response, so the key must already be durable the moment the
+      // attempt starts. Storage failing here must not block checkout; it
+      // just leaves this attempt's key living only in the ref.
+      writeStoredAttempt(ATTEMPT_STORAGE_KEY, { key, fingerprint: fp });
+    } catch {
+      // Degrade to in-memory-only; see attemptKey's own comment above.
+    }
+    try {
+      const order = await api.post<OrderView>('/checkout', fullRequest, { 'idempotency-key': key });
+      // A completed order's key must never be available to restore into a
+      // later, unrelated attempt -- clear it before navigating away.
+      try {
+        clearStoredAttempt(ATTEMPT_STORAGE_KEY);
+      } catch {
+        // Nothing to degrade to here -- we are leaving the page regardless.
+      }
+      // `replayed` means the server recognised this attempt's idempotency
+      // key and returned the ORIGINAL order rather than creating a second
+      // one -- the order detail page must say so, never render it as if it
+      // were a fresh "Order placed", which would read as a duplicate that
+      // did not actually happen.
+      router.push(order.replayed ? `/orders/${order.id}?replayed=1` : `/orders/${order.id}?placed=1`);
     } catch (e) {
-      const err = e as ApiError;
-      if (err.status === 401) router.push(`/login?next=${encodeURIComponent('/checkout')}`);
-      else {
-        // MDF-559: same clean-field-reason preference as the address
-        // surfaces -- a pin-dropped delivery address with no typed town
-        // fails `orderAddressSchema`'s locatability refine and comes back
-        // as a Zod 400, and `errors[0].message` is that refine's own
-        // message, not the generic "Validation failed" wrapper.
-        setError(errorMessage(err, 'Checkout failed. Please review your cart and try again.'));
+      if (isApiError(e)) {
+        const err = e;
+        if (err.status === 401) router.push(`/login?next=${encodeURIComponent('/checkout')}`);
+        else {
+          // MDF-559: same clean-field-reason preference as the address
+          // surfaces -- a pin-dropped delivery address with no typed town
+          // fails `orderAddressSchema`'s locatability refine and comes back
+          // as a Zod 400, and `errors[0].message` is that refine's own
+          // message, not the generic "Validation failed" wrapper.
+          setError(errorMessage(err, 'Checkout failed. Please review your cart and try again.'));
+          setPlacing(false);
+          placingRef.current = false;
+          // A payment refusal is worth re-reading the balance for: it may have
+          // changed under another tab, and the customer is about to be told what
+          // they can do about it.
+          if (payWithWallet) walletApi.summary().then(setWallet).catch(() => {});
+        }
+      } else {
+        // Dropped connection, timeout, or an aborted request -- never guess
+        // whether the order went through. The key stays in the ref AND in
+        // sessionStorage (nothing above cleared it), so a resubmit replays
+        // the original order instead of creating a second one.
+        setError(CONNECTION_LOST_MESSAGE);
         setPlacing(false);
         placingRef.current = false;
-        // A payment refusal is worth re-reading the balance for: it may have
-        // changed under another tab, and the customer is about to be told what
-        // they can do about it.
-        if (payWithWallet) walletApi.summary().then(setWallet).catch(() => {});
       }
     }
   }

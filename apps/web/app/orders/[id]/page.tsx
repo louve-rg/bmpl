@@ -23,6 +23,13 @@ export default function OrderDetailPage() {
   const params = useParams<{ id: string }>();
   const search = useSearchParams();
   const placed = search.get('placed') === '1';
+  // WS1-CHECKOUT-INTEGRITY: set by checkout/page.tsx only when the server's
+  // own idempotency check recognised a repeated submission and returned the
+  // ORIGINAL order instead of creating a second one. Mutually exclusive with
+  // `placed` by construction (checkout picks exactly one query string) --
+  // never both, so this is never rendered as a second confirmation stacked
+  // on top of a first.
+  const replayed = search.get('replayed') === '1';
   const [order, setOrder] = useState<OrderView | null>(null);
   const [payment, setPayment] = useState<PaymentDetail | null>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'notfound' | 'error'>('loading');
@@ -106,6 +113,25 @@ export default function OrderDetailPage() {
               // order state — the status badge owns that truth (BMPL-155).
               <Alert tone="success" title="Order placed 🎉" className="mt-4">
                 {ORDER_PLACED_MESSAGE}
+              </Alert>
+            )}
+            {replayed && (
+              // WS1-CHECKOUT-INTEGRITY: `replayed` now fires for three
+              // server-side reasons (idempotency-key fast-path, idempotency
+              // concurrent race, and the cart-lock race between two tabs on
+              // the SAME cart) and this wording has to read correctly for
+              // all three, not just the retry case it was first written
+              // for. The earlier copy ("an order already in progress for
+              // this submission") was wrong on two counts for a two-tab
+              // customer who never retried anything: the order is not "in
+              // progress" -- it is already placed -- and it is not "this
+              // submission" -- their tab's request was a genuine, distinct
+              // submission that lost a race, not a repeat of one. "Already
+              // placed" is true and unambiguous either way: on a retry,
+              // placed by the earlier attempt; on a two-tab race, placed by
+              // whichever tab's request the server committed first.
+              <Alert tone="success" title="This is your existing order" className="mt-4">
+                This order was already placed — nothing new was created or charged.
               </Alert>
             )}
 
