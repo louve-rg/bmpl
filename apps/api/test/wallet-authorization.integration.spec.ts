@@ -59,6 +59,8 @@ async function fundWallet(email: string, amountMinor: number) {
   await ctx.prisma.walletTransaction.create({
     data: {
       type: 'TOPUP', status: 'POSTED', currency: 'BZD', reference: `test-topup-${topupCounter}`, postedAt: new Date(),
+      // Simulation money, like every real funding path (there is no real-money rail); real money is refused by the activation gate.
+      isTest: true,
       entries: { create: [{ accountId: wallet.id, direction: 'CREDIT', amountMinor: BigInt(amountMinor) }, { accountId: clearing.id, direction: 'DEBIT', amountMinor: BigInt(amountMinor) }] },
     },
   });

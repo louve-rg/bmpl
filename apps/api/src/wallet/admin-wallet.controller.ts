@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Put, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import { z } from 'zod';
 import { adminTestCreditSchema, adminWalletLockSchema, type AdminWalletLockInput } from '@bmpl/validation';
@@ -7,6 +7,7 @@ import { CurrentUser, RequirePermission } from '../common/decorators';
 import { StrictThrottle } from '../throttling/throttle.decorators';
 import type { AuthContext } from '../common/auth-context';
 import { WalletService } from './wallet.service';
+import { FinancialActivationService } from './financial-activation.service';
 
 /**
  * Admin wallet visibility, plus the few operational actions that exist.
@@ -31,11 +32,37 @@ import { WalletService } from './wallet.service';
 const adminTestCreditWithKeySchema = adminTestCreditSchema.extend({
   idempotencyKey: z.string().trim().min(1).max(200).optional(),
 });
+const financialActivationDisableSchema = z.object({ enabled: z.literal(false), reason: z.string().trim().min(3).max(500) });
 type AdminTestCreditWithKeyInput = z.infer<typeof adminTestCreditWithKeySchema>;
 
 @Controller('admin/wallet')
 export class AdminWalletController {
-  constructor(private readonly wallet: WalletService) {}
+  constructor(
+    private readonly wallet: WalletService,
+    private readonly activation: FinancialActivationService,
+  ) {}
+
+  /** Whether real-money movement is permitted, and what the gate has refused. Read-only. */
+  @Get('financial-activation')
+  @RequirePermission('wallet.read')
+  financialActivation() {
+    return this.activation.status();
+  }
+
+  /**
+   * Turn real-money activation OFF. This contract can only ever say `false`;
+   * the schema rejects `true`. Enabling is a separate, owner-approved change.
+   */
+  @Put('financial-activation')
+  @RequirePermission('wallet.lock')
+  @StrictThrottle()
+  disableFinancialActivation(
+    @CurrentUser() u: AuthContext,
+    @Req() req: Request,
+    @Body(ZodBody(financialActivationDisableSchema)) dto: z.infer<typeof financialActivationDisableSchema>,
+  ) {
+    return this.activation.disable({ userId: u.userId, ipAddress: req.ip, sessionId: u.sessionId }, dto.reason);
+  }
 
   @Get('transactions')
   @RequirePermission('wallet.read')

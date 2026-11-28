@@ -1,9 +1,10 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { randomInt } from 'node:crypto';
-import { assertBalanced, assertMoneyMovementEnabled, buildTransfer, signedAmount, type DraftTransaction } from '@bmpl/wallet';
+import { assertBalanced, buildTransfer, signedAmount, type DraftTransaction } from '@bmpl/wallet';
 import type { Currency, Prisma, WalletAccount, WalletAccountType } from '@bmpl/database';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import { FinancialActivationService } from './financial-activation.service';
 import { NotificationsService } from '../notifications/notifications.service';
 
 type Tx = Prisma.TransactionClient;
@@ -56,9 +57,9 @@ export interface TransferReceipt {
 
 /**
  * Persistence layer for the double-entry ledger — the FIRST real money movement
- * (M12). Reuses the `@bmpl/wallet` primitives (`assertBalanced`,
- * `assertMoneyMovementEnabled`) so the balancing rules live in one place. Every
- * posted transaction MUST net to zero, and money movement is gated per-call.
+ * (M12). Reuses the `@bmpl/wallet` primitives (`assertBalanced`) so the balancing rules live in one place. Every
+ * posted transaction MUST net to zero, and real-money movement is gated
+ * centrally inside `postTransaction` by FinancialActivationService.
  */
 @Injectable()
 export class WalletService {
@@ -66,6 +67,7 @@ export class WalletService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly notifications: NotificationsService,
+    private readonly activation: FinancialActivationService,
   ) {}
 
   /** Derived balance (minor units) = Σ signed ledger entries. The source of truth. */
@@ -108,17 +110,30 @@ export class WalletService {
   /**
    * Persist a BALANCED transaction + its ledger entries and update cached
    * balances. `reference` is unique → duplicate posts collide (P2002), giving
-   * ledger-level idempotency. `enabled` gates real money movement (M12 passes
-   * true only for the sanctioned customer↔escrow operations).
+   * ledger-level idempotency.
    *
    * MDF-1148 (finding A): `reference` is whatever shape the caller needed for
    * ITS OWN collision-safety (for a transfer, literally
    * `transfer:<senderUserId>:<idempotencyKey>`) and must never be sent to a
    * client. `publicReference`, generated here for EVERY posted transaction
    * regardless of type, is the one that can be — see `uniquePublicReference`.
+   *
+   * THE ACTIVATION GATE LIVES HERE and nowhere else. There is no "enabled"
+   * argument a caller could pass or forget: a posting of REAL money
+   * (`isTest = false`) is refused unless the server-side activation control
+   * says real money may move (FinancialActivationService). Simulation money
+   * (`isTest = true`) is not governed by it. `isTest` is REQUIRED so a
+   * forgotten flag is a compile error rather than silently "real".
    */
-  async postTransaction(tx: Tx, draft: DraftTransaction & { reference: string }, enabled: boolean, isTest = false) {
-    assertMoneyMovementEnabled(enabled); // hard gate — off for foundation phases
+  async postTransaction(tx: Tx, draft: DraftTransaction & { reference: string }, isTest: boolean) {
+    if (!isTest) {
+      await this.activation.assertRealMoneyAllowed({
+        type: draft.type,
+        reference: draft.reference,
+        currency: draft.currency,
+        amountMinor: draft.lines.filter((l) => l.direction === 'DEBIT').reduce((a, l) => a + l.amountMinor, 0n),
+      });
+    }
     assertBalanced(draft); // throws LedgerError unless debits == credits, net 0
     const publicReference = await this.uniquePublicReference(tx);
     const transaction = await tx.walletTransaction.create({
@@ -212,7 +227,6 @@ export class WalletService {
             { accountId: clearing.id, direction: 'DEBIT', amountMinor },
           ],
         },
-        true,
         // Simulation money is a property of the CREDIT, not of the recipient. An
         // administrative test credit to a real customer is still test money, and
         // marking it from the recipient's flag would file it as real.
@@ -332,7 +346,6 @@ export class WalletService {
               { accountId: clearing.id, direction: 'DEBIT', amountMinor },
             ],
           },
-          true,
           // Always simulation money regardless of who receives it — same
           // rule topUp applies via forceIsTest, inlined here because the
           // lock has to sit inside this same transaction.
@@ -447,7 +460,6 @@ export class WalletService {
             { accountId: clearing.id, direction: 'DEBIT', amountMinor: credit },
           ],
         },
-        true,
         // Always simulation money, whoever receives it. The recipient's own
         // account classification is NOT read here and NOT changed: a real
         // person stays a real person and only this credit is simulated.
@@ -670,6 +682,20 @@ export class WalletService {
 
         const isTest = await this.isTestFunded(senderWallet.id, tx);
 
+        // A transfer never mixes simulation and real money in one wallet.
+        // Simulation money must not land in a wallet that holds real money (it
+        // would then be spendable as real), and real money must not land in a
+        // wallet that holds simulation money (it would be filed as test). Refused
+        // whatever the activation gate says. Not reachable today (no real-money
+        // funding path exists); it keeps the ledger honest if one ever does.
+        const [recipientRealCredits, recipientTestCredits] = await Promise.all([
+          tx.walletLedgerEntry.count({ where: { accountId: recipientWallet.id, direction: 'CREDIT', transaction: { isTest: false } } }),
+          tx.walletLedgerEntry.count({ where: { accountId: recipientWallet.id, direction: 'CREDIT', transaction: { isTest: true } } }),
+        ]);
+        if ((isTest && recipientRealCredits > 0) || (!isTest && recipientTestCredits > 0)) {
+          throw new ConflictException('This transfer cannot be completed between these two wallets.');
+        }
+
         const txn = await this.postTransaction(
           tx,
           // `reference` is always supplied above — `buildTransfer`'s own
@@ -684,7 +710,6 @@ export class WalletService {
             reference,
             description: dto.note,
           }) as DraftTransaction & { reference: string },
-          true,
           isTest,
         );
 
