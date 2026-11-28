@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { api } from '../../../../lib/api';
@@ -11,6 +11,8 @@ import { addressLines } from '@bmpl/shared';
 import { AddressMapPreview } from '../../../../components/maps/AddressMapPreview';
 import type { MapPoint } from '../../../../lib/trip-map';
 import { diagnoseOrder } from '../../../../lib/order-diagnosis';
+import { OrderResolution } from '../../../../components/OrderResolution';
+import type { OrderPayment, OrderResolutionState } from '../../../../lib/order-resolution';
 
 interface Item {
   productTitle: string;
@@ -48,6 +50,8 @@ interface VendorOrder {
   // placed before per-location tracking existed at all — that is permanent
   // history, not a loading state, so it is never shown as an error.
   originLocation?: { id: string; label: string } | null;
+  // Present once the API reports reservation state (WS6); absent on an older API.
+  reservation?: { state: string; itemsReserved: number };
 }
 interface AdminOrder {
   id: string;
@@ -65,6 +69,11 @@ interface AdminOrder {
   // absent, not null, on today's API response.
   deliveryAddress: { fullName: string; phone: string; addressLine1: string | null; addressLine2: string | null; city: string; district: string; country: string; latitude?: number | null; longitude?: number | null } | null;
   vendorOrders: VendorOrder[];
+  // WS6 additions. All absent on an API that predates them: the resolution
+  // controls then do not render at all, rather than appearing and failing.
+  reservationsReleasedAt?: string | null;
+  payment?: OrderPayment | null;
+  resolution?: OrderResolutionState;
 }
 
 const money = (c: number) => `$${(c / 100).toFixed(2)}`;
@@ -73,16 +82,27 @@ export default function AdminOrderDetailPage() {
   const params = useParams<{ id: string }>();
   const [order, setOrder] = useState<AdminOrder | null>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [canManage, setCanManage] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      setOrder(await api.get<AdminOrder>(`/admin/orders/${params.id}`));
+      setState('ready');
+    } catch {
+      setState('error');
+    }
+  }, [params.id]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
 
   useEffect(() => {
     api
-      .get<AdminOrder>(`/admin/orders/${params.id}`)
-      .then((o) => {
-        setOrder(o);
-        setState('ready');
-      })
-      .catch(() => setState('error'));
-  }, [params.id]);
+      .get<{ adminPermissions?: string[] }>('/me')
+      .then((me) => setCanManage((me.adminPermissions ?? []).includes('orders.manage')))
+      .catch(() => setCanManage(false));
+  }, []);
 
   if (state === 'loading')
     return (
@@ -131,6 +151,19 @@ export default function AdminOrderDetailPage() {
           </ul>
         </Card>
       </section>
+
+      {order.resolution && (
+        <OrderResolution
+          orderId={order.id}
+          orderStatus={order.status}
+          canManage={canManage}
+          resolution={order.resolution}
+          payment={order.payment ?? null}
+          reservationsReleasedAt={order.reservationsReleasedAt ?? null}
+          vendorReservations={order.vendorOrders.flatMap((v) => (v.reservation ? [{ vendorName: v.vendor.businessName, orderNumber: v.orderNumber, reservation: v.reservation }] : []))}
+          onResolved={load}
+        />
+      )}
 
       {order.deliveryAddress && (
         <Card className="mt-4 p-4 text-sm">
