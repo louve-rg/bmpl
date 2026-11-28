@@ -388,7 +388,13 @@ export class WalletService {
         },
       });
     }
-    return this.summary(userId, currency);
+    // MDF-854: an admin test-credit returned only a wallet summary — no way
+    // to reconcile this ONE call to the ONE ledger transaction it posted (or
+    // replayed). `publicReference` already exists on every WalletTransaction
+    // (see `postTransaction`'s own comment, and `shapeTransferReceipt`'s
+    // identical use of it) — this is a new caller of an existing field, not
+    // a new mechanism.
+    return { ...(await this.summary(userId, currency)), transactionId: result.txn.id, reference: result.txn.publicReference };
   }
 
   /**

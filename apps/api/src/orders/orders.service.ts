@@ -14,6 +14,7 @@ import { PaymentsService } from '../payments/payments.service';
 import { DeliveryPricingService } from '../delivery/delivery.pricing';
 import { StorageService } from '../storage/storage.service';
 import { DispatchService } from '../dispatch/dispatch.service';
+import { assertSameIdempotentRequest, hashIdempotentRequest } from '../common/idempotency-request-hash.util';
 
 export interface ActorContext {
   userId: string;
@@ -127,6 +128,13 @@ export class OrdersService {
   // ===========================================================================
 
   async checkout(actor: ActorContext, dto: CheckoutInput, idempotencyKey?: string) {
+    // WS1-CHECKOUT-INTEGRITY (requestHash): a replayed key with a DIFFERENT
+    // body must be refused, not silently replayed as if it meant the
+    // original request — identity (userId, scope, key) alone isn't enough.
+    // Mirrors shipment.service.ts's `create()` exactly; see
+    // `idempotency-request-hash.util.ts`.
+    const requestHash = idempotencyKey ? hashIdempotentRequest(dto) : null;
+
     // Idempotency fast path: a completed key replays the original order/payment
     // instead of creating duplicates (safe under distributed retries).
     if (idempotencyKey) {
@@ -134,22 +142,26 @@ export class OrdersService {
         where: { userId_scope_key: { userId: actor.userId, scope: CHECKOUT_SCOPE, key: idempotencyKey } },
       });
       if (existing?.resultOrderId) {
+        assertSameIdempotentRequest(existing.requestHash, requestHash);
         await this.audit.record({ action: 'IDEMPOTENCY_KEY_REPLAYED', actorId: actor.userId, newValue: { scope: CHECKOUT_SCOPE, orderId: existing.resultOrderId } });
-        return this.getOwn(actor.userId, existing.resultOrderId);
+        return this.getOwn(actor.userId, existing.resultOrderId, true);
       }
       if (existing) throw new ConflictException('A checkout with this idempotency key is already in progress.');
     }
 
     let orderId: string;
     try {
-      orderId = await this.runCheckout(actor, dto, idempotencyKey);
+      orderId = await this.runCheckout(actor, dto, idempotencyKey, requestHash);
     } catch (e) {
       // Concurrent duplicate: the unique (user, scope, key) lost the race.
       if (idempotencyKey && e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
         const existing = await this.prisma.idempotencyKey.findUnique({
           where: { userId_scope_key: { userId: actor.userId, scope: CHECKOUT_SCOPE, key: idempotencyKey } },
         });
-        if (existing?.resultOrderId) return this.getOwn(actor.userId, existing.resultOrderId);
+        if (existing?.resultOrderId) {
+          assertSameIdempotentRequest(existing.requestHash, requestHash);
+          return this.getOwn(actor.userId, existing.resultOrderId, true);
+        }
         throw new ConflictException('A duplicate checkout is already in progress.');
       }
       throw e;
@@ -157,7 +169,7 @@ export class OrdersService {
     return this.getOwn(actor.userId, orderId);
   }
 
-  private async runCheckout(actor: ActorContext, dto: CheckoutInput, idempotencyKey?: string): Promise<string> {
+  private async runCheckout(actor: ActorContext, dto: CheckoutInput, idempotencyKey?: string, requestHash?: string | null): Promise<string> {
     const choiceByVendor = new Map(dto.vendors.map((v) => [v.vendorProfileId, v]));
 
     // SHIPPING-E2E — same fix as `ShipmentService.create`'s `payNow` path, for
@@ -180,7 +192,7 @@ export class OrdersService {
       // Reserve the idempotency key up front — a concurrent duplicate hits the
       // unique constraint here (→ P2002, handled by the caller).
       const idemRow = idempotencyKey
-        ? await tx.idempotencyKey.create({ data: { userId: actor.userId, scope: CHECKOUT_SCOPE, key: idempotencyKey, status: 'IN_PROGRESS' } })
+        ? await tx.idempotencyKey.create({ data: { userId: actor.userId, scope: CHECKOUT_SCOPE, key: idempotencyKey, status: 'IN_PROGRESS', requestHash } })
         : null;
 
       // ---- Validate every line, recompute price, reserve inventory ----
@@ -951,10 +963,16 @@ export class OrdersService {
     }));
   }
 
-  async getOwn(userId: string, orderId: string) {
+  // WS1-CHECKOUT-INTEGRITY: `replayed`, same name and semantics as
+  // WalletService's TransferReceipt.replayed — true ONLY on the idempotent-
+  // replay path through checkout(), omitted everywhere else (a fresh order,
+  // or any later plain GET /orders/:id), so the client can tell "this is
+  // your existing order" from a silent success without the flag ever
+  // becoming a permanent property of the order itself.
+  async getOwn(userId: string, orderId: string, replayed?: boolean) {
     const order = await this.prisma.order.findUnique({ where: { id: orderId }, ...ORDER_DETAIL_INCLUDE });
     if (!order || order.userId !== userId) throw new NotFoundException('Order not found.');
-    return this.serializeOrder(order);
+    return { ...(await this.serializeOrder(order)), ...(replayed ? { replayed: true as const } : {}) };
   }
 
   // ===========================================================================
