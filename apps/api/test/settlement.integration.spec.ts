@@ -10,6 +10,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { bootApp, cookiesOf, resetDb, seedRoles, seedSuperAdmin, seedLimitedAdmin, type TestContext } from './helpers';
+import { ENV } from '../src/config/config.module';
 
 let ctx: TestContext;
 let adminCookies: string[];
@@ -161,6 +162,13 @@ let realTopupCounter = 0;
  * needed first.
  */
 async function fundRealWallet(userId: string, amountMinor: number) {
+  // Real money can only move through escrow and settlement while the server-side
+  // activation control permits it (it is OFF by default in every environment).
+  // This spec exists to prove real money is REPORTED correctly, so it switches
+  // the control on for ITS OWN isolated test database only; afterAll restores it.
+  // The assertions below are untouched.
+  (ctx.app.get(ENV) as Record<string, unknown>).FINANCIAL_REAL_MONEY_ACTIVATION = 'enabled';
+  await ctx.prisma.financialActivation.upsert({ where: { id: 'singleton' }, update: { realMoneyEnabled: true }, create: { id: 'singleton', realMoneyEnabled: true } });
   const wallet = await ctx.prisma.walletAccount.findFirstOrThrow({ where: { userId, type: 'USER', currency: 'BZD' } });
   const clearing = await ctx.prisma.walletAccount.findFirstOrThrow({ where: { type: 'SYSTEM_TOPUP_CLEARING', userId: null, currency: 'BZD' } });
   realTopupCounter += 1;
@@ -224,6 +232,8 @@ beforeAll(async () => {
   categoryId = (await post(adminCookies, 'admin/categories', { name: `Cat ${uniq()}` })).body.id;
 });
 afterAll(async () => {
+  (ctx.app.get(ENV) as Record<string, unknown>).FINANCIAL_REAL_MONEY_ACTIVATION = 'disabled';
+  await ctx.prisma.financialActivation.deleteMany();
   await ctx.app.close();
 });
 
