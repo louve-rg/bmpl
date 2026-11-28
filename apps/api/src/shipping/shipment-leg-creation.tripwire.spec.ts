@@ -39,7 +39,12 @@ const WRITE = '(create|createMany|createManyAndReturn|upsert|connectOrCreate)';
 // shipmentLegOffer (a different model) out.
 const DIRECT = new RegExp(String.raw`\bshipmentLeg\s*\.\s*${WRITE}\b`);
 // Nested write through any relation that points at ShipmentLeg.
-const NESTED = new RegExp(String.raw`\b(legs|legsFrom|legsTo|operatedLegs|activeShipmentLegs)\s*:\s*\{\s*${WRITE}\b`);
+// The relation names are read from schema.prisma at test time (every field whose
+// type is exactly ShipmentLeg or ShipmentLeg[]), not kept as a hand-maintained
+// copy, so a new relation pointing at ShipmentLeg is covered automatically.
+const SCHEMA = readFileSync(join(__dirname, '../../../../packages/database/prisma/schema.prisma'), 'utf8');
+const LEG_RELATIONS = [...SCHEMA.matchAll(/^\s+(\w+)\s+ShipmentLeg(?:\[\])?\??(?=\s|$)/gm)].map((m) => m[1]!);
+const NESTED = new RegExp(String.raw`\b(${LEG_RELATIONS.join('|')})\s*:\s*\{\s*${WRITE}\b`);
 // Raw SQL insert into the legs table.
 const RAW = /insert\s+into\s+"?(shipment_legs|ShipmentLeg)"?/i;
 
@@ -62,6 +67,11 @@ describe('shipment leg creation tripwire', () => {
 
   it('no raw SQL inserts into the legs table', () => {
     expect(filesWith(RAW)).toEqual([]);
+  });
+
+  it('the relation names were really derived from the schema (not an empty alternation)', () => {
+    // Not an exact list (that would be the hand-kept copy again): just proof the parse found the known ones.
+    expect(LEG_RELATIONS).toEqual(expect.arrayContaining(['legs', 'legsFrom', 'legsTo', 'operatedLegs', 'activeShipmentLegs']));
   });
 
   it('the detectors can see a creation site (guards against a regex that matches nothing)', () => {
