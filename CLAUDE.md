@@ -237,6 +237,15 @@ these as working in code comments, UI copy, or reports.
 Each was a real defect once. Each has tests. If your change touches these areas,
 run the named specs.
 
+**An approved business requirement is not an engineering defect because you
+would have designed it differently.** Read
+[`docs/PROTECTED-REQUIREMENTS.md`](docs/PROTECTED-REQUIREMENTS.md) before
+touching any of the behaviours it lists — it names what is protected, why,
+and the test that fails if you reverse it. If a protected requirement
+creates a genuine technical, security, legal or financial problem: name the
+concern, propose a fix that preserves the business outcome, and escalate —
+do not reverse it.
+
 **A requester never fulfils their own delivery.** Matched on the underlying
 **user id**, not the active role — the same person may be both customer and
 driver. Covers automatic dispatch, the available-jobs feed, direct lookup,
