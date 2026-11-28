@@ -756,34 +756,7 @@ export class OrdersService {
       // DELIVERY order) — mirrors the same dual check
       // SettlementService.settleVendorOrder uses to tell a pickup order's
       // completion from a delivery order's.
-      const collected = order.vendorOrders.find((vo) => vo.status === 'PICKED_UP' || vo.delivery?.status === 'DELIVERED');
-      if (collected) {
-        // API-AUDIT-REFUSED-ACTIONS: the refusal itself is recorded, not just
-        // the attempt's eventual rejection — same precedent as
-        // pickup.service.ts's verifyPin (VENDOR_ORDER_PICKUP_PIN_FAILED,
-        // written before the throw), so a repeated attempt to return money
-        // on goods the customer already has is visible, not silent. `reason`
-        // inside newValue means WHY WE REFUSED (the established *_FAILED
-        // convention — WALLET_VALIDATION_FAILED/PAYMENT_AUTHORIZATION_FAILED
-        // both key it the same way); `submittedReason` is the admin's own
-        // typed justification for the attempt (dto's mandatory `reason`,
-        // required since #854) — a distinct key because the two meanings
-        // would otherwise collide under the same name.
-        // Written via `this.prisma`, NOT `tx` — writing it through the
-        // enclosing transaction and then throwing would roll the audit row
-        // back along with everything else, the opposite of the point. Same
-        // reasoning as pickup.service.ts's verifyPin, which writes its own
-        // failure row outside any transaction for the identical reason.
-        const collectedReason = collected.status === 'PICKED_UP' ? 'picked up' : 'delivered';
-        await this.audit.record({
-          action: 'ORDER_RESERVATION_RELEASE_FAILED',
-          actorId,
-          newValue: { orderId, collectedVendorOrderId: collected.id, reason: collectedReason, submittedReason: reason },
-        });
-        throw new ConflictException(
-          `Cannot release this order's reservations: vendor-order ${collected.id} has already been ${collectedReason} — the customer already has the goods.`,
-        );
-      }
+      await this.assertNothingCollected(order.vendorOrders, orderId, actorId, reason);
       await this.dispatch.cancelForReleasedOrder(tx, orderId, actorId);
       let itemsReleased = 0;
       for (const vo of order.vendorOrders) {
@@ -821,6 +794,147 @@ export class OrdersService {
       );
       return { orderId, orderNumber: order.orderNumber, released: true, alreadyReleased: false, itemsReleased, holdsReleased: payment.holdsReleased, escrowReturnedMinor: payment.escrowReturnedMinor };
     }
+  }
+
+  /**
+   * THE post-collection refusal (ADMIN-RELEASE-ON-PICKEDUP), shared by the
+   * admin release and the admin cancel so the rule exists exactly once: an
+   * administrator may never release or cancel goods a customer already has.
+   * Moved verbatim out of releaseReservationsInTx; behaviour, audit row and
+   * error text are unchanged.
+   */
+  private async assertNothingCollected(
+    vendorOrders: { id: string; status: string; delivery?: { status: string } | null }[],
+    orderId: string,
+    actorId: string | null,
+    reason: string | null,
+    attempted: 'release' | 'cancel' = 'release',
+  ): Promise<void> {
+    const collected = vendorOrders.find((vo) => vo.status === 'PICKED_UP' || vo.delivery?.status === 'DELIVERED');
+    if (collected) {
+      // API-AUDIT-REFUSED-ACTIONS: the refusal itself is recorded, not just
+      // the attempt's eventual rejection — same precedent as
+      // pickup.service.ts's verifyPin (VENDOR_ORDER_PICKUP_PIN_FAILED,
+      // written before the throw), so a repeated attempt to return money
+      // on goods the customer already has is visible, not silent. `reason`
+      // inside newValue means WHY WE REFUSED (the established *_FAILED
+      // convention — WALLET_VALIDATION_FAILED/PAYMENT_AUTHORIZATION_FAILED
+      // both key it the same way); `submittedReason` is the admin's own
+      // typed justification for the attempt (dto's mandatory `reason`,
+      // required since #854) — a distinct key because the two meanings
+      // would otherwise collide under the same name.
+      // Written via `this.prisma`, NOT `tx` — writing it through the
+      // enclosing transaction and then throwing would roll the audit row
+      // back along with everything else, the opposite of the point. Same
+      // reasoning as pickup.service.ts's verifyPin, which writes its own
+      // failure row outside any transaction for the identical reason.
+      const collectedReason = collected.status === 'PICKED_UP' ? 'picked up' : 'delivered';
+      await this.audit.record({
+        action: 'ORDER_RESERVATION_RELEASE_FAILED',
+        actorId,
+        newValue: { orderId, collectedVendorOrderId: collected.id, reason: collectedReason, submittedReason: reason, attempted },
+      });
+      throw new ConflictException(
+        attempted === 'cancel'
+          ? `Cannot cancel this order: vendor-order ${collected.id} has already been ${collectedReason} — the customer already has the goods.`
+          : `Cannot release this order's reservations: vendor-order ${collected.id} has already been ${collectedReason} — the customer already has the goods.`,
+      );
+    }
+  }
+
+  /**
+   * ADMIN cancels a stuck order, to a genuinely TERMINAL state. cancelOwn's
+   * business logic without its ownership check or its all-PENDING window:
+   * vendor orders -> CANCELLED (first writer of that value outside the
+   * customer path), unaccepted deliveries cancelled, stock returned, holds
+   * released, escrow returned through the SAME releaseReservationsInTx
+   * cancelOwn uses, Order -> CANCELLED. No money rule of its own: whatever
+   * cancelOwn does with money is what this does, and not one coin more.
+   *
+   * Pre-collection only. Anything a customer already has (vendor-order
+   * PICKED_UP or delivery DELIVERED) is refused by the shared
+   * assertNothingCollected, and a delivery already in flight is refused by
+   * DispatchService.cancelForReleasedOrder; either rolls the whole cancel back.
+   * Idempotent: a second call on a CANCELLED order is a no-op.
+   */
+  async adminCancel(actor: { userId: string; ipAddress?: string | null; sessionId?: string | null }, orderId: string, reason: string) {
+    const outcome = await this.prisma.$transaction(async (tx) => {
+      const order = await tx.order.findUnique({
+        where: { id: orderId },
+        include: { vendorOrders: { select: { id: true, status: true, vendorProfileId: true, delivery: { select: { status: true } } } } },
+      });
+      if (!order) throw new NotFoundException('Order not found.');
+      if (order.status === 'CANCELLED') {
+        return { already: true as const, userId: order.userId, orderNumber: order.orderNumber, vendorProfileIds: [] as string[] };
+      }
+      await this.assertNothingCollected(order.vendorOrders, orderId, actor.userId, reason, 'cancel');
+      // In-flight deliveries refuse here (readable 409); cancellable ones are cancelled.
+      await this.dispatch.cancelForReleasedOrder(tx, orderId, actor.userId);
+
+      const cancellable = order.vendorOrders.filter((vo) => vo.status !== 'CANCELLED');
+      const flipped = await tx.vendorOrder.updateMany({
+        where: { orderId, status: { in: ['PENDING', 'PREPARING', 'READY_FOR_PICKUP'] } },
+        data: { status: 'CANCELLED' },
+      });
+      // Anything not flipped and not already CANCELLED moved under us (e.g. just
+      // picked up): refuse and roll back rather than leave a half-cancelled order.
+      if (flipped.count !== cancellable.length) {
+        throw new ConflictException('This order changed while it was being cancelled — reload and try again.');
+      }
+      await tx.order.update({ where: { id: orderId }, data: { status: 'CANCELLED' } });
+
+      const released = await this.releaseReservationsInTx(tx, orderId, actor.userId, reason);
+      await this.audit.record(
+        {
+          action: 'ORDER_CANCELLED',
+          actorId: actor.userId,
+          reason,
+          ipAddress: actor.ipAddress ?? null,
+          sessionId: actor.sessionId ?? null,
+          newValue: {
+            orderId,
+            orderNumber: order.orderNumber,
+            cancelledBy: 'ADMIN',
+            reason,
+            vendorOrderIds: cancellable.map((vo) => vo.id),
+            holdsReleased: released.holdsReleased ?? 0,
+            escrowReturnedMinor: Number(released.escrowReturnedMinor ?? 0),
+            alreadyReleased: released.alreadyReleased,
+          },
+        },
+        tx,
+      );
+      return { already: false as const, userId: order.userId, orderNumber: order.orderNumber, vendorProfileIds: cancellable.map((vo) => vo.vendorProfileId) };
+    });
+
+    // Notifications outside the transaction: the cancellation is complete
+    // whether or not anybody could be told about it.
+    if (!outcome.already) {
+      await this.notifications.createInApp({
+        userId: outcome.userId,
+        type: 'MARKETPLACE',
+        category: 'ORDER',
+        event: 'ORDER_CANCELLED',
+        title: 'Order cancelled',
+        body: `Order ${outcome.orderNumber} was cancelled by BML support: ${reason}`,
+        data: { orderId },
+      });
+      if (outcome.vendorProfileIds.length > 0) {
+        const vendors = await this.prisma.vendorProfile.findMany({ where: { id: { in: outcome.vendorProfileIds } }, select: { userId: true } });
+        for (const v of vendors) {
+          await this.notifications.createInApp({
+            userId: v.userId,
+            type: 'MARKETPLACE',
+            category: 'ORDER',
+            event: 'ORDER_CANCELLED',
+            title: 'Order cancelled',
+            body: `Order ${outcome.orderNumber} was cancelled by BML support: ${reason}`,
+            data: { orderId },
+          });
+        }
+      }
+    }
+    return { already: outcome.already, ...(await this.adminGet(orderId)) };
   }
 
   /**
@@ -1097,12 +1211,59 @@ export class OrdersService {
       include: {
         ...ORDER_DETAIL_INCLUDE.include,
         user: { select: { firstName: true, lastName: true, email: true } },
+        payment: { include: { holds: { orderBy: { heldAt: 'asc' } } } },
       },
     });
     if (!order) throw new NotFoundException('Order not found.');
+    const base = await this.serializeOrder(order);
+    // WS6: what a stuck order is actually holding, stated by the server so the
+    // admin screen never re-derives the post-collection rule (two copies of a
+    // rule that must never disagree).
+    const released = order.reservationsReleasedAt;
+    const collected = order.vendorOrders.find((vo) => vo.status === 'PICKED_UP' || vo.delivery?.status === 'DELIVERED');
+    const inFlight = order.vendorOrders.find((vo) => vo.delivery && ['PICKUP_CONFIRMED', 'IN_TRANSIT', 'ARRIVING'].includes(vo.delivery.status));
+    const refusal = collected
+      ? `vendor-order ${collected.id} has already been ${collected.status === 'PICKED_UP' ? 'picked up' : 'delivered'} — the customer already has the goods`
+      : inFlight
+        ? `delivery ${inFlight.delivery?.id} has already been picked up and is on its way`
+        : null;
+    const cancelled = order.status === 'CANCELLED';
     return {
-      ...(await this.serializeOrder(order)),
+      ...base,
+      vendorOrders: base.vendorOrders.map((shaped, i) => {
+        const vo = order.vendorOrders[i]!;
+        const tracked = vo.items.filter((it) => it.productId).length;
+        return {
+          ...shaped,
+          reservation: {
+            state: released || vo.status === 'CANCELLED' ? 'RELEASED' : tracked > 0 ? 'HELD' : 'NONE',
+            itemsReserved: tracked,
+          },
+        };
+      }),
       customer: { name: `${order.user.firstName} ${order.user.lastName}`, email: order.user.email },
+      reservationsReleasedAt: released,
+      payment: order.payment
+        ? {
+            id: order.payment.id,
+            paymentNumber: order.payment.paymentNumber,
+            status: order.payment.status,
+            amountMinor: money(order.payment.amountMinor),
+            holds: order.payment.holds.map((h) => ({
+              id: h.id,
+              status: h.status,
+              amountMinor: money(h.amountMinor),
+              authorizedAt: h.authorizedAt,
+              releasedAt: h.releasedAt,
+            })),
+          }
+        : null,
+      resolution: {
+        canCancel: !cancelled && !refusal,
+        cannotCancelReason: cancelled ? 'already cancelled' : refusal,
+        canRelease: !released && !refusal,
+        cannotReleaseReason: released ? 'already released' : refusal,
+      },
     };
   }
 
