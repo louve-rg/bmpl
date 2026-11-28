@@ -213,6 +213,30 @@ describe('idempotent checkout — duplicate requests never create duplicate paym
     const userId = (await ctx.prisma.user.findUniqueOrThrow({ where: { email: 'pay_idem_race_mismatch@example.bz' } })).id;
     expect(await ctx.prisma.order.count({ where: { userId } })).toBe(1); // whichever body won, only one order
   });
+
+  it('two real concurrent checkouts of the SAME cart from DIFFERENT browser sessions (no shared key) still yield exactly ONE order (WS1-CHECKOUT-INTEGRITY)', async () => {
+    // An idempotency key cannot catch this one: two independent tabs supply
+    // two DIFFERENT keys, both well-formed, so a key-scoped mechanism is
+    // right to allow both through. Only the cart-row lock in runCheckout
+    // stops this — reproduces Dwight's live finding (MDF-1 cart race).
+    const customer = await registerCustomer('pay_cart_race@example.bz');
+    const vendor = await makeVendor('pay_vcart_race@example.bz', 'CartRaceShop');
+    const productId = await createProduct(vendor.cookies, { title: 'CartRace', sku: 'CARTR', priceMinor: 1000 });
+    await setStock(vendor.cookies, productId, 5);
+    await addToCart(customer, { productId, quantity: 1 }).expect(201);
+
+    const [a, b] = await Promise.all([checkout(customer, {}, 'tab-a-key'), checkout(customer, {}, 'tab-b-key')]);
+    expect([a.status, b.status]).toEqual([201, 201]);
+    expect(a.body.id).toBe(b.body.id);
+    // Exactly one of the two is the creator (no flag); the other lost the
+    // cart-row lock race and must be told honestly — same order, replayed.
+    expect([a.body.replayed, b.body.replayed].filter(Boolean)).toHaveLength(1);
+
+    const userId = (await ctx.prisma.user.findUniqueOrThrow({ where: { email: 'pay_cart_race@example.bz' } })).id;
+    expect(await ctx.prisma.order.count({ where: { userId } })).toBe(1);
+    expect(await ctx.prisma.payment.count({ where: { userId } })).toBe(1);
+    expect((await ctx.prisma.cart.findUniqueOrThrow({ where: { userId } })).lastOrderId).toBe(a.body.id);
+  });
 });
 
 describe('wallet hold release + payment cancel (via order reservation release)', () => {

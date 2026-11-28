@@ -2007,6 +2007,13 @@ model Cart {
   userId    String   @unique
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   currency  Currency @default(BZD)
+  // WS1-CHECKOUT-INTEGRITY: set, in the SAME transaction that clears this
+  // cart's items, to the order that consumed it. Lets a concurrent checkout
+  // that loses the cart-row lock race tell the customer their order was
+  // already placed and point at the real one, instead of a bare empty-cart
+  // refusal. No relation() declared, matching idempotency_keys.resultOrderId
+  // — a loose pointer, not a foreign key.
+  lastOrderId String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

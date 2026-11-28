@@ -136,7 +136,18 @@ describe('a single wallet-paid checkout', () => {
 });
 
 describe("a repeat customer's concurrent wallet-paid checkouts", () => {
-  it('never deadlock the wallet row or return a raw 500', async () => {
+  it('never deadlock the wallet row or return a raw 500 — and WS1-CHECKOUT-INTEGRITY: the SAME cart yields exactly ONE order, not 4', async () => {
+    // Originally written to prove escrowInTx's wallet-row lock doesn't
+    // deadlock under real concurrency, by firing 4 concurrent checkouts of
+    // ONE customer's ONE cart item and expecting 4 separate orders. That
+    // expectation was itself the cart-race bug (WS1-CHECKOUT-INTEGRITY):
+    // with no lock on the cart row, each of the 4 could read the same
+    // non-empty cart and each create its own order from it — one cart
+    // charged four times. The cart-row lock added for that fix now
+    // serializes these at the top of runCheckout, before any of them can
+    // reach the wallet code together — which is correct and is itself
+    // worth proving: same assertion (no deadlock, no raw 500) under the
+    // NEW serialization, plus the one-cart-one-order property.
     const vendorProfileId = await makeVendor();
     // UNLIMITED, deliberately — see the file header: a TRACKED row's own
     // reserve() lock would serialize these before any could reach the
@@ -153,10 +164,14 @@ describe("a repeat customer's concurrent wallet-paid checkouts", () => {
     const results = await Promise.all(
       Array.from({ length: 4 }, () => post(customer.cookies, 'checkout', checkoutOf(vendorProfileId))),
     );
-    for (const r of results) expect(r.status).toBe(201);
+    for (const r of results) expect(r.status).toBe(201); // no deadlock, no raw 500 under the cart-lock wait either
+    // Exactly one of the 4 actually created a new order; the other 3 lost
+    // the cart-row lock race and were honestly replayed the winner's order.
+    expect(results.filter((r) => !r.body.replayed)).toHaveLength(1);
+    expect(new Set(results.map((r) => r.body.id)).size).toBe(1);
 
-    expect(await ctx.prisma.payment.count({ where: { userId: customer.userId } })).toBe(5); // the first checkout + 4 more
+    expect(await ctx.prisma.payment.count({ where: { userId: customer.userId } })).toBe(2); // the first checkout + exactly one more
     const wallet = await walletOf(customer.userId);
-    expect(await balanceOf(wallet.id)).toBe(5000n); // funded 10000, 5 x 1000 debited, never more, never a lost or duplicated debit
+    expect(await balanceOf(wallet.id)).toBe(8000n); // funded 10000, 2 x 1000 debited, never more, never a lost or duplicated debit
   });
 });
