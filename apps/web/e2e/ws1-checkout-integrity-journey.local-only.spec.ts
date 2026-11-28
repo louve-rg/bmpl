@@ -227,7 +227,10 @@ test('retry after a simulated network interruption produces exactly one order', 
   // network interruption, not a slow-but-successful one.
   await page.route('**/api/checkout', (route) => route.abort('internetdisconnected'));
   await payButton(page).click();
-  await expect(page.getByRole('alert')).toBeVisible({ timeout: 10_000 });
+  // Next.js's own route-announcer div also carries role="alert" (empty, for
+  // screen readers on navigation) -- scope to the one with real text so this
+  // doesn't become a strict-mode violation whenever that div is present.
+  await expect(page.getByRole('alert').filter({ hasText: /.+/ })).toBeVisible({ timeout: 10_000 });
   expect(await orderCount(customer.api), 'an aborted request still produced an order').toBe(0);
 
   // Retry, now that the network is back -- the real form, the real retry a
