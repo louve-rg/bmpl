@@ -7,6 +7,7 @@ import { StatusBadge } from '../../../components/StatusBadge';
 import { Alert, Card, EmptyState, PageHeader, Spinner } from '../../../components/ui';
 import { adminCrumbs } from '../../../lib/admin-nav';
 import { WalletOperations } from '../../../components/WalletOperations';
+import { FinancialActivationStatus } from '../../../components/FinancialActivationStatus';
 
 interface Account { id: string; type: string; currency: string; status: string; cachedBalanceMinor: number }
 interface Entry { direction: string; amountMinor: number; accountType: string; isCustomer: boolean }
@@ -41,6 +42,11 @@ export default function AdminWalletPage() {
         title="Wallet & Escrow"
         description="Double-entry ledger. The only writes available here are a labelled test credit and releasing holds that were never authorized — no balance can be set."
       />
+
+      {/* The one screen that shows whether real money can move at all --
+          first, above the operational cards, since it is a safety fact,
+          not an operation. */}
+      <FinancialActivationStatus />
 
       {/* Refresh the tables, do NOT reload the page: a reload threw away the
           confirmation the operator had just been given, so a posted credit
