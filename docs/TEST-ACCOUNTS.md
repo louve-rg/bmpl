@@ -5,9 +5,10 @@ script, re-creatable from a fresh database, never a hand-approved account
 that happens to exist on one machine. If a role code you need has no entry
 here, there is no reproducible fixture for it yet — build the seed script
 before writing a spec that assumes the account exists
-(`apps/web/e2e/support/auth.ts:85-92`, re-verified 2026-11-12 — line drifted
-from `71-79` since this document was first written; the comment's content is
-unchanged, only its position in the file moved).
+(`apps/web/e2e/support/auth.ts:85-92`, re-verified 2026-11-12 — a date, not a
+commit anchor — line drifted from `71-79` since this document was first
+written; the comment's content is unchanged, only its position in the file
+moved).
 
 **No password value appears in this document, including the already-public
 committed defaults in the scripts below.** Each entry names the environment

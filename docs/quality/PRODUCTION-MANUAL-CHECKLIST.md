@@ -1,5 +1,14 @@
 # Production Manual QA Checklist
 
+> **📅 Dated milestone record (banner added 2026-11-28).** This is a record of
+> one manual pass executed against production on 2026-08-02 — almost four
+> months ago as of this banner. No item below carries a commit or PR anchor,
+> so none of the 77 checked items is evidence of current behaviour; a verdict
+> like "confirmed present" means only that it was true that day, against
+> whatever commit was live then. The record of what was checked is worth
+> keeping and is not being re-run or deleted here. For current state, always
+> start from [`PROJECT_STATUS.md`](../PROJECT_STATUS.md).
+
 _Runnable manual QA pass for an operator, executed against production. Generated
 2026-08-02. Grouped by the 30 roadmap modules (M0–M26, incl. M6.1/M6.2/M18.1)._
 

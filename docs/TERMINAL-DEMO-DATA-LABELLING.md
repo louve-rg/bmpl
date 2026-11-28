@@ -60,8 +60,9 @@ currently tell which side of the boundary they're looking at.
 
 This is not a new or unusual shape of gap in this codebase — the same
 "the API now has it, nothing renders it" pattern exists today for
-`DriverProfile.isTest` in the admin console (confirmed 2026-11-12:
-`admin-driver.service.ts` returns it since PR #662, but
+`DriverProfile.isTest` in the admin console (confirmed 2026-11-12, anchored
+to PR #662, not a commit — traceable but not pinned the way a commit SHA is:
+`admin-driver.service.ts` returns it since that PR, but
 `apps/admin/app/dashboard/drivers/page.tsx` and `drivers/[id]/page.tsx`
 render nothing with it — see `docs/TEST-ACCOUNTS.md`'s `isTest` flags
 table). Fixing the Terminal Workspace instance of it does not fix the
