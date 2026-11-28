@@ -376,6 +376,35 @@ describe('self-service UAT wallet funding', () => {
     expect(summary.body.totalMinor).toBe(amountMinor * 2);
   });
 
+  // MDF-854: the response carried no transaction reference at all, so an
+  // administrator had no way to reconcile THIS call to the ONE ledger
+  // transaction it posted or replayed without a direct database query (see
+  // test Q above, which used to resort to exactly that). `publicReference`
+  // already existed on every WalletTransaction (wallet.service.ts's
+  // `postTransaction`); this only exposes it on this one response.
+  it('T · an admin test-credit response carries a transaction reference an admin can reconcile (MDF-854)', async () => {
+    const me = await registerCustomer(`ssf_admin_ref_${uniq()}@example.bz`);
+    const amountMinor = 3_000;
+    const key = `ref-${uniq()}`;
+
+    const first = await post(admin, 'admin/wallet/test-credit', { userId: me.userId, amountMinor, reason: 'MDF-854 reference check', idempotencyKey: key });
+    expect(first.status).toBe(201);
+    expect(typeof first.body.transactionId).toBe('string');
+    expect(typeof first.body.reference).toBe('string');
+    expect(first.body.reference).not.toMatch(/admin-test-credit/); // never the raw internal reference — see WalletTransaction.publicReference's own comment
+
+    // A replay of the SAME key returns the SAME transaction/reference, not a fresh one.
+    const replay = await post(admin, 'admin/wallet/test-credit', { userId: me.userId, amountMinor, reason: 'MDF-854 reference check', idempotencyKey: key });
+    expect(replay.status).toBe(201);
+    expect(replay.body.transactionId).toBe(first.body.transactionId);
+    expect(replay.body.reference).toBe(first.body.reference);
+
+    // A DIFFERENT key for the same user/amount gets a DIFFERENT reference.
+    const other = await post(admin, 'admin/wallet/test-credit', { userId: me.userId, amountMinor, reason: 'MDF-854 reference check', idempotencyKey: `ref-${uniq()}` });
+    expect(other.status).toBe(201);
+    expect(other.body.reference).not.toBe(first.body.reference);
+  });
+
   // THE test that distinguishes "bucketed reference" from "sliding-window
   // read under the lock": both P and Q above pass under either design, so
   // neither proves which one is actually running. A bucketed reference

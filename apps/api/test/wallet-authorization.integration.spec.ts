@@ -154,6 +154,38 @@ describe('successful wallet authorization (customer → escrow)', () => {
   });
 });
 
+// WS1-CHECKOUT-INTEGRITY: the sequential test above (re-authorize after a
+// response already came back) is NOT the retry-after-timeout case — a
+// client that times out retries BEFORE either call has returned, so both
+// requests are in flight together. authorize()'s own comment claims this is
+// already safe (unique `payment:<id>:auth` reference + the wallet row's
+// FOR UPDATE lock + a re-read of payment.status under it) — this proves
+// that claim against the standalone endpoint directly, rather than taking
+// the comment's word for it. Same shape as checkout-wallet-payments'
+// existing concurrent-checkout proof, one call site over.
+describe('two real concurrent authorize calls on the SAME PENDING payment', () => {
+  it('never double-debit — exactly one escrow movement, whichever call wins', async () => {
+    const customer = await registerCustomer('auth_race_c1@example.bz');
+    const walletId = await fundWallet('auth_race_c1@example.bz', 6000);
+    const vendor = await makeVendor('auth_race_v1@example.bz', 'AuthRaceShop');
+    const productId = await createProduct(vendor.cookies, { title: 'AuthRace', sku: 'AUTHR', priceMinor: 5000 });
+    await setStock(vendor.cookies, productId, 5);
+    await addToCart(customer, { productId, quantity: 1 }).expect(201);
+    await checkout(customer).expect(201); // payWithWallet:false -- PENDING payment, soft hold, not yet escrowed
+    const paymentId = (await paymentOf(customer)).id;
+
+    const [a, b] = await Promise.all([authorize(customer, paymentId), authorize(customer, paymentId)]);
+    expect([a.status, b.status]).toEqual([201, 201]); // never a raw 500 from the losing racer's P2002
+    expect(a.body.status).toBe('AUTHORIZED');
+    expect(b.body.status).toBe('AUTHORIZED');
+
+    expect(await balanceOf(walletId)).toBe(1000n); // 6000 funded, 5000 debited exactly once
+    expect(await ctx.prisma.walletTransaction.count({ where: { reference: `payment:${paymentId}:auth` } })).toBe(1);
+    const escrowTx = await ctx.prisma.walletTransaction.findFirstOrThrow({ where: { reference: `payment:${paymentId}:auth` }, include: { entries: true } });
+    expect(escrowTx.entries).toHaveLength(2); // one balanced pair, not two
+  });
+});
+
 describe('insufficient balance → full rollback', () => {
   it('rejects, cancels the order, releases the reservation, fails the payment, moves no money', async () => {
     const customer = await registerCustomer('auth_poor@example.bz');

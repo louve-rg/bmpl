@@ -1,0 +1,22 @@
+-- WS1-CHECKOUT-INTEGRITY. Dwight's journey suite (PR #912) proved live that
+-- the SAME customer's SAME cart, submitted from two independent browser
+-- sessions at the same moment, produced TWO real orders: `runCheckout` read
+-- the cart's items with no row lock, and cleared them only at the very end
+-- of the same transaction, so both concurrent transactions could read the
+-- same non-empty cart before either committed. An idempotency key cannot
+-- close this -- two tabs supply two different, equally legitimate keys, so
+-- a key-scoped check is right to allow both. Only consuming the CART
+-- itself, once, closes it.
+--
+-- The fix (orders.service.ts) locks the cart row (SELECT ... FOR UPDATE)
+-- before reading it, so the second transaction blocks until the first
+-- commits, then observes the now-empty cart and refuses. This column is
+-- what makes that refusal honest: set, in the SAME transaction that clears
+-- the cart, to the order that consumed it, so the loser can be told their
+-- order was already placed and shown the real one -- not handed a bare 409
+-- or an empty-cart message that reads like their basket vanished.
+--
+-- No relation() in schema.prisma, matching idempotency_keys.resultOrderId:
+-- a loose pointer, not a foreign key, so nothing about order history
+-- deletion (which never happens today) is newly entangled with carts.
+ALTER TABLE "carts" ADD COLUMN "lastOrderId" TEXT;

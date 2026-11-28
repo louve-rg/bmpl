@@ -14,6 +14,7 @@ import { PaymentsService } from '../payments/payments.service';
 import { DeliveryPricingService } from '../delivery/delivery.pricing';
 import { StorageService } from '../storage/storage.service';
 import { DispatchService } from '../dispatch/dispatch.service';
+import { assertSameIdempotentRequest, hashIdempotentRequest } from '../common/idempotency-request-hash.util';
 
 export interface ActorContext {
   userId: string;
@@ -23,6 +24,16 @@ export interface ActorContext {
 
 const money = (v: bigint) => Number(v);
 const CHECKOUT_SCOPE = 'checkout';
+
+// WS1-CHECKOUT-INTEGRITY (cart race): the loser of the cart-row lock race
+// (see runCheckout) throws this instead of returning normally, carrying the
+// order the winner already created, so checkout() can answer it the same
+// honest way as an idempotency replay — never a bare 409 or empty-cart error.
+class CartAlreadyCheckedOutError extends Error {
+  constructor(public readonly orderId: string) {
+    super('Cart already checked out by a concurrent request');
+  }
+}
 
 /** A validated, priced, reserved line grouped under its vendor (and, since
  *  BMPL-175, its chosen fulfilment origin) during checkout. */
@@ -127,6 +138,13 @@ export class OrdersService {
   // ===========================================================================
 
   async checkout(actor: ActorContext, dto: CheckoutInput, idempotencyKey?: string) {
+    // WS1-CHECKOUT-INTEGRITY (requestHash): a replayed key with a DIFFERENT
+    // body must be refused, not silently replayed as if it meant the
+    // original request — identity (userId, scope, key) alone isn't enough.
+    // Mirrors shipment.service.ts's `create()` exactly; see
+    // `idempotency-request-hash.util.ts`.
+    const requestHash = idempotencyKey ? hashIdempotentRequest(dto) : null;
+
     // Idempotency fast path: a completed key replays the original order/payment
     // instead of creating duplicates (safe under distributed retries).
     if (idempotencyKey) {
@@ -134,30 +152,53 @@ export class OrdersService {
         where: { userId_scope_key: { userId: actor.userId, scope: CHECKOUT_SCOPE, key: idempotencyKey } },
       });
       if (existing?.resultOrderId) {
+        assertSameIdempotentRequest(existing.requestHash, requestHash);
         await this.audit.record({ action: 'IDEMPOTENCY_KEY_REPLAYED', actorId: actor.userId, newValue: { scope: CHECKOUT_SCOPE, orderId: existing.resultOrderId } });
-        return this.getOwn(actor.userId, existing.resultOrderId);
+        return this.getOwn(actor.userId, existing.resultOrderId, true);
       }
       if (existing) throw new ConflictException('A checkout with this idempotency key is already in progress.');
     }
 
     let orderId: string;
     try {
-      orderId = await this.runCheckout(actor, dto, idempotencyKey);
+      orderId = await this.runCheckout(actor, dto, idempotencyKey, requestHash);
     } catch (e) {
       // Concurrent duplicate: the unique (user, scope, key) lost the race.
       if (idempotencyKey && e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
         const existing = await this.prisma.idempotencyKey.findUnique({
           where: { userId_scope_key: { userId: actor.userId, scope: CHECKOUT_SCOPE, key: idempotencyKey } },
         });
-        if (existing?.resultOrderId) return this.getOwn(actor.userId, existing.resultOrderId);
+        if (existing?.resultOrderId) {
+          assertSameIdempotentRequest(existing.requestHash, requestHash);
+          return this.getOwn(actor.userId, existing.resultOrderId, true);
+        }
         throw new ConflictException('A duplicate checkout is already in progress.');
+      }
+      // WS1-CHECKOUT-INTEGRITY (cart race): lost the cart-row lock race —
+      // another request already checked out this exact cart. Same honest
+      // answer as an idempotency replay: the real order, flagged replayed.
+      // If THIS loser also supplied an idempotency key, it must still get
+      // the different-body refusal, not a silent replay of a request it
+      // never actually made — look up that key's own row (present only if
+      // the winner happened to share it) and compare hashes exactly as the
+      // other two replay sites do. A winner with no key, or a different
+      // key (the ordinary two-tabs case), leaves no row to find here, so
+      // this is skipped and the replay is simply honest.
+      if (e instanceof CartAlreadyCheckedOutError) {
+        if (idempotencyKey) {
+          const existing = await this.prisma.idempotencyKey.findUnique({
+            where: { userId_scope_key: { userId: actor.userId, scope: CHECKOUT_SCOPE, key: idempotencyKey } },
+          });
+          if (existing) assertSameIdempotentRequest(existing.requestHash, requestHash);
+        }
+        return this.getOwn(actor.userId, e.orderId, true);
       }
       throw e;
     }
     return this.getOwn(actor.userId, orderId);
   }
 
-  private async runCheckout(actor: ActorContext, dto: CheckoutInput, idempotencyKey?: string): Promise<string> {
+  private async runCheckout(actor: ActorContext, dto: CheckoutInput, idempotencyKey?: string, requestHash?: string | null): Promise<string> {
     const choiceByVendor = new Map(dto.vendors.map((v) => [v.vendorProfileId, v]));
 
     // SHIPPING-E2E — same fix as `ShipmentService.create`'s `payNow` path, for
@@ -174,13 +215,31 @@ export class OrdersService {
     }
 
     const orderId = await this.prisma.$transaction(async (tx) => {
+      // WS1-CHECKOUT-INTEGRITY (cart race): lock the cart row BEFORE reading
+      // it, so a second concurrent checkout for the SAME cart blocks here
+      // instead of reading the same non-empty items this transaction is
+      // about to consume and clear. Authority at the lock, not at the
+      // caller — same shape as escrowInTx's wallet-row lock. An idempotency
+      // key cannot close this race: two independent browser tabs supply
+      // two different, equally legitimate keys, so a key-scoped check is
+      // right to allow both; only consuming the CART itself, once, does.
+      await tx.$queryRaw`SELECT id FROM carts WHERE "userId" = ${actor.userId} FOR UPDATE`;
       const cart = await tx.cart.findUnique({ where: { userId: actor.userId }, include: { items: { orderBy: { createdAt: 'asc' } } } });
-      if (!cart || cart.items.length === 0) throw new BadRequestException('Your cart is empty.');
+      if (!cart) throw new BadRequestException('Your cart is empty.');
+      if (cart.items.length === 0) {
+        // Lost the race: another transaction already consumed this exact
+        // cart (cleared its items and set lastOrderId, in the same commit)
+        // between this request arriving and the lock being granted.
+        // lastOrderId can only be stale-empty here if the cart was simply
+        // never filled — not a race, the ordinary empty-cart case.
+        if (cart.lastOrderId) throw new CartAlreadyCheckedOutError(cart.lastOrderId);
+        throw new BadRequestException('Your cart is empty.');
+      }
 
       // Reserve the idempotency key up front — a concurrent duplicate hits the
       // unique constraint here (→ P2002, handled by the caller).
       const idemRow = idempotencyKey
-        ? await tx.idempotencyKey.create({ data: { userId: actor.userId, scope: CHECKOUT_SCOPE, key: idempotencyKey, status: 'IN_PROGRESS' } })
+        ? await tx.idempotencyKey.create({ data: { userId: actor.userId, scope: CHECKOUT_SCOPE, key: idempotencyKey, status: 'IN_PROGRESS', requestHash } })
         : null;
 
       // ---- Validate every line, recompute price, reserve inventory ----
@@ -508,7 +567,13 @@ export class OrdersService {
       }
 
       // ---- Clear the cart (same transaction) ----
+      // lastOrderId is set in this SAME statement-adjacent write, inside the
+      // same transaction as the delete and still behind the lock taken
+      // above — so a concurrent loser reading this cart afterward sees both
+      // the empty items and the pointer to this order, or neither, never
+      // one without the other.
       await tx.cartItem.deleteMany({ where: { cartId: cart.id } });
+      await tx.cart.update({ where: { id: cart.id }, data: { lastOrderId: order.id } });
 
       await this.audit.record(
         {
@@ -951,10 +1016,16 @@ export class OrdersService {
     }));
   }
 
-  async getOwn(userId: string, orderId: string) {
+  // WS1-CHECKOUT-INTEGRITY: `replayed`, same name and semantics as
+  // WalletService's TransferReceipt.replayed — true ONLY on the idempotent-
+  // replay path through checkout(), omitted everywhere else (a fresh order,
+  // or any later plain GET /orders/:id), so the client can tell "this is
+  // your existing order" from a silent success without the flag ever
+  // becoming a permanent property of the order itself.
+  async getOwn(userId: string, orderId: string, replayed?: boolean) {
     const order = await this.prisma.order.findUnique({ where: { id: orderId }, ...ORDER_DETAIL_INCLUDE });
     if (!order || order.userId !== userId) throw new NotFoundException('Order not found.');
-    return this.serializeOrder(order);
+    return { ...(await this.serializeOrder(order)), ...(replayed ? { replayed: true as const } : {}) };
   }
 
   // ===========================================================================

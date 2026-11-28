@@ -321,6 +321,25 @@ export class PaymentsService {
     const lockReasonUnderLock = this.walletStatusRejectReason(lockedWallet);
     if (lockReasonUnderLock) throw new ConflictException(lockReasonUnderLock);
 
+    // WS1-CHECKOUT-INTEGRITY: `fresh.status` above was read BEFORE any lock
+    // was taken, so it cannot see a concurrent winner's commit — the same
+    // gap the wallet status re-check just above closes for the wallet row.
+    // The wallet row's lock, just acquired, is already a barrier the winner
+    // committed behind (its OWN status transition to AUTHORIZED happens in
+    // the same transaction as its wallet debit, before it releases this
+    // lock) — so a plain re-read of payment.status here is authoritative,
+    // not racy, with no second lock needed. Found by a true-concurrency
+    // test, not reasoned from the pre-lock comment alone: without this, two
+    // real concurrent authorize() calls on a wallet funded for exactly one
+    // of them left the loser refused with "Insufficient wallet balance"
+    // instead of silently replaying the winner's success — a correct retry
+    // shown to the customer as a false failure.
+    const currentPayment = await tx.payment.findUniqueOrThrow({ where: { id: paymentId } });
+    if (currentPayment.status === 'AUTHORIZED') return; // concurrent replay, now correctly observed
+    if (currentPayment.status !== 'CREATED' && currentPayment.status !== 'PENDING') {
+      throw new ConflictException(`Cannot authorize a ${currentPayment.status} payment.`);
+    }
+
     const balance = await this.wallet.balanceMinor(wallet.id, tx); // authoritative, in-tx, now serialised
     if (balance < payment.amountMinor) throw new ConflictException('Insufficient wallet balance.');
 

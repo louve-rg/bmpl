@@ -133,14 +133,109 @@ describe('idempotent checkout — duplicate requests never create duplicate paym
 
     const first = await checkout(customer, {}, 'key-abc').expect(201);
     const orderId = first.body.id;
+    expect(first.body.replayed).toBeUndefined(); // WS1-CHECKOUT-INTEGRITY: a fresh create never carries the flag
     // Cart is now empty; a second call with the SAME key replays (does not 400 or duplicate).
     const second = await checkout(customer, {}, 'key-abc').expect(201);
     expect(second.body.id).toBe(orderId);
+    expect(second.body.replayed).toBe(true); // WS1-CHECKOUT-INTEGRITY: same name/semantics as TransferReceipt.replayed
 
     const userId = (await ctx.prisma.user.findUniqueOrThrow({ where: { email: 'pay_idem@example.bz' } })).id;
     expect(await ctx.prisma.payment.count({ where: { userId } })).toBe(1); // exactly one payment
     expect(await ctx.prisma.order.count({ where: { userId } })).toBe(1); // exactly one order
     expect(await ctx.prisma.auditLog.count({ where: { action: 'IDEMPOTENCY_KEY_REPLAYED' } })).toBeGreaterThan(0);
+  });
+
+  // WS1-CHECKOUT-INTEGRITY: identity (userId, scope, key) alone is not enough
+  // — a reused key with a DIFFERENT cart/body must be refused, not silently
+  // replayed as the older order. Mirrors
+  // shipping-idempotency-key.integration.spec.ts's identical case.
+  it('refuses the replay when the same key is sent with a DIFFERENT request body', async () => {
+    const customer = await registerCustomer('pay_idem_mismatch@example.bz');
+    const vendor = await makeVendor('pay_videm_mismatch@example.bz', 'IdemMismatchShop');
+    const productId = await createProduct(vendor.cookies, { title: 'IdemMismatch', sku: 'IDEMM', priceMinor: 1000 });
+    await setStock(vendor.cookies, productId, 5);
+
+    await addToCart(customer, { productId, quantity: 1 }).expect(201);
+    const first = await checkout(customer, { vendors: [{ vendorProfileId: vendor.vpId, deliveryMethod: 'PICKUP', customerNotes: 'A' }] }, 'key-mismatch').expect(201);
+    const orderId = first.body.id;
+
+    await addToCart(customer, { productId, quantity: 1 }).expect(201);
+    const second = await checkout(customer, { vendors: [{ vendorProfileId: vendor.vpId, deliveryMethod: 'PICKUP', customerNotes: 'B' }] }, 'key-mismatch');
+    expect(second.status).toBe(409);
+    expect(JSON.stringify(second.body)).toMatch(/already used with a different request/i);
+
+    const userId = (await ctx.prisma.user.findUniqueOrThrow({ where: { email: 'pay_idem_mismatch@example.bz' } })).id;
+    expect(await ctx.prisma.order.count({ where: { userId } })).toBe(1); // still just the first order
+    expect(await ctx.prisma.order.findUniqueOrThrow({ where: { id: orderId } })).toBeTruthy();
+  });
+
+  // The actual field case — a dropped connection or a double-tap sends the
+  // SAME request twice before either has a response. Both must succeed with
+  // the SAME order; never a 500, never two orders, never two charges.
+  it('two real concurrent checkouts on a brand-new key succeed with the SAME order', async () => {
+    const customer = await registerCustomer('pay_idem_race@example.bz');
+    const vendor = await makeVendor('pay_videm_race@example.bz', 'IdemRaceShop');
+    const productId = await createProduct(vendor.cookies, { title: 'IdemRace', sku: 'IDEMR', priceMinor: 1000 });
+    await setStock(vendor.cookies, productId, 5);
+    await addToCart(customer, { productId, quantity: 1 }).expect(201);
+
+    const [a, b] = await Promise.all([checkout(customer, {}, 'key-race'), checkout(customer, {}, 'key-race')]);
+    expect([a.status, b.status]).toEqual([201, 201]);
+    expect(a.body.id).toBe(b.body.id);
+    // Exactly one of the two is the creator (no flag), the other replayed the winner's result.
+    expect([a.body.replayed, b.body.replayed].filter(Boolean)).toHaveLength(1);
+
+    const userId = (await ctx.prisma.user.findUniqueOrThrow({ where: { email: 'pay_idem_race@example.bz' } })).id;
+    expect(await ctx.prisma.order.count({ where: { userId } })).toBe(1);
+    expect(await ctx.prisma.payment.count({ where: { userId } })).toBe(1);
+    const row = await ctx.prisma.idempotencyKey.findFirstOrThrow({ where: { userId, scope: 'checkout', key: 'key-race' } });
+    expect(row.status).toBe('COMPLETED');
+    expect(row.resultOrderId).toBe(a.body.id);
+  });
+
+  it('two concurrent checkouts on a brand-new key with DIFFERENT bodies: one succeeds, the other is refused', async () => {
+    const customer = await registerCustomer('pay_idem_race_mismatch@example.bz');
+    const vendor = await makeVendor('pay_videm_race_mismatch@example.bz', 'IdemRaceMismatchShop');
+    const productId = await createProduct(vendor.cookies, { title: 'IdemRaceMismatch', sku: 'IDEMRM', priceMinor: 1000 });
+    await setStock(vendor.cookies, productId, 5);
+    await addToCart(customer, { productId, quantity: 1 }).expect(201);
+
+    const [a, b] = await Promise.all([
+      checkout(customer, { vendors: [{ vendorProfileId: vendor.vpId, deliveryMethod: 'PICKUP', customerNotes: 'A' }] }, 'key-race-mismatch'),
+      checkout(customer, { vendors: [{ vendorProfileId: vendor.vpId, deliveryMethod: 'PICKUP', customerNotes: 'B' }] }, 'key-race-mismatch'),
+    ]);
+
+    const statuses = [a.status, b.status].sort();
+    expect(statuses).toEqual([201, 409]);
+    const refused = a.status === 409 ? a : b;
+    expect(JSON.stringify(refused.body)).toMatch(/already used with a different request/i);
+
+    const userId = (await ctx.prisma.user.findUniqueOrThrow({ where: { email: 'pay_idem_race_mismatch@example.bz' } })).id;
+    expect(await ctx.prisma.order.count({ where: { userId } })).toBe(1); // whichever body won, only one order
+  });
+
+  it('two real concurrent checkouts of the SAME cart from DIFFERENT browser sessions (no shared key) still yield exactly ONE order (WS1-CHECKOUT-INTEGRITY)', async () => {
+    // An idempotency key cannot catch this one: two independent tabs supply
+    // two DIFFERENT keys, both well-formed, so a key-scoped mechanism is
+    // right to allow both through. Only the cart-row lock in runCheckout
+    // stops this — reproduces Dwight's live finding (MDF-1 cart race).
+    const customer = await registerCustomer('pay_cart_race@example.bz');
+    const vendor = await makeVendor('pay_vcart_race@example.bz', 'CartRaceShop');
+    const productId = await createProduct(vendor.cookies, { title: 'CartRace', sku: 'CARTR', priceMinor: 1000 });
+    await setStock(vendor.cookies, productId, 5);
+    await addToCart(customer, { productId, quantity: 1 }).expect(201);
+
+    const [a, b] = await Promise.all([checkout(customer, {}, 'tab-a-key'), checkout(customer, {}, 'tab-b-key')]);
+    expect([a.status, b.status]).toEqual([201, 201]);
+    expect(a.body.id).toBe(b.body.id);
+    // Exactly one of the two is the creator (no flag); the other lost the
+    // cart-row lock race and must be told honestly — same order, replayed.
+    expect([a.body.replayed, b.body.replayed].filter(Boolean)).toHaveLength(1);
+
+    const userId = (await ctx.prisma.user.findUniqueOrThrow({ where: { email: 'pay_cart_race@example.bz' } })).id;
+    expect(await ctx.prisma.order.count({ where: { userId } })).toBe(1);
+    expect(await ctx.prisma.payment.count({ where: { userId } })).toBe(1);
+    expect((await ctx.prisma.cart.findUniqueOrThrow({ where: { userId } })).lastOrderId).toBe(a.body.id);
   });
 });
 

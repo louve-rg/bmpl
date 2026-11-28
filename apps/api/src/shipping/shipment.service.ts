@@ -1,4 +1,4 @@
-import { createHash, randomInt } from 'node:crypto';
+import { randomInt } from 'node:crypto';
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, HttpStatus, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import {
   belizeCalendarDateKey,
@@ -70,6 +70,7 @@ import { assertOperableProvider } from './provider-eligibility';
 import { DriverService } from '../driver/driver.service';
 import { StorageService } from '../storage/storage.service';
 import { AVATAR_SELECT, publicAvatarUrl } from '../common/avatar-url';
+import { assertSameIdempotentRequest, hashIdempotentRequest } from '../common/idempotency-request-hash.util';
 import { ENV } from '../config/config.module';
 import type { Env } from '../config/env';
 import { EmailService } from '../email/email.service';
@@ -190,34 +191,6 @@ function normalizePhone(phone: string | null | undefined): string | null {
 // Mirrors orders.service.ts's CHECKOUT_SCOPE exactly -- the idempotency_keys
 // table is scope-generic, one row per (userId, scope, key).
 const SHIPPING_SCOPE = 'shipping';
-
-/**
- * Deterministic key order, recursively — plain JSON.stringify's key order
- * depends on insertion order, which is not a promise this hash can rely on.
- * Arrays keep their own order (position is meaningful there); only object
- * keys are sorted.
- */
-function stableStringify(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
-  if (value !== null && typeof value === 'object') {
-    const keys = Object.keys(value as Record<string, unknown>).sort();
-    return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify((value as Record<string, unknown>)[k])}`).join(',')}}`;
-  }
-  return JSON.stringify(value);
-}
-
-/**
- * SHIPPING-E2E: the fingerprint an idempotency key is checked against on
- * replay. Hashes the PARSED/validated DTO, not the raw request body — a
- * request that omits an optional field and one that sends its explicit
- * default must hash identically, since Zod already normalized that
- * difference away. Hashing the raw body instead would refuse two requests
- * that mean the same thing and look like a bug in this feature, not a
- * safeguard.
- */
-function hashRequest(input: unknown): string {
-  return createHash('sha256').update(stableStringify(input)).digest('hex');
-}
 
 const SHIPMENT_INCLUDE = {
   legs: {
@@ -742,7 +715,7 @@ export class ShipmentService {
     // to silently return the OLDER shipment, because the key was matched on
     // (userId, scope, key) identity alone. `IdempotencyKey.requestHash` has
     // existed since July with zero callers; this is the first one.
-    const requestHash = idempotencyKey ? hashRequest(input) : null;
+    const requestHash = idempotencyKey ? hashIdempotentRequest(input) : null;
 
     // Idempotency fast path: a completed key replays the original shipment
     // instead of creating a duplicate booking (safe under distributed
@@ -752,7 +725,7 @@ export class ShipmentService {
         where: { userId_scope_key: { userId, scope: SHIPPING_SCOPE, key: idempotencyKey } },
       });
       if (existing?.resultShipmentId) {
-        this.assertSameRequest(existing.requestHash, requestHash);
+        assertSameIdempotentRequest(existing.requestHash, requestHash);
         await this.audit.record({ action: 'IDEMPOTENCY_KEY_REPLAYED', actorId: userId, newValue: { scope: SHIPPING_SCOPE, shipmentId: existing.resultShipmentId } });
         return this.getOwnById(userId, existing.resultShipmentId);
       }
@@ -768,7 +741,7 @@ export class ShipmentService {
           where: { userId_scope_key: { userId, scope: SHIPPING_SCOPE, key: idempotencyKey } },
         });
         if (existing?.resultShipmentId) {
-          this.assertSameRequest(existing.requestHash, requestHash);
+          assertSameIdempotentRequest(existing.requestHash, requestHash);
           return this.getOwnById(userId, existing.resultShipmentId);
         }
         // Defensive, not dead: under the CURRENT one-transaction shape (the
@@ -785,21 +758,6 @@ export class ShipmentService {
         throw new ConflictException('A duplicate shipment booking is already in progress.');
       }
       throw e;
-    }
-  }
-
-  /**
-   * SHIPPING-E2E: the ONE place a stored requestHash is compared against an
-   * incoming one, so the two replay sites above (the fast path and the
-   * concurrent-duplicate catch) can never drift into checking it
-   * differently. A null stored hash (a row written before this existed, or
-   * a key sent once but never again) is never treated as a mismatch -- there
-   * is nothing to compare it against, and refusing on absence would turn a
-   * missing fact into a false accusation.
-   */
-  private assertSameRequest(stored: string | null, incoming: string | null): void {
-    if (stored && incoming && stored !== incoming) {
-      throw new ConflictException('This idempotency key was already used with a different request.');
     }
   }
 
