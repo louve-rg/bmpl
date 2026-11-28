@@ -631,6 +631,16 @@ export const releaseReservationsSchema = z.object({
 });
 export type ReleaseReservationsInput = z.infer<typeof releaseReservationsSchema>;
 
+/**
+ * Admin cancels a stuck order (OrdersService.adminCancel). Same reason rule as
+ * releaseReservationsSchema (min 4) so both admin actions validate identically
+ * in one shared form; worded for cancellation.
+ */
+export const adminCancelOrderSchema = z.object({
+  reason: z.string().trim().min(4, 'Say why this order is being cancelled.').max(500),
+});
+export type AdminCancelOrderInput = z.infer<typeof adminCancelOrderSchema>;
+
 // ---- Delivery & Shipping Foundation (Phase 4 · M13) -------------------------
 
 /** Vendor delivery zone: a named set of districts with a flat delivery fee. */

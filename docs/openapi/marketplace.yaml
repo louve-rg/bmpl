@@ -896,6 +896,15 @@ paths:
       security: [{ cookieAuth: [], csrfToken: [] }]
       requestBody: { required: true, content: { application/json: { schema: { type: object, required: [reason], properties: { reason: { type: string, minLength: 1, maxLength: 500 } } } } } }
       responses: { "201": { description: OK }, "400": { description: "Missing or empty reason" }, "403": { $ref: "#/components/responses/Forbidden" }, "404": { $ref: "#/components/responses/NotFound" }, "409": { description: "A vendor-order has already been picked up or delivered" } }
+  /admin/orders/{id}/cancel:
+    post:
+      tags: [Orders]
+      summary: Cancel a stuck order to a terminal state (WS6, idempotent)
+      description: "Requires orders.manage; body { reason (4-500 chars) }. Vendor orders -> CANCELLED, unaccepted deliveries cancelled, stock and escrow returned through the same path as the customer's own cancel (no new money rule). A second call returns already:true. Refuses with 409, and a readable message, once any vendor-order has been picked up or delivered, or a delivery is already in flight. Responds with the same shape as GET /admin/orders/{id}."
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [reason], properties: { reason: { type: string, minLength: 4, maxLength: 500 } } } } } }
+      responses: { "201": { description: OK }, "400": { description: "Missing or too-short reason" }, "403": { $ref: "#/components/responses/Forbidden" }, "404": { $ref: "#/components/responses/NotFound" }, "409": { description: "Goods already collected or in flight" } }
   /payments:
     get:
       tags: [Payments]

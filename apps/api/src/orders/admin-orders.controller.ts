@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Param, Post, Req } from '@nestjs/common';
 import type { Request } from 'express';
-import { pickupOverrideSchema, releaseReservationsSchema, type PickupOverrideInput, type ReleaseReservationsInput } from '@bmpl/validation';
+import { pickupOverrideSchema, releaseReservationsSchema, adminCancelOrderSchema, type AdminCancelOrderInput, type PickupOverrideInput, type ReleaseReservationsInput } from '@bmpl/validation';
 import { ZodBody } from '../common/zod-validation.pipe';
 import { CurrentUser, RequirePermission } from '../common/decorators';
 import type { AuthContext } from '../common/auth-context';
@@ -42,6 +42,18 @@ export class AdminOrdersController {
   @Post(':id/release-reservations')
   release(@CurrentUser() user: AuthContext, @Req() _req: Request, @Param('id') id: string, @Body(ZodBody(releaseReservationsSchema)) b: ReleaseReservationsInput) {
     return this.orders.releaseReservations(id, user.userId, b.reason);
+  }
+
+  /**
+   * Cancel a stuck order to a TERMINAL state (vendor orders cancelled,
+   * deliveries cancelled, stock and escrow returned exactly as the customer's
+   * own cancel does). Refused once any goods are collected or in flight.
+   * Idempotent. Money behaviour is cancelOwn's, nothing more.
+   */
+  @RequirePermission('orders.manage')
+  @Post(':id/cancel')
+  cancel(@CurrentUser() user: AuthContext, @Req() req: Request, @Param('id') id: string, @Body(ZodBody(adminCancelOrderSchema)) b: AdminCancelOrderInput) {
+    return this.orders.adminCancel({ userId: user.userId, ipAddress: req.ip, sessionId: user.sessionId }, id, b.reason);
   }
 
   /** Admin override to confirm a pickup collection (reason required; M18.1). */
