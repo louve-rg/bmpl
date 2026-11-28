@@ -72,7 +72,7 @@ describe('CodeLookupPanel', () => {
 
   it('renders "not found" without ever implying the code exists at a different terminal (Q3: opaque at lookup, by design -- the real endpoint confirms miss and wrong-terminal are byte-identical)', () => {
     const { el } = renderPanel({ kind: 'notFound' });
-    expect(el.textContent).toContain('No parcel matches that code.');
+    expect(el.textContent).toContain('No parcel matches that code here.');
     expect(el.textContent).not.toMatch(/other terminal|elsewhere|different (hub|location|terminal)|your location/i);
   });
 

@@ -137,7 +137,8 @@ export function CodeLookupPanel({
   return (
     <div className="space-y-3">
       <p className="text-xs text-[color:var(--bmpl-text-muted)]">
-        Ask the courier or driver for the code on their own device, and type it in to find the parcel.
+        Type the code given when this parcel arrived from a sending terminal to find it. This
+        won&rsquo;t find a courier or driver pickup — look for that in the Hand off list below.
       </p>
       <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
         <Field label="Code presented" htmlFor="code-lookup-input" error={invalid ? 'Enter a 4-8 digit code.' : undefined}>
@@ -158,8 +159,14 @@ export function CodeLookupPanel({
       {/* No "at your location" or similar -- the server's own miss response is
           deliberately byte-identical for "no such code" and "that code is at
           a terminal you don't hold" (confirmed directly against the real
-          endpoint), so this copy must not imply the parcel exists elsewhere. */}
-      {state.kind === 'notFound' && <Alert tone="neutral">No parcel matches that code.</Alert>}
+          endpoint), so this copy must not imply the parcel exists elsewhere.
+          The added second sentence discloses nothing about THIS code -- it
+          only names a second, always-available search path (this lookup is
+          LINE_HAUL-only; a courier/driver pickup is a FIRST_MILE leg and was
+          never going to be found here, match or no match). */}
+      {state.kind === 'notFound' && (
+        <Alert tone="neutral">No parcel matches that code here. A courier or driver pickup won&rsquo;t turn up this way — check the Hand off list below.</Alert>
+      )}
 
       {state.kind === 'tooMany' && (
         <Alert tone="neutral">
