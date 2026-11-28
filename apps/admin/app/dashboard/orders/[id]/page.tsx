@@ -10,6 +10,7 @@ import { adminCrumbs } from '../../../../lib/admin-nav';
 import { addressLines } from '@bmpl/shared';
 import { AddressMapPreview } from '../../../../components/maps/AddressMapPreview';
 import type { MapPoint } from '../../../../lib/trip-map';
+import { diagnoseOrder } from '../../../../lib/order-diagnosis';
 
 interface Item {
   productTitle: string;
@@ -100,6 +101,8 @@ export default function AdminOrderDetailPage() {
       </div>
     );
 
+  const diagnosis = diagnoseOrder(order);
+
   return (
     <div>
       <Breadcrumbs items={adminCrumbs(['Orders', '/dashboard/orders'], order.orderNumber)} className="mb-3" />
@@ -111,6 +114,23 @@ export default function AdminOrderDetailPage() {
         </div>
         <StatusBadge status={order.status} />
       </div>
+
+      <section aria-labelledby="order-diagnosis-title">
+        <Card className="mt-4 p-4 text-sm">
+          <h2 id="order-diagnosis-title" className="text-xs font-semibold uppercase tracking-wide text-[color:var(--bmpl-text-muted)]">Order progress</h2>
+          <p className="mt-1 font-medium text-[color:var(--bmpl-text)]">{diagnosis.headline}</p>
+          <ul className="mt-2 space-y-2">
+            {diagnosis.vendorOrders.map((v) => (
+              <li key={v.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-slate-100 pt-2 first:border-t-0 first:pt-0">
+                <span className="min-w-0 break-words font-medium text-belize-navy">{v.vendorName}</span>
+                <StatusBadge status={v.status} />
+                {v.holding && <Badge tone="warning">Holding the order</Badge>}
+                <span className="basis-full break-words text-[color:var(--bmpl-text-muted)]">{v.waitingOn}</span>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      </section>
 
       {order.deliveryAddress && (
         <Card className="mt-4 p-4 text-sm">
