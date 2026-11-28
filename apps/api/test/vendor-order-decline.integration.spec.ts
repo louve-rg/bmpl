@@ -111,8 +111,13 @@ describe('a vendor declines their own vendor-order', () => {
 
     // The order and its payment are UNTOUCHED — this is the explicit
     // money-free boundary (no partial release, no fee adjustment, no refund).
+    // This is the ONLY vendor-order on this order, so PENDING here is also
+    // the known resulting state god asked to have on the record: a
+    // single-vendor decline leaves the parent Order sitting in PENDING with
+    // nothing left to fulfil, and nothing in this change decides what that
+    // parent should become — that is ORD-PARTIAL-DECLINE-MONEY-POLICY's call.
     const after = await ctx.prisma.order.findUniqueOrThrow({ where: { id: orderId }, include: { payment: true } });
-    expect(after.status).not.toBe('CANCELLED');
+    expect(after.status).toBe('PENDING');
     expect(after.reservationsReleasedAt).toBeNull();
     expect(after.payment?.status).toBe(order.payment?.status);
 
