@@ -111,7 +111,7 @@ export function OrderResolution({
                   : v.reservation.state === 'RELEASED'
                     ? 'stock released'
                     : v.reservation.state === 'NONE'
-                      ? 'no tracked stock'
+                      ? 'no stock reservation held'
                       : v.reservation.state}
               </li>
             ))}
