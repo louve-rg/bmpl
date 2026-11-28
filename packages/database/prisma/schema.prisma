@@ -457,6 +457,10 @@ enum AuditAction {
   WALLET_ACCOUNT_STATUS_CHANGED
   WALLET_TEST_FUNDING_GRANTED
   WALLET_SELF_SERVICE_TEST_FUNDING_GRANTED
+  // Financial activation control: a refused real-money posting, and any
+  // change of the activation state itself.
+  WALLET_MONEY_MOVEMENT_REFUSED
+  FINANCIAL_ACTIVATION_CHANGED
   USER_TEST_FLAG_CHANGED
   // ---- Passenger transportation (admin oversight hooks) ----
   PASSENGER_ROUTE_CREATED
@@ -6603,4 +6607,19 @@ model PassengerTripAssignment {
   @@index([tripId, assignedAt])
   @@index([driverProfileId, status])
   @@map("passenger_trip_assignments")
+}
+
+// Server-enforced activation control for REAL-money movement. A single row
+// (id = "singleton"). Real money moves only when this flag is true AND the
+// FINANCIAL_REAL_MONEY_ACTIVATION environment key is "enabled" (two keys).
+// Defaults to false; an absent row is read as false. Simulation (isTest)
+// postings are not governed by it. Every change is audited
+// (FINANCIAL_ACTIVATION_CHANGED). This table never holds a balance.
+model FinancialActivation {
+  id               String   @id @default("singleton")
+  realMoneyEnabled Boolean  @default(false)
+  reason           String?
+  updatedById      String?
+  updatedAt        DateTime @updatedAt
+  createdAt        DateTime @default(now())
 }

@@ -137,6 +137,9 @@ const envSchema = z.object({
   // the feature off by itself — nobody has to remember to remove code. Deliberately
   // NOT keyed on NODE_ENV: this runs on the live stack during UAT, so the
   // environment cannot be what decides.
+  // Second key of the real-money activation control. Real money can move only
+  // when this is "enabled" AND the database flag is on. Absent means disabled.
+  FINANCIAL_REAL_MONEY_ACTIVATION: z.enum(['enabled', 'disabled']).default('disabled'),
   ENABLE_SELF_SERVICE_TEST_FUNDING: z
     .enum(['true', 'false'])
     .default('false')

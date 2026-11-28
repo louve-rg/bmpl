@@ -185,7 +185,6 @@ export class SettlementService {
           description: `Settlement for shipment ${shipment.reference}`,
           lines,
         },
-        true,
         // Mirrors what went INTO escrow rather than re-deriving from the
         // shipment. A real sender paying with UAT credit escrowed simulation
         // money, and the vendor/courier settlement of it is simulation money
@@ -373,7 +372,6 @@ export class SettlementService {
             description: `Settlement for ${vo.orderNumber}`,
             lines,
           },
-          true, // sanctioned internal money movement
           // Inherited from the order, like every other posting on its journey.
           // Left off, a simulation order settled as REAL money: the driver's
           // earning and the platform's share both landed in real revenue, and a

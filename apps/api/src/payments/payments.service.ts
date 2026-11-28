@@ -166,7 +166,6 @@ export class PaymentsService {
               { accountId: hold.walletAccountId, direction: 'CREDIT', amountMinor: hold.amountMinor },
             ],
           },
-          true,
           // Money does not change kind on the way back. Mirroring the hold
           // keeps a refund of simulation funds out of real reporting, which
           // deriving it again here would eventually get wrong.
@@ -365,7 +364,6 @@ export class PaymentsService {
           { accountId: escrow.id, direction: 'CREDIT', amountMinor: payment.amountMinor },
         ],
       },
-      true,
       isTestMoney,
     );
     const customerEntry = txn.entries.find((e) => e.accountId === wallet.id);

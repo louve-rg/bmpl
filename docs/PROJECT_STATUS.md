@@ -745,6 +745,7 @@ Read the live value; do not assume.
 | `LogisticsHub.courierFeeMinor` | per hub | Prices a door leg at that terminal. 0 = unset, flagged in the quote. |
 | `CourierLane.priceMinor` | per lane | Prices a direct inter-town run. 0 = unset, flagged in the quote. |
 | `ENABLE_SELF_SERVICE_TEST_FUNDING` | API env | Default off. See §4. |
+| `FINANCIAL_REAL_MONEY_ACTIVATION` | API env | Default `disabled`. Second key of the real-money gate in `WalletService.postTransaction`; the first is the `FinancialActivation` row (default off, no API can set it on). Simulation (`isTest`) postings are not governed. Admin status: `GET /api/admin/wallet/financial-activation`. |
 
 ---
 

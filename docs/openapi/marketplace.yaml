@@ -1084,6 +1084,31 @@ paths:
         "201": { description: OK }
         "400": { $ref: "#/components/responses/ValidationError" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /admin/wallet/financial-activation:
+    get:
+      tags: [Wallet]
+      summary: Whether real-money movement is permitted, and what the gate has refused (read-only)
+      description: >
+        Requires wallet.read. Returns realMoneyEnabled (database flag, false
+        when no row), envKeyEnabled (FINANCIAL_REAL_MONEY_ACTIVATION), effective
+        (both keys agree - the only state in which real money may move),
+        reason, updatedById, updatedAt, refusals24h and lastRefusalAt.
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200": { description: OK }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    put:
+      tags: [Wallet]
+      summary: Turn real-money activation OFF (it can never be turned on through this API)
+      description: >
+        Requires wallet.lock; body { enabled: false, reason (3-500 chars) }.
+        enabled:true is rejected with 400. Idempotent; an actual change is
+        audited as FINANCIAL_ACTIVATION_CHANGED.
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        "200": { description: OK }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /admin/wallet/users/{userId}/lock:
     post: { tags: [Wallet], summary: Lock a person's wallet (fraud/security control; audited), parameters: [ { name: userId, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: OK }, "403": { $ref: "#/components/responses/Forbidden" } }, description: "Requires wallet.lock; body { reason }; addressed by user id, not wallet id; never touches an amount" }
   /admin/wallet/users/{userId}/unlock:

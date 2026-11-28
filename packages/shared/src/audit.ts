@@ -241,6 +241,9 @@ export const AUDIT_ACTIONS = [
   // distinct from WALLET_TEST_FUNDING_GRANTED (an administrator granting it to
   // somebody) so the two are never confused when reading the trail back.
   'WALLET_SELF_SERVICE_TEST_FUNDING_GRANTED',
+  // Financial activation control (real-money gate).
+  'WALLET_MONEY_MOVEMENT_REFUSED',
+  'FINANCIAL_ACTIVATION_CHANGED',
   'USER_TEST_FLAG_CHANGED',
   // ---- Profile pictures ----
   'AVATAR_SUBMITTED',
