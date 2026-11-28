@@ -591,7 +591,7 @@ describe('TerminalWorkspacePage (TERM-11)', () => {
     setValue(container!.querySelector('#code-lookup-input') as HTMLInputElement, '9999');
     await clickButton('Find parcel');
 
-    expect(container!.textContent).toContain('No parcel matches that code.');
+    expect(container!.textContent).toContain('No parcel matches that code here.');
   });
 
   it('selecting a found candidate pre-fills the matching row\'s own pin field and scrolls to it, without posting anything itself', async () => {
