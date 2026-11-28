@@ -865,11 +865,11 @@ export class OrdersService {
       });
       if (!order) throw new NotFoundException('Order not found.');
       if (order.status === 'CANCELLED') {
-        return { already: true as const, userId: order.userId, orderNumber: order.orderNumber, vendorProfileIds: [] as string[] };
+        return { already: true as const, userId: order.userId, orderNumber: order.orderNumber, vendorProfileIds: [] as string[], holdsReleased: null, escrowReturnedMinor: null };
       }
       await this.assertNothingCollected(order.vendorOrders, orderId, actor.userId, reason, 'cancel');
       // In-flight deliveries refuse here (readable 409); cancellable ones are cancelled.
-      await this.dispatch.cancelForReleasedOrder(tx, orderId, actor.userId);
+      await this.dispatch.cancelForReleasedOrder(tx, orderId, actor.userId, 'cancel');
 
       const cancellable = order.vendorOrders.filter((vo) => vo.status !== 'CANCELLED');
       const flipped = await tx.vendorOrder.updateMany({
@@ -904,7 +904,17 @@ export class OrdersService {
         },
         tx,
       );
-      return { already: false as const, userId: order.userId, orderNumber: order.orderNumber, vendorProfileIds: cancellable.map((vo) => vo.vendorProfileId) };
+      return {
+        already: false as const,
+        userId: order.userId,
+        orderNumber: order.orderNumber,
+        vendorProfileIds: cancellable.map((vo) => vo.vendorProfileId),
+        // Reported only when THIS call performed the release; if the order had
+        // been released earlier the figures are not known here, so they are null
+        // rather than a made-up zero.
+        holdsReleased: released.alreadyReleased ? null : (released.holdsReleased ?? 0),
+        escrowReturnedMinor: released.alreadyReleased ? null : Number(released.escrowReturnedMinor ?? 0),
+      };
     });
 
     // Notifications outside the transaction: the cancellation is complete
@@ -934,7 +944,7 @@ export class OrdersService {
         }
       }
     }
-    return { already: outcome.already, ...(await this.adminGet(orderId)) };
+    return { already: outcome.already, holdsReleased: outcome.holdsReleased, escrowReturnedMinor: outcome.escrowReturnedMinor, ...(await this.adminGet(orderId)) };
   }
 
   /**

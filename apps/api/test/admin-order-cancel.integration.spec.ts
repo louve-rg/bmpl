@@ -156,7 +156,8 @@ describe('admin cancel takes a stuck order to a terminal state', () => {
     const { customer, orderId } = await checkout(vendor, 'DELIVERY');
     const vo = await vendorOrderOf(orderId);
     expect((await post(vendor.vendorCookies, `vendor/orders/${vo.id}/start-preparing`)).status).toBe(201);
-    expect(await balanceOf(customer.userId)).toBeLessThan(FUNDED); // money is in escrow
+    const balanceBefore = balanceOf(customer.userId); // captured while the money is in escrow
+    expect(await balanceBefore).toBeLessThan(FUNDED);
     expect((await inventoryOf(vendor.productId)).reserved).toBe(2);
     // The customer's own cancel is refused here, which is the whole reason this card exists.
     expect((await post(customer.cookies, `orders/${orderId}/cancel`, { reason: 'x' })).status).toBe(409);
@@ -165,6 +166,9 @@ describe('admin cancel takes a stuck order to a terminal state', () => {
     expect(res.status).toBe(201);
     expect(res.body.already).toBe(false);
     expect(res.body.status).toBe('CANCELLED');
+    // The amounts the server really computed in this call, not a made-up figure.
+    expect(res.body.holdsReleased).toBe(1);
+    expect(res.body.escrowReturnedMinor).toBe(FUNDED - (await balanceBefore));
 
     const after = await orderRow(orderId);
     expect(after.status).toBe('CANCELLED');
@@ -204,6 +208,9 @@ describe('admin cancel takes a stuck order to a terminal state', () => {
     expect(after.status).toBe('CANCELLED');
     expect(after.vendorOrders[0]!.status).toBe('CANCELLED');
     expect(await balanceOf(customer.userId)).toBe(balanceAfterRelease); // no second return
+    // The release happened earlier, so this call does not claim figures it did not compute.
+    expect(res.body.holdsReleased).toBeNull();
+    expect(res.body.escrowReturnedMinor).toBeNull();
     expect(await ledgerNet()).toBe(0n);
   });
 
@@ -278,6 +285,7 @@ describe('admin cancel keeps the post-collection refusal (orders.service line-71
     const { orderId, delivery } = await dispatched(vendor, 'IN_TRANSIT');
     const res = await cancel(orderId);
     expect(res.status).toBe(409);
+    expect(res.body.message).toContain('Cannot cancel this order: delivery');
     expect(res.body.message).toContain('already been picked up');
     expect((await ctx.prisma.orderDelivery.findUniqueOrThrow({ where: { id: delivery.id } })).status).toBe('IN_TRANSIT');
     const after = await orderRow(orderId);
@@ -317,6 +325,17 @@ describe('admin cancel and the read additions: authorization and validation', ()
     expect(read.vendorOrders[0].reservation).toEqual({ state: 'HELD', itemsReserved: 1 });
     expect(read.resolution).toEqual({ canCancel: true, cannotCancelReason: null, canRelease: true, cannotReleaseReason: null });
     expect(await ledgerNet()).toBe(0n);
+  });
+
+  it('K - canRelease stays true when every vendor order is cancelled but nothing was released (a state a vendor decline can leave)', async () => {
+    const vendor = await makeVendor();
+    const { orderId } = await checkout(vendor, 'PICKUP');
+    await ctx.prisma.vendorOrder.updateMany({ where: { orderId }, data: { status: 'CANCELLED' } });
+    const read = (await get(adminCookies, `admin/orders/${orderId}`)).body;
+    expect(read.reservationsReleasedAt).toBeNull();
+    expect(read.vendorOrders[0].reservation.state).toBe('RELEASED');
+    expect(read.resolution.canRelease).toBe(true);
+    expect(read.resolution.canCancel).toBe(true);
   });
 
   it('J - 404 for an unknown order', async () => {

@@ -467,7 +467,7 @@ export class DispatchService {
    * a follow-up diff — not a reason to hold this guard, which prevents real
    * money loss today.
    */
-  async cancelForReleasedOrder(tx: Prisma.TransactionClient, orderId: string, actorId: string | null): Promise<void> {
+  async cancelForReleasedOrder(tx: Prisma.TransactionClient, orderId: string, actorId: string | null, attempted: 'release' | 'cancel' = 'release'): Promise<void> {
     const deliveries = await tx.orderDelivery.findMany({
       where: { vendorOrder: { orderId } },
       include: { vendorOrder: { include: { order: { select: { userId: true, orderNumber: true } }, vendorProfile: { select: { userId: true } } } } },
@@ -475,7 +475,7 @@ export class DispatchService {
     const blocked = deliveries.find((d) => d.status === 'PICKUP_CONFIRMED' || d.status === 'IN_TRANSIT' || d.status === 'ARRIVING');
     if (blocked) {
       throw new ConflictException(
-        `Cannot release this order's reservations: delivery ${blocked.id} has already been picked up and cannot be safely cancelled from "${DELIVERY_STATUS_LABELS[blocked.status]}". Wait for it to resolve (delivered, or a reported problem cancelled), or escalate for a decision.`,
+        `Cannot ${attempted === 'cancel' ? 'cancel this order' : "release this order's reservations"}: delivery ${blocked.id} has already been picked up and cannot be safely cancelled from "${DELIVERY_STATUS_LABELS[blocked.status]}". Wait for it to resolve (delivered, or a reported problem cancelled), or escalate for a decision.`,
       );
     }
     for (const d of deliveries) {
