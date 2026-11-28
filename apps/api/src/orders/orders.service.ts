@@ -832,7 +832,7 @@ export class OrdersService {
       await this.audit.record({
         action: 'ORDER_RESERVATION_RELEASE_FAILED',
         actorId,
-        newValue: { orderId, collectedVendorOrderId: collected.id, reason: collectedReason, submittedReason: reason, attempted },
+        newValue: { orderId, collectedVendorOrderId: collected.id, reason: collectedReason, submittedReason: reason, ...(attempted === 'cancel' ? { attempted } : {}) },
       });
       throw new ConflictException(
         attempted === 'cancel'
@@ -1236,7 +1236,7 @@ export class OrdersService {
         return {
           ...shaped,
           reservation: {
-            state: released || vo.status === 'CANCELLED' ? 'RELEASED' : tracked > 0 ? 'HELD' : 'NONE',
+            state: released || vo.status === 'CANCELLED' ? 'RELEASED' : tracked > 0 && vo.status !== 'PICKED_UP' && vo.delivery?.status !== 'DELIVERED' ? 'HELD' : 'NONE',
             itemsReserved: tracked,
           },
         };
