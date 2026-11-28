@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { moneyEffect, reasonError } from './order-resolution';
+import { moneyEffect, reasonError, returnedAmountSentence } from './order-resolution';
 
 const hold = (status: string, amountMinor: number) => ({ id: 'h', status, amountMinor, authorizedAt: null, releasedAt: null });
 const pay = (holds: ReturnType<typeof hold>[]) => ({ id: 'p', paymentNumber: 'PAY-1', status: 'AUTHORIZED', amountMinor: 5500, holds });
@@ -24,5 +24,18 @@ describe('moneyEffect', () => {
   it('says nothing is held when there is no payment or only released holds', () => {
     expect(moneyEffect(null)).toContain('none moves');
     expect(moneyEffect(pay([hold('RELEASED', 5500)]))).toContain('none moves');
+  });
+});
+
+describe('returnedAmountSentence', () => {
+  it('formats the amount the server says it returned (minor units)', () => {
+    expect(returnedAmountSentence(2000)).toBe("$20.00 was returned to the customer's wallet.");
+    expect(returnedAmountSentence(4800)).toContain('$48.00');
+  });
+  it('says nothing for null/undefined/NaN - never $0.00, null or NaN', () => {
+    for (const v of [null, undefined, Number.NaN]) expect(returnedAmountSentence(v)).toBeNull();
+  });
+  it('an explicit zero says no money had moved', () => {
+    expect(returnedAmountSentence(0)).toBe('No money had moved, so none was returned.');
   });
 });

@@ -100,14 +100,26 @@ describe('OrderResolution (WS6)', () => {
   });
 
   it('cancels with the trimmed reason, confirms, and reloads the order', async () => {
-    post.mockResolvedValue({ already: false });
+    post.mockResolvedValue({ already: false, holdsReleased: 1, escrowReturnedMinor: 2000 });
     await mount();
     await click(btn('Cancel this order'));
     await type('  Out of stock at vendor  ');
     await click(btn('Cancel the order'));
     expect(post).toHaveBeenCalledWith('/admin/orders/o1/cancel', { reason: 'Out of stock at vendor' });
     expect(container.querySelector('[role="status"]')?.textContent).toContain('Order cancelled');
+    expect(container.querySelector('[role="status"]')?.textContent).toContain("$20.00 was returned to the customer's wallet.");
     expect(onResolved).toHaveBeenCalledTimes(1);
+  });
+
+  it('second click (already:true, amount null): the unchanged message, no amount, no null/NaN', async () => {
+    post.mockResolvedValue({ already: true, holdsReleased: null, escrowReturnedMinor: null });
+    await mount();
+    await click(btn('Cancel this order'));
+    await type('Second click here');
+    await click(btn('Cancel the order'));
+    const msg = container.querySelector('[role="status"]')?.textContent ?? '';
+    expect(msg).toBe('Nothing changed: this had already been done.');
+    expect(msg).not.toMatch(/\$|null|NaN|returned/);
   });
 
   it('shows the 409 refusal text verbatim and does not claim success', async () => {

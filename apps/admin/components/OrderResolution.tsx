@@ -5,7 +5,7 @@ import { api } from '../lib/api';
 import type { ApiError } from '../lib/api';
 import { Alert, Badge, Button, Card, Field, Textarea } from './ui';
 import { StatusBadge } from './StatusBadge';
-import { moneyEffect, reasonError, REASON_MAX, type OrderPayment, type OrderResolutionState } from '../lib/order-resolution';
+import { moneyEffect, reasonError, returnedAmountSentence, REASON_MAX, type OrderPayment, type OrderResolutionState } from '../lib/order-resolution';
 
 /**
  * WS6: the resolution surface for a stuck marketplace order. Every control
@@ -65,7 +65,7 @@ export function OrderResolution({
     setBusy(true);
     setError(null);
     try {
-      const res = await api.post<{ already?: boolean; alreadyReleased?: boolean }>(
+      const res = await api.post<{ already?: boolean; alreadyReleased?: boolean; escrowReturnedMinor?: number | null }>(
         `/admin/orders/${orderId}/${kind === 'cancel' ? 'cancel' : 'release-reservations'}`,
         { reason: reason.trim() },
       );
@@ -74,8 +74,8 @@ export function OrderResolution({
         already
           ? 'Nothing changed: this had already been done.'
           : kind === 'cancel'
-            ? 'Order cancelled. Its vendor orders are cancelled, stock is back on the shelf and any held money has been returned. The details are updated.'
-            : 'Reservations released: stock is back on the shelf and the payment hold is released. The order itself is NOT cancelled; it is still open.',
+            ? ['Order cancelled. Its vendor orders are cancelled and stock is back on the shelf.', returnedAmountSentence(res?.escrowReturnedMinor), 'The details are updated.'].filter(Boolean).join(' ')
+            : ['Reservations released: stock is back on the shelf and the payment hold is released.', returnedAmountSentence(res?.escrowReturnedMinor), 'The order itself is NOT cancelled; it is still open.'].filter(Boolean).join(' '),
       );
       setOpen(null);
       setReason('');
