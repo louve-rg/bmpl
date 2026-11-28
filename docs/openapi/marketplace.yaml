@@ -883,6 +883,15 @@ paths:
     post: { tags: [Orders], summary: "Vendor: begin preparing an order (idempotent)", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: PREPARING }, "409": { description: "Order is not PENDING" } } }
   /vendor/orders/{id}/ready:
     post: { tags: [Orders], summary: "Vendor: mark an order ready (works for both PICKUP and DELIVERY)", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: "READY_FOR_PICKUP, or starts automatic dispatch for a DELIVERY order" }, "409": { description: "Order has no delivery attached, or is not PENDING/PREPARING" } }, description: "Preferred over the deprecated ready-for-pickup below — this is the one route for both delivery methods" }
+  /vendor/orders/{id}/decline:
+    post:
+      tags: [Orders]
+      summary: "Vendor: decline their own vendor-order (VEND-ORDER-DECLINE)"
+      description: "Own storefront only (404 for another vendor's vendor-order). Cancels only this one vendor-order, releases only its reserved stock, and cancels only its delivery — every other vendor-order on the order and the order itself are untouched. Idempotent. Refuses with 409 once this vendor-order has already been collected (picked up, or its delivery was delivered) or once an admin has already released the whole order's reservations. `reason` is optional and shown to the customer. Moves no money: no partial escrow release, no fee adjustment, no refund — that question is an open owner decision (ORD-PARTIAL-DECLINE-MONEY-POLICY), tracked separately."
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      requestBody: { required: false, content: { application/json: { schema: { type: object, properties: { reason: { type: string, maxLength: 500 } } } } } }
+      responses: { "201": { description: "CANCELLED (or already CANCELLED, idempotent)" }, "401": { $ref: "#/components/responses/Unauthorized" }, "404": { $ref: "#/components/responses/NotFound" }, "409": { description: "Already collected, already in a terminal state, or the order's reservations were already released" } }
   /admin/orders:
     get: { tags: [Orders], summary: All orders (read-only), security: [{ cookieAuth: [] }], responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Forbidden" } }, description: "Requires orders.read" }
   /admin/orders/{id}:
