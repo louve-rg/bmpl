@@ -116,14 +116,22 @@ export default function OrderDetailPage() {
               </Alert>
             )}
             {replayed && (
-              // WS1-CHECKOUT-INTEGRITY: a retried submission landed on the
-              // server's idempotency check, not on a second order. Said
-              // plainly as "existing", never worded like a fresh placement
-              // -- a customer who resubmitted after "we lost the
-              // connection" must learn that nothing new happened, not read
-              // a second "Order placed" and wonder if they now have two.
+              // WS1-CHECKOUT-INTEGRITY: `replayed` now fires for three
+              // server-side reasons (idempotency-key fast-path, idempotency
+              // concurrent race, and the cart-lock race between two tabs on
+              // the SAME cart) and this wording has to read correctly for
+              // all three, not just the retry case it was first written
+              // for. The earlier copy ("an order already in progress for
+              // this submission") was wrong on two counts for a two-tab
+              // customer who never retried anything: the order is not "in
+              // progress" -- it is already placed -- and it is not "this
+              // submission" -- their tab's request was a genuine, distinct
+              // submission that lost a race, not a repeat of one. "Already
+              // placed" is true and unambiguous either way: on a retry,
+              // placed by the earlier attempt; on a two-tab race, placed by
+              // whichever tab's request the server committed first.
               <Alert tone="success" title="This is your existing order" className="mt-4">
-                We found an order already in progress for this submission — nothing new was created or charged.
+                This order was already placed — nothing new was created or charged.
               </Alert>
             )}
 
