@@ -190,3 +190,16 @@ describe('AdminOrderDetailPage — delivery address map preview (MDF-538, owner 
     expect(leaflet.marker).toHaveBeenCalledWith([17.5, -88.2], expect.anything());
   });
 });
+
+describe('AdminOrderDetailPage — order progress panel (WS6)', () => {
+  it('names the vendor order holding the order and what it is waiting on', async () => {
+    stubFetch(baseOrder(null));
+    await mount();
+    const panel = container!.querySelector('section[aria-labelledby="order-diagnosis-title"]');
+    expect(panel).not.toBeNull();
+    expect(panel!.textContent).toContain('1 of 1 vendor orders is holding this order open.');
+    expect(panel!.textContent).toContain('Ambergris Grill');
+    expect(panel!.textContent).toContain('Holding the order');
+    expect(panel!.textContent).toContain('Waiting for the vendor to start preparing it.');
+  });
+});
