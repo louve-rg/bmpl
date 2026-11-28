@@ -354,7 +354,8 @@ function LocationsCard({ company, canManage, onChanged }: { company: CompanyDeta
     }
   }
 
-  async function removeLocation(locationId: string) {
+  async function removeLocation(locationId: string, hubName: string) {
+    if (!window.confirm(`Remove ${hubName} from ${company.businessName}? Members will lose access to it here.`)) return;
     setRemoveBusy(locationId);
     setErr(null);
     try {
@@ -400,7 +401,7 @@ function LocationsCard({ company, canManage, onChanged }: { company: CompanyDeta
                 <Badge tone={l.isActive ? 'success' : 'neutral'}>{l.isActive ? 'Active' : 'Deactivated'}</Badge>
               </div>
               {canManage && l.isActive && (
-                <Button variant="ghost" size="sm" disabled={removeBusy === l.id} onClick={() => void removeLocation(l.id)}>
+                <Button variant="ghost" size="sm" disabled={removeBusy === l.id} onClick={() => void removeLocation(l.id, l.hub.name)}>
                   {removeBusy === l.id ? 'Removing…' : 'Remove'}
                 </Button>
               )}
@@ -556,7 +557,8 @@ function MembersCard({
     }
   }
 
-  async function endMember(userId: string) {
+  async function endMember(userId: string, memberName: string) {
+    if (!window.confirm(`End ${memberName}'s membership of ${company.businessName}? They will no longer be able to work for this company until reactivated.`)) return;
     setEndBusy(userId);
     setErr(null);
     try {
@@ -609,9 +611,9 @@ function MembersCard({
   }
 
   // ADMIN-LOCATION-X-STRIPS-A-MANAGER-WITH-NO-CONFIRMATION: this one-click
-  // "x" is the only destructive control on this card with no confirmation
-  // step at all -- unlike "End membership" (recoverable by Reactivate) and
-  // the invite "Revoke" button (recoverable by re-inviting), there is no
+  // "x" had no confirmation step at all. "End membership" (recoverable by
+  // Reactivate) and the location "Remove" now confirm too, and the invite
+  // "Revoke" button is recoverable by re-inviting; there is no
   // undo for stripping an ACTIVE member's access to a hub. Naming both the
   // hub and the member in the prompt, rather than a generic "are you sure",
   // is the point: it is the one piece of information that makes it obvious
@@ -656,7 +658,7 @@ function MembersCard({
                     {company.isTest && <Badge tone="neutral">Simulation</Badge>}
                   </div>
                   {canManage && m.status === 'ACTIVE' && (
-                    <Button variant="ghost" size="sm" disabled={endBusy === m.userId} onClick={() => void endMember(m.userId)}>
+                    <Button variant="ghost" size="sm" disabled={endBusy === m.userId} onClick={() => void endMember(m.userId, m.name)}>
                       {endBusy === m.userId ? 'Ending…' : 'End membership'}
                     </Button>
                   )}
