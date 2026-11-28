@@ -89,8 +89,12 @@ export type ProductSort = (typeof PRODUCT_SORTS)[number];
 export const ORDER_STATUSES = ['PENDING', 'CANCELLED'] as const;
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
 
-/** Per-vendor sub-order lifecycle. PENDING at checkout; CANCELLED on authorization failure (M12). */
-export const VENDOR_ORDER_STATUSES = ['PENDING', 'CANCELLED'] as const;
+/**
+ * Per-vendor sub-order lifecycle. Must list EVERY member of the Prisma
+ * `VendorOrderStatus` enum (pinned by marketplace-statuses.test.ts): a narrower
+ * list makes the exported type silently reject real states.
+ */
+export const VENDOR_ORDER_STATUSES = ['PENDING', 'PREPARING', 'READY_FOR_PICKUP', 'PICKED_UP', 'CANCELLED'] as const;
 export type VendorOrderStatus = (typeof VENDOR_ORDER_STATUSES)[number];
 
 /** Fulfilment method chosen per vendor order at checkout. */
