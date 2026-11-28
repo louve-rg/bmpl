@@ -13,10 +13,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 // object literal on every call would refire it (and therefore re-fetch) on
 // every re-render instead of once.
 const mockRouter = { push: vi.fn(), refresh: vi.fn() };
+// Mutable so WS1-CHECKOUT-INTEGRITY's replayed-banner tests can simulate
+// arriving via `?replayed=1` -- every other existing test relies on the
+// prior default (no query string at all), restored in afterEach below.
+let mockSearch = new URLSearchParams();
 vi.mock('next/navigation', () => ({
   useParams: () => ({ id: 'order1' }),
   useRouter: () => mockRouter,
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => mockSearch,
   usePathname: () => window.location.pathname,
 }));
 
@@ -141,6 +145,7 @@ afterEach(() => {
   forOrder.mockResolvedValue(null);
   confirmSpy?.mockRestore();
   confirmSpy = null;
+  mockSearch = new URLSearchParams();
 });
 
 async function mount() {
@@ -333,5 +338,49 @@ describe('order detail page — cancel affordance', () => {
     expect(getOwn).toHaveBeenCalledTimes(2);
     expect(el.textContent).not.toContain('Cancel order');
     expect(el.textContent).toContain('The store has already started preparing this order, so it can no longer be cancelled.');
+  });
+});
+
+/**
+ * WS1-CHECKOUT-INTEGRITY: checkout/page.tsx routes here with `?replayed=1`
+ * instead of `?placed=1` when the server's idempotency check returned an
+ * ORIGINAL order rather than creating a second one. This page must say so
+ * plainly, and never stack both banners -- a customer seeing "Order placed"
+ * on a resubmit would have no way to tell whether they now have a duplicate.
+ */
+describe('OrderDetailPage — the idempotent-replay confirmation (WS1-CHECKOUT-INTEGRITY)', () => {
+  it('renders "This is your existing order", not "Order placed", when arriving via ?replayed=1', async () => {
+    mockSearch = new URLSearchParams('replayed=1');
+    getOwn.mockResolvedValue(order());
+    pickupPin.mockResolvedValue({ vendorOrderId: 'vo1', status: 'PENDING', pickupPin: null, pickedUpAt: null });
+    forOrder.mockRejectedValue(new Error('no payment record'));
+
+    const el = await mount();
+
+    expect(el.textContent).toContain('This is your existing order');
+    expect(el.textContent).not.toContain('Order placed');
+  });
+
+  it('renders "Order placed", not the replay wording, on a genuine fresh order (?placed=1)', async () => {
+    mockSearch = new URLSearchParams('placed=1');
+    getOwn.mockResolvedValue(order());
+    pickupPin.mockResolvedValue({ vendorOrderId: 'vo1', status: 'PENDING', pickupPin: null, pickedUpAt: null });
+    forOrder.mockRejectedValue(new Error('no payment record'));
+
+    const el = await mount();
+
+    expect(el.textContent).toContain('Order placed');
+    expect(el.textContent).not.toContain('This is your existing order');
+  });
+
+  it('renders neither banner on a plain visit with no query string at all', async () => {
+    getOwn.mockResolvedValue(order());
+    pickupPin.mockResolvedValue({ vendorOrderId: 'vo1', status: 'PENDING', pickupPin: null, pickedUpAt: null });
+    forOrder.mockRejectedValue(new Error('no payment record'));
+
+    const el = await mount();
+
+    expect(el.textContent).not.toContain('Order placed');
+    expect(el.textContent).not.toContain('This is your existing order');
   });
 });

@@ -23,6 +23,13 @@ export default function OrderDetailPage() {
   const params = useParams<{ id: string }>();
   const search = useSearchParams();
   const placed = search.get('placed') === '1';
+  // WS1-CHECKOUT-INTEGRITY: set by checkout/page.tsx only when the server's
+  // own idempotency check recognised a repeated submission and returned the
+  // ORIGINAL order instead of creating a second one. Mutually exclusive with
+  // `placed` by construction (checkout picks exactly one query string) --
+  // never both, so this is never rendered as a second confirmation stacked
+  // on top of a first.
+  const replayed = search.get('replayed') === '1';
   const [order, setOrder] = useState<OrderView | null>(null);
   const [payment, setPayment] = useState<PaymentDetail | null>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'notfound' | 'error'>('loading');
@@ -106,6 +113,17 @@ export default function OrderDetailPage() {
               // order state — the status badge owns that truth (BMPL-155).
               <Alert tone="success" title="Order placed 🎉" className="mt-4">
                 {ORDER_PLACED_MESSAGE}
+              </Alert>
+            )}
+            {replayed && (
+              // WS1-CHECKOUT-INTEGRITY: a retried submission landed on the
+              // server's idempotency check, not on a second order. Said
+              // plainly as "existing", never worded like a fresh placement
+              // -- a customer who resubmitted after "we lost the
+              // connection" must learn that nothing new happened, not read
+              // a second "Order placed" and wonder if they now have two.
+              <Alert tone="success" title="This is your existing order" className="mt-4">
+                We found an order already in progress for this submission — nothing new was created or charged.
               </Alert>
             )}
 

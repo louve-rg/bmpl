@@ -127,19 +127,25 @@ const apiGet = vi.fn((path: string) => {
   return Promise.resolve(null);
 });
 const ORDER = { id: 'order_1' };
-const apiPost = vi.fn((path: string, _body?: unknown) => {
+// Overridable per-test via `checkoutImpl.current` -- a plain resolved value
+// covers the happy path (most tests), a function lets WS1-CHECKOUT-INTEGRITY
+// tests simulate a failure (connection-lost or server-told) on one call and
+// succeed on the next, which `mockResolvedValueOnce`/`mockRejectedValueOnce`
+// chaining cannot express cleanly alongside the shared delivery-quote branch.
+const checkoutImpl = { current: null as ((body: unknown, headers?: Record<string, string>) => unknown) | null };
+const apiPost = vi.fn((path: string, body?: unknown, headers?: Record<string, string>) => {
   if (path === '/checkout/delivery-quote') return Promise.resolve(QUOTE);
-  if (path === '/checkout') return Promise.resolve(ORDER);
+  if (path === '/checkout') return checkoutImpl.current ? checkoutImpl.current(body, headers) : Promise.resolve(ORDER);
   return Promise.resolve(null);
 });
-// `errorMessage` kept real via `importOriginal` -- checkout's own submit
-// catch, and the embedded AddressField's save catches, both import it from
-// this same mocked module.
+// `errorMessage`/`isApiError` kept real via `importOriginal` -- checkout's
+// own submit catch, and the embedded AddressField's save catches, both
+// import these from this same mocked module.
 vi.mock('../../lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../lib/api')>()),
   api: {
     get: (...args: [string]) => apiGet(...args),
-    post: (...args: [string, unknown?]) => apiPost(...args),
+    post: (...args: [string, unknown?, Record<string, string>?]) => apiPost(...args),
     patch: vi.fn(),
     del: vi.fn(),
   },
@@ -177,6 +183,8 @@ afterEach(() => {
   container = null;
   apiGet.mockClear();
   apiPost.mockClear();
+  checkoutImpl.current = null;
+  sessionStorage.clear();
 });
 
 async function flush() {
@@ -321,5 +329,145 @@ describe('CheckoutPage: a same-tick double submit posts exactly one order (MDF-5
 
     expect(apiPost.mock.calls.filter((c) => c[0] === '/checkout')).toHaveLength(1);
     expect(router.push).toHaveBeenCalledWith('/orders/order_1?placed=1');
+  });
+});
+
+function checkoutKeys(): Array<string | undefined> {
+  return apiPost.mock.calls.filter((c) => c[0] === '/checkout').map((c) => (c[2] as Record<string, string> | undefined)?.['idempotency-key']);
+}
+
+async function clickPlaceWithoutPaying() {
+  const button = Array.from(container!.querySelectorAll('button')).find(
+    (b) => b.textContent === 'Place order without paying now',
+  ) as HTMLButtonElement;
+  await act(async () => {
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  });
+  await flush();
+}
+
+/**
+ * WS1-CHECKOUT-INTEGRITY: the browser must make one order and one charge no
+ * matter what the customer does. The server-side mechanism (an
+ * `idempotency-key` header replaying the original order instead of booking a
+ * second one) is already live on main (`OrdersService.checkout`,
+ * 2026-11-23) -- these tests cover the client's own half: generating that
+ * key, reusing it across a retry (same tab AND after a reload), minting a
+ * fresh one only for a genuinely different attempt, and telling the
+ * customer honestly what happened.
+ */
+describe('CheckoutPage: idempotency key (WS1-CHECKOUT-INTEGRITY)', () => {
+  it('sends a generated idempotency-key header on every checkout attempt', async () => {
+    mount();
+    await flush();
+    await clickPlaceWithoutPaying();
+
+    const [key] = checkoutKeys();
+    expect(typeof key).toBe('string');
+    expect(key!.length).toBeGreaterThan(10);
+  });
+
+  it('a dropped connection shows the honest "we don\'t know" message, distinct from a server-told refusal, and lets the customer try again', async () => {
+    checkoutImpl.current = () => Promise.reject(new TypeError('Failed to fetch'));
+    mount();
+    await flush();
+    await clickPlaceWithoutPaying();
+
+    expect(container!.textContent).toContain('We lost the connection before we could confirm this order.');
+    expect(container!.textContent).not.toContain('Checkout failed');
+
+    const button = Array.from(container!.querySelectorAll('button')).find(
+      (b) => b.textContent === 'Place order without paying now',
+    ) as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+  });
+
+  it('reuses the SAME idempotency key on a resubmit after a dropped connection -- a retry is provably a retry, never a second order', async () => {
+    checkoutImpl.current = () => Promise.reject(new TypeError('Failed to fetch'));
+    mount();
+    await flush();
+    await clickPlaceWithoutPaying();
+    const [firstKey] = checkoutKeys();
+    expect(firstKey).toBeTruthy();
+
+    checkoutImpl.current = null; // the resubmit succeeds
+    await clickPlaceWithoutPaying();
+    const [, secondKey] = checkoutKeys();
+
+    expect(secondKey).toBe(firstKey);
+    expect(router.push).toHaveBeenCalledWith('/orders/order_1?placed=1');
+  });
+
+  it('mints a NEW key once the submitted body actually changes -- a materially different order must never replay as the one before it', async () => {
+    checkoutImpl.current = () => Promise.reject(new TypeError('Failed to fetch'));
+    mount();
+    await flush();
+    await clickPlaceWithoutPaying();
+    const [firstKey] = checkoutKeys();
+
+    // Change the body between attempts: a note for the vendor.
+    const notesInput = container!.querySelector('input[aria-label="Notes for Corner Store"]') as HTMLInputElement;
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setter.call(notesInput, 'Leave at the gate please');
+      notesInput.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    checkoutImpl.current = null;
+    await clickPlaceWithoutPaying();
+    const [, secondKey] = checkoutKeys();
+
+    expect(secondKey).toBeTruthy();
+    expect(secondKey).not.toBe(firstKey);
+  });
+
+  /**
+   * The test requirement 5 asks for: this is the one that FAILS without the
+   * fix. Before WS1-CHECKOUT-INTEGRITY, no idempotency key existed at all --
+   * a reload mid-submit (nothing in sessionStorage, nothing durable in a
+   * `useRef`) always produced a brand-new `crypto.randomUUID()` on the next
+   * attempt, so a customer who reloaded while the first request was still in
+   * flight and then resubmitted could book (and be charged for) the SAME
+   * order twice. Simulated here by writing the attempt BEFORE the request
+   * resolves (real `placeOrder` does this synchronously, before its first
+   * `await`), then unmounting and mounting a FRESH page instance -- a fresh
+   * component tree with none of the first instance's `useRef` state, exactly
+   * what a real reload leaves behind, while sessionStorage (unlike a ref)
+   * survives it.
+   */
+  it('a page reload mid-submit restores the SAME key from sessionStorage on the next attempt, never a fresh one', async () => {
+    checkoutImpl.current = () => new Promise(() => {}); // never resolves -- still "in flight" at the moment of reload
+    mount();
+    await flush();
+    await clickPlaceWithoutPaying();
+    const [keyBeforeReload] = checkoutKeys();
+    expect(keyBeforeReload).toBeTruthy();
+
+    // Simulate the reload: tear down this instance entirely (its useRef is
+    // gone with it) and mount a brand-new one. sessionStorage is the one
+    // thing that survives.
+    act(() => root!.unmount());
+    container!.remove();
+    apiPost.mockClear();
+    checkoutImpl.current = null; // the resubmit after reload succeeds
+    mount();
+    await flush();
+    await clickPlaceWithoutPaying();
+
+    const [keyAfterReload] = checkoutKeys();
+    expect(keyAfterReload).toBe(keyBeforeReload);
+    expect(router.push).toHaveBeenCalledWith('/orders/order_1?placed=1');
+  });
+
+  it('navigates to the ?replayed=1 variant, never ?placed=1, when the server reports this order as a replay', async () => {
+    checkoutImpl.current = () => Promise.resolve({ id: 'order_1', replayed: true });
+    mount();
+    await flush();
+    await clickPlaceWithoutPaying();
+
+    // `router.push` is a stable, module-level mock shared across this whole
+    // file's tests (see its own comment above) -- its call history is NOT
+    // reset between tests, so this checks the LAST call, not "was ever
+    // called with", which would wrongly see an earlier test's own ?placed=1.
+    expect(router.push).toHaveBeenLastCalledWith('/orders/order_1?replayed=1');
   });
 });
