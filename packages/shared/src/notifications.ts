@@ -139,6 +139,9 @@ export const NOTIFICATION_EVENTS = [
   'PROPERTY_VIEWING_REQUESTED',
   'PROPERTY_VIEWING_UPDATED',
   'PROPERTY_LISTING_REPORTED', // BMPL-214 — was ADMIN_ORDER_EXCEPTION
+  // Saved-search alerts (WS-BC-BACKEND) — a new listing matched a user's saved search.
+  'SAVED_SEARCH_JOB_MATCH',
+  'SAVED_SEARCH_PROPERTY_MATCH',
   // Reviews (BMPL-149) — same disease, one more vertical.
   'REVIEW_RECEIVED',
   'REVIEW_RESPONSE_RECEIVED',

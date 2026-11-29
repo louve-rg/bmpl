@@ -6,7 +6,7 @@ import { TERMINAL_VIEWING_STATUSES } from '@bmpl/shared';
 import { type ApiError } from '../../../../lib/api';
 import {
   realEstateApi,
-  fmtDate,
+  fmtDateOnly,
   viewingStatusLabel,
   type ViewingCard,
 } from '../../../../lib/realestate';
@@ -84,11 +84,11 @@ export default function MyViewingsPage() {
                       </Link>
                     </td>
                     <td className="px-4 py-3 text-xs text-slate-500">
-                      {fmtDate(v.requestedDate)}
+                      {fmtDateOnly(v.requestedDate)}
                       {v.requestedTime ? ` · ${v.requestedTime}` : ''}
                     </td>
                     <td className="px-4 py-3 text-xs text-slate-500">
-                      {v.confirmedDate ? `${fmtDate(v.confirmedDate)}${v.confirmedTime ? ` · ${v.confirmedTime}` : ''}` : '—'}
+                      {v.confirmedDate ? `${fmtDateOnly(v.confirmedDate)}${v.confirmedTime ? ` · ${v.confirmedTime}` : ''}` : '—'}
                     </td>
                     <td className="px-4 py-3">
                       <Badge tone={VIEWING_STATUS_TONE[v.status]}>{viewingStatusLabel(v.status)}</Badge>

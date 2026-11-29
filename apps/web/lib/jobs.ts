@@ -418,7 +418,12 @@ export interface EmployerApplicationDetail {
   coverLetter: string | null;
   resume: SeekerResume | null;
   answers: ApplicationAnswer[];
-  employerNotes: Array<{ note: string; at: string }>;
+  /**
+   * The API stores employer notes as ONE appended text blob (blank-line
+   * separated) in a nullable column: null until the first note. There is no
+   * per-note author or timestamp, so none is shown.
+   */
+  employerNotes: string | null;
   timeline: ApplicationTimelineEntry[];
   interviews: Interview[];
 }

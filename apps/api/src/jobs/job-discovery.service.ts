@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { JOBS_PAGE_SIZE, RECENTLY_VIEWED_JOBS_MAX } from '@bmpl/shared';
+import { JOBS_PAGE_SIZE, RECENTLY_VIEWED_JOBS_MAX, applicationDeadlineOpenCutoff, isApplicationDeadlinePassed } from '@bmpl/shared';
 import { Prisma } from '@bmpl/database';
 import { PrismaService } from '../prisma/prisma.service';
 import { JobsService } from './jobs.service';
@@ -22,6 +22,8 @@ export interface JobSearchQuery {
   experienceLevel?: string;
   educationLevel?: string;
   postedWithinDays?: number;
+  /** Only listings published strictly after this instant (used by saved-search alerts). */
+  publishedAfter?: Date;
   closingSoon?: boolean;
   sort?: string;
   page?: number;
@@ -45,7 +47,7 @@ export class JobDiscoveryService {
     return {
       status: 'PUBLISHED',
       employerProfile: { approvalStatus: 'APPROVED' },
-      OR: [{ applicationDeadline: null }, { applicationDeadline: { gte: new Date() } }], // exclude expired
+      OR: [{ applicationDeadline: null }, { applicationDeadline: { gte: applicationDeadlineOpenCutoff() } }], // exclude expired (the deadline includes its own day, Belize time)
     };
   }
 
@@ -67,16 +69,17 @@ export class JobDiscoveryService {
     if (query.salaryMin != null) and.push({ OR: [{ salaryMaxMinor: { gte: BigInt(query.salaryMin) } }, { salaryMinMinor: { gte: BigInt(query.salaryMin) } }] });
     if (query.city) and.push({ city: { contains: query.city, mode: 'insensitive' } });
     if (query.salaryMax != null) and.push({ salaryVisibility: { not: 'HIDDEN' }, salaryMinMinor: { not: null, lte: BigInt(query.salaryMax) } });
-    if (query.deadlineBefore) and.push({ applicationDeadline: { not: null, gte: new Date(), lte: query.deadlineBefore } });
+    if (query.deadlineBefore) and.push({ applicationDeadline: { not: null, gte: applicationDeadlineOpenCutoff(), lte: query.deadlineBefore } });
     if (query.postedWithinDays != null) {
       const since = new Date();
       since.setUTCDate(since.getUTCDate() - query.postedWithinDays);
       and.push({ publishedAt: { gte: since } });
     }
+    if (query.publishedAfter) and.push({ publishedAt: { gt: query.publishedAfter } });
     if (query.closingSoon) {
       const soon = new Date();
       soon.setUTCDate(soon.getUTCDate() + 7);
-      and.push({ applicationDeadline: { not: null, lte: soon, gte: new Date() } });
+      and.push({ applicationDeadline: { not: null, lte: soon, gte: applicationDeadlineOpenCutoff() } });
     }
     const where: Prisma.JobListingWhereInput = { AND: and };
     const orderBy: Prisma.JobListingOrderByWithRelationInput =
@@ -109,7 +112,7 @@ export class JobDiscoveryService {
       select: { id: true, status: true, applicationDeadline: true },
     });
     if (!job) throw new NotFoundException('Job not found.');
-    const availability: 'OPEN' | 'EXPIRED' | 'CLOSED' = job.status === 'CLOSED' ? 'CLOSED' : job.applicationDeadline && job.applicationDeadline < new Date() ? 'EXPIRED' : 'OPEN';
+    const availability: 'OPEN' | 'EXPIRED' | 'CLOSED' = job.status === 'CLOSED' ? 'CLOSED' : isApplicationDeadlinePassed(job.applicationDeadline) ? 'EXPIRED' : 'OPEN';
     const full = await this.jobs.serializeFull(job.id, false);
     const company = await this.employers.publicCompany((full.company as { slug: string }).slug).catch(() => null);
     const related = await this.related(job.id);
@@ -158,7 +161,7 @@ export class JobDiscoveryService {
     return {
       items: rows.map((r) => {
         const j = r.job;
-        const closed = j.status !== 'PUBLISHED' || (j.applicationDeadline != null && j.applicationDeadline < new Date());
+        const closed = j.status !== 'PUBLISHED' || isApplicationDeadlinePassed(j.applicationDeadline);
         return { savedAt: r.createdAt, jobId: j.id, closed, ...this.jobs.card(j), status: j.status, company: { name: j.employerProfile.companyName, slug: j.employerProfile.slug } };
       }),
     };

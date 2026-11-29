@@ -34,6 +34,6 @@ import { AdminJobsController } from './admin-jobs.controller';
     JobReportsService,
     JobAnalyticsService,
   ],
-  exports: [JobsService, EmployerService, JobReportsService, JobAnalyticsService],
+  exports: [JobsService, JobDiscoveryService, EmployerService, JobReportsService, JobAnalyticsService],
 })
 export class JobsModule {}

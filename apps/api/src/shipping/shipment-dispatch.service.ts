@@ -15,7 +15,7 @@ import type { Prisma } from '@bmpl/database';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { DriverService } from '../driver/driver.service';
+import { DriverService, type ExclusionReasonCode } from '../driver/driver.service';
 import { DispatchEngineService } from '../dispatch/dispatch-engine.service';
 import { isShipmentPaidForDispatch } from '../dispatch/dispatch-rules';
 import { LogisticsNetworkService } from './logistics-network.service';
@@ -510,6 +510,101 @@ export class ShipmentDispatchService {
       excludeUserId: leg.shipment.customerUserId,
       city: this.cityFor(leg),
     });
+  }
+
+  /**
+   * WS-A-EDWARD-DISPATCH, Cause 2 visibility fix (fix a, god's authorization,
+   * contract agreed with Phyllis): a sibling read alongside
+   * `eligibleDriversForLeg` above — that method's own response stays a bare
+   * array (apps/admin's LegAssignModal types and consumes it as exactly
+   * that; widening it would break that contract). This names every
+   * otherwise-plausible driver who is NOT in the eligible pool, and why —
+   * the same reasons `assignmentEligibility` already gives `assignManual`'s
+   * 400, surfaced here before anyone has to attempt the assignment at all.
+   * Changes no eligibility outcome anywhere: this is a read.
+   *
+   * "Plausible" (`DriverService.candidateDriverIdsForDistrict`) means
+   * approved drivers who have declared this district — bounded to 30, so
+   * the list is never "every driver in the system." Two more candidates are
+   * always added on top of that bound, because each is a specific question
+   * an admin would otherwise have no answer to at all:
+   *  - the shipment's own sender, if they hold a driver profile at all
+   *    (SENDER_IS_DRIVER — `eligibleDriversForDistrict`'s `excludeUserId`
+   *    removes them from the pool query itself, so without this they would
+   *    never appear anywhere, eligible or excluded);
+   *  - a driver who already carries ANOTHER leg of this SAME shipment and
+   *    is excluded — the shape BMPL-194 city narrowing produces when an
+   *    admin declares only the pickup town. That fact is appended to their
+   *    `reason` sentence as context on the real blocking rule (most often
+   *    `CITY_NOT_SERVED`); it is never its own reason, because there is no
+   *    rule anywhere barring one driver from carrying two legs of the same
+   *    shipment — nothing here invents one.
+   *
+   * `reasonCode` names the FIRST (primary) blocking rule when a driver fails
+   * more than one; `reason` is the full sentence, every failing rule joined,
+   * exactly as `assignManual`'s own 400 already phrases it. Empty array
+   * means nobody plausible is excluded for a nameable reason — never
+   * conflated with an error, since this method only ever returns or throws
+   * NotFoundException for a bad legId.
+   */
+  async excludedDriversForLeg(legId: string): Promise<
+    Array<{ driverProfileId: string; name: string; displayName: string | null; reasonCode: ExclusionReasonCode; reason: string }>
+  > {
+    const leg = await this.loadForAssignment(legId);
+    const district = this.districtFor(leg);
+    const city = this.cityFor(leg);
+    const isTest = leg.shipment.isTest;
+
+    const priorLegDrivers = new Map(
+      leg.shipment.legs
+        .filter((l) => l.id !== leg.id && l.assignedDriverProfileId != null)
+        .map((l) => [l.assignedDriverProfileId!, { sequence: l.sequence, kind: l.kind }] as const),
+    );
+
+    let senderDriverProfileId: string | null = null;
+    if (leg.shipment.customerUserId) {
+      const senderProfile = await this.prisma.driverProfile.findUnique({
+        where: { userId: leg.shipment.customerUserId },
+        select: { id: true },
+      });
+      senderDriverProfileId = senderProfile?.id ?? null;
+    }
+
+    const candidateIds = new Set(await this.drivers.candidateDriverIdsForDistrict(district));
+    if (senderDriverProfileId) candidateIds.add(senderDriverProfileId);
+    for (const id of priorLegDrivers.keys()) candidateIds.add(id);
+
+    const excluded: Array<{ driverProfileId: string; name: string; displayName: string | null; reasonCode: ExclusionReasonCode; reason: string }> = [];
+    for (const driverProfileId of candidateIds) {
+      if (driverProfileId === senderDriverProfileId) {
+        const sender = await this.prisma.driverProfile.findUnique({
+          where: { id: driverProfileId },
+          include: { user: { select: { firstName: true, lastName: true } } },
+        });
+        if (sender) {
+          excluded.push({
+            driverProfileId,
+            name: `${sender.user.firstName} ${sender.user.lastName}`,
+            displayName: sender.displayName,
+            reasonCode: 'SENDER_IS_DRIVER',
+            reason: 'This driver is the sender of this shipment and can never carry their own parcel.',
+          });
+        }
+        continue;
+      }
+      const e = await this.drivers.assignmentEligibility(driverProfileId, district, undefined, { isTestDelivery: isTest, city });
+      if (e.eligible) continue;
+      const priorLeg = priorLegDrivers.get(driverProfileId);
+      const note = priorLeg ? ` This driver already carried leg ${priorLeg.sequence} (${priorLeg.kind}) of this same shipment.` : '';
+      excluded.push({
+        driverProfileId,
+        name: `${e.profile.user.firstName} ${e.profile.user.lastName}`,
+        displayName: e.profile.displayName,
+        reasonCode: e.reasonDetails[0]!.code,
+        reason: `${e.reasons.join('; ')}.${note}`,
+      });
+    }
+    return excluded;
   }
 
   async adminAssign(actor: { userId: string }, legId: string, dto: AssignShipmentLegInput) {

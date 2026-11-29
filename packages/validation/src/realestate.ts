@@ -181,3 +181,7 @@ export type PropertyReportInput = z.infer<typeof propertyReportSchema>;
 
 export const resolvePropertyReportSchema = z.object({ status: z.enum(['ACTIONED', 'DISMISSED']), note: optText(1000) });
 export type ResolvePropertyReportInput = z.infer<typeof resolvePropertyReportSchema>;
+
+/** Admin suspends or restores an agency; the reason is optional and recorded in the audit row. */
+export const adminAgencyModerateSchema = z.object({ reason: optText(500) });
+export type AdminAgencyModerateInput = z.infer<typeof adminAgencyModerateSchema>;

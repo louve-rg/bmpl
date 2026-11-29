@@ -32,6 +32,8 @@ export interface PropertySearchQuery {
   agentSlug?: string;
   agencySlug?: string;
   includeSold?: boolean;
+  /** Only listings published strictly after this instant (used by saved-search alerts). */
+  publishedAfter?: Date;
   sort?: string;
   page?: number;
 }
@@ -57,6 +59,8 @@ export class PropertyDiscoveryService {
       status: { in: includeSold ? ['PUBLISHED', 'UNDER_OFFER', 'SOLD', 'RENTED'] : ['PUBLISHED', 'UNDER_OFFER'] },
       ownerProfile: { approvalStatus: 'APPROVED' },
       OR: [{ agentProfileId: null }, { agentProfile: { approvalStatus: 'APPROVED' } }],
+      // A suspended agency takes its listings off the public site (restore brings them back).
+      AND: [{ OR: [{ agencyId: null }, { agency: { approvalStatus: 'APPROVED' } }] }],
     };
   }
 
@@ -86,6 +90,7 @@ export class PropertyDiscoveryService {
     if (query.currency) and.push({ currency: query.currency as never });
     if (query.agentSlug) and.push({ agentProfile: { slug: query.agentSlug } });
     if (query.agencySlug) and.push({ agency: { slug: query.agencySlug } });
+    if (query.publishedAfter) and.push({ publishedAt: { gt: query.publishedAfter } });
     const where: Prisma.PropertyListingWhereInput = { AND: and };
     const orderBy = this.orderBy(query.sort);
     const [rows, total] = await Promise.all([

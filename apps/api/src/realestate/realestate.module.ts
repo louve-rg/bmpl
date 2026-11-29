@@ -38,6 +38,6 @@ import { AdminPropertiesController } from './admin-properties.controller';
     PropertyAnalyticsService,
     RealEstateAdminService,
   ],
-  exports: [PropertiesService, PropertyReportsService, PropertyAnalyticsService],
+  exports: [PropertiesService, PropertyDiscoveryService, PropertyReportsService, PropertyAnalyticsService],
 })
 export class RealEstateModule {}

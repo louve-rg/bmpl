@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isAllowedResumeMime, resumeExt, sniffResumeMime } from './jobs';
+import { applicationDeadlineClosesAt, applicationDeadlineOpenCutoff, isApplicationDeadlinePassed, isAllowedResumeMime, normalizeApplicationDeadline, resumeExt, sniffResumeMime } from './jobs';
 
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
@@ -64,5 +64,25 @@ describe('resumeExt', () => {
   it('maps each résumé MIME to its extension', () => {
     expect(resumeExt('application/pdf')).toBe('pdf');
     expect(resumeExt(DOCX)).toBe('docx');
+  });
+});
+
+describe('application deadline includes its own day, Belize time', () => {
+  const dec20 = new Date('2026-12-20T00:00:00.000Z');
+  it('closes at the end of the day in Belize (06:00Z next day), inclusive', () => {
+    expect(applicationDeadlineClosesAt(dec20).toISOString()).toBe('2026-12-21T05:59:59.999Z');
+    expect(isApplicationDeadlinePassed(dec20, new Date('2026-12-19T23:00:00Z'))).toBe(false);
+    expect(isApplicationDeadlinePassed(dec20, new Date('2026-12-21T05:59:59.999Z'))).toBe(false);
+    expect(isApplicationDeadlinePassed(dec20, new Date('2026-12-21T06:00:00.000Z'))).toBe(true);
+    expect(isApplicationDeadlinePassed(null)).toBe(false);
+  });
+  it('the SQL cutoff agrees with the JS check at every boundary', () => {
+    for (const iso of ['2026-12-19T18:00:00Z', '2026-12-20T12:00:00Z', '2026-12-21T05:59:59.999Z', '2026-12-21T06:00:00Z', '2026-12-22T00:00:00Z']) {
+      const now = new Date(iso);
+      expect(dec20 >= applicationDeadlineOpenCutoff(now)).toBe(!isApplicationDeadlinePassed(dec20, now));
+    }
+  });
+  it('normalizes a time-bearing value to its calendar date', () => {
+    expect(normalizeApplicationDeadline(new Date('2026-12-20T17:45:00Z')).toISOString()).toBe('2026-12-20T00:00:00.000Z');
   });
 });

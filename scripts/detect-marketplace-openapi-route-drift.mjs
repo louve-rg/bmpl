@@ -171,8 +171,10 @@ const MARKETPLACE_PREFIXES = new Set([
   'notifications',
   'orders',
   'payments',
+  'properties',
   'recommendations',
   'reviews',
+  'saved-searches',
   'vendor',
   'vendor/analytics',
   'vendor/delivery',
@@ -299,7 +301,12 @@ const STRING_ARG_RE = /^\s*(?:'([^']*)'|"([^"]*)")?\s*$/;
  * class per `@Controller`, never a nested one.
  */
 function findMarketplaceRoutes(files) {
-  const controllerRe = /@Controller\(\s*(?:'([^']*)'|"([^"]*)")?\s*\)\s*export\s+class\s+(\w+)/g;
+  // Tolerates zero or more further class decorators (e.g. @Roles('CUSTOMER')) between
+  // @Controller(...) and 'export class' -- SavedSearchesController puts @Roles AFTER
+  // @Controller, where every other allowlisted controller puts its class decorator
+  // BEFORE. A regex that only matched one order was a silent coverage hole of its own:
+  // decorator order is not something CI should be able to defeat.
+  const controllerRe = /@Controller\(\s*(?:'([^']*)'|"([^"]*)")?\s*\)\s*(?:@\w+(?:\([^)]*\))?\s*)*export\s+class\s+(\w+)/g;
   const methodRe = new RegExp(`@(${METHODS.join('|')})\\(([^)]*)\\)`, 'g');
   const routes = []; // {method, path, file, line, className}
   const unparseable = []; // {file, line, raw}

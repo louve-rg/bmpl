@@ -13,7 +13,7 @@ import {
   tenureLabel,
   areaUnitLabel,
   propertyTypeLabel,
-  fmtDate,
+  fmtDateOnly,
 } from '../../../lib/realestate';
 import { parseCompareSlugs } from '../../../lib/property-compare';
 
@@ -44,7 +44,7 @@ const ROWS: { label: string; get: (p: PropertyDetail) => string }[] = [
   { label: 'Furnishing', get: (p) => (p.furnishing ? furnishingLabel(p.furnishing) : dash) },
   { label: 'Tenure', get: (p) => tenureLabel(p.tenure) || dash },
   { label: 'Year built', get: (p) => String(p.yearBuilt ?? dash) },
-  { label: 'Available from', get: (p) => (p.availabilityDate ? fmtDate(p.availabilityDate) : 'Now / not specified') },
+  { label: 'Available from', get: (p) => (p.availabilityDate ? fmtDateOnly(p.availabilityDate) : 'Now / not specified') },
   { label: 'Reference', get: (p) => p.reference },
 ];
 

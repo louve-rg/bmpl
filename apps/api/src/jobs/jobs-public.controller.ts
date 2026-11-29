@@ -1,3 +1,4 @@
+import { DISTRICTS } from '@bmpl/shared';
 import { Controller, Get, Param, Query } from '@nestjs/common';
 import { Public } from '../common/decorators';
 import { JobsService } from './jobs.service';
@@ -56,6 +57,12 @@ export class JobsPublicController {
   @Get('categories')
   categories() {
     return this.jobs.listCategories(false);
+  }
+
+  // Static directory route; must stay before ':slug'.
+  @Get('companies')
+  companyDirectory(@Query('q') q?: string, @Query('district') district?: string, @Query('page') page?: string) {
+    return this.employers.publicCompanyList({ q: q?.trim() || undefined, district: district && (DISTRICTS as readonly string[]).includes(district) ? district : undefined, page: page && Number.isFinite(Number(page)) ? Number(page) : 1 });
   }
 
   @Get('companies/:slug')
