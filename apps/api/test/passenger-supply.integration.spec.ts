@@ -110,6 +110,13 @@ describe('the passenger-driver profile', () => {
     expect((await put(u.cookies, 'passenger/driver/profile', driverProfileBody())).status).toBe(200);
     expect(await ctx.prisma.driverProfile.findUnique({ where: { userId: u.userId } })).toBeNull();
   });
+
+  it('lists [] for vehicles before a profile exists — never a 404 — so a brand-new applicant can still load their own profile page', async () => {
+    const u = await registerUser(`pnov_${uniq()}@example.com`);
+    const r = await get(u.cookies, 'passenger/driver/vehicles');
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual([]);
+  });
 });
 
 describe('going online is earned', () => {
