@@ -67,7 +67,7 @@ export function ViewingsInbox({
             <Card key={v.id} className="space-y-3 p-5">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
-                  <p className="font-semibold text-belize-navy">{v.listing.title}</p>
+                  <p className="font-semibold">{v.listing.title}</p>
                   <p className="text-xs text-slate-500">
                     {v.requester ? `${v.requester} · ` : ''}requested {fmtDateOnly(v.requestedDate)}
                     {v.requestedTime ? ` · ${v.requestedTime}` : ''}
