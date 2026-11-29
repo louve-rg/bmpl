@@ -137,6 +137,9 @@ describe('agency <-> agent link', () => {
     // the body must name exactly one agent
     expect((await post(mgrA.cookies, 'agency/members', {})).status).toBe(400);
     expect((await post(mgrA.cookies, 'agency/members', { agentProfileId: ag.agent.id, agentSlug: ag.agent.slug })).status).toBe(400);
+    // a manager cannot invite their own agent profile
+    expect((await post(mgrA.cookies, 'agency/members', { agentProfileId: mgrA.agent.id })).status).toBe(409);
+    expect(await ctx.prisma.agencyAgentInvite.count({ where: { agentProfileId: mgrA.agent.id } })).toBe(0);
     // an agent that is not approved cannot be invited
     await ctx.prisma.realEstateAgentProfile.update({ where: { id: other.agent.id }, data: { approvalStatus: 'PENDING' } });
     expect((await post(mgrA.cookies, 'agency/members', { agentProfileId: other.agent.id })).status).toBe(400);
