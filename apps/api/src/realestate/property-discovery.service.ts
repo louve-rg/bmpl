@@ -21,6 +21,12 @@ export interface PropertySearchQuery {
   furnishing?: string;
   amenities?: string[];
   availableNow?: boolean;
+  /** Exact, case-insensitive match on the human listing reference. */
+  reference?: string;
+  /** Minimum parking spaces. */
+  parking?: number;
+  /** BZD | USD. Restricts to listings priced in that currency (so priceMin/priceMax compare like with like). */
+  currency?: string;
   agentSlug?: string;
   agencySlug?: string;
   includeSold?: boolean;
@@ -73,6 +79,9 @@ export class PropertyDiscoveryService {
     if (query.furnishing) and.push({ furnishing: query.furnishing as never });
     if (query.amenities?.length) and.push({ amenities: { some: { name: { in: query.amenities } } } });
     if (query.availableNow) and.push({ OR: [{ availabilityDate: null }, { availabilityDate: { lte: new Date() } }] });
+    if (query.reference) and.push({ reference: { equals: query.reference.trim(), mode: 'insensitive' } });
+    if (query.parking != null) and.push({ parkingSpaces: { gte: query.parking } });
+    if (query.currency) and.push({ currency: query.currency as never });
     if (query.agentSlug) and.push({ agentProfile: { slug: query.agentSlug } });
     if (query.agencySlug) and.push({ agency: { slug: query.agencySlug } });
     const where: Prisma.PropertyListingWhereInput = { AND: and };
