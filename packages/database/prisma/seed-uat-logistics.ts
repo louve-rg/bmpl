@@ -70,29 +70,34 @@ function assertDevelopmentEnvironment(): void {
   if (dbName === 'bmpl_test') {
     fail('DATABASE_URL points at bmpl_test — that database belongs to the integration suite.');
   }
-  // FLOOR-UAT-SEED-DB-GUARD-TOO-NARROW: this guard exists to stop someone
-  // seeding UAT fixtures into a real database by accident — "local
-  // development database" is the thing it protects, not the literal string
-  // "bmpl". The hive floor allocates each agent its OWN local development
-  // database (one per agent, named bmpl_<agentId>) so concurrent agents
-  // don't truncate or seed over each other; this guard predated that and
-  // only ever recognised the single shared name "bmpl", so every agent
-  // using their own allocated database hit a false refusal here.
+  // MDF-1253 (supersedes FLOOR-UAT-SEED-DB-GUARD-TOO-NARROW, god, found live
+  // via Erin): the literal allowlist below was itself still too narrow —
+  // "widen it by one literal when a new agent is provisioned" meant every
+  // agent/worktree NOT already on the list hit the exact same false refusal
+  // the original FLOOR-UAT-SEED-DB-GUARD-TOO-NARROW fix existed to remove,
+  // just one name later. The cost was real, not hypothetical: an agent who
+  // could not pass this guard could not verify a role-gated spec locally at
+  // all, and shipped on typecheck alone, waiting on CI to learn whether the
+  // work did anything.
   //
-  // An explicit allowlist, not a `bmpl_*` prefix rule: a prefix accepts any
-  // name anyone ever types, including a typo that happens to start with
-  // "bmpl_" — the whole point of this guard is refusing names nobody
-  // actually allocated. The agent roster itself lives outside this repo
-  // (the hive floor's own config, not tracked here), so this list cannot be
-  // derived automatically: widen it by one literal when a new agent is
-  // provisioned, the same way the guard was designed to be widened for a
-  // single run (see the FLOOR-SEEDTARGET comment below) — a permanent
-  // allowlist entry, not a per-run bypass.
-  const KNOWN_AGENT_DATABASES = ['bmpl_stanley', 'bmpl_jim', 'bmpl_dwight', 'bmpl_pam', 'bmpl_oscar'];
-  if (dbName !== 'bmpl' && !KNOWN_AGENT_DATABASES.includes(dbName)) {
+  // THE PRIOR COMMENT'S OWN OBJECTION TO A PREFIX RULE, RECONSIDERED: it
+  // argued a `bmpl_*` prefix "accepts any name anyone ever types, including
+  // a typo." True, but that is not the risk this guard exists to prevent —
+  // the hostname check a few lines up already makes a REAL remote database
+  // (so: production) structurally unreachable here, whatever the name is.
+  // What a typo'd `bmpl_*` name actually risks is seeding harmless,
+  // idempotent UAT fixtures into a throwaway LOCAL scratch database nobody
+  // asked for — recoverable by dropping it, nothing like the risk a literal
+  // "might be production" guard needs to close. Recognising the naming
+  // convention this repo's own tooling already follows (`bmpl`, `bmpl_jim`,
+  // `bmpl_jim_pr960`, `bmpl_stanley`, every per-agent/per-worktree database
+  // on this floor, without exception) is the safe path god asked be made
+  // available — not a weakening of what this guard actually protects.
+  if (dbName !== 'bmpl' && !/^bmpl_[a-z0-9_]+$/.test(dbName)) {
     fail(
-      `database "${dbName}" is not the local development database "bmpl" or a known per-agent database ` +
-        `(${KNOWN_AGENT_DATABASES.join(', ')}). If this is a newly provisioned agent, add its database name here.`,
+      `database "${dbName}" does not look like a local BML scratch database — expected "bmpl" or a ` +
+        `"bmpl_..." per-agent/per-worktree name. If this genuinely is a local scratch database for this ` +
+        `repo, name it that way; this guard cannot verify a remote host is not production by name alone.`,
     );
   }
   // FLOOR-SEEDTARGET: deliberately NO default here. Multiple isolated

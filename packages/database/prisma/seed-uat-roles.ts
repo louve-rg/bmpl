@@ -62,17 +62,20 @@ function assertDevelopmentEnvironment(): void {
   if (dbName === 'bmpl_test') {
     fail('DATABASE_URL points at bmpl_test — that database belongs to the integration suite.');
   }
-  // FLOOR-UAT-SEED-DB-GUARD-TOO-NARROW: see seed-uat-logistics.ts's copy of
-  // this guard for the full rationale (duplicated, not imported, for the
-  // reason given at the top of this file) — an explicit allowlist of the
-  // known per-agent databases, not a bmpl_* prefix, so a name nobody
-  // actually allocated still gets refused. Widen by one literal per new
-  // agent; the roster lives outside this repo and can't be derived.
-  const KNOWN_AGENT_DATABASES = ['bmpl_stanley', 'bmpl_jim', 'bmpl_dwight', 'bmpl_pam', 'bmpl_oscar'];
-  if (dbName !== 'bmpl' && !KNOWN_AGENT_DATABASES.includes(dbName)) {
+  // MDF-1253 (supersedes FLOOR-UAT-SEED-DB-GUARD-TOO-NARROW): see
+  // seed-uat-logistics.ts's copy of this guard for the full rationale
+  // (duplicated, not imported, for the reason given at the top of this
+  // file) — the literal per-agent allowlist still refused every
+  // agent/worktree not already on it, the exact false-refusal the original
+  // fix existed to remove, one name later. A `bmpl`/`bmpl_*` name pattern
+  // is the actual local-scratch-database convention this repo's own
+  // tooling already follows; the hostname check above, not this one, is
+  // what makes a real remote (production) database unreachable here.
+  if (dbName !== 'bmpl' && !/^bmpl_[a-z0-9_]+$/.test(dbName)) {
     fail(
-      `database "${dbName}" is not the local development database "bmpl" or a known per-agent database ` +
-        `(${KNOWN_AGENT_DATABASES.join(', ')}). If this is a newly provisioned agent, add its database name here.`,
+      `database "${dbName}" does not look like a local BML scratch database — expected "bmpl" or a ` +
+        `"bmpl_..." per-agent/per-worktree name. If this genuinely is a local scratch database for this ` +
+        `repo, name it that way; this guard cannot verify a remote host is not production by name alone.`,
     );
   }
   // FLOOR-SEEDTARGET: deliberately NO default here — see seed-uat-logistics.ts's

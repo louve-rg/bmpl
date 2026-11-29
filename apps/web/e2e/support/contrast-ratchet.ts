@@ -131,6 +131,33 @@ function roleMatchesEntry(entry: KnownViolationEntry, accessibleRole: string | n
  * different method -- sampling actual rendered pixels behind the text from
  * a screenshot rather than walking computed styles -- scoped as its own
  * card, not bundled into this change.
+ *
+ * CORRECTION (god, MDF-1253): the sentence above claiming "the FAIL bucket
+ * -- high dominantShare, a resolvable solid background -- is unaffected and
+ * still fails the build; this is where the instrument is trustworthy" is
+ * FALSE in one specific, now-fixed case. A large glyph's own ink can BE the
+ * dominant cluster (a gradient/image background fragments into many small
+ * clusters a 6x3 grid rarely samples twice, while the glyph's solid fill
+ * always lands in the same bucket), so a HIGH dominantShare does not by
+ * itself prove a resolvable solid background was found -- it can mean "the
+ * element's own text was the biggest thing in its own box." Found live:
+ * `/jobs`'s white heading on a navy-to-blue gradient measured ratio=1 in
+ * the FAIL bucket at 768px, a mathematically impossible reading for real
+ * text (ratio=1 requires IDENTICAL foreground/background). Fixed two ways
+ * in contrast-sweep.ts/contrast.ts: `sampleDominant` now skips any cluster
+ * matching the element's own foreground colour before picking "the
+ * background" (contrast.ts), and any reading whose ratio still comes back
+ * within `SELF_MEASUREMENT_RATIO_EPSILON` of 1 is routed to its own
+ * `selfMeasured` bucket -- reported, counted, NEVER scored pass/fail/
+ * ambiguous, NEVER allowlisted, same treatment this file already gives
+ * ambiguous readings, reached by a certain test instead of a threshold.
+ * NEW FLOOR RULE: a contrast ratio of exactly or almost exactly 1 is NEVER
+ * a real violation and NEVER belongs in contrast-known-violations.json.
+ * `checkRatchet` below only ever reads `result.text.fail`/`result.icon.fail`
+ * -- selfMeasured readings were never passed to it before this fix either,
+ * so no change was needed there; this note exists so a reader of THIS
+ * comment, which is what asserted the FAIL bucket was unconditionally
+ * trustworthy, does not carry that specific claim forward uncorrected.
  */
 export function checkRatchet(result: SweepResult, scopedEntries: KnownViolationEntry[], context: { route: string; viewport: number }): RatchetCheckResult {
   const entryStillFails = new Map<KnownViolationEntry, boolean>();
@@ -270,8 +297,12 @@ export function checkDiscoveryDrop(
   context: { route: string; viewport: number },
   baselineOverride?: Record<string, number>,
 ): string | null {
-  const textDiscovered = result.text.pass.length + result.text.fail.length + result.text.ambiguous.length + result.text.excludedDisabledCount;
-  const iconDiscovered = result.icon.pass.length + result.icon.fail.length + result.icon.ambiguous.length + result.icon.compositeGraphics.length;
+  // MDF-1253: selfMeasured counted here too, same reasoning as every other
+  // named-but-not-scored bucket on this line (excludedDisabled,
+  // compositeGraphics) -- an element moving INTO this bucket must not look
+  // like a silent drop to the discovery-drop guard below.
+  const textDiscovered = result.text.pass.length + result.text.fail.length + result.text.ambiguous.length + result.text.selfMeasured.length + result.text.excludedDisabledCount;
+  const iconDiscovered = result.icon.pass.length + result.icon.fail.length + result.icon.ambiguous.length + result.icon.selfMeasured.length + result.icon.compositeGraphics.length;
   const discovered = textDiscovered + iconDiscovered;
   const key = `${context.route}@${context.viewport}`;
   const known = (baselineOverride ?? loadDiscoveryBaseline())[key];

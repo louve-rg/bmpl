@@ -73,6 +73,20 @@ function parseRgb(css: string): { rgb: RGB; alpha: number } | null {
  * never a declared color), which is why this went unnoticed on every node
  * whose text happens to be fully opaque — nearly all of them.
  */
+/**
+ * MDF-1253: the SAME bucketing math `clusterAt` already uses to group grid
+ * points (`Math.round(v/8)*8` per channel), factored out so a foreground
+ * color can be compared against a cluster's key with the identical
+ * rounding -- two independently-written round() calls on the same input can
+ * disagree by one bucket at a boundary value, which would make "the
+ * dominant cluster matches the foreground" sometimes silently false when it
+ * should be true. One function, two call sites (the grid-counting loop
+ * below and `sampleDominant`'s exclusion check), guarantees they agree.
+ */
+function quantizeColorKey(rgb: RGB): string {
+  return `${Math.round(rgb.r / 8) * 8},${Math.round(rgb.g / 8) * 8},${Math.round(rgb.b / 8) * 8}`;
+}
+
 export function compositeOver(fg: RGB, alpha: number, bg: RGB): RGB {
   if (alpha >= 1) return fg;
   return {
@@ -137,6 +151,18 @@ export interface SampleOptions {
    * full page past its own edge, so `outOfBoundsShare` read 0 every time).
    */
   clipRect?: { x: number; y: number; width: number; height: number } | null;
+  /**
+   * MDF-1253: when selecting the DOMINANT cluster for `sampleDominant`,
+   * skip any cluster whose quantized color matches this one before picking
+   * "the background" -- see `clusterAt`'s own comment on `quantizeColorKey`
+   * for why clustering itself stays untouched and only SELECTION changes.
+   * Only `sampleDominant` (the text path) honours this; `sampleClustersOrdered`
+   * (the icon path) ignores it on purpose -- the icon loop already has its
+   * own, different, deliberate treatment of a single-cluster self-match
+   * (contrast-sweep.ts's own comment on `clusters[1] ?? bg`), which this
+   * option must not disturb.
+   */
+  excludeForeground?: RGB;
 }
 
 export interface PixelSampler {
@@ -382,7 +408,7 @@ export async function openPixelSampler(page: Page): Promise<PixelSampler> {
 
     const counts = new Map<string, { count: number; rgb: RGB }>();
     for (const p of grid) {
-      const key = `${Math.round(p.r / 8) * 8},${Math.round(p.g / 8) * 8},${Math.round(p.b / 8) * 8}`;
+      const key = quantizeColorKey(p);
       const existing = counts.get(key);
       if (existing) existing.count += 1;
       else counts.set(key, { count: 1, rgb: p });
@@ -405,7 +431,25 @@ export async function openPixelSampler(page: Page): Promise<PixelSampler> {
   return {
     async sampleDominant(box, opts) {
       const { clusters, outOfBoundsShare } = await clustersFor(box, opts);
-      const dominant = clusters[0]!;
+      // MDF-1253: a large glyph's own ink can occupy enough of the 18-point
+      // grid to become clusterAt's single biggest bucket -- not because it
+      // is really the element's background, but because a gradient/image
+      // background fragments into many small, mutually-distinct clusters
+      // (a 6x3 grid rarely samples the same gradient shade twice) while the
+      // glyph's own solid fill always quantizes to the SAME bucket. Picking
+      // the first cluster that does NOT match the declared foreground
+      // fixes the SELECTION, not the clustering itself -- `clusters` still
+      // contains every sampled color, unchanged, so sampleClustersOrdered
+      // (the icon path, which deliberately wants the raw order -- see
+      // SampleOptions.excludeForeground's own comment) is unaffected. If
+      // literally every cluster matches the foreground (the grid sampled
+      // nothing else at all), there is no better candidate to fall back to
+      // -- `clusters[0]` is returned anyway, and the caller's own ratio-
+      // near-1 certainty check (contrast-sweep.ts's
+      // SELF_MEASUREMENT_RATIO_EPSILON) is what catches that degenerate
+      // case, not this selection step.
+      const excludeKey = opts?.excludeForeground ? quantizeColorKey(opts.excludeForeground) : null;
+      const dominant = (excludeKey ? clusters.find((c) => quantizeColorKey(c.rgb) !== excludeKey) : undefined) ?? clusters[0]!;
       return { rgb: dominant.rgb, share: Math.round((dominant.count / dominant.total) * 100) / 100, outOfBoundsShare };
     },
     async sampleClustersOrdered(box, opts) {
