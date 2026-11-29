@@ -13,7 +13,14 @@ const KEYS = ['q', 'district'] as const;
 
 export default async function AgencyDirectoryPage({ searchParams }: { searchParams: Record<string, string | undefined> }) {
   const p = new URLSearchParams();
-  for (const k of KEYS) if (searchParams[k]?.trim()) p.set(k, searchParams[k]!.trim());
+  // Only values the API accepts are forwarded; a hand-edited URL falls back to no filter rather than an error page.
+  const clean = (k: string): string | undefined => {
+    const v = searchParams[k]?.trim();
+    if (!v) return undefined;
+    if (k === 'district') return (DISTRICTS as readonly string[]).includes(v) ? v : undefined;
+    return v;
+  };
+  for (const k of KEYS) { const v = clean(k); if (v) p.set(k, v); }
   const page = Math.max(1, Number(searchParams.page) || 1);
   p.set('page', String(page));
   const res = await serverGetSafe<DirectoryPage<AgencyDirectoryItem>>(`/properties/agencies?${p.toString()}`);
@@ -21,7 +28,7 @@ export default async function AgencyDirectoryPage({ searchParams }: { searchPara
 
   const hrefFor = (n: number) => {
     const q = new URLSearchParams();
-    for (const k of KEYS) if (searchParams[k]?.trim()) q.set(k, searchParams[k]!.trim());
+    for (const k of KEYS) { const v = clean(k); if (v) q.set(k, v); }
     q.set('page', String(n));
     return `/properties/agencies?${q.toString()}`;
   };
