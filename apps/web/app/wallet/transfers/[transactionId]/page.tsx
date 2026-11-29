@@ -79,7 +79,7 @@ export default function TransferReceiptPage() {
 
             <Card className="p-5 sm:p-6" data-testid="transfer-receipt-card">
               <p
-                className={`text-3xl font-bold tabular-nums ${receipt.direction === 'RECEIVED' ? 'text-emerald-700' : 'text-belize-navy'}`}
+                className={`text-3xl font-bold tabular-nums ${receipt.direction === 'RECEIVED' ? 'text-emerald-700' : 'text-[color:var(--bmpl-text)]'}`}
                 data-testid="transfer-receipt-amount"
               >
                 {receipt.direction === 'RECEIVED' ? '+' : '−'}
@@ -88,20 +88,20 @@ export default function TransferReceiptPage() {
 
               <dl className="mt-5 space-y-1.5 border-t border-slate-100 pt-4 text-sm">
                 <div className="flex justify-between gap-3">
-                  <dt className="text-slate-500">{receipt.direction === 'SENT' ? 'To' : 'From'}</dt>
+                  <dt className="text-[color:var(--bmpl-text-muted)]">{receipt.direction === 'SENT' ? 'To' : 'From'}</dt>
                   <dd className="break-words text-right font-medium" data-testid="transfer-receipt-counterparty">
                     {receipt.counterpartyName}
                   </dd>
                 </div>
                 <div className="flex justify-between gap-3">
-                  <dt className="text-slate-500">Reference</dt>
-                  <dd className="break-all text-right font-mono text-xs text-slate-600" data-testid="transfer-receipt-reference">
+                  <dt className="text-[color:var(--bmpl-text-muted)]">Reference</dt>
+                  <dd className="break-all text-right font-mono text-xs text-[color:var(--bmpl-text-muted-strong)]" data-testid="transfer-receipt-reference">
                     {receipt.reference}
                   </dd>
                 </div>
                 {receipt.note && (
                   <div className="flex justify-between gap-3">
-                    <dt className="text-slate-500">Note</dt>
+                    <dt className="text-[color:var(--bmpl-text-muted)]">Note</dt>
                     <dd className="break-words text-right font-medium">{receipt.note}</dd>
                   </div>
                 )}

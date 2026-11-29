@@ -159,7 +159,7 @@ export default function OrderDetailPage() {
             {order.deliveryAddress && (
               <Card className="p-4 text-sm">
                 <p className="bmpl-label">Delivery address</p>
-                <p className="mt-1 text-slate-700">
+                <p className="mt-1 text-[color:var(--bmpl-text-secondary)]">
                   {order.deliveryAddress.fullName}{order.deliveryAddress.phone ? ` · ${order.deliveryAddress.phone}` : ''}<br />
                   {addressLines(order.deliveryAddress).map((line) => (
                     <Fragment key={line}>
@@ -175,10 +175,10 @@ export default function OrderDetailPage() {
             <Card className="mt-4 p-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="bmpl-label">Payment</p>
-                {payment ? <PaymentStatusBadge status={payment.status} /> : <span className="text-xs text-slate-600">—</span>}
+                {payment ? <PaymentStatusBadge status={payment.status} /> : <span className="text-xs text-[color:var(--bmpl-text-muted-strong)]">—</span>}
               </div>
               {payment && (
-                <div className="mt-2 flex flex-wrap items-center gap-3 text-sm text-slate-600">
+                <div className="mt-2 flex flex-wrap items-center gap-3 text-sm text-[color:var(--bmpl-text-muted-strong)]">
                   <Link href={`/payments/${payment.id}`} className="text-belize-blue hover:underline">{payment.paymentNumber}</Link>
                   <span>{payment.methodType === 'WALLET' ? 'Platform wallet' : payment.methodType}</span>
                   {payment.holds[0] && <HoldStatusBadge status={payment.holds[0].status} />}
@@ -190,9 +190,9 @@ export default function OrderDetailPage() {
                   have told somebody their money was untouched while it sat in
                   escrow. */}
               {payment ? (
-                <p className="mt-2 text-xs text-slate-600">{paymentExplanation(payment.status, payment.amountMinor)}</p>
+                <p className="mt-2 text-xs text-[color:var(--bmpl-text-muted-strong)]">{paymentExplanation(payment.status, payment.amountMinor)}</p>
               ) : (
-                <p className="mt-2 text-xs text-slate-500">No payment record for this order.</p>
+                <p className="mt-2 text-xs text-[color:var(--bmpl-text-muted)]">No payment record for this order.</p>
               )}
             </Card>
 
@@ -201,7 +201,7 @@ export default function OrderDetailPage() {
                 <Card key={vo.id} className="overflow-hidden">
                   <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
                     <div className="flex flex-wrap min-w-0 items-center gap-2">
-                      <Link href={`/store/${vo.vendor.slug}`} className="min-w-0 break-words font-semibold text-belize-navy hover:text-belize-blue">{vo.vendor.businessName}</Link>
+                      <Link href={`/store/${vo.vendor.slug}`} className="min-w-0 break-words font-semibold text-[color:var(--bmpl-text)] hover:text-belize-blue">{vo.vendor.businessName}</Link>
                       <DeliveryBadge method={vo.deliveryMethod} />
                       {/* This store's own progress (PENDING → PREPARING → …) — the
                           sibling vendor-order detail page (dashboard/orders/[id])
@@ -212,7 +212,7 @@ export default function OrderDetailPage() {
                           between placing the order and the pickup code appearing. */}
                       <OrderStatusBadge status={vo.status} />
                     </div>
-                    <span className="text-xs text-slate-600">{vo.orderNumber}</span>
+                    <span className="text-xs text-[color:var(--bmpl-text-muted-strong)]">{vo.orderNumber}</span>
                   </header>
                   <ul className="divide-y divide-slate-100">
                     {vo.items.map((it, i) => (
@@ -224,16 +224,16 @@ export default function OrderDetailPage() {
                           ) : 'No image'}
                         </div>
                         <div className="min-w-0 flex-1">
-                          <p className="font-medium text-belize-navy">{it.productTitle}</p>
-                          {it.variantTitle && <p className="text-xs text-slate-500">{it.variantTitle}</p>}
-                          <p className="text-xs text-slate-500">{money(it.unitPriceMinor)} × {it.quantity}</p>
+                          <p className="font-medium text-[color:var(--bmpl-text)]">{it.productTitle}</p>
+                          {it.variantTitle && <p className="text-xs text-[color:var(--bmpl-text-muted)]">{it.variantTitle}</p>}
+                          <p className="text-xs text-[color:var(--bmpl-text-muted)]">{money(it.unitPriceMinor)} × {it.quantity}</p>
                         </div>
-                        <span className="text-sm font-semibold text-belize-navy">{money(it.subtotalMinor)}</span>
+                        <span className="text-sm font-semibold text-[color:var(--bmpl-text)]">{money(it.subtotalMinor)}</span>
                       </li>
                     ))}
                   </ul>
                   {vo.deliveryMethod === 'DELIVERY' && vo.delivery && (
-                    <div className="space-y-1 border-t border-slate-100 px-4 py-2 text-xs text-slate-600">
+                    <div className="space-y-1 border-t border-slate-100 px-4 py-2 text-xs text-[color:var(--bmpl-text-muted-strong)]">
                       <div className="flex flex-wrap items-center gap-2">
                         <DeliveryStatusBadge delivery={vo.delivery} />
                         <span>{vo.delivery.freeApplied ? 'Free delivery' : money(vo.delivery.feeMinor)}</span>
@@ -243,19 +243,19 @@ export default function OrderDetailPage() {
                           </span>
                         )}
                       </div>
-                      {vo.delivery.instructions && <p className="text-slate-500">Instructions: {vo.delivery.instructions}</p>}
+                      {vo.delivery.instructions && <p className="text-[color:var(--bmpl-text-muted)]">Instructions: {vo.delivery.instructions}</p>}
                     </div>
                   )}
                   {vo.deliveryMethod === 'DELIVERY' && vo.delivery?.id && (
                     <DeliveryTracker deliveryId={vo.delivery.id} />
                   )}
                   {vo.deliveryMethod === 'PICKUP' && <CustomerPickupCode vendorOrderId={vo.id} />}
-                  {vo.customerNotes && <p className="border-t border-slate-100 px-4 py-2 text-xs text-slate-500">Notes: {vo.customerNotes}</p>}
+                  {vo.customerNotes && <p className="border-t border-slate-100 px-4 py-2 text-xs text-[color:var(--bmpl-text-muted)]">Notes: {vo.customerNotes}</p>}
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-4 py-2">
                     <MessageButton kind="vendor-order" id={vo.id} />
                     <div className="flex items-center gap-2 text-sm">
-                      <span className="text-slate-500">Store subtotal</span>
-                      <span className="font-semibold text-belize-navy">{money(vo.subtotalMinor)}</span>
+                      <span className="text-[color:var(--bmpl-text-muted)]">Store subtotal</span>
+                      <span className="font-semibold text-[color:var(--bmpl-text)]">{money(vo.subtotalMinor)}</span>
                     </div>
                   </div>
                 </Card>
@@ -264,9 +264,9 @@ export default function OrderDetailPage() {
 
             <div className="mt-6 flex justify-end">
               <Card className="w-full max-w-xs p-4 text-sm">
-                <div className="flex justify-between"><span className="text-slate-500">Subtotal</span><span className="font-medium">{money(order.subtotalMinor)}</span></div>
+                <div className="flex justify-between"><span className="text-[color:var(--bmpl-text-muted)]">Subtotal</span><span className="font-medium">{money(order.subtotalMinor)}</span></div>
                 <div className="mt-1 flex justify-between">
-                  <span className="text-slate-500">Delivery</span>
+                  <span className="text-[color:var(--bmpl-text-muted)]">Delivery</span>
                   <span className="font-medium">
                     {order.vendorOrders.some((vo) => vo.deliveryMethod === 'DELIVERY')
                       ? order.deliveryFeeMinor === 0
@@ -275,7 +275,7 @@ export default function OrderDetailPage() {
                       : '—'}
                   </span>
                 </div>
-                <div className="mt-1 flex justify-between border-t border-slate-100 pt-2 text-base"><span className="font-semibold text-belize-navy">Total</span><span className="font-bold text-belize-navy">{money(order.totalMinor)} {order.currency}</span></div>
+                <div className="mt-1 flex justify-between border-t border-slate-100 pt-2 text-base"><span className="font-semibold text-[color:var(--bmpl-text)]">Total</span><span className="font-bold text-[color:var(--bmpl-text)]">{money(order.totalMinor)} {order.currency}</span></div>
               </Card>
             </div>
           </>

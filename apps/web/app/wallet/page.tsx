@@ -139,7 +139,7 @@ export default function WalletPage() {
         <PageHeader title="Wallet" description="Your BML balance, what is committed to orders, and everything that has moved." />
 
         {state === 'loading' && (
-          <div className="mt-8 flex items-center gap-2 text-sm text-slate-500">
+          <div className="mt-8 flex items-center gap-2 text-sm text-[color:var(--bmpl-text-muted)]">
             <Spinner className="h-4 w-4" /> Loading…
           </div>
         )}
@@ -184,20 +184,20 @@ export default function WalletPage() {
         {summary && (
           <>
             <Card className="mt-6 p-5 sm:p-6">
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Available</p>
-              <p className="mt-1 break-words text-4xl font-bold tabular-nums text-belize-navy">{bzd(summary.availableMinor)}</p>
+              <p className="text-xs font-semibold uppercase tracking-wide text-[color:var(--bmpl-text-muted)]">Available</p>
+              <p className="mt-1 break-words text-4xl font-bold tabular-nums text-[color:var(--bmpl-text)]">{bzd(summary.availableMinor)}</p>
 
               <dl className="mt-5 grid grid-cols-2 gap-4 border-t border-slate-100 pt-4 text-sm">
                 <div>
-                  <dt className="text-xs text-slate-500">On hold</dt>
-                  <dd className="mt-0.5 font-semibold tabular-nums text-slate-900">{bzd(summary.onHoldMinor)}</dd>
+                  <dt className="text-xs text-[color:var(--bmpl-text-muted)]">On hold</dt>
+                  <dd className="mt-0.5 font-semibold tabular-nums text-[color:var(--bmpl-text)]">{bzd(summary.onHoldMinor)}</dd>
                   {summary.onHoldMinor > 0 && (
-                    <p className="mt-0.5 text-xs text-slate-500">Committed to orders that are still in progress.</p>
+                    <p className="mt-0.5 text-xs text-[color:var(--bmpl-text-muted)]">Committed to orders that are still in progress.</p>
                   )}
                 </div>
                 <div>
-                  <dt className="text-xs text-slate-500">Total</dt>
-                  <dd className="mt-0.5 font-semibold tabular-nums text-slate-900">{bzd(summary.totalMinor)}</dd>
+                  <dt className="text-xs text-[color:var(--bmpl-text-muted)]">Total</dt>
+                  <dd className="mt-0.5 font-semibold tabular-nums text-[color:var(--bmpl-text)]">{bzd(summary.totalMinor)}</dd>
                 </div>
               </dl>
 
@@ -227,7 +227,7 @@ export default function WalletPage() {
                     </div>
                   ) : (
                     <div className="rounded-bmpl-md border border-slate-200 p-4">
-                      <label htmlFor="topup" className="block text-xs font-semibold uppercase tracking-wide text-slate-500">
+                      <label htmlFor="topup" className="block text-xs font-semibold uppercase tracking-wide text-[color:var(--bmpl-text-muted)]">
                         Amount (BZ$)
                       </label>
                       <input
@@ -243,7 +243,7 @@ export default function WalletPage() {
                             key={a}
                             type="button"
                             onClick={() => setAmount((a / 100).toFixed(2))}
-                            className="min-h-[44px] rounded-full border border-slate-300 px-4 text-sm font-medium text-slate-700"
+                            className="min-h-[44px] rounded-full border border-slate-300 px-4 text-sm font-medium text-[color:var(--bmpl-text-secondary)]"
                           >
                             {bzd(a)}
                           </button>
@@ -256,7 +256,7 @@ export default function WalletPage() {
                         <button
                           type="button"
                           onClick={() => setTopUpOpen(false)}
-                          className="min-h-[44px] rounded-bmpl-md border border-slate-300 px-4 text-sm font-semibold text-slate-600"
+                          className="min-h-[44px] rounded-bmpl-md border border-slate-300 px-4 text-sm font-semibold text-[color:var(--bmpl-text-muted-strong)]"
                         >
                           Cancel
                         </button>
@@ -268,9 +268,9 @@ export default function WalletPage() {
             </Card>
 
             <section className="mt-8">
-              <h2 className="text-sm font-semibold text-belize-navy">Transactions</h2>
+              <h2 className="text-sm font-semibold text-[color:var(--bmpl-text)]">Transactions</h2>
               {rowsLoading && rows.length === 0 ? (
-                <div className="mt-3 flex items-center gap-2 text-sm text-slate-500">
+                <div className="mt-3 flex items-center gap-2 text-sm text-[color:var(--bmpl-text-muted)]">
                   <Spinner className="h-4 w-4" /> Loading…
                 </div>
               ) : rowsError ? (
@@ -320,7 +320,7 @@ export default function WalletPage() {
                     ))}
                   </ul>
                   {total > TRANSACTIONS_PAGE_SIZE && (
-                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm text-slate-600">
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm text-[color:var(--bmpl-text-muted-strong)]">
                       <span>
                         Showing {(page - 1) * TRANSACTIONS_PAGE_SIZE + 1}–{Math.min(page * TRANSACTIONS_PAGE_SIZE, total)} of {total}
                       </span>
@@ -348,7 +348,7 @@ export default function WalletPage() {
               )}
             </section>
 
-            <p className="mt-6 text-sm text-slate-500">
+            <p className="mt-6 text-sm text-[color:var(--bmpl-text-muted)]">
               Looking for a specific order?{' '}
               <Link href="/payments" className="text-belize-blue hover:underline">
                 See your payments
