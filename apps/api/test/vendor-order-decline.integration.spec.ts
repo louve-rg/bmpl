@@ -95,7 +95,7 @@ afterAll(async () => {
 });
 
 describe('a vendor declines their own vendor-order', () => {
-  it('cancels the vendor-order, releases its stock, cancels its delivery, and records why — without touching the order or its payment', async () => {
+  it('cancels the vendor-order, releases its stock, cancels its delivery, records why, and (being the ONLY vendor-order) finishes the order and releases its payment', async () => {
     const vendor = await makeVendor('Solo');
     const { orderId, order } = await checkoutWith([{ vendorProfileId: vendor.vendorProfileId, productId: vendor.productId, quantity: 2 }]);
     const vo = order.vendorOrders[0]!;
@@ -109,17 +109,18 @@ describe('a vendor declines their own vendor-order', () => {
     expect((await inventoryOf(vendor.productId)).reserved).toBe(0); // released
     expect((await deliveryOf(vo.id)).status).toBe('CANCELLED');
 
-    // The order and its payment are UNTOUCHED — this is the explicit
-    // money-free boundary (no partial release, no fee adjustment, no refund).
-    // This is the ONLY vendor-order on this order, so PENDING here is also
-    // the known resulting state god asked to have on the record: a
-    // single-vendor decline leaves the parent Order sitting in PENDING with
-    // nothing left to fulfil, and nothing in this change decides what that
-    // parent should become — that is ORD-PARTIAL-DECLINE-MONEY-POLICY's call.
-    const after = await ctx.prisma.order.findUniqueOrThrow({ where: { id: orderId }, include: { payment: true } });
-    expect(after.status).toBe('PENDING');
-    expect(after.reservationsReleasedAt).toBeNull();
-    expect(after.payment?.status).toBe(order.payment?.status);
+    // The ONLY vendor-order was declined: nothing is left to fulfil, so the order reaches the same
+    // terminal state a customer cancellation does, and its payment unwinds through the existing
+    // release (no apportioning: the whole payment goes back). Stock was released ONCE, per vendor-order.
+    const after = await ctx.prisma.order.findUniqueOrThrow({ where: { id: orderId }, include: { payment: { include: { holds: true } } } });
+    expect(after.status).toBe('CANCELLED');
+    expect(after.reservationsReleasedAt).not.toBeNull();
+    expect(after.payment?.status).toBe('CANCELLED');
+    expect(after.payment?.holds.filter((h) => h.status === 'HELD' || h.status === 'AUTHORIZED')).toHaveLength(0);
+    expect((await inventoryOf(vendor.productId)).reserved).toBe(0);
+    const note = await ctx.prisma.notificationRecipient.findFirstOrThrow({ where: { userId: (await ctx.prisma.order.findUniqueOrThrow({ where: { id: orderId } })).userId }, include: { notification: true }, orderBy: { createdAt: 'desc' } });
+    expect(note.notification.title).toBe('Your order was cancelled');
+    expect((note.notification.data as { orderCancelled: boolean }).orderCancelled).toBe(true);
 
     const auditRow = await ctx.prisma.auditLog.findFirstOrThrow({ where: { action: 'VENDOR_ORDER_CANCELLED', newValue: { path: ['vendorOrderId'], equals: vo.id } } });
     expect((auditRow.newValue as { reason: string }).reason).toBe('Out of stock.');
@@ -145,6 +146,7 @@ describe('a vendor declines their own vendor-order', () => {
     expect((await inventoryOf(vendor.productId)).reserved).toBe(0);
     const auditRows = await ctx.prisma.auditLog.findMany({ where: { action: 'VENDOR_ORDER_CANCELLED', newValue: { path: ['vendorOrderId'], equals: vo.id } } });
     expect(auditRows).toHaveLength(1);
+    expect(await ctx.prisma.auditLog.count({ where: { action: 'ORDER_CANCELLED', newValue: { path: ['orderId'], equals: order.id } } })).toBe(1); // order finalised once
   });
 
   it('refuses once the vendor-order has already been collected', async () => {
@@ -211,5 +213,60 @@ describe('a vendor declines their own vendor-order', () => {
 
     // Still fulfillable: vendor B can proceed normally.
     expect((await post(vendorB.vendorCookies, `vendor/orders/${voB.id}/start-preparing`)).status).toBe(201);
+  });
+
+  it('walks decline from each permitted starting state (PENDING, PREPARING, READY_FOR_PICKUP), and every one ends consistent', async () => {
+    for (const from of ['PENDING', 'PREPARING', 'READY_FOR_PICKUP'] as const) {
+      const vendor = await makeVendor(`From${from}`);
+      const { orderId, order } = await checkoutWith([{ vendorProfileId: vendor.vendorProfileId, productId: vendor.productId, quantity: 1 }]);
+      const vo = order.vendorOrders[0]!;
+      if (from !== 'PENDING') await ctx.prisma.vendorOrder.update({ where: { id: vo.id }, data: { status: from } });
+      const res = await decline(vendor.vendorCookies, vo.id, `from ${from}`);
+      expect(res.status).toBe(201);
+      expect((await vendorOrderRow(vo.id)).status).toBe('CANCELLED');
+      expect((await inventoryOf(vendor.productId)).reserved).toBe(0);
+      expect((await ctx.prisma.order.findUniqueOrThrow({ where: { id: orderId } })).status).toBe('CANCELLED');
+    }
+  });
+
+  it('declining the LAST live vendor-order of a multi-vendor order finishes the order exactly once; declining only some does not', async () => {
+    const vendorA = await makeVendor('LastA');
+    const vendorB = await makeVendor('LastB');
+    const { orderId, order } = await checkoutWith([
+      { vendorProfileId: vendorA.vendorProfileId, productId: vendorA.productId, quantity: 1 },
+      { vendorProfileId: vendorB.vendorProfileId, productId: vendorB.productId, quantity: 2 },
+    ]);
+    const voA = order.vendorOrders.find((v) => v.vendorProfileId === vendorA.vendorProfileId)!;
+    const voB = order.vendorOrders.find((v) => v.vendorProfileId === vendorB.vendorProfileId)!;
+
+    expect((await decline(vendorA.vendorCookies, voA.id)).status).toBe(201);
+    let o = await ctx.prisma.order.findUniqueOrThrow({ where: { id: orderId }, include: { payment: true } });
+    expect(o.status).toBe('PENDING'); // one vendor-order still live: untouched
+    expect(o.payment?.status).toBe(order.payment?.status);
+
+    expect((await decline(vendorB.vendorCookies, voB.id)).status).toBe(201);
+    o = await ctx.prisma.order.findUniqueOrThrow({ where: { id: orderId }, include: { payment: true } });
+    expect(o.status).toBe('CANCELLED');
+    expect(o.payment?.status).toBe('CANCELLED');
+    expect((await inventoryOf(vendorA.productId)).reserved).toBe(0);
+    expect((await inventoryOf(vendorB.productId)).reserved).toBe(0);
+    expect(await ctx.prisma.auditLog.count({ where: { action: 'ORDER_CANCELLED', newValue: { path: ['orderId'], equals: orderId } } })).toBe(1);
+  });
+
+  it('two vendors declining the last two vendor-orders AT THE SAME TIME still finish the order exactly once', async () => {
+    const vendorA = await makeVendor('RaceA');
+    const vendorB = await makeVendor('RaceB');
+    const { orderId, order } = await checkoutWith([
+      { vendorProfileId: vendorA.vendorProfileId, productId: vendorA.productId, quantity: 1 },
+      { vendorProfileId: vendorB.vendorProfileId, productId: vendorB.productId, quantity: 1 },
+    ]);
+    const voA = order.vendorOrders.find((v) => v.vendorProfileId === vendorA.vendorProfileId)!;
+    const voB = order.vendorOrders.find((v) => v.vendorProfileId === vendorB.vendorProfileId)!;
+    const [ra, rb] = await Promise.all([decline(vendorA.vendorCookies, voA.id), decline(vendorB.vendorCookies, voB.id)]);
+    expect([ra.status, rb.status]).toEqual([201, 201]);
+    const o = await ctx.prisma.order.findUniqueOrThrow({ where: { id: orderId }, include: { payment: true } });
+    expect(o.status).toBe('CANCELLED');
+    expect(o.payment?.status).toBe('CANCELLED');
+    expect(await ctx.prisma.auditLog.count({ where: { action: 'ORDER_CANCELLED', newValue: { path: ['orderId'], equals: orderId } } })).toBe(1);
   });
 });
