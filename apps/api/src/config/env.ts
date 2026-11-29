@@ -79,6 +79,15 @@ const envSchema = z.object({
   THROTTLE_TERMINAL_LOOKUP_LIMIT: z.coerce.number().int().default(30),
   // In test, throttling is skipped unless this is set (keeps the suite deterministic).
   THROTTLE_TEST_ENABLED: boolFromString(false),
+  // MDF-1258: lets the local-only UAT seed scripts (packages/database/prisma/
+  // seed-uat-{roles,logistics}.ts) exempt their own dozens-of-logins-in-seconds
+  // run from the auth throttle, without loosening it for anyone else. Unset by
+  // default — absent means no exemption exists, the same convention as
+  // ENABLE_SELF_SERVICE_TEST_FUNDING. Never set this in production. A request
+  // must present the exact matching `x-bmpl-seed-bypass` header to be skipped —
+  // see BmplThrottlerGuard.shouldSkip — so configuring this alone, with no
+  // caller who knows the value, exempts nobody.
+  THROTTLE_SEED_BYPASS_TOKEN: z.string().optional(),
 
   // EDW-P2 (MDF-1173): the terminal lookup-by-code endpoint's OWN per-caller
   // limit. Independent of THROTTLE_* above (per-IP, shared by every route)

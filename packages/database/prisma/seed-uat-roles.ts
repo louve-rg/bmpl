@@ -96,6 +96,13 @@ function assertDevelopmentEnvironment(): void {
 /* ------------------------------------------------------------- http client */
 
 const API_BASE = process.env.UAT_SEED_API_URL;
+// MDF-1258: lets this script log in dozens of fixture accounts in quick
+// succession without tripping the auth throttle's per-IP bucket — see
+// BmplThrottlerGuard.shouldSkip. Absent (the normal case) means every call
+// here is throttled exactly like a real client; this only activates when
+// THROTTLE_SEED_BYPASS_TOKEN is deliberately set in the target API's own
+// environment, never in production.
+const SEED_BYPASS_TOKEN = process.env.THROTTLE_SEED_BYPASS_TOKEN;
 
 interface ApiFailure {
   status: number;
@@ -127,6 +134,7 @@ class Client {
       headers: {
         'content-type': 'application/json',
         ...(this.cookies.size > 0 ? { cookie: this.cookieHeader() } : {}),
+        ...(SEED_BYPASS_TOKEN ? { 'x-bmpl-seed-bypass': SEED_BYPASS_TOKEN } : {}),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
@@ -154,6 +162,7 @@ class Client {
       headers: {
         'content-type': contentType,
         ...(this.cookies.size > 0 ? { cookie: this.cookieHeader() } : {}),
+        ...(SEED_BYPASS_TOKEN ? { 'x-bmpl-seed-bypass': SEED_BYPASS_TOKEN } : {}),
       },
       body: bytes,
     });
