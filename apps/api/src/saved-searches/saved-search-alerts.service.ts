@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { AREA_UNITS, type AreaUnit } from '@bmpl/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { JobDiscoveryService, type JobSearchQuery } from '../jobs/job-discovery.service';
@@ -38,7 +39,8 @@ export function propertyQueryFromFilters(f: Filters): PropertySearchQuery {
   return {
     q: str(f.q), purpose: str(f.purpose), propertyType: str(f.propertyType), district: str(f.district), locality: str(f.locality),
     priceMin: dollars(f.priceMin), priceMax: dollars(f.priceMax), bedrooms: num(f.bedrooms), bathrooms: num(f.bathrooms),
-    minPropertySize: num(f.minPropertySize), minLandSize: num(f.minLandSize), furnishing: str(f.furnishing),
+    minPropertySize: num(f.minPropertySize), minLandSize: num(f.minLandSize),
+    areaUnit: (AREA_UNITS as readonly string[]).includes(str(f.areaUnit) ?? "") ? (str(f.areaUnit) as AreaUnit) : undefined, furnishing: str(f.furnishing),
     amenities: amenities ? amenities.split(',').map((a) => a.trim()).filter(Boolean) : undefined,
     availableNow: flag(f.availableNow), reference: str(f.reference), parking: num(f.parking),
     currency: cur === 'BZD' || cur === 'USD' ? cur : undefined,
