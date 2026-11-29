@@ -22,6 +22,8 @@ export interface JobSearchQuery {
   experienceLevel?: string;
   educationLevel?: string;
   postedWithinDays?: number;
+  /** Only listings published strictly after this instant (used by saved-search alerts). */
+  publishedAfter?: Date;
   closingSoon?: boolean;
   sort?: string;
   page?: number;
@@ -73,6 +75,7 @@ export class JobDiscoveryService {
       since.setUTCDate(since.getUTCDate() - query.postedWithinDays);
       and.push({ publishedAt: { gte: since } });
     }
+    if (query.publishedAfter) and.push({ publishedAt: { gt: query.publishedAfter } });
     if (query.closingSoon) {
       const soon = new Date();
       soon.setUTCDate(soon.getUTCDate() + 7);
