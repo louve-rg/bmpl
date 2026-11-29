@@ -116,4 +116,36 @@ describe('saved-search alerts', () => {
     await alerts.runOnce();
     expect(await inbox(b.id)).toHaveLength(0);
   });
+
+  it('never alerts a user about their OWN job or listing, but still alerts others', async () => {
+    const s = uniq();
+    const empEmail = `ownemp_${s}@ex.bz`;
+    const ownEmail = `ownprop_${s}@ex.bz`;
+    const emp = await register(empEmail);
+    const own = await register(ownEmail);
+    for (const [u, roleCode] of [[emp, 'EMPLOYER'], [own, 'PROPERTY_OWNER']] as const) {
+      await ctx.prisma.userRole.create({ data: { userId: u.id, roleCode, status: 'APPROVED', approvedAt: new Date() } });
+    }
+    const employer = await login(empEmail, 'CustomerPass123');
+    const owner = await login(ownEmail, 'CustomerPass123');
+    expect((await put(employer, 'employer/profile', { companyName: `Own ${uniq()}`, contactEmail: `hr${uniq()}@acme.bz` })).status).toBe(200);
+    expect((await put(owner, 'property-owner/profile', { legalName: `Own ${uniq()}` })).status).toBe(200);
+    const other = await register(`other_${uniq()}@ex.bz`);
+
+    const save = (u: { cookies: string[] }, kind: string, filters: object) => post(u.cookies, 'saved-searches', { kind, name: 'mine', filters, alertsEnabled: true });
+    expect((await save(emp, 'JOBS', { city: 'Orange Walk' })).status).toBe(201);
+    expect((await save(own, 'PROPERTIES', { locality: 'Corozal' })).status).toBe(201);
+    expect((await save(other, 'JOBS', { city: 'Orange Walk' })).status).toBe(201);
+    expect((await save(other, 'PROPERTIES', { locality: 'Corozal' })).status).toBe(201);
+    await wait(25);
+
+    await publishJob(employer, 'Orange Walk');
+    await publishHome(owner, 'Corozal');
+    await wait(25);
+    await alerts.runOnce();
+
+    expect((await inbox(emp.id)).filter((r) => r.notification.event?.startsWith('SAVED_SEARCH'))).toHaveLength(0);
+    expect((await inbox(own.id)).filter((r) => r.notification.event?.startsWith('SAVED_SEARCH'))).toHaveLength(0);
+    expect((await inbox(other.id)).filter((r) => r.notification.event?.startsWith('SAVED_SEARCH')).map((r) => r.notification.event).sort()).toEqual(['SAVED_SEARCH_JOB_MATCH', 'SAVED_SEARCH_PROPERTY_MATCH']);
+  });
 });
