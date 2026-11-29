@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, type ApiError } from '../../../lib/api';
 import { Alert, Badge, Card, EmptyState, PageHeader, Select, Spinner } from '../../../components/ui';
 import { adminCrumbs } from '../../../lib/admin-nav';
+import { money } from '../../../lib/money';
 
 /* --------------------------------------------------------------- types */
 
@@ -54,7 +55,6 @@ type LoadState = 'loading' | 'ready' | 'error' | 'forbidden';
 
 /* --------------------------------------------------------------- helpers */
 
-const money = (c: number) => '$' + (c / 100).toFixed(2);
 const int = (n: number) => n.toLocaleString('en-US');
 
 function apiStatus(err: unknown): number | undefined {

@@ -24,9 +24,7 @@ export interface AssignedVehicle {
 
 const ASSIGNED_STATUSES = new Set(['ASSIGNED', 'DRIVER_ACCEPTED', 'DRIVER_DECLINED']);
 
-export function money(n: number | null | undefined): string {
-  return n == null ? '—' : `$${(n / 100).toFixed(2)}`;
-}
+export { moneyOrDash as money } from './money';
 
 /** Street lines only — city and district get their own rows. */
 export function addressLines(a: PostalAddress | null): string {

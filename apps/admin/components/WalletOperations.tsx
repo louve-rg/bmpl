@@ -6,8 +6,8 @@ import { ADMIN_TEST_CREDIT_MAX_MINOR, type AdminStaleHoldsQuery } from '@bmpl/va
 import { api, type ApiError } from '../lib/api';
 import { Alert, Button, Card } from './ui';
 import { StatusBadge } from './StatusBadge';
+import { money } from '../lib/money';
 
-const money = (c: number) => `$${(c / 100).toFixed(2)}`;
 
 /**
  * The administrative wallet actions available from this console, and

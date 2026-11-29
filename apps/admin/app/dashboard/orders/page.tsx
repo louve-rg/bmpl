@@ -7,6 +7,7 @@ import { loadErrorMessage } from '../../../lib/load-error';
 import { StatusBadge } from '../../../components/StatusBadge';
 import { Alert, EmptyState, PageHeader, Spinner } from '../../../components/ui';
 import { adminCrumbs } from '../../../lib/admin-nav';
+import { money } from '../../../lib/money';
 
 interface OrderRow {
   id: string;
@@ -21,7 +22,6 @@ interface OrderRow {
   vendors: string[];
 }
 
-const money = (c: number) => `$${(c / 100).toFixed(2)}`;
 
 /** Read-only order visibility. No editing / fulfilment controls (M10). */
 export default function AdminOrdersPage() {

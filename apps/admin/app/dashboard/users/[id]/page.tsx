@@ -8,6 +8,7 @@ import { Badge, Breadcrumbs, Card } from '../../../../components/ui';
 import { adminCrumbs } from '../../../../lib/admin-nav';
 import { AccountActions, RoleActions } from './RoleActions';
 import { TestFlagCard } from './TestFlagCard';
+import { money } from '../../../../lib/money';
 
 export const dynamic = 'force-dynamic';
 
@@ -34,7 +35,6 @@ interface WalletAccount {
   cachedBalanceMinor: number;
 }
 
-const money = (c: number) => `$${(c / 100).toFixed(2)}`;
 
 export default async function UserDetailPage({ params }: { params: { id: string } }) {
   const res = await serverGet<UserDetail>(`/admin/users/${params.id}`);

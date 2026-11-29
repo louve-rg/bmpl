@@ -1,4 +1,5 @@
 import { releaseReservationsSchema } from '@bmpl/validation';
+import { money } from './money';
 
 /**
  * Admin order resolution (WS6): the shape GET /admin/orders/:id returns for
@@ -40,7 +41,6 @@ export function reasonError(reason: string): string | null {
   return reason.trim().length > REASON_MAX ? `Keep the reason under ${REASON_MAX} characters.` : `Say why, in at least ${REASON_MIN} characters.`;
 }
 
-const money = (c: number) => `$${(c / 100).toFixed(2)}`;
 
 /**
  * What the SERVER says it returned to the customer (escrowReturnedMinor, minor
