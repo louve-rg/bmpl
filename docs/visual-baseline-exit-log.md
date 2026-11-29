@@ -651,6 +651,42 @@ update-mode trigger exists yet) — is
   same PR+review+merge path as any other change — never bundled silently
   inside an unrelated feature PR.
 
+### Confirmed not a violation: admin dispatch list table (MDF-424, 2026-11-29)
+
+`/dashboard/dispatch`, the delivery table card (`div.overflow-x-auto` inside
+the glass root). The sweep reported ambiguous readings with "ratio would
+FAIL" on its text (the em-dash 2.29, fee 2.29, date 2.29, header cells,
+"View →" 1.9-2.1). Each was measured in the browser on origin/main
+(de0deff3), 1440px, SUPER_ADMIN, local scratch DB, from the element's
+computed colour, its effective opacity and the alpha-composited ancestor
+backgrounds, with the WCAG formula. None is a violation:
+
+| Cell | Computed colour | Background | Ratio | Needs |
+| --- | --- | --- | --- | --- |
+| em dash, fee, date (`td.text-xs.text-slate-600`) | rgb(71,85,105) | rgb(255,255,255) | 7.58 | 4.5 |
+| vendor, district/city `td` | rgb(71,85,105) | rgb(255,255,255) | 7.58 | 4.5 |
+| "View →" link (`text-belize-blue`, 14px semibold) | rgb(30,64,175) | rgb(255,255,255) | 8.72 | 4.5 |
+| header cells (Order, Vendor, District / City, Status, Driver, Fee, Created) | rgb(100,116,139) | rgb(248,250,252) | 4.55 | 4.5 |
+| order number line | rgb(15,23,42) | rgb(255,255,255) | 17.85 | 4.5 |
+| order sub-line (`text-xs text-slate-500`) | rgb(100,116,139) | rgb(255,255,255) | 4.76 | 4.5 |
+| status pill (pending assignment) | rgb(71,85,105) | rgb(241,245,249) | 6.92 | 4.5 |
+
+Every effective alpha was 1.00. Mechanism of the false reading: the sampler
+measured the right element against the right background, through glyphs
+that never reach full opacity. A 12px em dash is a one-pixel anti-aliased
+stroke, so every sampled pixel is a partial blend (dominantShare 0). A ~50%
+blend of rgb(71,85,105) over white is rgb(163,170,180), 2.34:1, against the
+reported 2.29. A reading that matches the blended prediction rather than the
+full-opacity one is an anti-aliasing artifact, not a contrast result.
+
+The header cells pass by a small margin (4.55 against 4.5): they are not
+broken, but any change that darkens their background or lightens
+`text-slate-500` would take them below AA.
+
+No colour changed and nothing was added to `contrast-known-violations.json`.
+(An earlier attempt, #976, set `data-theme="light"` on the card; it changed
+no rendered colour and was closed.)
+
 ## Run log
 
 | Date | Run ID | Result | Notes |
