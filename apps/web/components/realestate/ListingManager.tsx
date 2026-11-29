@@ -279,7 +279,10 @@ function AssignAgent({
         </p>
       ) : null}
       <form onSubmit={submit} className="space-y-3">
-        <Field label="Agent profile ID">
+        <Field
+          label="Agent profile ID"
+          hint="Ask the agent for this. They can copy it from Dashboard → Real-Estate Agent → Agent Profile."
+        >
           <Input value={agentProfileId} onChange={(e) => setAgentProfileId(e.target.value)} placeholder="Agent profile ID" />
         </Field>
         <Button type="submit" size="sm" variant="outline" disabled={busy}>

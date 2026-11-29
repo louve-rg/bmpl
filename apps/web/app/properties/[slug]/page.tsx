@@ -22,7 +22,7 @@ import {
   tenureLabel,
   areaUnitLabel,
   propertyTypeLabel,
-  fmtDate,
+  fmtDateOnly,
 } from '../../../lib/realestate';
 
 export const dynamic = 'force-dynamic';
@@ -107,7 +107,7 @@ export default async function PropertyDetailPage({ params }: { params: { slug: s
                   <Fact label="Tenure" value={p.tenure ? tenureLabel(p.tenure) : null} />
                   <Fact label="Year built" value={p.yearBuilt != null ? String(p.yearBuilt) : null} />
                   <Fact label="Condition" value={p.condition} />
-                  <Fact label="Available" value={p.availabilityDate ? fmtDate(p.availabilityDate) : null} />
+                  <Fact label="Available" value={p.availabilityDate ? fmtDateOnly(p.availabilityDate) : null} />
                 </div>
               </Card>
 

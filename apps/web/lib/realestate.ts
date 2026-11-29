@@ -718,6 +718,19 @@ export function fmtDate(iso: string | null | undefined): string {
     : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
+/**
+ * Calendar date for DATE-ONLY values the API stores as UTC midnight (viewing
+ * dates, availability dates). Formatted in UTC so the day never shifts for a
+ * viewer west of UTC (Belize is UTC-6). Use fmtDate for real timestamps.
+ */
+export function fmtDateOnly(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime())
+    ? '—'
+    : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
+}
+
 export function fmtDateTime(iso: string | null | undefined): string {
   if (!iso) return '—';
   const d = new Date(iso);
