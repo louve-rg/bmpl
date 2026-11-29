@@ -58,7 +58,12 @@ export function notificationHref(
   const isDriverApplication = str(d.roleCode) === 'DELIVERY_DRIVER';
 
   // Messaging is unambiguous across audiences — the thread is the thread.
-  if (conversationId) return `/dashboard/messages?conversation=${conversationId}`;
+  // `c`, not `conversation`: apps/web/app/dashboard/messages/page.tsx only
+  // ever reads `search.get('c')` (the same param MessageButton's own
+  // post-open redirect and the shipping recipient/courier links already
+  // use) -- `conversation` reached no code at all, so clicking a MESSAGE
+  // notification landed on the messages list with nothing preselected.
+  if (conversationId) return `/dashboard/messages?c=${conversationId}`;
 
   if (audience === 'DRIVER') {
     // A driver's delivery notification is always about work they must act on,

@@ -10,6 +10,24 @@ import VendorOrderDetailPage from './page';
 
 vi.mock('next/navigation', () => ({
   useParams: () => ({ id: 'vo_1' }),
+  useRouter: () => ({ push: vi.fn() }),
+}));
+
+/**
+ * WS-E piece 2: the vendor's own order detail page gains the "Message
+ * customer" link MessageButton already provides -- same component the
+ * customer's own order page uses for the matching "Message vendor" button
+ * (apps/web/app/orders/[id]/page.tsx). Stubbed with a prop-capturing mock,
+ * same convention as dashboard/driver/jobs/[id]/page.test.tsx, so this test
+ * pins the WIRING (which vendor-order id, which label) without re-testing
+ * MessageButton's own open/navigate behaviour.
+ */
+const messageButtonCalls: Record<string, unknown>[] = [];
+vi.mock('../../../../components/messaging/MessageButton', () => ({
+  MessageButton: (props: Record<string, unknown>) => {
+    messageButtonCalls.push(props);
+    return null;
+  },
 }));
 
 /**
@@ -82,6 +100,7 @@ afterEach(() => {
   root = null;
   container = null;
   apiGet.mockReset();
+  messageButtonCalls.length = 0;
   vi.clearAllMocks();
 });
 
@@ -196,5 +215,25 @@ describe('VendorOrderDetailPage — the header stops lying once the delivery is 
     await flush();
 
     expect(container!.textContent).toContain('PICKED UP');
+  });
+});
+
+describe('VendorOrderDetailPage — message the customer (WS-E piece 2)', () => {
+  it('wires MessageButton to this vendor-order, labelled from the vendor’s side', async () => {
+    apiGet.mockResolvedValue(baseVendorOrder(null));
+    mount();
+    await flush();
+
+    expect(messageButtonCalls).toHaveLength(1);
+    expect(messageButtonCalls[0]).toMatchObject({ kind: 'vendor-order', id: 'vo_1', label: 'Message customer' });
+  });
+
+  it('still wires it for a PICKUP vendor-order, which has no delivery address card', async () => {
+    apiGet.mockResolvedValue({ ...baseVendorOrder(null), deliveryMethod: 'PICKUP' as const, delivery: null });
+    mount();
+    await flush();
+
+    expect(messageButtonCalls).toHaveLength(1);
+    expect(messageButtonCalls[0]).toMatchObject({ kind: 'vendor-order', id: 'vo_1' });
   });
 });

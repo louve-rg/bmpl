@@ -70,10 +70,13 @@ describe('notificationHref — no specific target', () => {
     expect(notificationHref({ data: { orderId: '' } })).toBeNull();
   });
 
-  it('routes messaging the same way for everyone', () => {
+  it('routes messaging the same way for everyone, to the `c` param the messages page actually reads', () => {
+    // WS-E piece 2: this pinned `?conversation=c1` until today -- the page
+    // (apps/web/app/dashboard/messages/page.tsx) only ever reads `c`, so a
+    // MESSAGE notification's click target reached no code at all.
     const n = { category: 'MESSAGE', data: { conversationId: 'c1' } };
     for (const a of ['CUSTOMER', 'VENDOR', 'DRIVER'] as const) {
-      expect(notificationHref(n, a)).toBe('/dashboard/messages?conversation=c1');
+      expect(notificationHref(n, a)).toBe('/dashboard/messages?c=c1');
     }
   });
 });
