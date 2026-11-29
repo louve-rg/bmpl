@@ -1,5 +1,6 @@
 import { BadRequestException, Controller, Get, Param, Query } from '@nestjs/common';
-import { AREA_UNITS, type AreaUnit } from '@bmpl/shared';
+import { AREA_UNITS, asDistrict, type AreaUnit } from '@bmpl/shared';
+import { AgentSpecialty } from '@bmpl/database';
 import { Public } from '../common/decorators';
 import { PropertyDiscoveryService } from './property-discovery.service';
 import { AgentService } from './agent.service';
@@ -68,6 +69,20 @@ export class PropertyPublicController {
       sort,
       page: page ? Number(page) : 1,
     });
+  }
+
+  // ---- directories: static routes before :slug ----
+  @Get('agents')
+  agentDirectory(@Query('q') q?: string, @Query('district') district?: string, @Query('specialty') specialty?: string, @Query('page') page?: string) {
+    if (district && !asDistrict(district)) throw new BadRequestException('Unknown district.');
+    if (specialty && !(Object.values(AgentSpecialty) as string[]).includes(specialty)) throw new BadRequestException('Unknown specialty.');
+    return this.agents.publicDirectory({ q, district: asDistrict(district) ?? undefined, specialty: specialty as AgentSpecialty | undefined, page: Math.max(1, Math.floor(Number(page)) || 1) });
+  }
+
+  @Get('agencies')
+  agencyDirectory(@Query('q') q?: string, @Query('district') district?: string, @Query('page') page?: string) {
+    if (district && !asDistrict(district)) throw new BadRequestException('Unknown district.');
+    return this.agencies.publicDirectory({ q, district: asDistrict(district) ?? undefined, page: Math.max(1, Math.floor(Number(page)) || 1) });
   }
 
   // ---- static routes before :slug ----
