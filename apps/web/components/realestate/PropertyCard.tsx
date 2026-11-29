@@ -8,6 +8,7 @@ import {
   formatPrice,
   locationLabel,
   furnishingLabel,
+  areaUnitLabel,
 } from '../../lib/realestate';
 
 /** Purpose + type badge pair, shared by cards and detail. */
@@ -93,7 +94,7 @@ export function PropertyCard({ property, showSave = true }: { property: Property
           {property.bathrooms != null && <Feature icon="M4 12h16v3a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4v-3ZM6 12V6a2 2 0 0 1 4 0">{property.bathrooms} ba</Feature>}
           {area != null && (
             <Feature icon="M4 4h16v16H4V4Zm0 6h16M10 4v16">
-              {area.toLocaleString()} {property.areaUnit ? `${property.areaUnit.replace('SQ_', '').toLowerCase()}` : ''}
+              {area.toLocaleString()} {areaUnitLabel(property.areaUnit)}
             </Feature>
           )}
           {property.furnishing && property.furnishing !== 'NOT_APPLICABLE' && (
