@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
-import { propertyModerateSchema, resolvePropertyReportSchema, type PropertyModerateInput, type ResolvePropertyReportInput } from '@bmpl/validation';
+import { propertyModerateSchema, resolvePropertyReportSchema, adminAgencyModerateSchema, type PropertyModerateInput, type ResolvePropertyReportInput, type AdminAgencyModerateInput } from '@bmpl/validation';
 import { ZodBody } from '../common/zod-validation.pipe';
 import { CurrentUser, RequirePermission } from '../common/decorators';
 import type { AuthContext } from '../common/auth-context';
@@ -66,6 +66,27 @@ export class AdminPropertiesController {
   }
 
   // ---- agent moderation ----
+  @Get('agencies')
+  @RequirePermission('agencies.read')
+  agencies(@Query('status') status?: string) {
+    return this.admin.listAgencies(status);
+  }
+  @Get('agencies/:id')
+  @RequirePermission('agencies.read')
+  agency(@Param('id') id: string) {
+    return this.admin.agencyDetail(id);
+  }
+  @Post('agencies/:id/suspend')
+  @RequirePermission('agencies.moderate')
+  suspendAgency(@CurrentUser() u: AuthContext, @Param('id') id: string, @Body(ZodBody(adminAgencyModerateSchema)) b: AdminAgencyModerateInput) {
+    return this.admin.setAgencyApproval({ userId: u.userId }, id, 'SUSPENDED', b.reason ?? undefined);
+  }
+  @Post('agencies/:id/restore')
+  @RequirePermission('agencies.moderate')
+  restoreAgency(@CurrentUser() u: AuthContext, @Param('id') id: string, @Body(ZodBody(adminAgencyModerateSchema)) b: AdminAgencyModerateInput) {
+    return this.admin.setAgencyApproval({ userId: u.userId }, id, 'APPROVED', b.reason ?? undefined);
+  }
+
   @Get('agents')
   @RequirePermission('real_estate_agents.read')
   agents(@Query('status') status?: string) {

@@ -59,6 +59,8 @@ export class PropertyDiscoveryService {
       status: { in: includeSold ? ['PUBLISHED', 'UNDER_OFFER', 'SOLD', 'RENTED'] : ['PUBLISHED', 'UNDER_OFFER'] },
       ownerProfile: { approvalStatus: 'APPROVED' },
       OR: [{ agentProfileId: null }, { agentProfile: { approvalStatus: 'APPROVED' } }],
+      // A suspended agency takes its listings off the public site (restore brings them back).
+      AND: [{ OR: [{ agencyId: null }, { agency: { approvalStatus: 'APPROVED' } }] }],
     };
   }
 
