@@ -751,6 +751,7 @@ model User {
   realEstateAgentProfile     RealEstateAgentProfile?   @relation("UserRealEstateAgentProfile")
   agencyProfile              AgencyProfile?            @relation("UserAgencyManager")
   savedProperties            SavedProperty[]
+  savedSearches              SavedSearch[]
   recentlyViewedProperties   RecentlyViewedProperty[]
   propertyEnquiries          PropertyEnquiry[]         @relation("EnquirerEnquiries")
   propertyViewingRequests    PropertyViewingRequest[]  @relation("RequesterViewings")
@@ -6626,4 +6627,30 @@ model FinancialActivation {
   updatedById      String?
   updatedAt        DateTime @updatedAt
   createdAt        DateTime @default(now())
+}
+
+// ---- Saved searches (Belize Connect jobs + Real Estate homes) ----
+// A user's named, replayable filter set for the public search. `filters` holds the
+// same flat query keys the public GET /jobs or GET /properties accepts (validated
+// against a per-kind whitelist in @bmpl/validation), so a client replays it as-is.
+// alertsEnabled is only a preference here; delivery is a separate sweeper.
+enum SavedSearchKind {
+  JOBS
+  PROPERTIES
+}
+
+model SavedSearch {
+  id            String          @id @default(cuid())
+  userId        String
+  user          User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind          SavedSearchKind
+  name          String
+  filters       Json
+  alertsEnabled Boolean         @default(false)
+  lastAlertedAt DateTime?
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  @@index([userId, kind, createdAt])
+  @@map("saved_searches")
 }
