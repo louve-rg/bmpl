@@ -197,7 +197,7 @@ export default function SendMoneyPage() {
   return (
     <>
       <div className="container-bmpl max-w-xl py-10">
-        <Link href="/wallet" className="text-sm text-belize-blue hover:underline">
+        <Link href="/wallet" className="text-sm text-[color:var(--bmpl-link)] hover:underline">
           ← Wallet
         </Link>
 
