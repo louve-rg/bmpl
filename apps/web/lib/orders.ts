@@ -160,6 +160,11 @@ export const ordersApi = {
     api.post<{ id: string; status: string }>(`/vendor/orders/${vendorOrderId}/start-preparing`),
   vendorMarkReady: (vendorOrderId: string) =>
     api.post<{ id: string; status: string }>(`/vendor/orders/${vendorOrderId}/ready`),
+  // VEND-ORDER-DECLINE: the vendor cannot fulfil this vendor-order. `reason`
+  // is optional, shown to the customer, and never reaches a driver or
+  // carrier (apps/api/src/orders/vendor-fulfilment.service.ts's own decline()).
+  vendorDecline: (vendorOrderId: string, reason: string | null) =>
+    api.post<{ id: string; status: string }>(`/vendor/orders/${vendorOrderId}/decline`, { reason: reason ?? undefined }),
   // Pickup fulfilment (M18.1) — PICKUP vendor-orders only.
   vendorConfirmPickup: (vendorOrderId: string, pin: string) =>
     api.post<{ status: string }>(`/vendor/orders/${vendorOrderId}/confirm-pickup`, { pin }),
