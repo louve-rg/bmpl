@@ -225,6 +225,38 @@ interface AgentDetail {
   createdAt?: string;
 }
 
+interface AgencyListItem {
+  id: string;
+  name: string;
+  slug: string;
+  district: string | null;
+  city: string | null;
+  contactEmail: string;
+  approvalStatus: string;
+  agentCount: number;
+  listingCount: number;
+  createdAt: string;
+}
+
+interface AgencyDetail {
+  id: string;
+  name: string;
+  legalName: string | null;
+  slug: string;
+  description: string | null;
+  contactEmail: string;
+  contactPhone: string | null;
+  website: string | null;
+  district: string | null;
+  addressLine1: string | null;
+  city: string | null;
+  approvalStatus: string;
+  agentCount: number;
+  listingCount: number;
+  listingsByStatus: Array<{ status: string; count: number }>;
+  createdAt?: string;
+}
+
 interface PropertyAnalytics {
   activeListings: number;
   approvalBacklog: number;
@@ -240,7 +272,7 @@ interface PropertyAnalytics {
 }
 
 type ModerateAction = 'APPROVE' | 'REJECT' | 'REQUEST_INFO' | 'UNPUBLISH' | 'SUSPEND' | 'RESTORE' | 'ARCHIVE';
-type Tab = 'moderation' | 'listings' | 'reports' | 'owners' | 'agents' | 'analytics';
+type Tab = 'moderation' | 'listings' | 'reports' | 'owners' | 'agents' | 'agencies' | 'analytics';
 
 function apiStatus(err: unknown): number | undefined {
   return typeof err === 'object' && err !== null ? (err as ApiError).status : undefined;
@@ -296,25 +328,22 @@ const TABS: Array<{ key: Tab; label: string }> = [
   { key: 'reports', label: 'Reports' },
   { key: 'owners', label: 'Owners' },
   { key: 'agents', label: 'Agents' },
+  { key: 'agencies', label: 'Agencies' },
   { key: 'analytics', label: 'Analytics' },
 ];
 
 export default function PropertiesPage() {
   const [tab, setTab] = useState<Tab>('moderation');
-  const [perms, setPerms] = useState({ canModerateProperties: false, canModerateOwners: false, canModerateAgents: false });
+  const [perms, setPerms] = useState({ canModerateProperties: false, canModerateOwners: false, canModerateAgents: false, canModerateAgencies: false });
 
-  // Three DIFFERENT permissions, not one boolean: properties.moderate (listing
+  // Four DIFFERENT permissions, not one boolean: properties.moderate (listing
   // moderation + report resolution), property_owners.moderate (owner suspend/
-  // restore) and real_estate_agents.moderate (agent suspend/restore). Only
-  // one tab is ever mounted at a time, so fetched once here rather than per
-  // tab. /me returns the same grant rows the PermissionsGuard evaluates, so
-  // what this screen shows and what the API enforces cannot disagree. On any
-  // doubt (request fails, field absent) every action stays hidden: fail
-  // closed. NOTE: this page has no agencies moderation UI at all today — the
-  // agency shown on a property is a read-only badge, and no admin/properties
-  // endpoint exists for agencies.moderate/agencies.read (checked the
-  // controller directly) — so there is nothing to gate for it, and adding a
-  // check would be dead code.
+  // restore), real_estate_agents.moderate (agent suspend/restore) and
+  // agencies.moderate (agency suspend/restore). Only one tab is ever mounted
+  // at a time, so fetched once here rather than per tab. /me returns the
+  // same grant rows the PermissionsGuard evaluates, so what this screen
+  // shows and what the API enforces cannot disagree. On any doubt (request
+  // fails, field absent) every action stays hidden: fail closed.
   useEffect(() => {
     api
       .get<{ adminPermissions?: string[] }>('/me')
@@ -324,9 +353,10 @@ export default function PropertiesPage() {
           canModerateProperties: held.includes('properties.moderate'),
           canModerateOwners: held.includes('property_owners.moderate'),
           canModerateAgents: held.includes('real_estate_agents.moderate'),
+          canModerateAgencies: held.includes('agencies.moderate'),
         });
       })
-      .catch(() => setPerms({ canModerateProperties: false, canModerateOwners: false, canModerateAgents: false }));
+      .catch(() => setPerms({ canModerateProperties: false, canModerateOwners: false, canModerateAgents: false, canModerateAgencies: false }));
   }, []);
 
   return (
@@ -365,6 +395,7 @@ export default function PropertiesPage() {
       {tab === 'reports' && <ReportsTab canModerate={perms.canModerateProperties} />}
       {tab === 'owners' && <OwnersTab canModerate={perms.canModerateOwners} />}
       {tab === 'agents' && <AgentsTab canModerate={perms.canModerateAgents} />}
+      {tab === 'agencies' && <AgenciesTab canModerate={perms.canModerateAgencies} />}
       {tab === 'analytics' && <AnalyticsTab />}
     </div>
   );
@@ -1480,17 +1511,164 @@ function AgentsTab({ canModerate }: { canModerate: boolean }) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Agencies                                                            */
+/* ------------------------------------------------------------------ */
+
+function AgenciesTab({ canModerate }: { canModerate: boolean }) {
+  const [status, setStatus] = useState('');
+  const [items, setItems] = useState<AgencyListItem[]>([]);
+  const [listState, setListState] = useState<ListState>('loading');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setListState('loading');
+    try {
+      const qs = status ? `?status=${status}` : '';
+      const rows = await api.get<AgencyListItem[]>(`/admin/properties/agencies${qs}`);
+      setItems(rows);
+      setListState('ready');
+      setSelectedId((prev) => (prev && rows.some((r) => r.id === prev) ? prev : rows[0]?.id ?? null));
+    } catch (err) {
+      setListState(apiStatus(err) === 403 ? 'forbidden' : 'error');
+    }
+  }, [status]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const onChanged = useCallback((updated: AgencyDetail) => {
+    setItems((prev) => prev.map((a) => (a.id === updated.id ? { ...a, approvalStatus: updated.approvalStatus } : a)));
+    setNotice(`${updated.name} is now ${propertyStatusLabel(updated.approvalStatus)}.`);
+  }, []);
+
+  if (listState === 'forbidden') {
+    return (
+      <Alert tone="warning" title="You don't have permission">
+        You do not have the <code>agencies.read</code> permission required to view agencies.
+      </Alert>
+    );
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-end gap-4 rounded-bmpl-xl border border-slate-200 bg-white p-4">
+        <div className="min-w-[12rem]">
+          <Field label="Status" htmlFor="agency-status">
+            <Select id="agency-status" value={status} onChange={(e) => setStatus(e.target.value)}>
+              {PRINCIPAL_STATUS_OPTIONS.map((o) => (
+                <option key={o.value || 'all'} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        </div>
+      </div>
+
+      {notice && (
+        <Alert tone="success">
+          <div className="flex items-center justify-between gap-3">
+            <span>{notice}</span>
+            <button type="button" onClick={() => setNotice(null)} className="text-xs font-semibold underline">
+              Dismiss
+            </button>
+          </div>
+        </Alert>
+      )}
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]">
+        {/* data-theme="light" resets the adaptive-token scope for this
+            subtree, same reason as the listings list above. */}
+        <div data-theme="light" className="rounded-bmpl-xl border border-slate-200 bg-white">
+          {listState === 'loading' ? (
+            <div className="flex items-center gap-2 p-4 text-sm text-slate-500">
+              <Spinner className="h-4 w-4" /> Loading agencies…
+            </div>
+          ) : listState === 'error' ? (
+            <div className="p-4">
+              <Alert tone="error">
+                Could not load agencies.{' '}
+                <button type="button" onClick={() => void load()} className="font-semibold underline">
+                  Retry
+                </button>
+              </Alert>
+            </div>
+          ) : items.length === 0 ? (
+            <div className="p-6">
+              <EmptyState title="No agencies" description="No agencies match the current filter." />
+            </div>
+          ) : (
+            <ul className="max-h-[72vh] divide-y divide-slate-100 overflow-y-auto">
+              {items.map((a) => {
+                const active = a.id === selectedId;
+                return (
+                  <li key={a.id}>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedId(a.id)}
+                      aria-current={active ? 'true' : undefined}
+                      className={`flex w-full flex-col gap-1.5 px-4 py-3.5 text-left transition ${
+                        active ? 'bg-blue-50' : 'hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="flex items-start gap-2">
+                        <span className="min-w-0 flex-1 truncate text-sm font-semibold text-belize-navy">{a.name}</span>
+                        <StatusBadge status={a.approvalStatus} />
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs text-[color:var(--bmpl-text-muted-strong)]">
+                        {districtLabel(a.district) && <span>{districtLabel(a.district)}</span>}
+                        <span aria-hidden>·</span>
+                        <span>
+                          {num(a.agentCount)} {a.agentCount === 1 ? 'agent' : 'agents'}
+                        </span>
+                        <span aria-hidden>·</span>
+                        <span>
+                          {num(a.listingCount)} {a.listingCount === 1 ? 'listing' : 'listings'}
+                        </span>
+                      </div>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+
+        {selectedId ? (
+          <PrincipalDetailPanel<AgencyDetail> key={selectedId} kind="agencies" id={selectedId} onChanged={onChanged} canModerate={canModerate} />
+        ) : (
+          listState === 'ready' && (
+            <div className="rounded-bmpl-xl border border-slate-200 bg-white p-6">
+              <EmptyState title="No agency selected" description="Choose an agency to view details." />
+            </div>
+          )
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
 /* Owner / Agent detail (shared)                                       */
 /* ------------------------------------------------------------------ */
 
-type PrincipalKind = 'owners' | 'agents';
+type PrincipalKind = 'owners' | 'agents' | 'agencies';
 
 const PRINCIPAL_PERM: Record<PrincipalKind, string> = {
   owners: 'property_owners.moderate',
   agents: 'real_estate_agents.moderate',
+  agencies: 'agencies.moderate',
 };
 
-function PrincipalDetailPanel<T extends OwnerDetail | AgentDetail>({
+const PRINCIPAL_NOUN: Record<PrincipalKind, string> = {
+  owners: 'owner',
+  agents: 'agent',
+  agencies: 'agency',
+};
+
+function PrincipalDetailPanel<T extends OwnerDetail | AgentDetail | AgencyDetail>({
   kind,
   id,
   onChanged,
@@ -1546,7 +1724,7 @@ function PrincipalDetailPanel<T extends OwnerDetail | AgentDetail>({
   if (state === 'loading') {
     return (
       <div className="flex items-center gap-2 rounded-bmpl-xl border border-slate-200 bg-white p-6 text-sm text-slate-500">
-        <Spinner className="h-4 w-4" /> Loading {kind === 'owners' ? 'owner' : 'agent'}…
+        <Spinner className="h-4 w-4" /> Loading {PRINCIPAL_NOUN[kind]}…
       </div>
     );
   }
@@ -1554,7 +1732,7 @@ function PrincipalDetailPanel<T extends OwnerDetail | AgentDetail>({
     return (
       <div className="rounded-bmpl-xl border border-slate-200 bg-white p-4">
         <Alert tone="warning" title="You don't have permission">
-          You do not have permission to view this {kind === 'owners' ? 'owner' : 'agent'}.
+          You do not have permission to view this {PRINCIPAL_NOUN[kind]}.
         </Alert>
       </div>
     );
@@ -1563,7 +1741,7 @@ function PrincipalDetailPanel<T extends OwnerDetail | AgentDetail>({
     return (
       <div className="rounded-bmpl-xl border border-slate-200 bg-white p-4">
         <Alert tone="error">
-          Could not load this {kind === 'owners' ? 'owner' : 'agent'}.{' '}
+          Could not load this {PRINCIPAL_NOUN[kind]}.{' '}
           <button type="button" onClick={() => void load()} className="font-semibold underline">
             Retry
           </button>
@@ -1572,10 +1750,13 @@ function PrincipalDetailPanel<T extends OwnerDetail | AgentDetail>({
     );
   }
 
-  // Both members of the union share these fields; narrow the rest by `kind`.
+  // All three members of the union share these fields; narrow the rest by `kind`.
   const owner = kind === 'owners' ? (detail as unknown as OwnerDetail) : null;
   const agent = kind === 'agents' ? (detail as unknown as AgentDetail) : null;
-  const displayName = agent ? agent.displayName : owner ? owner.displayName ?? owner.legalName : '';
+  const agency = kind === 'agencies' ? (detail as unknown as AgencyDetail) : null;
+  const displayName = agent ? agent.displayName : owner ? owner.displayName ?? owner.legalName : agency ? agency.name : '';
+  const email = agent?.email ?? owner?.email ?? agency?.contactEmail ?? null;
+  const phone = agent?.phone ?? owner?.phone ?? agency?.contactPhone ?? null;
   const suspended = detail.approvalStatus === 'SUSPENDED';
 
   return (
@@ -1589,10 +1770,16 @@ function PrincipalDetailPanel<T extends OwnerDetail | AgentDetail>({
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[color:var(--bmpl-text-muted-strong)]">
           {agent?.agency && <span>{agent.agency.name}</span>}
-          {detail.email && <span>{detail.email}</span>}
-          {detail.phone && <span>{detail.phone}</span>}
+          {email && <span>{email}</span>}
+          {phone && <span>{phone}</span>}
           {agent?.licenseNumber && <span>Licence {agent.licenseNumber}</span>}
+          {agency?.website && <span>{agency.website}</span>}
           {districtLabel(detail.district) && <span>{districtLabel(detail.district)}</span>}
+          {agency && (
+            <span>
+              {num(agency.agentCount)} {agency.agentCount === 1 ? 'agent' : 'agents'}
+            </span>
+          )}
           {detail.createdAt && <span>Joined {relativeTime(detail.createdAt)}</span>}
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -1608,6 +1795,7 @@ function PrincipalDetailPanel<T extends OwnerDetail | AgentDetail>({
 
       <div className="space-y-4 p-4">
         {agent?.bio && <ExpandableText label="Bio" text={agent.bio} />}
+        {agency?.description && <ExpandableText label="Description" text={agency.description} />}
 
         <div>
           <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-[color:var(--bmpl-text-muted-strong)]">
