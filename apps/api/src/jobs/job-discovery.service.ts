@@ -100,12 +100,20 @@ export class JobDiscoveryService {
   }
 
   async publicDetail(slug: string) {
-    const job = await this.prisma.jobListing.findFirst({ where: { slug, ...this.baseWhere() }, select: { id: true } });
+    // A page that was public must still say so once it is over: PUBLISHED (even past its
+    // deadline) and CLOSED listings of an approved employer resolve, with an explicit
+    // availability. Drafts, rejected, archived and suspended listings still 404. Applying
+    // is refused server-side for anything but an open listing (applications.service).
+    const job = await this.prisma.jobListing.findFirst({
+      where: { slug, status: { in: ['PUBLISHED', 'CLOSED'] }, employerProfile: { approvalStatus: 'APPROVED' } },
+      select: { id: true, status: true, applicationDeadline: true },
+    });
     if (!job) throw new NotFoundException('Job not found.');
+    const availability: 'OPEN' | 'EXPIRED' | 'CLOSED' = job.status === 'CLOSED' ? 'CLOSED' : job.applicationDeadline && job.applicationDeadline < new Date() ? 'EXPIRED' : 'OPEN';
     const full = await this.jobs.serializeFull(job.id, false);
     const company = await this.employers.publicCompany((full.company as { slug: string }).slug).catch(() => null);
     const related = await this.related(job.id);
-    return { ...full, companyProfile: company, related };
+    return { ...full, availability, companyProfile: company, related };
   }
 
   private async related(jobId: string, limit = 6) {
