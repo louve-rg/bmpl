@@ -501,10 +501,13 @@ export function deadlineInfo(deadline: string | null | undefined): DeadlineInfo 
   if (!deadline) return null;
   const end = new Date(deadline);
   if (Number.isNaN(end.getTime())) return null;
+  // The deadline is a DATE the employer picked, stored at UTC midnight. Read
+  // its calendar day in UTC (not the viewer's zone, which shows the day before
+  // west of UTC) and compare it with the viewer's own calendar "today".
   const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const endDay = new Date(end.getFullYear(), end.getMonth(), end.getDate());
-  const days = Math.round((endDay.getTime() - startOfToday.getTime()) / 86_400_000);
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const endDay = Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate());
+  const days = Math.round((endDay - today) / 86_400_000);
   if (days < 0) return { label: 'Closed', closed: true, soon: false };
   if (days === 0) return { label: 'Closes today', closed: false, soon: true };
   if (days === 1) return { label: 'Closes tomorrow', closed: false, soon: true };
@@ -531,6 +534,19 @@ export function fmtDate(iso: string | null | undefined): string {
     : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
+/**
+ * For DATE-ONLY values (application deadline, start date) stored at UTC
+ * midnight: shows the calendar day that was entered. fmtDate renders in the
+ * viewer's zone and shows the PREVIOUS day anywhere west of UTC (Belize, UTC-6).
+ * Do not merge the two: real timestamps want fmtDate, date-only values want this.
+ */
+export function fmtDateOnly(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime())
+    ? '—'
+    : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
+}
 export function fmtDateTime(iso: string | null | undefined): string {
   if (!iso) return '—';
   const d = new Date(iso);
