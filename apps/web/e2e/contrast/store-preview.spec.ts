@@ -117,6 +117,27 @@ test.describe('contrast: vendor store preview', () => {
         }
       }
 
+      // CONTENT PRECONDITION, SCOPED TO ONE SUB-SECTION (god/Dwight,
+      // OVERNIGHT-MERGE-QUEUE, 2026-11-29), separate from this file's own
+      // MDF-357/#477 one-shot diagnostics above -- this route's primary
+      // content (the storefront itself) IS real; Dwight's audit flagged
+      // only the reviews section, which is 100% empty ("No reviews yet",
+      // ReviewList.tsx) at every width this fixture ran against. A targeted
+      // assertion, not a claim about the whole page: if a real review shows
+      // up instead, this throws so the gap (no dedicated coverage of a real
+      // review card) is visible rather than silently going unmeasured.
+      const reviewsEmptyForContentCheck = await page
+        .getByText('No reviews yet', { exact: true })
+        .first()
+        .waitFor({ state: 'visible', timeout: 10_000 })
+        .then(() => true)
+        .catch(() => false);
+      if (!reviewsEmptyForContentCheck) {
+        throw new Error(
+          `${ROUTE} at ${viewport}px: expected the real "No reviews yet" empty-state text in the reviews section (this route's fixture has no seeded review as of 2026-11-29) but it never appeared -- either a real review now exists (this spec has never measured a real review card and needs one added) or the section failed to render. Either way, do not treat this silently.`,
+        );
+      }
+
       const result = await sweepContrast(page);
       console.log(formatSweepReport(`web ${ROUTE} VENDOR @ ${viewport}px`, result));
       recordPassNames(result);

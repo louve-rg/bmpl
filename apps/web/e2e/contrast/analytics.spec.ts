@@ -123,6 +123,28 @@ test.describe('contrast: vendor analytics', () => {
       await settleForSnapshot(page);
       await page.waitForTimeout(500); // chart/KPI data settles after the initial paint, same page this standard's own debt was found on
 
+      // CONTENT PRECONDITION (god/Dwight, OVERNIGHT-MERGE-QUEUE, 2026-11-29):
+      // Dwight's audit found this route's real subject matter (sales) is
+      // 100% empty-state text ("No sales in this period.", page.tsx:266) at
+      // every width this fixture ran against -- real chrome, zero sales
+      // data, which the old `measuredCount > 0` check alone cannot tell
+      // apart from a genuinely populated chart. Declaring it loud rather
+      // than leaving the gap implicit: if this ever starts measuring real
+      // chart content instead, this throws, which is the correct outcome
+      // (the fixture now has sales data -- update this spec, don't silence
+      // the throw).
+      const salesEmpty = await page
+        .getByText('No sales in this period.', { exact: true })
+        .first()
+        .waitFor({ state: 'visible', timeout: 10_000 })
+        .then(() => true)
+        .catch(() => false);
+      if (!salesEmpty) {
+        throw new Error(
+          `${ROUTE} at ${viewport}px: expected the real "No sales in this period." empty-state text (this route's fixture has no seeded sales data as of 2026-11-29) but it never appeared -- either real sales data now exists (update this spec to measure it) or the chart failed to render. Either way, do not treat this silently.`,
+        );
+      }
+
       const result = await sweepContrast(page);
       console.log(formatSweepReport(`web ${ROUTE} VENDOR @ ${viewport}px`, result));
       recordPassNames(result);
