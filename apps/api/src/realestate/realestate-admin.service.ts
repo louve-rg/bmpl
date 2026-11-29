@@ -78,4 +78,42 @@ export class RealEstateAdminService {
     await this.notifications.createInApp({ userId: a.userId, type: 'ACCOUNT', category: 'ACCOUNT', title: status === 'SUSPENDED' ? 'Agent account suspended' : 'Agent account restored', body: reason ? `${status}: ${reason}` : `Your agent account was ${status.toLowerCase()}.`, data: { agentProfileId: id } });
     return this.agentDetail(id);
   }
+
+  // ---- agencies ----
+  async listAgencies(status?: string) {
+    const rows = await this.prisma.agencyProfile.findMany({
+      where: status ? { approvalStatus: status as never } : {},
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+      include: { _count: { select: { agents: true, listings: true } } },
+    });
+    return rows.map((a) => ({
+      id: a.id, name: a.name, slug: a.slug, district: a.district, city: a.city, contactEmail: a.contactEmail,
+      approvalStatus: a.approvalStatus, agentCount: a._count.agents, listingCount: a._count.listings, createdAt: a.createdAt,
+    }));
+  }
+
+  async agencyDetail(id: string) {
+    const a = await this.prisma.agencyProfile.findUnique({ where: { id }, include: { _count: { select: { agents: true, listings: true } } } });
+    if (!a) throw new NotFoundException('Agency not found.');
+    const byStatus = await this.prisma.propertyListing.groupBy({ by: ['status'], where: { agencyId: id }, _count: { _all: true } });
+    const { logoKey, bannerKey, _count, ...rest } = a;
+    return { ...rest, hasLogo: !!logoKey, hasBanner: !!bannerKey, agentCount: _count.agents, listingCount: _count.listings, listingsByStatus: byStatus.map((x) => ({ status: x.status, count: x._count._all })) };
+  }
+
+  /**
+   * Suspend or restore an agency. Suspending hides its public page and its listings
+   * from public search (discovery requires an approved agency); nothing is deleted and
+   * no listing status changes, so a restore brings everything straight back.
+   */
+  async setAgencyApproval(actor: Actor, id: string, status: 'APPROVED' | 'SUSPENDED', reason?: string) {
+    const a = await this.prisma.agencyProfile.findUnique({ where: { id } });
+    if (!a) throw new NotFoundException('Agency not found.');
+    if (a.approvalStatus !== status) {
+      await this.prisma.agencyProfile.update({ where: { id }, data: { approvalStatus: status } });
+      await this.audit.record({ action: 'AGENCY_PROFILE_UPSERTED', actorId: actor.userId, newValue: { agencyId: id, approvalStatus: status, previousStatus: a.approvalStatus, reason: reason ?? null } });
+      await this.notifications.createInApp({ userId: a.managerUserId, type: 'ACCOUNT', category: 'ACCOUNT', title: status === 'SUSPENDED' ? 'Agency suspended' : 'Agency restored', body: reason ? `${status}: ${reason}` : `Your agency was ${status.toLowerCase()}.`, data: { agencyId: id } });
+    }
+    return this.agencyDetail(id);
+  }
 }
