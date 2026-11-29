@@ -3,8 +3,6 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { Header } from '../../../components/landing/Header';
-import { Footer } from '../../../components/landing/Footer';
 import { Alert, Badge, Card, PageHeader, Spinner, StatusBadge } from '../../../components/ui';
 import { bzd, describeTransaction, walletApi, type WalletTransactionDetail } from '../../../lib/wallet';
 import type { ApiError } from '../../../lib/api';
@@ -37,8 +35,7 @@ export default function WalletTransactionDetailPage() {
 
   return (
     <>
-      <Header />
-      <main className="container-bmpl py-10">
+      <div className="container-bmpl py-10">
         <Link href="/wallet" className="text-sm text-belize-blue hover:underline">← Wallet</Link>
 
         {state === 'loading' && (
@@ -131,8 +128,7 @@ export default function WalletTransactionDetailPage() {
             </Card>
           </>
         )}
-      </main>
-      <Footer />
+      </div>
     </>
   );
 }

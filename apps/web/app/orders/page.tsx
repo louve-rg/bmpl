@@ -3,8 +3,6 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Header } from '../../components/landing/Header';
-import { Footer } from '../../components/landing/Footer';
 import { ordersApi, money, type OrderListItem } from '../../lib/orders';
 import { OrderStatusBadge } from '../../components/orders/OrderStatusBadge';
 import type { ApiError } from '../../lib/api';
@@ -30,8 +28,7 @@ export default function OrdersPage() {
 
   return (
     <>
-      <Header />
-      <main className="container-bmpl py-10">
+      <div className="container-bmpl py-10">
         <PageHeader title="Your orders" />
 
         {state === 'loading' && (
@@ -76,8 +73,7 @@ export default function OrdersPage() {
             ))}
           </ul>
         )}
-      </main>
-      <Footer />
+      </div>
     </>
   );
 }

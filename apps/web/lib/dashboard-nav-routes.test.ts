@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ROLE_DEFINITIONS } from '@bmpl/shared';
@@ -50,5 +50,20 @@ describe('shared dashboard navigation contract', () => {
     const all = Object.keys(ROLE_DEFINITIONS).map((c) => ({ roleCode: c as HeldRole['roleCode'], status: 'APPROVED' }));
     const shown = visibleRoleGroups(ROLE_GROUPS, all).map((g) => g.heading);
     expect(shown).toEqual(ROLE_GROUPS.filter((g) => g.requires.length > 0).map((g) => g.heading));
+  });
+});
+
+describe('base nav items outside /dashboard keep the sidebar (WS-D D1)', () => {
+  it('each one sits under a layout that renders the dashboard shell', () => {
+    const outside = [...BASE_NAV, ...ROLE_GROUPS.flatMap((g) => g.items)].filter((i) => !i.href.startsWith('/dashboard'));
+    expect(outside.length).toBeGreaterThan(0);
+    const bare = outside
+      .filter((i) => {
+        const seg = i.href.split('/')[1] ?? '';
+        const file = path.join(appDir, seg, 'layout.tsx');
+        return !existsSync(file) || !/dashboard\/layout/.test(readFileSync(file, 'utf8'));
+      })
+      .map((i) => i.href);
+    expect(bare).toEqual([]);
   });
 });

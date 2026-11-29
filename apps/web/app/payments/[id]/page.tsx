@@ -3,8 +3,6 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { Header } from '../../../components/landing/Header';
-import { Footer } from '../../../components/landing/Footer';
 import { paymentsApi, money, type PaymentDetail } from '../../../lib/payments';
 import { PaymentStatusBadge, HoldStatusBadge } from '../../../components/payments/PaymentStatusBadge';
 import type { ApiError } from '../../../lib/api';
@@ -52,8 +50,7 @@ export default function PaymentDetailPage() {
 
   return (
     <>
-      <Header />
-      <main className="container-bmpl py-10">
+      <div className="container-bmpl py-10">
         <Link href="/payments" className="text-sm text-belize-blue hover:underline">← Payments</Link>
 
         {state === 'loading' && (
@@ -150,8 +147,7 @@ export default function PaymentDetailPage() {
             </Card>
           </>
         )}
-      </main>
-      <Footer />
+      </div>
     </>
   );
 }
