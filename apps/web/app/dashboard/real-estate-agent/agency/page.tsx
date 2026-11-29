@@ -7,8 +7,10 @@ import {
   realEstateApi,
   type AgencyProfile,
   type AgencyProfileInput,
+  type AgentProfile,
 } from '../../../../lib/realestate';
 import { AgentGate } from '../../../../components/realestate/AgentGate';
+import { AgencyInvitesForAgent, AgencyMembership, AgencyTeam } from '../../../../components/realestate/AgencyTeam';
 import {
   Alert,
   Button,
@@ -23,13 +25,19 @@ import {
 
 export default function AgencyProfilePage() {
   const [agency, setAgency] = useState<AgencyProfile | null>(null);
+  const [profile, setProfile] = useState<AgentProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [forbidden, setForbidden] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      setAgency(await realEstateApi.agentDashboard.getAgency());
+      const [a, p] = await Promise.all([
+        realEstateApi.agentDashboard.getAgency(),
+        realEstateApi.agentDashboard.getProfile().catch(() => null),
+      ]);
+      setAgency(a);
+      setProfile(p);
     } catch (e) {
       const err = e as ApiError;
       if (err.status === 403) setForbidden(true);
@@ -60,11 +68,25 @@ export default function AgencyProfilePage() {
         description="Your agency's public profile and branding. Optional — leave blank if you work independently."
       />
       {agency ? (
-        <AssetManager agency={agency} onChanged={load} />
+        <>
+          <AssetManager agency={agency} onChanged={load} />
+          <AgencyTeam />
+          <ProfileForm agency={agency} onSaved={load} />
+        </>
+      ) : profile?.agency && profile.agencyId ? (
+        <AgencyMembership
+          agencyName={profile.agency.name}
+          agencySlug={profile.agency.slug}
+          agentProfileId={profile.id}
+          onLeft={load}
+        />
       ) : (
-        <Alert tone="info">Save your agency details below to enable logo and banner uploads.</Alert>
+        <>
+          <AgencyInvitesForAgent onJoined={load} />
+          <Alert tone="info">Save your agency details below to enable logo and banner uploads.</Alert>
+          <ProfileForm agency={agency} onSaved={load} />
+        </>
       )}
-      <ProfileForm agency={agency} onSaved={load} />
     </div>
   );
 }

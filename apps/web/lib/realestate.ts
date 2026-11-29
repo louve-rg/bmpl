@@ -416,6 +416,16 @@ export interface AgentProfile {
   photoUrl: string | null;
   agency: AgencyRef | null;
 }
+export interface AgencyMembers {
+  members: { id: string; slug: string; displayName: string; photoKey: string | null; approvalStatus: string; isActive: boolean }[];
+  invites: { id: string; status: 'PENDING'; createdAt: string; agent: { id: string; slug: string; displayName: string } }[];
+}
+export interface AgencyInviteForAgent {
+  id: string;
+  status: string;
+  createdAt: string;
+  agency: { id: string; slug: string; name: string; logoKey: string | null };
+}
 export interface AgentProfileInput {
   displayName: string;
   legalName?: string | null;
@@ -923,6 +933,17 @@ export const realEstateApi = {
     updateAgency: (body: AgencyProfileInput) =>
       api.put<AgencyProfile>('/real-estate-agent/agency', body),
     uploadAgencyAsset,
+    agencyMembers: () => api.get<AgencyMembers>('/real-estate-agent/agency/members'),
+    inviteAgent: (who: { agentProfileId: string } | { agentSlug: string }) =>
+      api.post<{ id?: string; status?: 'PENDING'; alreadyMember?: boolean }>('/real-estate-agent/agency/members', who),
+    cancelAgencyInvite: (inviteId: string) => api.del(`/real-estate-agent/agency/invites/${inviteId}`),
+    removeAgencyMember: (agentProfileId: string) =>
+      api.del<{ removed: boolean }>(`/real-estate-agent/agency/members/${agentProfileId}`),
+    agencyInvites: () => api.get<AgencyInviteForAgent[]>('/real-estate-agent/agency-invites'),
+    acceptAgencyInvite: (id: string) =>
+      api.post<{ agencyId: string; joined: true }>(`/real-estate-agent/agency-invites/${id}/accept`),
+    declineAgencyInvite: (id: string) =>
+      api.post<{ status: 'DECLINED' }>(`/real-estate-agent/agency-invites/${id}/decline`),
     assignments: (status?: string) =>
       api.get<AgentAssignment[]>(`/real-estate-agent/assignments${toQuery({ status })}`),
     acceptAssignment: (id: string) =>
