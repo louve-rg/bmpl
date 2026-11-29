@@ -15,6 +15,7 @@
     "test": "vitest run",
     "test:integration": "node test/run-integration.mjs",
     "smoke:storage": "node scripts/storage-smoke.mjs",
+    "recover:stranded-line-haul-handoffs": "node dist/scripts/recover-stranded-line-haul-handoffs.cli.js",
     "clean": "rimraf dist .turbo"
   },
   "dependencies": {
