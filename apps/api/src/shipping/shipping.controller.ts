@@ -778,6 +778,19 @@ export class AdminLogisticsController {
     return this.legDispatch.eligibleDriversForLeg(id);
   }
 
+  /**
+   * WS-A-EDWARD-DISPATCH: a sibling read alongside the bare array above —
+   * same permission, no new one — naming every plausible driver excluded
+   * from it and why. See ShipmentDispatchService.excludedDriversForLeg's
+   * own comment for the contract (agreed with Phyllis) and why this is a
+   * separate route rather than a wider response on the existing one.
+   */
+  @RequirePermission('logistics.operate')
+  @Get('legs/:id/excluded-drivers')
+  excludedDrivers(@Param('id') id: string) {
+    return this.legDispatch.excludedDriversForLeg(id);
+  }
+
   @RequirePermission('logistics.operate')
   @Post('legs/:id/assign')
   assignLeg(@CurrentUser() u: AuthContext, @Param('id') id: string, @Body(ZodBody(assignShipmentLegSchema)) dto: AssignShipmentLegInput) {
