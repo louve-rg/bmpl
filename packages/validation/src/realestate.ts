@@ -65,6 +65,13 @@ export const upsertAgencyProfileSchema = z.object({
 });
 export type UpsertAgencyProfileInput = z.infer<typeof upsertAgencyProfileSchema>;
 
+/** An agency manager invites an agent by profile id OR slug (exactly one). */
+export const inviteAgencyAgentSchema = z
+  .object({ agentProfileId: z.string().trim().min(1).max(64).optional(), agentSlug: z.string().trim().min(1).max(160).optional() })
+  .strict()
+  .refine((v) => Number(!!v.agentProfileId) + Number(!!v.agentSlug) === 1, 'Give exactly one of agentProfileId or agentSlug.');
+export type InviteAgencyAgentInput = z.infer<typeof inviteAgencyAgentSchema>;
+
 // ===========================================================================
 // Listings
 // ===========================================================================
