@@ -8,6 +8,7 @@ import { PropertyBadges, PropertyGrid } from '../../../components/realestate/Pro
 import { PropertyGallery } from '../../../components/realestate/PropertyGallery';
 import { SaveButton } from '../../../components/realestate/SaveButton';
 import { ShareListingButton } from '../../../components/realestate/ShareListingButton';
+import { PaymentEstimate } from '../../../components/realestate/PaymentEstimate';
 import { MapPreview } from '../../../components/maps/MapPreview';
 import { approximateMapPoint, videoEmbedUrl } from '../../../lib/property-map';
 import { CompareButton } from '../../../components/realestate/CompareButton';
@@ -111,6 +112,8 @@ export default async function PropertyDetailPage({ params }: { params: { slug: s
                   <Fact label="Available" value={p.availabilityDate ? fmtDateOnly(p.availabilityDate) : null} />
                 </div>
               </Card>
+
+              {p.purpose === 'FOR_SALE' && p.priceMinor ? <PaymentEstimate priceMinor={p.priceMinor} currency={p.currency} /> : null}
 
               <Card className="p-5">
                 <h2 className="text-lg font-bold text-belize-navy">Description</h2>
