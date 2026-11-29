@@ -871,7 +871,27 @@ function listerListingApi(base: ListerBase) {
   };
 }
 
+export interface SavedPropertySearch {
+  id: string;
+  kind: 'PROPERTIES';
+  name: string;
+  filters: Record<string, string>;
+  alertsEnabled: boolean;
+  lastAlertedAt: string | null;
+  createdAt: string;
+}
+
 export const realEstateApi = {
+  /* ---- saved searches (shared /saved-searches API, kind PROPERTIES) ---- */
+  savedSearches: {
+    list: () => api.get<SavedPropertySearch[]>('/saved-searches?kind=PROPERTIES'),
+    create: (name: string, filters: Record<string, string>, alertsEnabled: boolean) =>
+      api.post<SavedPropertySearch>('/saved-searches', { kind: 'PROPERTIES', name, filters, alertsEnabled }),
+    setAlerts: (id: string, alertsEnabled: boolean) =>
+      api.patch<SavedPropertySearch>(`/saved-searches/${id}`, { alertsEnabled }),
+    remove: (id: string) => api.del(`/saved-searches/${id}`),
+  },
+
   /* ---- public ---- */
   list: (query: string) => api.get<PropertyList>(`/properties${query}`),
   detail: (slug: string) => api.get<PropertyDetail>(`/properties/${encodeURIComponent(slug)}`),

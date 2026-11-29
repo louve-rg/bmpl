@@ -14,3 +14,21 @@ describe('normalizeSearch', () => {
     expect(normalizeSearch({ currency: 'USD', areaUnit: 'ACRE', q: ' ', district: 'BELIZE' })).toEqual({ district: 'BELIZE' });
   });
 });
+
+import { savedFilters, savedSearchHref, describeSavedFilters } from './property-search';
+
+describe('saved searches', () => {
+  it('saves normalised filters without paging or blanks', () => {
+    expect(savedFilters({ priceMax: '200000', page: '3', q: ' ', district: 'CAYO' } as never)).toEqual({
+      priceMax: '200000', currency: 'BZD', district: 'CAYO',
+    });
+  });
+  it('round-trips to a search URL', () => {
+    expect(savedSearchHref({ district: 'CAYO', priceMax: '5' })).toBe('/properties?district=CAYO&priceMax=5');
+    expect(savedSearchHref({})).toBe('/properties');
+  });
+  it('always names the currency of a price range', () => {
+    expect(describeSavedFilters({ priceMax: '200000', currency: 'BZD' })).toContain('BZ$200,000');
+    expect(describeSavedFilters({ priceMin: '90000', currency: 'USD' })).toContain('US$90,000');
+  });
+});

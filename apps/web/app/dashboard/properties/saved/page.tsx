@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { type ApiError } from '../../../../lib/api';
 import { realEstateApi, type SavedProperty } from '../../../../lib/realestate';
+import { SavedSearches } from '../../../../components/realestate/SavedSearches';
 import { PropertyCard } from '../../../../components/realestate/PropertyCard';
 import { Alert, Badge, EmptyState, PageHeader, Spinner, ButtonLink } from '../../../../components/ui';
 
@@ -28,6 +29,8 @@ export default function SavedPropertiesPage() {
         title="Saved properties"
         description="Listings you've bookmarked to review, enquire, or view later."
       />
+
+      <SavedSearches />
 
       {error && <Alert tone="error">{error}</Alert>}
 
