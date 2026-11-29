@@ -23,6 +23,7 @@ import {
   deadlineInfo,
   closedReason,
   fmtDate,
+  fmtDateOnly,
 } from '../../../lib/jobs';
 
 export const dynamic = 'force-dynamic';
@@ -129,7 +130,7 @@ export default async function JobDetailPage({ params }: { params: { slug: string
               <div className="grid gap-4 sm:grid-cols-2">
                 <DetailRow label="Education" value={job.educationLevel ? EDUCATION_LEVEL_LABELS[job.educationLevel] : null} />
                 <DetailRow label="Openings" value={job.openings != null ? String(job.openings) : null} />
-                <DetailRow label="Start date" value={job.startDate ? fmtDate(job.startDate) : null} />
+                <DetailRow label="Start date" value={job.startDate ? fmtDateOnly(job.startDate) : null} />
                 <DetailRow label="Posted" value={job.publishedAt ? fmtDate(job.publishedAt) : null} />
               </div>
             </div>
