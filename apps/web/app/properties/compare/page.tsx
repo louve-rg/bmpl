@@ -133,7 +133,8 @@ export default async function ComparePage({ searchParams }: { searchParams: { sl
                           </th>
                           {found.map((p) => (
                             <td key={p.id} className="p-3">
-                              <span className={p.amenities.includes(a) ? 'text-emerald-700' : 'text-slate-400'}>
+                              <span className={p.amenities.includes(a) ? 'text-emerald-700' : 'text-slate-600'}>
+                                <span className="sr-only">{p.amenities.includes(a) ? 'Has: ' : 'Does not list: '}</span>
                                 {p.amenities.includes(a) ? '✓' : '✕'} {a}
                               </span>
                             </td>
