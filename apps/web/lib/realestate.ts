@@ -973,3 +973,33 @@ export const realEstateApi = {
     analytics: () => api.get<AgentAnalytics>('/real-estate-agent/analytics'),
   },
 };
+
+/* --- public directories (GET /properties/agents, /properties/agencies) --- */
+
+export interface AgentDirectoryItem {
+  displayName: string;
+  slug: string;
+  serviceDistricts: District[];
+  specialties: AgentSpecialty[];
+  yearsExperience: number | null;
+  agency: { name: string; slug: string } | null;
+  photoUrl: string | null;
+  initials: string;
+  activeListings: number;
+}
+export interface AgencyDirectoryItem {
+  name: string;
+  slug: string;
+  description: string | null;
+  district: District | null;
+  city: string | null;
+  logoUrl: string | null;
+  activeListings: number;
+  agentCount: number;
+}
+export interface DirectoryPage<T> {
+  total: number;
+  page: number;
+  pageSize: number;
+  items: T[];
+}

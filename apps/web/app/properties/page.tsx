@@ -84,6 +84,10 @@ export default async function PropertiesPage({
               Browse homes, land, and commercial property for sale or rent across all six districts. Save
               listings, enquire, and book viewings in minutes.
             </p>
+            <p className="mt-4 flex flex-wrap gap-4 text-sm font-semibold">
+              <Link href="/properties/agents" className="text-white underline underline-offset-4">Find an agent</Link>
+              <Link href="/properties/agencies" className="text-white underline underline-offset-4">Find an agency</Link>
+            </p>
           </div>
         </section>
 
