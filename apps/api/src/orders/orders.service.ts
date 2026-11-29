@@ -760,25 +760,10 @@ export class OrdersService {
       await this.dispatch.cancelForReleasedOrder(tx, orderId, actorId);
       let itemsReleased = 0;
       for (const vo of order.vendorOrders) {
-        for (const item of vo.items) {
-          if (!item.productId) continue; // product deleted — nothing tracked to release
-          const inv = await this.inventory.rowFor(item.productId, item.variantId, tx);
-          if (!inv) continue; // untracked inventory — nothing reserved
-          // BMPL-175: release against the SAME row reserve() used. A
-          // vendor-order with an origin reserved against that location's
-          // child row (never the parent); one without reserved against the
-          // parent, exactly as before this card. Falls back to the parent
-          // only if the child row is somehow gone despite the pointer still
-          // being set — SetNull on location delete means that should never
-          // happen in practice (see VendorOrder.originLocationId's comment).
-          const locRow = vo.originLocationId ? await this.inventory.rowForLocation(inv.id, vo.originLocationId, tx) : null;
-          if (locRow) {
-            await this.inventory.releaseAtLocation(locRow.id, item.quantity, tx);
-          } else {
-            await this.inventory.release(inv.id, item.quantity, tx);
-          }
-          itemsReleased += 1;
-        }
+        // BMPL-175: release against the SAME row reserve() used — see
+        // InventoryService.releaseItemsInTx's own doc for the fallback
+        // (chosen child row, else the parent).
+        itemsReleased += await this.inventory.releaseItemsInTx(tx, vo.items, vo.originLocationId);
       }
       await tx.order.update({ where: { id: orderId }, data: { reservationsReleasedAt: new Date() } });
       // Also release the payment's wallet hold + cancel the payment (M11) — no money moves.

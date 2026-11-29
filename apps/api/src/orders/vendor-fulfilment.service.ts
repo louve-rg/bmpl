@@ -3,8 +3,10 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { OwnershipService } from '../products/ownership.service';
+import { InventoryService } from '../products/inventory.service';
 import { PickupService } from './pickup.service';
 import { DispatchEngineService } from '../dispatch/dispatch-engine.service';
+import { DispatchService } from '../dispatch/dispatch.service';
 import { assertReservationsNotReleased } from './order-release-guard';
 
 /**
@@ -38,8 +40,10 @@ export class VendorFulfilmentService {
     private readonly audit: AuditService,
     private readonly notifications: NotificationsService,
     private readonly ownership: OwnershipService,
+    private readonly inventory: InventoryService,
     private readonly pickup: PickupService,
     private readonly engine: DispatchEngineService,
+    private readonly dispatch: DispatchService,
   ) {}
 
   /** Vendor: acknowledge the order and start assembling it. */
@@ -165,6 +169,89 @@ export class VendorFulfilmentService {
     } catch (err) {
       this.logger.error(`auto-dispatch after ready failed for ${delivery.id}: ${String(err)}`);
     }
+
+    return this.view(vendorOrderId);
+  }
+
+  /**
+   * VEND-ORDER-DECLINE: vendor declines THEIR OWN vendor-order — for when
+   * they genuinely cannot fulfil it (out of stock, etc.) and an
+   * administrator should not have to be involved. Releases ONLY this
+   * vendor-order's own reserved stock and cancels only its own delivery;
+   * every other vendor-order on the same Order, and the Order itself, are
+   * left untouched and still fulfillable.
+   *
+   * Money: NONE, deliberately. The declined vendor-order's share of the
+   * order's one pooled escrow and one delivery fee is left exactly as it
+   * was — apportioning either is a fee-policy decision the owner has not
+   * made (raised on the board as its own card). Do not add a partial
+   * release, a fee adjustment or a refund here.
+   *
+   * Idempotent: a second decline on an already-CANCELLED vendor-order is a
+   * no-op, same shape as startPreparing's idempotent PREPARING check above.
+   */
+  async decline(userId: string, vendorOrderId: string, reason: string | null) {
+    const vo = await this.ownedByVendor(userId, vendorOrderId);
+    if (vo.status === 'CANCELLED') return this.view(vendorOrderId); // idempotent
+
+    // ORD-RELEASED-GUARD: an admin already returned this order's payment and
+    // released every vendor-order's stock (OrdersService.releaseReservationsInTx) —
+    // declining now would release this vendor-order's stock a SECOND time.
+    assertReservationsNotReleased(vo.order.reservationsReleasedAt);
+
+    const delivery = await this.prisma.orderDelivery.findUnique({ where: { vendorOrderId }, select: { id: true, status: true } });
+    // The customer-already-has-the-goods refusal, same dual check
+    // OrdersService.releaseReservationsInTx's own collected-check uses
+    // (VendorOrder.status never moves past READY_FOR_PICKUP for a DELIVERY
+    // order — the real completion signal is OrderDelivery.status).
+    if (vo.status === 'PICKED_UP' || delivery?.status === 'DELIVERED') {
+      throw new ConflictException('Cannot decline this order: it has already been collected — the customer already has the goods.');
+    }
+    // Positive allow-list (apps/api/CLAUDE.md §6): the specific statuses this
+    // may still fire from, never a negative "nothing in progress" check.
+    const DECLINABLE = ['PENDING', 'PREPARING', 'READY_FOR_PICKUP'] as const;
+    if (!(DECLINABLE as readonly string[]).includes(vo.status)) {
+      throw new ConflictException(`This order is already ${label(vo.status)}.`);
+    }
+
+    const outcome = await this.prisma.$transaction(async (tx) => {
+      // Conditional write, guarded in the WHERE (same race pattern as
+      // startPreparing/markReady above): a concurrent collection cannot
+      // commit underneath this and then be silently overwritten to CANCELLED.
+      const updated = await tx.vendorOrder.updateMany({
+        where: { id: vendorOrderId, status: { in: [...DECLINABLE] } },
+        data: { status: 'CANCELLED' },
+      });
+      if (updated.count === 0) return { applied: false as const };
+      // Decided BEFORE any stock write, same ordering ORD-RELEASE-AFTER-READY
+      // established for releaseReservationsInTx: whether this may still be
+      // declined is resolved first, so a refusal here (delivery already
+      // picked up) rolls back the status flip too, rather than leaving the
+      // vendor-order CANCELLED with its delivery still live.
+      await this.dispatch.cancelForDeclinedVendorOrder(tx, vendorOrderId, userId);
+      const items = await tx.orderItem.findMany({ where: { vendorOrderId }, select: { productId: true, variantId: true, quantity: true } });
+      const itemsReleased = await this.inventory.releaseItemsInTx(tx, items, vo.originLocationId);
+      return { applied: true as const, itemsReleased };
+    });
+    if (!outcome.applied) {
+      const current = await this.prisma.vendorOrder.findUniqueOrThrow({ where: { id: vendorOrderId }, select: { status: true } });
+      throw new ConflictException(`This order is already ${label(current.status)}.`);
+    }
+
+    await this.audit.record({
+      action: 'VENDOR_ORDER_CANCELLED',
+      actorId: userId,
+      newValue: { vendorOrderId, orderId: vo.orderId, orderNumber: vo.order.orderNumber, actorRole: 'VENDOR', reason: reason ?? null, itemsReleased: outcome.itemsReleased },
+    });
+    await this.notifications.createInApp({
+      userId: vo.order.userId,
+      type: 'MARKETPLACE',
+      category: 'ORDER',
+      event: 'ORDER_CANCELLED',
+      title: 'Part of your order was declined',
+      body: `${vo.vendorProfile.businessName} could not fulfil order ${vo.order.orderNumber}${reason ? `: ${reason}` : '.'} The rest of your order is unaffected.`,
+      data: { vendorOrderId },
+    });
 
     return this.view(vendorOrderId);
   }

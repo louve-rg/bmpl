@@ -253,6 +253,10 @@ enum AuditAction {
   VENDOR_ORDER_READY_FOR_PICKUP
   VENDOR_ORDER_PICKED_UP
   VENDOR_ORDER_PICKUP_PIN_FAILED
+  // A vendor (or, separately, an admin) cancels ONE vendor-order — the
+  // decline/cancel half of VEND-ORDER-DECLINE. Money-free: see
+  // VendorFulfilmentService.decline's own doc for why.
+  VENDOR_ORDER_CANCELLED
   // ---- Reviews & Ratings (Phase 4 · M19) ----
   REVIEW_CREATED
   REVIEW_EDITED
