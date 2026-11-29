@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { realEstateApi, type SavedPropertySearch } from '../../lib/realestate';
-import { ALERT_DELIVERY_LIVE, describeSavedFilters, savedSearchHref } from '../../lib/property-search';
+import { describeSavedFilters, savedSearchHref } from '../../lib/property-search';
 import type { ApiError } from '../../lib/api';
 import { Alert, Button, Card, Spinner } from '../ui';
 
@@ -60,7 +60,7 @@ export function SavedSearches() {
                 <div className="min-w-0">
                   <p className="font-medium">{s.name}</p>
                   <p className="text-sm text-[color:var(--bmpl-text-muted-strong)]">{describeSavedFilters(s.filters)}</p>
-                  <p className="text-xs text-[color:var(--bmpl-text-muted-strong)]">{s.alertsEnabled ? (ALERT_DELIVERY_LIVE ? 'Alerts on' : 'Alerts on (delivery starting soon)') : 'Alerts off'}</p>
+                  <p className="text-xs text-[color:var(--bmpl-text-muted-strong)]">{s.alertsEnabled ? 'Alerts on' : 'Alerts off'}</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <Link href={savedSearchHref(s.filters)} className="inline-flex min-h-[36px] items-center rounded-lg bg-belize-blue px-3 text-sm font-semibold text-white">Run search</Link>

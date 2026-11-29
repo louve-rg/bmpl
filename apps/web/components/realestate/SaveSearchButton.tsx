@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { realEstateApi } from '../../lib/realestate';
-import { ALERT_DELIVERY_LIVE, describeSavedFilters, savedFilters } from '../../lib/property-search';
+import { describeSavedFilters, savedFilters } from '../../lib/property-search';
 import type { ApiError } from '../../lib/api';
 import { Alert, Button, Input } from '../ui';
 
@@ -70,11 +70,8 @@ export function SaveSearchButton({ filters }: { filters: Record<string, string |
           </label>
           <label className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={alerts} onChange={(e) => setAlerts(e.target.checked)} />
-            Turn on new-listing alerts
+            Notify me when a new matching listing is published
           </label>
-          {!ALERT_DELIVERY_LIVE && (
-            <p className="text-xs text-[color:var(--bmpl-text-muted-strong)]">Alert delivery is being switched on. Your choice is saved now and takes effect once it is.</p>
-          )}
           {error && <Alert tone="error">{error}</Alert>}
           <div className="flex gap-2">
             <Button type="submit" size="sm" disabled={busy}>{busy ? 'Saving…' : 'Save search'}</Button>

@@ -67,6 +67,3 @@ export function describeSavedFilters(filters: Record<string, unknown>): string {
   if (s('amenities')) parts.push(s('amenities'));
   return parts.length ? parts.join(' · ') : 'All properties';
 }
-
-/** Flip to true when the API actually delivers saved-search alerts (Kevin's delivery work). Until then the UI says so. */
-export const ALERT_DELIVERY_LIVE = false;
