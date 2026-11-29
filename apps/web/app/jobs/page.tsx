@@ -4,35 +4,21 @@ import { Footer } from '../../components/landing/Footer';
 import { serverGetSafe } from '../../lib/server-api';
 import { Alert, Breadcrumbs } from '../../components/ui';
 import { JobList } from '../../components/jobs/JobCard';
-import { SearchFilters, type JobFilterValues } from '../../components/jobs/SearchFilters';
+import { SearchFilters } from '../../components/jobs/SearchFilters';
+import { activeFilters, jobsHref, pickFilters, withoutFilter } from '../../lib/job-search';
 import type { JobCategory, JobList as JobListType } from '../../lib/jobs';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Belize Connect · Jobs · Belize Marketplace & Logistics' };
-
-const FILTER_KEYS = [
-  'q',
-  'category',
-  'district',
-  'employmentType',
-  'workArrangement',
-  'remote',
-  'salaryMin',
-  'experienceLevel',
-  'sort',
-] as const;
 
 export default async function JobsPage({
   searchParams,
 }: {
   searchParams: Record<string, string | undefined>;
 }) {
-  const apiParams = new URLSearchParams();
-  for (const key of FILTER_KEYS) {
-    const val = searchParams[key];
-    if (val) apiParams.set(key, val);
-  }
-  apiParams.set('page', searchParams.page ?? '1');
+  const initial = pickFilters(searchParams);
+  const pageNum = Number(searchParams.page) > 0 ? Math.floor(Number(searchParams.page)) : 1;
+  const apiParams = new URLSearchParams(jobsHref(initial, pageNum).split('?')[1]);
 
   const [listRes, catsRes] = await Promise.all([
     serverGetSafe<JobListType>(`/jobs?${apiParams.toString()}`),
@@ -44,17 +30,8 @@ export default async function JobsPage({
   const cats = catsRes.ok ? catsRes.data : [];
   const totalPages = Math.max(1, Math.ceil(data.total / data.pageSize));
 
-  const initial: JobFilterValues = {};
-  for (const key of FILTER_KEYS) {
-    if (searchParams[key]) initial[key] = searchParams[key];
-  }
-
-  const pageHref = (page: number) => {
-    const p = new URLSearchParams();
-    for (const key of FILTER_KEYS) if (searchParams[key]) p.set(key, searchParams[key]!);
-    p.set('page', String(page));
-    return `/jobs?${p.toString()}`;
-  };
+  const chips = activeFilters(initial, cats);
+  const pageHref = (page: number) => jobsHref(initial, page);
 
   return (
     <>
@@ -83,6 +60,22 @@ export default async function JobsPage({
 
         <div className="container-bmpl -mt-8 pb-14">
           <SearchFilters categories={cats} initial={initial} />
+
+          {chips.length > 0 && (
+            <ul className="mt-4 flex flex-wrap gap-2" aria-label="Applied filters">
+              {chips.map((c) => (
+                <li key={c.key}>
+                  <Link
+                    href={jobsHref(withoutFilter(initial, c.key), 1)}
+                    className="inline-flex items-center gap-1 rounded-full border border-belize-light/50 bg-white px-3 py-1 text-xs font-medium text-belize-navy hover:bg-slate-50"
+                    aria-label={`Remove filter ${c.label}`}
+                  >
+                    {c.label} <span aria-hidden>×</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
 
           <div className="mt-6 flex items-center justify-between">
             <p className="text-sm text-slate-500">

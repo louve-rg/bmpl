@@ -11,10 +11,15 @@ import {
   WORK_ARRANGEMENT_LABELS,
   EXPERIENCE_LEVELS,
   EXPERIENCE_LEVEL_LABELS,
+  EDUCATION_LEVELS,
+  EDUCATION_LEVEL_LABELS,
   JOB_SORTS,
 } from '@bmpl/shared';
 import { Button, Input, Label, Select } from '../ui';
 import type { JobCategory } from '../../lib/jobs';
+import { POSTED_WITHIN_OPTIONS, jobsHref, type JobFilterValues } from '../../lib/job-search';
+
+export type { JobFilterValues };
 
 const SORT_LABELS: Record<(typeof JOB_SORTS)[number], string> = {
   relevance: 'Relevance',
@@ -23,18 +28,6 @@ const SORT_LABELS: Record<(typeof JOB_SORTS)[number], string> = {
   salary_asc: 'Salary: low to high',
   salary_desc: 'Salary: high to low',
 };
-
-export interface JobFilterValues {
-  q?: string;
-  category?: string;
-  district?: string;
-  employmentType?: string;
-  workArrangement?: string;
-  remote?: string;
-  salaryMin?: string;
-  experienceLevel?: string;
-  sort?: string;
-}
 
 /**
  * Belize Connect search + filters. Controlled client form that pushes the
@@ -57,12 +50,7 @@ export function SearchFilters({
 
   function apply(e: React.FormEvent) {
     e.preventDefault();
-    const p = new URLSearchParams();
-    for (const [k, val] of Object.entries(v)) {
-      if (val) p.set(k, val);
-    }
-    p.set('page', '1');
-    router.push(`/jobs?${p.toString()}`);
+    router.push(jobsHref(v, 1));
   }
 
   function reset() {
@@ -93,6 +81,10 @@ export function SearchFilters({
               </option>
             ))}
           </Select>
+        </div>
+        <div>
+          <Label htmlFor="job-city">City, town or village</Label>
+          <Input id="job-city" value={v.city ?? ''} onChange={(e) => set('city', e.target.value)} placeholder="e.g. San Ignacio" />
         </div>
         <div>
           <Label htmlFor="job-district">District</Label>
@@ -139,6 +131,28 @@ export function SearchFilters({
           </Select>
         </div>
         <div>
+          <Label htmlFor="job-education">Education level</Label>
+          <Select id="job-education" value={v.educationLevel ?? ''} onChange={(e) => set('educationLevel', e.target.value)}>
+            <option value="">Any education</option>
+            {EDUCATION_LEVELS.map((x) => (
+              <option key={x} value={x}>
+                {EDUCATION_LEVEL_LABELS[x]}
+              </option>
+            ))}
+          </Select>
+        </div>
+        <div>
+          <Label htmlFor="job-posted">Date posted</Label>
+          <Select id="job-posted" value={v.postedWithinDays ?? ''} onChange={(e) => set('postedWithinDays', e.target.value)}>
+            <option value="">Any time</option>
+            {POSTED_WITHIN_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </Select>
+        </div>
+        <div>
           <Label htmlFor="job-salary">Min. salary ($)</Label>
           <Input
             id="job-salary"
@@ -147,6 +161,21 @@ export function SearchFilters({
             onChange={(e) => set('salaryMin', e.target.value)}
             placeholder="e.g. 1500"
           />
+        </div>
+        <div>
+          <Label htmlFor="job-salary-max">Max. salary ($)</Label>
+          <Input
+            id="job-salary-max"
+            inputMode="decimal"
+            value={v.salaryMax ?? ''}
+            onChange={(e) => set('salaryMax', e.target.value)}
+            placeholder="e.g. 3000"
+          />
+          <p className="mt-1 text-xs text-slate-600">Only jobs that show a salary can match a salary filter.</p>
+        </div>
+        <div>
+          <Label htmlFor="job-deadline">Apply by</Label>
+          <Input id="job-deadline" type="date" value={v.deadlineBefore ?? ''} onChange={(e) => set('deadlineBefore', e.target.value)} />
         </div>
         <div>
           <Label htmlFor="job-sort">Sort by</Label>
@@ -167,6 +196,15 @@ export function SearchFilters({
             className="h-4 w-4 rounded border-slate-300 text-belize-blue focus:ring-belize-accent"
           />
           Remote only
+        </label>
+        <label className="flex items-center gap-2 pt-6 text-sm text-slate-600">
+          <input
+            type="checkbox"
+            checked={v.closingSoon === 'true'}
+            onChange={(e) => set('closingSoon', e.target.checked ? 'true' : '')}
+            className="h-4 w-4 rounded border-slate-300 text-belize-blue focus:ring-belize-accent"
+          />
+          Closing within 7 days
         </label>
       </div>
 
