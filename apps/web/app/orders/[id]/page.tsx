@@ -3,8 +3,6 @@
 import { Fragment, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
-import { Header } from '../../../components/landing/Header';
-import { Footer } from '../../../components/landing/Footer';
 import { ordersApi, money, type OrderView } from '../../../lib/orders';
 import { paymentExplanation } from '../../../lib/wallet';
 import { ORDER_PLACED_MESSAGE } from '../../../lib/order-placed';
@@ -91,8 +89,7 @@ export default function OrderDetailPage() {
 
   return (
     <>
-      <Header />
-      <main className="container-bmpl py-10">
+      <div className="container-bmpl py-10">
         <Link href="/orders" className="text-sm text-belize-blue hover:underline">← Your orders</Link>
 
         {state === 'loading' && (
@@ -283,8 +280,7 @@ export default function OrderDetailPage() {
             </div>
           </>
         )}
-      </main>
-      <Footer />
+      </div>
     </>
   );
 }

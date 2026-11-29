@@ -2,8 +2,6 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Header } from '../../../components/landing/Header';
-import { Footer } from '../../../components/landing/Footer';
 import { Alert, Button, Card, Field, Input, PageHeader, Spinner, StatusBadge, Textarea } from '../../../components/ui';
 import { bzd, walletApi, type RecipientLookup, type TransferReceipt, type WalletSummary } from '../../../lib/wallet';
 import type { ApiError } from '../../../lib/api';
@@ -198,8 +196,7 @@ export default function SendMoneyPage() {
 
   return (
     <>
-      <Header />
-      <main className="container-bmpl max-w-xl py-10">
+      <div className="container-bmpl max-w-xl py-10">
         <Link href="/wallet" className="text-sm text-belize-blue hover:underline">
           ← Wallet
         </Link>
@@ -431,8 +428,7 @@ export default function SendMoneyPage() {
             )}
           </>
         )}
-      </main>
-      <Footer />
+      </div>
     </>
   );
 }

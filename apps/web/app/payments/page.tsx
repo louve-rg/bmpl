@@ -3,8 +3,6 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Header } from '../../components/landing/Header';
-import { Footer } from '../../components/landing/Footer';
 import { paymentsApi, money, type PaymentCard } from '../../lib/payments';
 import { PaymentStatusBadge } from '../../components/payments/PaymentStatusBadge';
 import type { ApiError } from '../../lib/api';
@@ -30,8 +28,7 @@ export default function PaymentsPage() {
 
   return (
     <>
-      <Header />
-      <main className="container-bmpl py-10">
+      <div className="container-bmpl py-10">
         <PageHeader
           title="Payments"
           description="Every payment on your account, and what happened to the money."
@@ -71,8 +68,7 @@ export default function PaymentsPage() {
             ))}
           </ul>
         )}
-      </main>
-      <Footer />
+      </div>
     </>
   );
 }

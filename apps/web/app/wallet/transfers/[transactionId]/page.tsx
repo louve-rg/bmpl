@@ -3,8 +3,6 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { Header } from '../../../../components/landing/Header';
-import { Footer } from '../../../../components/landing/Footer';
 import { Alert, Card, PageHeader, Spinner, StatusBadge } from '../../../../components/ui';
 import { bzd, walletApi, type TransferReceipt } from '../../../../lib/wallet';
 import type { ApiError } from '../../../../lib/api';
@@ -41,8 +39,7 @@ export default function TransferReceiptPage() {
 
   return (
     <>
-      <Header />
-      <main className="container-bmpl max-w-xl py-10">
+      <div className="container-bmpl max-w-xl py-10">
         <Link href="/wallet" className="text-sm text-belize-blue hover:underline">
           ← Wallet
         </Link>
@@ -112,8 +109,7 @@ export default function TransferReceiptPage() {
             </Card>
           </>
         )}
-      </main>
-      <Footer />
+      </div>
     </>
   );
 }

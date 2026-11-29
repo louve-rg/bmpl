@@ -2,8 +2,6 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Header } from '../../components/landing/Header';
-import { Footer } from '../../components/landing/Footer';
 import {
   Alert,
   Badge,
@@ -129,8 +127,7 @@ export default function WishlistPage() {
 
   return (
     <>
-      <Header />
-      <main className="container-bmpl py-10">
+      <div className="container-bmpl py-10">
         <PageHeader title="Wishlist" description="Items you've saved to buy later." />
 
         {toast && (
@@ -229,8 +226,7 @@ export default function WishlistPage() {
             </div>
           </section>
         )}
-      </main>
-      <Footer />
+      </div>
     </>
   );
 }

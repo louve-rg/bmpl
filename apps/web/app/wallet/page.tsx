@@ -3,8 +3,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Header } from '../../components/landing/Header';
-import { Footer } from '../../components/landing/Footer';
 import { Alert, Button, ButtonLink, Card, EmptyState, PageHeader, Spinner } from '../../components/ui';
 import { bzd, describeTransaction, walletApi, type TestFundingStatus, type WalletSummary, type WalletTransactionRow } from '../../lib/wallet';
 import type { ApiError } from '../../lib/api';
@@ -137,8 +135,7 @@ export default function WalletPage() {
 
   return (
     <>
-      <Header />
-      <main className="container-bmpl py-10">
+      <div className="container-bmpl py-10">
         <PageHeader title="Wallet" description="Your BML balance, what is committed to orders, and everything that has moved." />
 
         {state === 'loading' && (
@@ -360,8 +357,7 @@ export default function WalletPage() {
             </p>
           </>
         )}
-      </main>
-      <Footer />
+      </div>
     </>
   );
 }
