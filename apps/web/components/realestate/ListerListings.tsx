@@ -114,7 +114,7 @@ export function ListerListings({
                     <p className="text-xs text-[color:var(--bmpl-text-muted-strong)]">{l.reference}</p>
                   </td>
                   <td className="px-4 py-3 text-slate-600">
-                    {formatPrice(l.priceMinor, { purpose: l.purpose, rentalPeriod: l.rentalPeriod })}
+                    {formatPrice(l.priceMinor, { purpose: l.purpose, rentalPeriod: l.rentalPeriod, currency: l.currency })}
                   </td>
                   <td className="px-4 py-3">
                     <StatusBadge status={l.status} />
