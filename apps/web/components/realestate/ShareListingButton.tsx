@@ -52,7 +52,7 @@ export function ShareListingButton({ title, price, className = '' }: { title: st
         </Button>
       </div>
       {note && (
-        <p role="status" className="mt-1 text-xs text-slate-600">
+        <p role="status" className="mt-1 text-xs text-[color:var(--bmpl-text-muted-strong)]">
           {note}
         </p>
       )}
