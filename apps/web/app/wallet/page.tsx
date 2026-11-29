@@ -350,7 +350,7 @@ export default function WalletPage() {
 
             <p className="mt-6 text-sm text-[color:var(--bmpl-text-muted)]">
               Looking for a specific order?{' '}
-              <Link href="/payments" className="text-belize-blue hover:underline">
+              <Link href="/payments" className="text-[color:var(--bmpl-link)] hover:underline">
                 See your payments
               </Link>
               .
