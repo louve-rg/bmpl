@@ -71,6 +71,7 @@ export class AgencyMembersService {
       where: dto.agentProfileId ? { id: dto.agentProfileId } : { slug: dto.agentSlug },
     });
     if (!agent || agent.approvalStatus !== 'APPROVED' || !agent.isActive) throw new BadRequestException('That agent is not available to invite.');
+    if (agent.userId === managerUserId) throw new ConflictException('You are the agency manager.');
     if (agent.agencyId === agency.id) return { alreadyMember: true as const };
     if (agent.agencyId) throw new ConflictException('This agent already belongs to another agency.');
 
