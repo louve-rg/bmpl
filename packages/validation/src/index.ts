@@ -18,3 +18,4 @@ export * from './marketing';
 export * from './shipping';
 export * from './terminal';
 export * from './wallet';
+export * from './saved-searches';

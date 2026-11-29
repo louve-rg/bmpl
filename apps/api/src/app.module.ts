@@ -32,6 +32,7 @@ import { AnalyticsModule } from './analytics/analytics.module';
 import { OpsModule } from './ops/ops.module';
 import { JobsModule } from './jobs/jobs.module';
 import { RealEstateModule } from './realestate/realestate.module';
+import { SavedSearchesModule } from './saved-searches/saved-searches.module';
 import { MarketingModule } from './marketing/marketing.module';
 import { PaymentsModule } from './payments/payments.module';
 import { AddressesModule } from './addresses/addresses.module';
@@ -82,6 +83,7 @@ const devModules = process.env.NODE_ENV === 'production' ? [] : [DevModule];
     OpsModule,
     JobsModule,
     RealEstateModule,
+    SavedSearchesModule,
     MarketingModule,
     AddressesModule,
     WalletModule,
