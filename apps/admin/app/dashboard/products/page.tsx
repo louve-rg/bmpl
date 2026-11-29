@@ -7,6 +7,7 @@ import { loadErrorMessage } from '../../../lib/load-error';
 import { StatusBadge } from '../../../components/StatusBadge';
 import { Alert, PageHeader, Spinner } from '../../../components/ui';
 import { adminCrumbs } from '../../../lib/admin-nav';
+import { money } from '../../../lib/money';
 
 interface ProductRow {
   id: string;
@@ -20,7 +21,6 @@ interface ProductRow {
 }
 
 const STATUSES = ['PUBLISHED', 'SUSPENDED', 'ARCHIVED', ''];
-const money = (c: number) => `$${(c / 100).toFixed(2)}`;
 
 export default function AdminProductsPage() {
   const [status, setStatus] = useState('PUBLISHED');

@@ -7,6 +7,7 @@ import { api } from '../../../../lib/api';
 import { StatusBadge } from '../../../../components/StatusBadge';
 import { Breadcrumbs, Card, Spinner } from '../../../../components/ui';
 import { adminCrumbs } from '../../../../lib/admin-nav';
+import { money } from '../../../../lib/money';
 
 interface Hold { id: string; status: string; amountMinor: number; currency: string; heldAt: string; releasedAt: string | null; releaseReason: string | null }
 interface LedgerRef { id: string; purpose: string; direction: string; amountMinor: number; status: string; walletTransactionId: string | null }
@@ -26,7 +27,6 @@ interface AdminPayment {
   events: Event[];
 }
 
-const money = (c: number) => `$${(c / 100).toFixed(2)}`;
 
 export default function AdminPaymentDetailPage() {
   const params = useParams<{ id: string }>();

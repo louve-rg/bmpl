@@ -8,12 +8,12 @@ import { Alert, Card, EmptyState, PageHeader, Spinner } from '../../../component
 import { adminCrumbs } from '../../../lib/admin-nav';
 import { WalletOperations } from '../../../components/WalletOperations';
 import { FinancialActivationStatus } from '../../../components/FinancialActivationStatus';
+import { money } from '../../../lib/money';
 
 interface Account { id: string; type: string; currency: string; status: string; cachedBalanceMinor: number }
 interface Entry { direction: string; amountMinor: number; accountType: string; isCustomer: boolean }
 interface Txn { id: string; type: string; status: string; currency: string; reference: string | null; createdAt: string; entries: Entry[]; balanced: boolean }
 
-const money = (c: number) => `$${(c / 100).toFixed(2)}`;
 
 /** Read-only wallet visibility (M12): escrow/system balances + double-entry
  *  transactions. No manual adjustments. */

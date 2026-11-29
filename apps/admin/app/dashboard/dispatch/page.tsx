@@ -7,6 +7,7 @@ import { StatusBadge } from '../../../components/StatusBadge';
 import { Alert, Badge, Card, EmptyState, Field, LoadingRow, PageHeader, Select } from '../../../components/ui';
 import { adminCrumbs } from '../../../lib/admin-nav';
 import { manualDispatchNotice, parseDispatchList, rowAction } from '../../../lib/dispatch';
+import { moneyOrDash as money } from '../../../lib/money';
 
 interface DeliveryRow {
   id: string;
@@ -38,10 +39,6 @@ const STATUSES = [
 ];
 
 const DISTRICTS = ['BELIZE', 'CAYO', 'COROZAL', 'ORANGE_WALK', 'STANN_CREEK', 'TOLEDO'];
-
-function money(n: number | null): string {
-  return n == null ? '—' : `$${(n / 100).toFixed(2)}`;
-}
 
 export default function DispatchPage() {
   const [status, setStatus] = useState('');

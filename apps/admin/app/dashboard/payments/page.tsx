@@ -7,6 +7,7 @@ import { loadErrorMessage } from '../../../lib/load-error';
 import { StatusBadge } from '../../../components/StatusBadge';
 import { Alert, EmptyState, PageHeader, Spinner } from '../../../components/ui';
 import { adminCrumbs } from '../../../lib/admin-nav';
+import { money } from '../../../lib/money';
 
 interface PaymentRow {
   id: string;
@@ -26,7 +27,6 @@ interface PaymentRow {
   createdAt: string;
 }
 
-const money = (c: number) => `$${(c / 100).toFixed(2)}`;
 
 /** Read-only payment / wallet-hold / event visibility (M11). No manual actions. */
 export default function AdminPaymentsPage() {

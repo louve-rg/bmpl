@@ -13,6 +13,7 @@ import type { MapPoint } from '../../../../lib/trip-map';
 import { diagnoseOrder } from '../../../../lib/order-diagnosis';
 import { OrderResolution } from '../../../../components/OrderResolution';
 import type { OrderPayment, OrderResolutionState } from '../../../../lib/order-resolution';
+import { money } from '../../../../lib/money';
 
 interface Item {
   productTitle: string;
@@ -76,7 +77,6 @@ interface AdminOrder {
   resolution?: OrderResolutionState;
 }
 
-const money = (c: number) => `$${(c / 100).toFixed(2)}`;
 
 export default function AdminOrderDetailPage() {
   const params = useParams<{ id: string }>();

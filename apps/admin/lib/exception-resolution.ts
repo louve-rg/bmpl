@@ -1,3 +1,4 @@
+import { money } from './money';
 /**
  * Pure decision logic for resolving a shipment leg exception by return or
  * reroute (BMPL-364/375/343/183) — kept out of the panel component so the
@@ -60,7 +61,6 @@ export function priceUnavailableMessage(preview: QuotePreview): string {
   return preview.pricingNote ?? 'This route has not been priced yet.';
 }
 
-const money = (minor: number) => `$${(minor / 100).toFixed(2)}`;
 
 /**
  * What the single primary button on the panel says and does, for either

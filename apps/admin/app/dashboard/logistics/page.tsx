@@ -9,6 +9,7 @@ import { legNeedsCarrier, legState, manualAssignmentIsStale, MANUAL_ASSIGNMENT_S
 import { LegAssignModal } from '../../../components/logistics/LegAssignModal';
 import { relativeTime } from '../../../lib/notifications';
 import { Alert, Badge, Button, Card, EmptyState, Field, LoadingRow, PageHeader, Select } from '../../../components/ui';
+import { money } from '../../../lib/money';
 
 /**
  * The logistics operations board.
@@ -96,7 +97,6 @@ const STATUSES = [
   'DELIVERED', 'EXCEPTION', 'RETURNED', 'REROUTED', 'CANCELLED',
 ];
 
-const money = (n: number) => `$${(n / 100).toFixed(2)}`;
 
 export default function LogisticsOpsPage() {
   const [rows, setRows] = useState<OpsRow[]>([]);

@@ -7,6 +7,7 @@ import { Alert, Badge, Breadcrumbs, Card } from '../../../../components/ui';
 import { adminCrumbs } from '../../../../lib/admin-nav';
 import { formatWeight } from '@bmpl/shared';
 import { ProductModeration } from './ProductModeration';
+import { moneyOrDash as money } from '../../../../lib/money';
 
 export const dynamic = 'force-dynamic';
 
@@ -34,7 +35,6 @@ interface ProductDetail {
   reviews: Array<{ action: string; note: string | null; toStatus: string | null; createdAt: string; reviewer: string | null }>;
 }
 
-const money = (c: number | null) => (c == null ? '—' : `$${(c / 100).toFixed(2)}`);
 
 export default async function AdminProductDetail({ params }: { params: { id: string } }) {
   const res = await serverGet<ProductDetail>(`/admin/products/${params.id}`);

@@ -3,8 +3,8 @@
 import { useState } from 'react';
 import { api, type ApiError } from '../lib/api';
 import { Alert, Button, Card } from './ui';
+import { money } from '../lib/money';
 
-const money = (c: number) => `$${(c / 100).toFixed(2)}`;
 
 /**
  * What BML charges for a local door-to-door courier run.
