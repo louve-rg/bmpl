@@ -7,6 +7,8 @@ import { Badge, Breadcrumbs, Card } from '../../../components/ui';
 import { PropertyBadges, PropertyGrid } from '../../../components/realestate/PropertyCard';
 import { PropertyGallery } from '../../../components/realestate/PropertyGallery';
 import { SaveButton } from '../../../components/realestate/SaveButton';
+import { CompareButton } from '../../../components/realestate/CompareButton';
+import { CompareBar } from '../../../components/realestate/CompareBar';
 import { PropertyContactPanel } from '../../../components/realestate/PropertyContactPanel';
 import { ReportDialog } from '../../../components/realestate/ReportDialog';
 import { RecentlyViewedTracker } from '../../../components/realestate/RecentlyViewedTracker';
@@ -167,6 +169,7 @@ export default async function PropertyDetailPage({ params }: { params: { slug: s
                   <p className="text-xs text-slate-600">Reference {p.reference}</p>
                 </div>
                 <SaveButton listingId={p.id} slug={p.slug} withLabel className="w-full justify-center" />
+                <CompareButton slug={p.slug} className="mt-2" />
                 <div className="border-t border-slate-100 pt-3">
                   <ReportDialog listingId={p.id} slug={p.slug} />
                 </div>
@@ -230,6 +233,7 @@ export default async function PropertyDetailPage({ params }: { params: { slug: s
           )}
         </div>
       </main>
+      <CompareBar />
       <Footer />
     </>
   );
