@@ -2,27 +2,30 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { scanFile, type GuardFinding } from './adaptive-text-guard';
+import { assertBaseline, type GuardBaseline } from './adaptive-text-guard-ratchet';
+import baselineJson from './adaptive-text-guard-baseline.json';
 
 /**
  * WEB-CONTRAST-SWEEP. The rule itself lives in adaptive-text-guard.ts's own
  * header comment, next to components/ui.tsx's Card comment and
  * globals.css's .bmpl-card rule — read that before reading this file.
  *
- * This file has three jobs:
+ * This file has two jobs:
  *  1. Prove the heuristic itself behaves on the two shapes that actually
  *     occur in this codebase (fixture tests below) — a bare Card/shell is
  *     risky, a fixed-bg box (same tag OR an ancestor tag) is safe.
- *  2. Guard the pages already fixed for this bug (W1, and the three pages
- *     found to share it) against regressing — real files, zero findings
- *     expected, and it STAYS zero or this fails immediately.
- *  3. Track the two directories god counted and handed to Creed
- *     (apps/web/components/realestate) and Erin (apps/web/app/dashboard)
- *     in parallel: `it.fails` below is deliberately INVERTED — it currently
- *     PASSES because the inner assertion is expected to fail (the bug is
- *     real and not yet fixed there). The moment either sweep lands and the
- *     directory goes clean, that `it.fails` block itself starts failing
- *     (an unexpected pass) — a loud, automatic "flip this to a normal `it`"
- *     signal, rather than a silent green that nobody re-checks.
+ *  2. ACTUALLY RUN the scanner over the real tree and enforce it (god,
+ *     2026-11-29, after finding the first version of this guard had a
+ *     passing test and zero consumers — a scanner nobody calls on real
+ *     files is not a scan). This executes inside the same vitest run as
+ *     every other unit test, which means it already runs inside "Build,
+ *     typecheck & unit tests" — a required check — with no new CI step, no
+ *     browser, no infra. See adaptive-text-guard-baseline.json and
+ *     adaptive-text-guard-ratchet.ts for the baseline/allowlist mechanism,
+ *     deliberately the same shape as the Playwright contrast suite's own
+ *     known-violations list + ratchet: shrinking a file's count is always
+ *     fine; growing it, or a hit in a file not on the baseline at all, is
+ *     the failure.
  */
 
 const REPO = resolve(__dirname, '../../..');
@@ -121,20 +124,23 @@ describe('W1 and the pages found to share it — must stay fixed', () => {
   });
 });
 
-describe('WEB-CONTRAST-SWEEP — Creed (realestate) and Erin (dashboard), tracked in parallel', () => {
-  // Deliberately `it.fails`: today this correctly reports the bug as present
-  // (god counted 7 files here). When Creed's sweep lands and this goes
-  // clean, `it.fails` flips to an unexpected-pass FAILURE — the signal to
-  // convert this block to a plain `it` and close WEB-CONTRAST-SWEEP's
-  // realestate half.
-  it.fails('apps/web/components/realestate has zero risky matches', () => {
-    const findings = scanRoot('apps/web/components/realestate');
-    expect(findings.map(show)).toEqual([]);
+describe('WEB-CONTRAST-SWEEP — the real enforcing scan, baseline + allowlist ratchet', () => {
+  const baseline = baselineJson as GuardBaseline;
+
+  it('scanRoots resolve to real files, so a typo cannot make this pass vacuously', () => {
+    const total = baseline.scanRoots.flatMap(tsxFilesUnder).length;
+    expect(total).toBeGreaterThan(30);
   });
 
-  // Same shape, Erin's half — apps/web/app/dashboard (god counted 29 files).
-  it.fails('apps/web/app/dashboard has zero risky matches', () => {
-    const findings = scanRoot('apps/web/app/dashboard');
-    expect(findings.map(show)).toEqual([]);
+  // The actual gate: scans every scanRoot for real (no fixtures), and fails
+  // on growth or a brand-new offending file -- see
+  // adaptive-text-guard-ratchet.ts's own header for why shrinking a file's
+  // count never needs an edit here, and why these roots specifically (not
+  // the whole of apps/web/app and apps/web/components) are the honest
+  // boundary of what a per-file AST scan can say anything true about.
+  it('has no new or grown risky matches against the committed baseline', () => {
+    const findings = baseline.scanRoots.flatMap(scanRoot);
+    const repoRelative = (file: string) => relative(REPO, file).split(sep).join('/');
+    expect(() => assertBaseline(findings, baseline, repoRelative)).not.toThrow();
   });
 });

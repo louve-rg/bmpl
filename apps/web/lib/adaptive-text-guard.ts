@@ -57,6 +57,16 @@ import ts from 'typescript';
  * needing a one-line ALLOWLIST entry) rather than under-flagging (a real
  * bug missed), because a missed instance is this exact production defect
  * and an over-flagged one just costs a reviewer one line.
+ *
+ * THIS ACTUALLY RUNS (god, 2026-11-29): adaptive-text-guard.test.ts calls
+ * scanFile over the real tree, not just fixtures, and enforces the result
+ * against adaptive-text-guard-baseline.json via
+ * adaptive-text-guard-ratchet.ts's growth-only ratchet. That test executes
+ * in the normal unit-test run, so this is already covered by "Build,
+ * typecheck & unit tests" -- a required check -- with no new CI step, no
+ * browser, no infra. A scanner with a passing test on fixtures and no real
+ * caller is not a scan of the repository; this file existed in exactly that
+ * state for one PR before being wired up.
  */
 
 const DARK_TEXT = /\b(?:text-belize-navy|text-slate-(?:900|700|600|500))\b/;
