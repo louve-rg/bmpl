@@ -10,5 +10,5 @@ defineContrastRouteSpec({
   route: '/jobs?educationLevel=SECONDARY&city=zz-no-such-town&salaryMax=3000&postedWithinDays=7&closingSoon=true (empty state)',
   url: '/jobs?educationLevel=SECONDARY&city=zz-no-such-town&salaryMax=3000&postedWithinDays=7&closingSoon=true',
   label: 'Belize Connect job search, filters applied (guest)',
-  emptyStateByDesign: 'No jobs match your search',
+  emptyStateByDesign: { text: 'No jobs match your search', unexpectedContent: 'a[href^="/jobs/"][href*="contrast"]' },
 });

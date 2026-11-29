@@ -5,5 +5,5 @@ defineContrastRouteSpec({
   route: '/companies?q=zz-no-such-employer (empty state)',
   url: '/companies?q=zz-no-such-employer',
   label: 'Belize Connect employer directory, no match (guest)',
-  emptyStateByDesign: 'No employers match your search',
+  emptyStateByDesign: { text: 'No employers match your search', unexpectedContent: 'text=/\\d+ open jobs?/' },
 });
