@@ -64,7 +64,15 @@ export default function VendorOrderDetailPage() {
             </div>
             <div className="flex items-center gap-2">
               <DeliveryBadge method={vo.deliveryMethod} />
-              <OrderStatusBadge status={vo.status} />
+              {/*
+               * vo.status never advances past READY_FOR_PICKUP for a
+               * DELIVERY order -- the status machine ends there by design
+               * (VendorFulfilmentService's own doc). Left alone, this badge
+               * kept reading READY FOR PICKUP after the delivery panel right
+               * below it already said DELIVERED. vo.delivery.status is the
+               * real completion signal, already fetched for that panel.
+               */}
+              <OrderStatusBadge status={vo.deliveryMethod === 'DELIVERY' && vo.delivery?.status === 'DELIVERED' ? 'DELIVERED' : vo.status} />
             </div>
           </div>
 

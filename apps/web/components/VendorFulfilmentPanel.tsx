@@ -102,9 +102,16 @@ export function VendorFulfilmentPanel({
 }: {
   vendorOrderId: string;
   status: Status;
-  /** Real OrderDelivery.status (BMPL-129-adjacent): once it reaches DELIVERED
-   *  the goods are already with the customer, so decline is withdrawn here
-   *  rather than offered and then refused by the API's own collected-check. */
+  /**
+   * Real OrderDelivery.status. VendorOrder.status never advances past
+   * READY_FOR_PICKUP for a DELIVERY order (the status machine ends there —
+   * see VendorFulfilmentService's own doc) so without this the vendor kept
+   * reading "packed and waiting for a driver" after the driver had already
+   * delivered: actively false, the same class of defect as the zero-location
+   * "everything is caught up" copy (TERM-STAFF-SILENT-ZERO-LOCATIONS). It
+   * also matches VendorFulfilmentService.decline's own collected-check, so
+   * decline is withdrawn here rather than offered and then refused.
+   */
   deliveryStatus?: string | null;
   onChanged: () => void;
 }) {
@@ -144,13 +151,16 @@ export function VendorFulfilmentPanel({
   // Once the order is out for delivery the driver owns it; VendorDeliveryPanel
   // shows progress and there is nothing left for the vendor to press here.
   if (status === 'READY_FOR_PICKUP' || status === 'PICKED_UP') {
+    const delivered = deliveryStatus === 'DELIVERED';
     return (
       <Card className="p-4">
         <p className="bmpl-label">Fulfilment</p>
         <Alert tone="success" className="mt-2">
           {status === 'PICKED_UP'
             ? 'Collected by the driver and on its way to the customer.'
-            : 'Packed and waiting for a driver. You’ll be notified when one is on the way.'}
+            : delivered
+              ? 'Delivered to the customer.'
+              : 'Packed and waiting for a driver. You’ll be notified when one is on the way.'}
         </Alert>
         {!collected && <DeclineControl vendorOrderId={vendorOrderId} onDeclined={onChanged} />}
       </Card>

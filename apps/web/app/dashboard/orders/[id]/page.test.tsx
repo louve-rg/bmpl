@@ -159,3 +159,42 @@ describe('VendorOrderDetailPage — delivery address map preview (MDF-538, owner
     expect(Array.from(container!.querySelectorAll('button')).some((b) => b.textContent?.trim() === 'Show map')).toBe(false);
   });
 });
+
+describe('VendorOrderDetailPage — the header stops lying once the delivery is actually DELIVERED', () => {
+  /**
+   * vo.status never advances past READY_FOR_PICKUP for a DELIVERY order (the
+   * status machine ends there -- VendorFulfilmentService's own doc). Before
+   * this fix the header badge and VendorFulfilmentPanel's own message both
+   * stayed on "READY FOR PICKUP" / "packed and waiting for a driver" forever,
+   * even once vo.delivery.status (already fetched for the panel right below)
+   * said DELIVERED.
+   */
+  it('still reads READY FOR PICKUP, with the ordinary waiting message, while the delivery is genuinely still pending', async () => {
+    apiGet.mockResolvedValue({ ...baseVendorOrder(null), status: 'READY_FOR_PICKUP', delivery: { status: 'PENDING_ASSIGNMENT', feeMinor: 0, freeApplied: true, estimate: null, instructions: null } });
+    mount();
+    await flush();
+
+    expect(container!.textContent).toContain('READY FOR PICKUP');
+    expect(container!.textContent).not.toContain('DELIVERED');
+    expect(container!.textContent).toContain('Packed and waiting for a driver');
+  });
+
+  it('switches the header badge AND the fulfilment message to DELIVERED once the delivery is', async () => {
+    apiGet.mockResolvedValue({ ...baseVendorOrder(null), status: 'READY_FOR_PICKUP', delivery: { status: 'DELIVERED', feeMinor: 0, freeApplied: true, estimate: null, instructions: null } });
+    mount();
+    await flush();
+
+    expect(container!.textContent).toContain('DELIVERED');
+    expect(container!.textContent).not.toContain('READY FOR PICKUP');
+    expect(container!.textContent).not.toContain('Packed and waiting for a driver');
+    expect(container!.textContent).toContain('Delivered to the customer.');
+  });
+
+  it('a PICKUP order (no delivery at all) is unaffected -- the DELIVERED check is DELIVERY-method only', async () => {
+    apiGet.mockResolvedValue({ ...baseVendorOrder(null), deliveryMethod: 'PICKUP' as const, status: 'PICKED_UP', delivery: null, pickedUpAt: new Date().toISOString() });
+    mount();
+    await flush();
+
+    expect(container!.textContent).toContain('PICKED UP');
+  });
+});
