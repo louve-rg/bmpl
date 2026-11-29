@@ -7,6 +7,7 @@ import { Badge, Breadcrumbs, Card } from '../../../components/ui';
 import { PropertyBadges, PropertyGrid } from '../../../components/realestate/PropertyCard';
 import { PropertyGallery } from '../../../components/realestate/PropertyGallery';
 import { SaveButton } from '../../../components/realestate/SaveButton';
+import { ShareListingButton } from '../../../components/realestate/ShareListingButton';
 import { MapPreview } from '../../../components/maps/MapPreview';
 import { approximateMapPoint, videoEmbedUrl } from '../../../lib/property-map';
 import { CompareButton } from '../../../components/realestate/CompareButton';
@@ -193,6 +194,7 @@ export default async function PropertyDetailPage({ params }: { params: { slug: s
                 </div>
                 <SaveButton listingId={p.id} slug={p.slug} withLabel className="w-full justify-center" />
                 <CompareButton slug={p.slug} className="mt-2" />
+                <ShareListingButton title={p.title} price={price} className="border-t border-slate-100 pt-3" />
                 <div className="border-t border-slate-100 pt-3">
                   <ReportDialog listingId={p.id} slug={p.slug} />
                 </div>
