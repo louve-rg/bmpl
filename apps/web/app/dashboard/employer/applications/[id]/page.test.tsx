@@ -14,9 +14,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
  * including the state every new application is in: null notes.
  */
 
+const routerPush = vi.fn();
 vi.mock('next/navigation', () => ({
   useParams: () => ({ id: 'app1' }),
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
+  useRouter: () => ({ push: routerPush, replace: vi.fn(), refresh: vi.fn() }),
 }));
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (
@@ -57,11 +58,14 @@ async function mount(employerNotes: string | null) {
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.includes('/api/employer/applications/app1')) {
+      if (url.endsWith('/api/employer/applications/app1')) {
         return new Response(JSON.stringify(apiApplication(employerNotes)), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         });
+      }
+      if (url.includes('/api/employer/applications/app1/conversation')) {
+        return new Response(JSON.stringify({ id: 'conv42' }), { status: 201, headers: { 'Content-Type': 'application/json' } });
       }
       return new Response(JSON.stringify({ message: 'not mocked: ' + url }), { status: 404 });
     }),
@@ -83,6 +87,7 @@ afterEach(() => {
   container = null;
   document.body.innerHTML = '';
   vi.unstubAllGlobals();
+  routerPush.mockClear();
 });
 
 describe('employer applicant detail page', () => {
@@ -100,5 +105,17 @@ describe('employer applicant detail page', () => {
     expect(text).toContain('First note.');
     expect(text).toContain('Second note.');
     expect(text).not.toContain('No notes yet.');
+  });
+
+  it('Message applicant opens the conversation and lands ON that thread', async () => {
+    await mount(null);
+    const btn = Array.from(container!.querySelectorAll('button')).find((b) => b.textContent === 'Message applicant')!;
+    await act(async () => {
+      btn.click();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(routerPush).toHaveBeenCalledWith('/dashboard/messages?c=conv42');
   });
 });

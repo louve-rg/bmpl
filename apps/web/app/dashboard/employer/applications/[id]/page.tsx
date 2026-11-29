@@ -191,8 +191,9 @@ function MessageButton({
       variant="outline"
       onClick={async () => {
         try {
-          await jobsApi.employer.openConversation(id);
-          router.push('/dashboard/messages');
+          // Land ON the thread: the list alone leaves nothing selected.
+          const conversation = await jobsApi.employer.openConversation(id);
+          router.push(`/dashboard/messages?c=${conversation.id}`);
         } catch (e) {
           onError((e as ApiError).message ?? 'Could not open the conversation.');
         }
