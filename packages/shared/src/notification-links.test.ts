@@ -56,6 +56,92 @@ describe('notificationHref — vendor', () => {
   });
 });
 
+describe('notificationHref — employer (Belize Connect)', () => {
+  it('opens the application', () => {
+    expect(notificationHref({ category: 'JOB', data: { applicationId: 'a1', jobId: 'j1' } }, 'EMPLOYER')).toBe(
+      '/dashboard/employer/applications/a1',
+    );
+  });
+
+  it('falls back to the job listing when there is no applicant in the payload', () => {
+    expect(notificationHref({ category: 'JOB', data: { jobId: 'j1' } }, 'EMPLOYER')).toBe('/dashboard/employer/jobs/j1');
+  });
+
+  it('opens the employer home for an account-status event, which has no entity id at all', () => {
+    expect(notificationHref({ category: 'ACCOUNT', data: { employerProfileId: 'e1' } }, 'EMPLOYER')).toBe('/dashboard/employer');
+  });
+});
+
+describe('notificationHref — real estate agent', () => {
+  it('sends an assignment invite to the assignments list, never the listing itself', () => {
+    // PropertyService only grants an agent access to a listing once their
+    // assignment is ACCEPTED -- the invite notification fires while it is
+    // still PENDING, so the listing link in the same payload would 404.
+    expect(
+      notificationHref({ category: 'PROPERTY', event: 'PROPERTY_ASSIGNMENT_INVITED', data: { listingId: 'l1', assignmentId: 'as1' } }, 'AGENT'),
+    ).toBe('/dashboard/real-estate-agent/assignments');
+  });
+
+  it('opens the enquiry thread', () => {
+    expect(notificationHref({ category: 'PROPERTY', data: { enquiryId: 'enq1', listingId: 'l1' } }, 'AGENT')).toBe(
+      '/dashboard/real-estate-agent/enquiries/enq1',
+    );
+  });
+
+  it('opens the viewings list, not the listing, when a viewing is what the notification is about', () => {
+    expect(notificationHref({ category: 'PROPERTY', data: { viewingId: 'v1', listingId: 'l1' } }, 'AGENT')).toBe(
+      '/dashboard/real-estate-agent/viewings',
+    );
+  });
+
+  it('opens the listing itself once there is nothing more specific', () => {
+    expect(notificationHref({ category: 'PROPERTY', event: 'PROPERTY_ASSIGNMENT_ACCEPTED', data: { listingId: 'l1' } }, 'AGENT')).toBe(
+      '/dashboard/real-estate-agent/listings/l1',
+    );
+  });
+
+  it('opens the agent profile for an account-status event', () => {
+    expect(notificationHref({ category: 'ACCOUNT', data: { agentProfileId: 'ag1' } }, 'AGENT')).toBe('/dashboard/real-estate-agent/profile');
+  });
+});
+
+describe('notificationHref — property owner', () => {
+  it('opens the enquiry thread', () => {
+    expect(notificationHref({ category: 'PROPERTY', data: { enquiryId: 'enq1', listingId: 'l1' } }, 'OWNER')).toBe(
+      '/dashboard/property-owner/enquiries/enq1',
+    );
+  });
+
+  it('opens the owner’s own listing once an agent has accepted managing it', () => {
+    expect(notificationHref({ category: 'PROPERTY', event: 'PROPERTY_ASSIGNMENT_ACCEPTED', data: { listingId: 'l1', assignmentId: 'as1' } }, 'OWNER')).toBe(
+      '/dashboard/property-owner/listings/l1',
+    );
+  });
+
+  it('opens the owner profile for an account-status event', () => {
+    expect(notificationHref({ category: 'ACCOUNT', data: { propertyOwnerProfileId: 'o1' } }, 'OWNER')).toBe('/dashboard/property-owner/profile');
+  });
+});
+
+describe('notificationHref — the customer side of Belize Connect and Real Estate', () => {
+  // job-seeker and property-seeker routes are gated on the plain CUSTOMER
+  // role (apps/api/src/jobs/job-seeker.controller.ts, property-seeker.controller.ts)
+  // -- an applicant/enquirer is an ordinary customer here, not a separate role.
+  it('opens the applicant’s own application', () => {
+    expect(notificationHref({ category: 'JOB', data: { applicationId: 'a1' } })).toBe('/dashboard/jobs/applications/a1');
+  });
+
+  it('opens the enquirer’s own enquiry — including the property-reply notification that used to double-fire', () => {
+    expect(notificationHref({ category: 'PROPERTY', event: 'MESSAGE_RECEIVED', data: { enquiryId: 'enq1' } })).toBe(
+      '/dashboard/properties/enquiries/enq1',
+    );
+  });
+
+  it('opens the viewings list for the requester side, same as the lister side', () => {
+    expect(notificationHref({ category: 'PROPERTY', data: { viewingId: 'v1' } })).toBe('/dashboard/properties/viewings');
+  });
+});
+
 describe('notificationHref — no specific target', () => {
   it('returns null rather than dumping the user on a generic dashboard', () => {
     // A broadcast announcement has no entity. Navigating somewhere arbitrary is
@@ -75,7 +161,7 @@ describe('notificationHref — no specific target', () => {
     // (apps/web/app/dashboard/messages/page.tsx) only ever reads `c`, so a
     // MESSAGE notification's click target reached no code at all.
     const n = { category: 'MESSAGE', data: { conversationId: 'c1' } };
-    for (const a of ['CUSTOMER', 'VENDOR', 'DRIVER'] as const) {
+    for (const a of ['CUSTOMER', 'VENDOR', 'DRIVER', 'EMPLOYER', 'AGENT', 'OWNER'] as const) {
       expect(notificationHref(n, a)).toBe('/dashboard/messages?c=c1');
     }
   });
@@ -155,6 +241,56 @@ describe('audienceForRoles', () => {
         data: { driverJobId: 'leg1', jobKind: 'FIRST_MILE', reference: 'BML-ABCD2345' },
       }),
     ).toBe('CUSTOMER');
+  });
+
+  it('resolves the employer-received events to EMPLOYER, keyed on the event — the data keys alone are shared with the applicant side', () => {
+    for (const event of ['JOB_APPLICATION_RECEIVED', 'JOB_APPLICATION_WITHDRAWN', 'JOB_LISTING_MODERATED']) {
+      expect(audienceForRoles(['CUSTOMER', 'EMPLOYER'], { category: 'JOB', event, data: { applicationId: 'a1' } })).toBe('EMPLOYER');
+    }
+  });
+
+  it('keeps an applicant-received event on CUSTOMER even for an account that also holds EMPLOYER', () => {
+    // Same category, same applicationId key, but JOB_APPLICATION_SUBMITTED is
+    // only ever sent to the applicant -- an employer who also applied to a
+    // job elsewhere must land on their own application, not someone else's.
+    expect(
+      audienceForRoles(['CUSTOMER', 'EMPLOYER'], { category: 'JOB', event: 'JOB_APPLICATION_SUBMITTED', data: { applicationId: 'a1' } }),
+    ).toBe('CUSTOMER');
+  });
+
+  it('resolves an employer account-status event to EMPLOYER', () => {
+    expect(audienceForRoles(['CUSTOMER', 'EMPLOYER'], { category: 'ACCOUNT', data: { employerProfileId: 'e1' } })).toBe('EMPLOYER');
+  });
+
+  it('resolves a listing assignment invite to AGENT, and the accepted-assignment notification to OWNER', () => {
+    expect(
+      audienceForRoles(['CUSTOMER', 'REAL_ESTATE_AGENT'], { category: 'PROPERTY', event: 'PROPERTY_ASSIGNMENT_INVITED', data: { listingId: 'l1', assignmentId: 'as1' } }),
+    ).toBe('AGENT');
+    expect(
+      audienceForRoles(['CUSTOMER', 'PROPERTY_OWNER'], { category: 'PROPERTY', event: 'PROPERTY_ASSIGNMENT_ACCEPTED', data: { listingId: 'l1', assignmentId: 'as1' } }),
+    ).toBe('OWNER');
+  });
+
+  it('resolves an enquiry/viewing notification to whichever of agent or owner actually holds the role — the API only sends it to the real lister', () => {
+    expect(
+      audienceForRoles(['CUSTOMER', 'REAL_ESTATE_AGENT'], { category: 'PROPERTY', event: 'PROPERTY_ENQUIRY_CREATED', data: { enquiryId: 'enq1', listingId: 'l1' } }),
+    ).toBe('AGENT');
+    expect(
+      audienceForRoles(['CUSTOMER', 'PROPERTY_OWNER'], { category: 'PROPERTY', event: 'PROPERTY_VIEWING_REQUESTED', data: { viewingId: 'v1', listingId: 'l1' } }),
+    ).toBe('OWNER');
+  });
+
+  it('keeps the enquirer side on CUSTOMER even for an account that also holds PROPERTY_OWNER', () => {
+    // MESSAGE_RECEIVED/PROPERTY_ENQUIRY_CLOSED are only ever sent to the
+    // enquirer, never the lister, regardless of what other roles they hold.
+    expect(
+      audienceForRoles(['CUSTOMER', 'PROPERTY_OWNER'], { category: 'PROPERTY', event: 'MESSAGE_RECEIVED', data: { enquiryId: 'enq1' } }),
+    ).toBe('CUSTOMER');
+  });
+
+  it('does not route a real-estate account-status event to an unrelated agent/owner role the recipient does not hold', () => {
+    expect(audienceForRoles(['CUSTOMER', 'REAL_ESTATE_AGENT'], { category: 'ACCOUNT', data: { propertyOwnerProfileId: 'o1' } })).toBe('CUSTOMER');
+    expect(audienceForRoles(['CUSTOMER', 'PROPERTY_OWNER'], { category: 'ACCOUNT', data: { agentProfileId: 'ag1' } })).toBe('CUSTOMER');
   });
 });
 
