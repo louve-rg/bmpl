@@ -4,6 +4,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
+import { belizeCalendarDateKey } from '@bmpl/shared';
 import { bootApp, cookiesOf, resetDb, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
 
 let ctx: TestContext;
@@ -56,7 +57,8 @@ describe('public company directory', () => {
 
     await publish(acme.cookies);
     await publish(acme.cookies, new Date(Date.now() + 5 * 86_400_000));
-    await publish(acme.cookies, new Date(Date.now() - 86_400_000)); // expired: must not count
+    await publish(acme.cookies, new Date(`${belizeCalendarDateKey(new Date())}T00:00:00.000Z`)); // deadline = today in Belize: its own day is still open, must count
+    await publish(acme.cookies, new Date(Date.now() - 3 * 86_400_000)); // expired: must not count
 
     const all = await guest('jobs/companies');
     expect(all.status).toBe(200);
@@ -66,7 +68,7 @@ describe('public company directory', () => {
     expect(names).not.toContain(hidden.profile.companyName); // not approved
     expect(names).toEqual([...names].sort((a: string, b: string) => a.localeCompare(b)));
     const a = all.body.items.find((i: { slug: string }) => i.slug === acme.profile.slug);
-    expect(a).toMatchObject({ name: acme.profile.companyName, district: 'CAYO', openJobCount: 2 });
+    expect(a).toMatchObject({ name: acme.profile.companyName, district: 'CAYO', openJobCount: 3 });
     expect(Object.keys(a).sort()).toEqual(['city', 'district', 'industry', 'logoUrl', 'name', 'openJobCount', 'slug']);
     expect(all.body.items.find((i: { slug: string }) => i.slug === zeta.profile.slug).openJobCount).toBe(0);
 
