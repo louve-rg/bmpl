@@ -21,6 +21,7 @@ import {
   formatSalary,
   locationLabel,
   deadlineInfo,
+  closedReason,
   fmtDate,
 } from '../../../lib/jobs';
 
@@ -48,6 +49,7 @@ export default async function JobDetailPage({ params }: { params: { slug: string
   const job = res.data;
   const salary = formatSalary(job.salary);
   const deadline = deadlineInfo(job.applicationDeadline);
+  const closedWhy = closedReason(job);
 
   return (
     <>
@@ -84,7 +86,8 @@ export default async function JobDetailPage({ params }: { params: { slug: string
                   {job.experienceLevel && (
                     <Badge tone="neutral">{EXPERIENCE_LEVEL_LABELS[job.experienceLevel]}</Badge>
                   )}
-                  {deadline && (
+                  {closedWhy && <Badge tone="neutral">Closed</Badge>}
+                  {!closedWhy && deadline && (
                     <Badge tone={deadline.closed ? 'neutral' : deadline.soon ? 'warning' : 'info'}>
                       {deadline.label}
                     </Badge>
