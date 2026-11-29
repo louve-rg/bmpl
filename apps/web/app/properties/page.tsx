@@ -4,6 +4,7 @@ import { Footer } from '../../components/landing/Footer';
 import { serverGetSafe } from '../../lib/server-api';
 import { Alert, Breadcrumbs } from '../../components/ui';
 import { CompareBar } from '../../components/realestate/CompareBar';
+import { SaveSearchButton } from '../../components/realestate/SaveSearchButton';
 import { normalizeSearch } from '../../lib/property-search';
 import { PropertyGrid } from '../../components/realestate/PropertyCard';
 import { SearchFilters, type PropertyFilterValues } from '../../components/realestate/SearchFilters';
@@ -88,6 +89,9 @@ export default async function PropertiesPage({
 
         <div className="container-bmpl -mt-8 pb-14">
           <SearchFilters initial={initial} />
+          <div className="mt-3">
+            <SaveSearchButton filters={initial as Record<string, string | undefined>} />
+          </div>
 
           <div className="mt-6 flex items-center justify-between">
             <p className="text-sm text-slate-500">
