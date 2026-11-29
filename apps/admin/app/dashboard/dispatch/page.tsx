@@ -200,7 +200,12 @@ export default function DispatchPage() {
       ) : rows.length === 0 ? (
         <EmptyState title="No deliveries found" description="Try adjusting the filters above." />
       ) : (
-        <div className="overflow-x-auto rounded-bmpl-xl border border-slate-200 bg-white">
+        // data-theme="light" resets the adaptive-token scope for this card: it is a
+        // literal bg-white surface inside AdminShell's data-theme="glass" root, so its
+        // muted cell text (text-slate-600, the em-dash placeholders, dates, fees) was
+        // resolving the glass value against opaque white -- 2.29:1 at 834/1440px.
+        // Same fix as audit/page.tsx and LegAssignModal.
+        <div data-theme="light" className="overflow-x-auto rounded-bmpl-xl border border-slate-200 bg-white">
           <table className="w-full text-left text-sm">
             <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
               <tr>
