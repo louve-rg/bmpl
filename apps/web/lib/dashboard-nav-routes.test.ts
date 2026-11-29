@@ -53,9 +53,17 @@ describe('shared dashboard navigation contract', () => {
   });
 });
 
+/**
+ * PUBLIC pages a menu may link to. They are deliberately NOT in the dashboard shell
+ * (an anonymous visitor must be able to open them, and the shell redirects to
+ * /login), so they are exempt from the shell rule below. Adding to this list is
+ * a decision that the page is public; /companies = the public employer directory.
+ */
+const PUBLIC_PAGES = new Set(['/companies']);
+
 describe('base nav items outside /dashboard keep the sidebar (WS-D D1)', () => {
   it('each one sits under a layout that renders the dashboard shell', () => {
-    const outside = [...BASE_NAV, ...ROLE_GROUPS.flatMap((g) => g.items)].filter((i) => !i.href.startsWith('/dashboard'));
+    const outside = [...BASE_NAV, ...ROLE_GROUPS.flatMap((g) => g.items)].filter((i) => !i.href.startsWith('/dashboard') && !PUBLIC_PAGES.has(i.href));
     expect(outside.length).toBeGreaterThan(0);
     const bare = outside
       .filter((i) => {

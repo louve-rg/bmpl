@@ -156,6 +156,8 @@ const JOBS_NAV: NavItem[] = [
   { label: 'Job Profile', href: '/dashboard/jobs/profile', icon: PERSON_ICON },
   { label: 'Saved Jobs', href: '/dashboard/jobs/saved', icon: HEART_ICON },
   { label: 'My Applications', href: '/dashboard/jobs/applications', icon: DOC_ICON },
+  // The public employer directory (a public page; this entry sits in the Belize Connect group, which is shown to JOB_SEEKER, so no other role's menu changes).
+  { label: 'Employers', href: '/companies', icon: BUILDING_ICON },
 ];
 
 const EMPLOYER_NAV: NavItem[] = [
