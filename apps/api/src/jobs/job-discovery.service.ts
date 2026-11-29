@@ -24,6 +24,8 @@ export interface JobSearchQuery {
   postedWithinDays?: number;
   /** Only listings published strictly after this instant (used by saved-search alerts). */
   publishedAfter?: Date;
+  /** Exclude postings by this user (saved-search alerts never report your own posting). */
+  excludeUserId?: string;
   closingSoon?: boolean;
   sort?: string;
   page?: number;
@@ -76,6 +78,7 @@ export class JobDiscoveryService {
       and.push({ publishedAt: { gte: since } });
     }
     if (query.publishedAfter) and.push({ publishedAt: { gt: query.publishedAfter } });
+    if (query.excludeUserId) and.push({ employerProfile: { userId: { not: query.excludeUserId } } });
     if (query.closingSoon) {
       const soon = new Date();
       soon.setUTCDate(soon.getUTCDate() + 7);

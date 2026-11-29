@@ -34,6 +34,8 @@ export interface PropertySearchQuery {
   includeSold?: boolean;
   /** Only listings published strictly after this instant (used by saved-search alerts). */
   publishedAfter?: Date;
+  /** Exclude listings owned or agented by this user (saved-search alerts never report your own listing). */
+  excludeUserId?: string;
   sort?: string;
   page?: number;
 }
@@ -91,6 +93,10 @@ export class PropertyDiscoveryService {
     if (query.agentSlug) and.push({ agentProfile: { slug: query.agentSlug } });
     if (query.agencySlug) and.push({ agency: { slug: query.agencySlug } });
     if (query.publishedAfter) and.push({ publishedAt: { gt: query.publishedAfter } });
+    if (query.excludeUserId) {
+      and.push({ ownerProfile: { userId: { not: query.excludeUserId } } });
+      and.push({ OR: [{ agentProfileId: null }, { agentProfile: { userId: { not: query.excludeUserId } } }] });
+    }
     const where: Prisma.PropertyListingWhereInput = { AND: and };
     const orderBy = this.orderBy(query.sort);
     const [rows, total] = await Promise.all([

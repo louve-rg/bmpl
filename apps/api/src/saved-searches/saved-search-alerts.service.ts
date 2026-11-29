@@ -80,11 +80,11 @@ export class SavedSearchAlertsService {
         let total = 0;
         let sample: Array<{ slug: string; title: string }> = [];
         if (s.kind === 'JOBS') {
-          const r = await this.jobs.publicSearch({ ...jobQueryFromFilters(filters), publishedAfter: since, page: 1 });
+          const r = await this.jobs.publicSearch({ ...jobQueryFromFilters(filters), publishedAfter: since, excludeUserId: s.userId, page: 1 });
           total = r.total;
           sample = r.items.slice(0, 3).map((i) => ({ slug: i.slug, title: i.title }));
         } else {
-          const r = await this.properties.publicSearch({ ...propertyQueryFromFilters(filters), publishedAfter: since, page: 1 });
+          const r = await this.properties.publicSearch({ ...propertyQueryFromFilters(filters), publishedAfter: since, excludeUserId: s.userId, page: 1 });
           total = r.total;
           sample = r.items.slice(0, 3).map((i) => ({ slug: i.slug, title: i.title }));
         }
