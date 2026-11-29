@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { LISTING_PURPOSE_LABELS, PROPERTY_TYPE_LABELS } from '@bmpl/shared';
 import { Badge, EmptyState } from '../ui';
 import { SaveButton } from './SaveButton';
+import { CompareButton } from './CompareButton';
 import {
   type PropertyCard as PropertyCardType,
   formatPrice,
@@ -99,6 +100,7 @@ export function PropertyCard({ property, showSave = true }: { property: Property
             <span>{furnishingLabel(property.furnishing)}</span>
           )}
         </div>
+        <CompareButton slug={property.slug} className="mt-3" />
         {(property.agency || property.agent) && (
           <p className="mt-3 truncate border-t border-slate-100 pt-2 text-xs text-[color:var(--bmpl-oncolor-light-text-muted)]">
             {property.agency?.name ?? property.agent?.displayName}
