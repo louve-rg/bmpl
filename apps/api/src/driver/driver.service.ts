@@ -56,6 +56,27 @@ function sameCity(a: string, b: string): boolean {
   return a.trim().toLowerCase() === b.trim().toLowerCase();
 }
 
+/** Every rule `assignmentEligibility` can name, plus `SENDER_IS_DRIVER`
+ *  (self-courier/self-delivery — root CLAUDE.md §6), which it never checks
+ *  itself since `eligibleDriversForDistrict`'s `excludeUserId` already
+ *  removes the requester from the pool before a reason is ever needed; the
+ *  excluded-drivers admin view (WS-A-EDWARD-DISPATCH) adds that one case by
+ *  hand. A consumer that doesn't recognize a code still has the plain-English
+ *  message to fall back on. */
+export type ExclusionReasonCode =
+  | 'SIMULATION_BOUNDARY'
+  | 'ROLE_SUSPENDED'
+  | 'ROLE_REVOKED'
+  | 'ROLE_NOT_APPROVED'
+  | 'ACCOUNT_INACTIVE'
+  | 'OFFLINE'
+  | 'LICENCE_EXPIRED'
+  | 'DISTRICT_NOT_SERVED'
+  | 'CITY_NOT_SERVED'
+  | 'NO_APPROVED_VEHICLE'
+  | 'VEHICLE_INVALID'
+  | 'SENDER_IS_DRIVER';
+
 @Injectable()
 export class DriverService {
   constructor(
@@ -499,23 +520,38 @@ export class DriverService {
   ) {
     const p = await this.prisma.driverProfile.findUnique({
       where: { id: driverProfileId },
-      include: { vehicles: true, serviceAreas: true, serviceCities: true },
+      include: { vehicles: true, serviceAreas: true, serviceCities: true, user: { select: { firstName: true, lastName: true } } },
     });
     if (!p) throw new NotFoundException('Driver not found.');
     const status = await this.roleStatus(p.userId);
-    const reasons: string[] = [];
+    // `reasonDetails` is the one source for both the plain-English `reasons`
+    // callers already join into a sentence (assignManual's 400, the "you
+    // can't go online yet" message) and a stable `code` for a consumer that
+    // needs to key on WHICH rule fired, not just read it — e.g. the
+    // excluded-drivers admin view (WS-A-EDWARD-DISPATCH). One array, so the
+    // two can never drift apart the way two independently maintained lists
+    // would.
+    const reasonDetails: { code: ExclusionReasonCode; message: string }[] = [];
     // Symmetric, and deliberately so. A rehearsal must never reach a real driver
     // — that is the incident this prevents — and a real customer's order must
     // never land on a test account, where nobody is actually going to deliver it.
     const isTestDelivery = opts.isTestDelivery ?? false;
-    if (isTestDelivery && !p.isTest) reasons.push('simulation deliveries are only offered to designated test drivers');
-    if (!isTestDelivery && p.isTest) reasons.push('a test driver cannot be assigned a real customer delivery');
-    if (status !== 'APPROVED') reasons.push(status === 'SUSPENDED' ? 'driver role suspended' : status === 'REVOKED' ? 'driver role revoked' : 'driver role not approved');
-    if (!p.isActive) reasons.push('driver account inactive');
-    if (p.availability !== 'ONLINE') reasons.push('driver is not online');
-    if (isExpiredOrMissing(p.licenceExpiry)) reasons.push("driver's licence expired");
+    if (isTestDelivery && !p.isTest) reasonDetails.push({ code: 'SIMULATION_BOUNDARY', message: 'simulation deliveries are only offered to designated test drivers' });
+    if (!isTestDelivery && p.isTest) reasonDetails.push({ code: 'SIMULATION_BOUNDARY', message: 'a test driver cannot be assigned a real customer delivery' });
+    if (status !== 'APPROVED') {
+      reasonDetails.push(
+        status === 'SUSPENDED'
+          ? { code: 'ROLE_SUSPENDED', message: 'driver role suspended' }
+          : status === 'REVOKED'
+            ? { code: 'ROLE_REVOKED', message: 'driver role revoked' }
+            : { code: 'ROLE_NOT_APPROVED', message: 'driver role not approved' },
+      );
+    }
+    if (!p.isActive) reasonDetails.push({ code: 'ACCOUNT_INACTIVE', message: 'driver account inactive' });
+    if (p.availability !== 'ONLINE') reasonDetails.push({ code: 'OFFLINE', message: 'driver is not online' });
+    if (isExpiredOrMissing(p.licenceExpiry)) reasonDetails.push({ code: 'LICENCE_EXPIRED', message: "driver's licence expired" });
     const servesDistrict = p.serviceAreas.some((s) => s.isActive && s.district === district);
-    if (!servesDistrict) reasons.push(`driver does not serve ${String(district).replace('_', ' ')}`);
+    if (!servesDistrict) reasonDetails.push({ code: 'DISTRICT_NOT_SERVED', message: `driver does not serve ${String(district).replace('_', ' ')}` });
     // BMPL-194: a district a driver serves may be NARROWED to specific
     // towns/cities (DriverServiceCity — BMPL-176, declared but never checked
     // here until now). No active narrowing rows for this district means the
@@ -543,19 +579,20 @@ export class DriverService {
     if (servesDistrict && city) {
       const narrowing = p.serviceCities.filter((c) => c.isActive && c.district === district);
       if (narrowing.length > 0 && !narrowing.some((c) => sameCity(c.city, city))) {
-        reasons.push(`driver does not serve ${city} within ${String(district).replace('_', ' ')}`);
+        reasonDetails.push({ code: 'CITY_NOT_SERVED', message: `driver does not serve ${city} within ${String(district).replace('_', ' ')}` });
       }
     }
     const usableVehicles = p.vehicles.filter(
       (v) => v.approvalStatus === 'APPROVED' && v.isActive && !isExpiredOrMissing(v.registrationExpiry) && !isExpiredOrMissing(v.insuranceExpiry),
     );
-    if (usableVehicles.length === 0) reasons.push('no approved active vehicle with valid registration + insurance');
+    if (usableVehicles.length === 0) reasonDetails.push({ code: 'NO_APPROVED_VEHICLE', message: 'no approved active vehicle with valid registration + insurance' });
     let vehicle: DriverVehicle | null = null;
     if (vehicleId) {
       vehicle = usableVehicles.find((v) => v.id === vehicleId) ?? null;
-      if (!vehicle) reasons.push('selected vehicle is not an approved, valid, active vehicle for this driver');
+      if (!vehicle) reasonDetails.push({ code: 'VEHICLE_INVALID', message: 'selected vehicle is not an approved, valid, active vehicle for this driver' });
     }
-    return { eligible: reasons.length === 0, reasons, usableVehicles, vehicle, profile: p, roleStatus: status };
+    const reasons = reasonDetails.map((r) => r.message);
+    return { eligible: reasons.length === 0, reasons, reasonDetails, usableVehicles, vehicle, profile: p, roleStatus: status };
   }
 
   /** Approved, online, valid drivers who serve `district` — the admin dispatch pool.
@@ -682,6 +719,30 @@ export class DriverService {
       })
       // Only fully eligible drivers appear in the assignable pool.
       .filter((d) => d.roleStatus === 'APPROVED' && !d.licenceExpired && d.vehicles.length > 0);
+  }
+
+  /**
+   * The "plausible" candidates for an excluded-drivers admin report
+   * (WS-A-EDWARD-DISPATCH, Phyllis's contract): approved drivers who have
+   * declared this district, full stop — deliberately NOT filtered by
+   * availability, simulation side, city narrowing or vehicle, because those
+   * are exactly the reasons `assignmentEligibility` exists to name for each
+   * one. Bounding to "approved AND declared this district" is what keeps
+   * this a short, relevant list instead of every driver in the system; an
+   * applicant who has never even declared the district is not a candidate
+   * anyone is wondering about.
+   */
+  async candidateDriverIdsForDistrict(district: string, take = 30): Promise<string[]> {
+    const rows = await this.prisma.driverProfile.findMany({
+      where: {
+        isActive: true,
+        serviceAreas: { some: { district: district as never, isActive: true } },
+        user: { roles: { some: { roleCode: 'DELIVERY_DRIVER', status: 'APPROVED' } } },
+      },
+      select: { id: true },
+      take,
+    });
+    return rows.map((r) => r.id);
   }
 
   /**
