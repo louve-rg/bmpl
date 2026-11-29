@@ -467,7 +467,9 @@ describe('TerminalCompanyDetailPage (TERM-4)', () => {
     expect(container!.querySelector('select[aria-label="Grant Jane Doe a location"]')).toBeNull();
   });
 
-  it('ends an active membership', async () => {
+  it('ends an active membership, after confirming which member and company', async () => {
+    const confirmSpy = vi.fn(() => true);
+    vi.stubGlobal('confirm', confirmSpy);
     const posts = stubFetch({
       company: {
         ...BASE_COMPANY,
@@ -485,7 +487,23 @@ describe('TerminalCompanyDetailPage (TERM-4)', () => {
       await new Promise((r) => setTimeout(r, 0));
     });
 
+    expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining('Jane Doe'));
+    expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining(BASE_COMPANY.businessName));
     expect(posts.some((p) => p.method === 'DELETE' && p.url.includes('/members/u1'))).toBe(true);
+  });
+
+  it('does not end the membership if the confirmation is declined', async () => {
+    vi.stubGlobal('confirm', vi.fn(() => false));
+    const posts = stubFetch({ company: { ...BASE_COMPANY, locations: [ACTIVE_LOCATION], members: [
+      { id: 'm1', userId: 'u1', name: 'Jane Doe', email: 'jane@bts.bz', memberRole: 'OPERATOR', status: 'ACTIVE', createdAt: new Date().toISOString(), endedAt: null, locations: [ACTIVE_LOCATION] },
+    ] } });
+    await mount();
+    const endButton = Array.from(container!.querySelectorAll('button')).find((b) => b.textContent === 'End membership')!;
+    await act(async () => {
+      endButton.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(posts.some((p) => p.method === 'DELETE')).toBe(false);
   });
 
   it('lists pending invites and revokes one', async () => {
@@ -698,7 +716,21 @@ describe('TerminalCompanyDetailPage (TERM-4)', () => {
     expect(addPost?.body).toMatchObject({ hubId: 'hub_1' });
   });
 
-  it('removes an active location', async () => {
+  it('does not remove the location if the confirmation is declined', async () => {
+    vi.stubGlobal('confirm', vi.fn(() => false));
+    const posts = stubFetch({ company: { ...BASE_COMPANY, locations: [ACTIVE_LOCATION] } });
+    await mount();
+    const removeButton = Array.from(container!.querySelectorAll('button')).find((b) => b.textContent === 'Remove')!;
+    await act(async () => {
+      removeButton.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(posts.some((p) => p.method === 'DELETE')).toBe(false);
+  });
+
+  it('removes an active location, after confirming which hub and company', async () => {
+    const confirmSpy = vi.fn(() => true);
+    vi.stubGlobal('confirm', confirmSpy);
     const posts = stubFetch({ company: { ...BASE_COMPANY, locations: [ACTIVE_LOCATION] } });
     await mount();
 
@@ -708,6 +740,8 @@ describe('TerminalCompanyDetailPage (TERM-4)', () => {
       await new Promise((r) => setTimeout(r, 0));
     });
 
+    expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining(ACTIVE_LOCATION.hub.name));
+    expect(confirmSpy).toHaveBeenCalledWith(expect.stringContaining(BASE_COMPANY.businessName));
     expect(posts.some((p) => p.method === 'DELETE' && p.url.includes(`/locations/${ACTIVE_LOCATION.id}`))).toBe(true);
   });
 
