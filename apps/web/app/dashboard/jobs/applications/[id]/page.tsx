@@ -64,12 +64,12 @@ export default function ApplicationDetailPage() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
-      <Link href="/dashboard/jobs/applications" className="text-sm font-medium text-belize-blue hover:underline">
+      <Link href="/dashboard/jobs/applications" className="text-sm font-medium text-[color:var(--bmpl-link)] hover:underline">
         ← My applications
       </Link>
 
       {loading ? (
-        <div className="flex items-center gap-2 text-sm text-slate-500">
+        <div className="flex items-center gap-2 text-sm text-[color:var(--bmpl-text-muted-strong)]">
           <Spinner className="h-4 w-4" /> Loading…
         </div>
       ) : error ? (
@@ -82,7 +82,7 @@ export default function ApplicationDetailPage() {
             description={`Applied ${fmtDate(app.submittedAt)}`}
             actions={
               <>
-                <Link href={`/jobs/${app.jobSlug}`} className="text-sm font-medium text-belize-blue hover:underline">
+                <Link href={`/jobs/${app.jobSlug}`} className="text-sm font-medium text-[color:var(--bmpl-link)] hover:underline">
                   View job
                 </Link>
               </>
@@ -106,34 +106,34 @@ export default function ApplicationDetailPage() {
 
           {app.interviews.length > 0 && (
             <Card className="space-y-3 p-5">
-              <h2 className="text-base font-bold text-belize-navy">Interviews</h2>
+              <h2 className="text-base font-bold">Interviews</h2>
               {app.interviews.map((iv, i) => (
                 <div key={i} className="rounded-bmpl-md border border-slate-200 p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-sm font-semibold text-belize-navy">{fmtDateTime(iv.scheduledAt)}</p>
+                    <p className="text-sm font-semibold">{fmtDateTime(iv.scheduledAt)}</p>
                     <Badge tone={iv.status === 'CANCELLED' ? 'error' : 'info'}>{INTERVIEW_STATUS_LABELS[iv.status]}</Badge>
                   </div>
-                  <p className="mt-1 text-xs text-slate-500">
+                  <p className="mt-1 text-xs text-[color:var(--bmpl-text-muted-strong)]">
                     {INTERVIEW_MODE_LABELS[iv.mode]}
                     {iv.location ? ` · ${iv.location}` : ''}
                     {iv.timezone ? ` · ${iv.timezone}` : ''}
                   </p>
-                  {iv.notes && <p className="mt-1 text-sm text-slate-600">{iv.notes}</p>}
+                  {iv.notes && <p className="mt-1 text-sm text-[color:var(--bmpl-text-secondary)]">{iv.notes}</p>}
                 </div>
               ))}
             </Card>
           )}
 
           <Card className="space-y-3 p-5">
-            <h2 className="text-base font-bold text-belize-navy">Status history</h2>
+            <h2 className="text-base font-bold">Status history</h2>
             <ol className="space-y-3">
               {app.timeline.map((t, i) => (
                 <li key={i} className="flex gap-3">
                   <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-belize-blue" aria-hidden />
                   <div>
-                    <p className="text-sm font-medium text-belize-navy">{JOB_APPLICATION_STATUS_LABELS[t.to]}</p>
-                    <p className="text-xs text-slate-500">{fmtDateTime(t.at)}</p>
-                    {t.note && <p className="mt-0.5 text-sm text-slate-600">{t.note}</p>}
+                    <p className="text-sm font-medium">{JOB_APPLICATION_STATUS_LABELS[t.to]}</p>
+                    <p className="text-xs text-[color:var(--bmpl-text-muted-strong)]">{fmtDateTime(t.at)}</p>
+                    {t.note && <p className="mt-0.5 text-sm text-[color:var(--bmpl-text-secondary)]">{t.note}</p>}
                   </div>
                 </li>
               ))}
@@ -143,25 +143,25 @@ export default function ApplicationDetailPage() {
 
           {app.resume && (
             <Card className="p-5">
-              <h2 className="text-base font-bold text-belize-navy">Résumé submitted</h2>
-              <p className="mt-1 text-sm text-slate-600">{app.resume.label}</p>
+              <h2 className="text-base font-bold">Résumé submitted</h2>
+              <p className="mt-1 text-sm text-[color:var(--bmpl-text-secondary)]">{app.resume.label}</p>
             </Card>
           )}
 
           {app.coverLetter && (
             <Card className="p-5">
-              <h2 className="text-base font-bold text-belize-navy">Cover letter</h2>
-              <p className="mt-2 whitespace-pre-line text-sm text-slate-600">{app.coverLetter}</p>
+              <h2 className="text-base font-bold">Cover letter</h2>
+              <p className="mt-2 whitespace-pre-line text-sm text-[color:var(--bmpl-text-secondary)]">{app.coverLetter}</p>
             </Card>
           )}
 
           {app.answers.length > 0 && (
             <Card className="space-y-3 p-5">
-              <h2 className="text-base font-bold text-belize-navy">Your answers</h2>
+              <h2 className="text-base font-bold">Your answers</h2>
               {app.answers.map((a, i) => (
                 <div key={i}>
-                  <p className="text-sm font-medium text-belize-navy">{a.prompt}</p>
-                  <p className="text-sm text-slate-600">{a.choices?.length ? a.choices.join(', ') : a.text || '—'}</p>
+                  <p className="text-sm font-medium">{a.prompt}</p>
+                  <p className="text-sm text-[color:var(--bmpl-text-secondary)]">{a.choices?.length ? a.choices.join(', ') : a.text || '—'}</p>
                 </div>
               ))}
             </Card>
