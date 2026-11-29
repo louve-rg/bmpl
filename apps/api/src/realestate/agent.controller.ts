@@ -3,6 +3,7 @@ import type { Request } from 'express';
 import {
   enquiryReplySchema,
   imagePresignSchema,
+  inviteAgencyAgentSchema,
   propertyDocumentConfirmSchema,
   propertyImageConfirmSchema,
   propertyOwnerStatusSchema,
@@ -12,6 +13,7 @@ import {
   viewingTransitionSchema,
   type EnquiryReplyInput,
   type ImagePresignInput,
+  type InviteAgencyAgentInput,
   type PropertyDocumentConfirmInput,
   type PropertyImageConfirmInput,
   type PropertyOwnerStatusInput,
@@ -27,6 +29,7 @@ import { StrictThrottle } from '../throttling/throttle.decorators';
 import type { AuthContext } from '../common/auth-context';
 import { AgentService } from './agent.service';
 import { AgencyService } from './agency.service';
+import { AgencyMembersService } from './agency-members.service';
 import { PropertiesService } from './properties.service';
 import { PropertyEnquiriesService } from './property-enquiries.service';
 import { PropertyAnalyticsService } from './property-analytics.service';
@@ -40,6 +43,7 @@ export class AgentController {
   constructor(
     private readonly agents: AgentService,
     private readonly agencies: AgencyService,
+    private readonly agencyMembers: AgencyMembersService,
     private readonly properties: PropertiesService,
     private readonly enquiries: PropertyEnquiriesService,
     private readonly analytics: PropertyAnalyticsService,
@@ -97,6 +101,36 @@ export class AgentController {
   @Post('agency/:kind/confirm')
   confirmAgencyImage(@CurrentUser() u: AuthContext, @Param('kind') kind: string, @Body() b: { storageKey: string }) {
     return this.agencies.confirmImage(u.userId, kind === 'banner' ? 'banner' : 'logo', b.storageKey);
+  }
+
+  // ---- agency <-> agent link (manager invites, agent consents; either side may end it) ----
+  @Get('agency/members')
+  agencyMembersList(@CurrentUser() u: AuthContext) {
+    return this.agencyMembers.list(u.userId);
+  }
+  @Post('agency/members')
+  inviteAgent(@CurrentUser() u: AuthContext, @Body(ZodBody(inviteAgencyAgentSchema)) b: InviteAgencyAgentInput) {
+    return this.agencyMembers.invite(u.userId, b);
+  }
+  @Delete('agency/members/:agentId')
+  removeAgencyMember(@CurrentUser() u: AuthContext, @Param('agentId') agentId: string) {
+    return this.agencyMembers.removeMember(u.userId, agentId);
+  }
+  @Delete('agency/invites/:id')
+  cancelAgencyInvite(@CurrentUser() u: AuthContext, @Param('id') id: string) {
+    return this.agencyMembers.cancelInvite(u.userId, id);
+  }
+  @Get('agency-invites')
+  myAgencyInvites(@CurrentUser() u: AuthContext) {
+    return this.agencyMembers.myInvites(u.userId);
+  }
+  @Post('agency-invites/:id/accept')
+  acceptAgencyInvite(@CurrentUser() u: AuthContext, @Param('id') id: string) {
+    return this.agencyMembers.accept(u.userId, id);
+  }
+  @Post('agency-invites/:id/decline')
+  declineAgencyInvite(@CurrentUser() u: AuthContext, @Param('id') id: string) {
+    return this.agencyMembers.decline(u.userId, id);
   }
 
   // ---- assignments ----

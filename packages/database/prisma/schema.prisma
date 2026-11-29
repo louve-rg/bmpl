@@ -296,6 +296,7 @@ enum AuditAction {
   PROPERTY_PUBLISHED
   PROPERTY_STATUS_CHANGED
   PROPERTY_ASSIGNMENT_CHANGED
+  AGENCY_AGENT_LINK_CHANGED
   PROPERTY_ENQUIRY_CREATED
   PROPERTY_ENQUIRY_UPDATED
   PROPERTY_VIEWING_REQUESTED
@@ -3990,6 +3991,7 @@ model RealEstateAgentProfile {
   listings         PropertyListing[]           @relation("AgentListings")
   assignments      PropertyListingAssignment[]
   promotionTargets PromotionTarget[]
+  agencyInvites    AgencyAgentInvite[]
 
   @@index([approvalStatus])
   @@index([agencyId])
@@ -4020,9 +4022,37 @@ model AgencyProfile {
   agents           RealEstateAgentProfile[]
   listings         PropertyListing[]
   promotionTargets PromotionTarget[]
+  agentInvites     AgencyAgentInvite[]
 
   @@index([approvalStatus])
   @@map("agency_profiles")
+}
+
+enum AgencyInviteStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  CANCELLED
+  ENDED
+}
+
+/// An agency manager's invitation for an approved agent to join the agency; the agent must accept
+/// (consent). One row per (agency, agent): a repeat invite is idempotent and a re-invite reuses it.
+model AgencyAgentInvite {
+  id              String             @id @default(cuid())
+  agencyId        String
+  agency          AgencyProfile      @relation(fields: [agencyId], references: [id], onDelete: Cascade)
+  agentProfileId  String
+  agentProfile    RealEstateAgentProfile @relation(fields: [agentProfileId], references: [id], onDelete: Cascade)
+  invitedByUserId String
+  status          AgencyInviteStatus @default(PENDING)
+  createdAt       DateTime           @default(now())
+  respondedAt     DateTime?
+  updatedAt       DateTime           @updatedAt
+
+  @@unique([agencyId, agentProfileId])
+  @@index([agentProfileId, status])
+  @@map("agency_agent_invites")
 }
 
 // ---- Property listing ----
