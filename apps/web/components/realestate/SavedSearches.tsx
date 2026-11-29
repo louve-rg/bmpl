@@ -44,23 +44,23 @@ export function SavedSearches() {
 
   return (
     <section aria-labelledby="saved-searches-h" className="space-y-3">
-      <h2 id="saved-searches-h" className="text-lg font-semibold text-belize-navy">Saved searches</h2>
+      <h2 id="saved-searches-h" className="text-lg font-semibold text-[color:var(--bmpl-text)]">Saved searches</h2>
       {error && <Alert tone="error">{error}</Alert>}
       {items === null && !error ? (
-        <div className="flex items-center gap-2 text-sm text-slate-500"><Spinner className="h-4 w-4" /> Loading…</div>
+        <div className="flex items-center gap-2 text-sm text-[color:var(--bmpl-text-muted-strong)]"><Spinner className="h-4 w-4" /> Loading…</div>
       ) : items && items.length === 0 ? (
-        <p className="text-sm text-slate-600">
-          No saved searches yet. Set filters on <Link className="font-medium text-belize-blue underline" href="/properties">Browse properties</Link> and choose “Save this search”.
+        <p className="text-sm text-[color:var(--bmpl-text-muted-strong)]">
+          No saved searches yet. Set filters on <Link className="font-medium text-[color:var(--bmpl-link)] underline" href="/properties">Browse properties</Link> and choose “Save this search”.
         </p>
       ) : (
         <ul className="space-y-3" data-testid="saved-searches">
           {items?.map((s) => (
             <li key={s.id}>
-              <Card className="flex flex-wrap items-center justify-between gap-3 bg-white p-4 text-slate-800">
+              <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
                 <div className="min-w-0">
                   <p className="font-medium">{s.name}</p>
-                  <p className="text-sm text-slate-600">{describeSavedFilters(s.filters)}</p>
-                  <p className="text-xs text-slate-600">{s.alertsEnabled ? 'Alerts on' : 'Alerts off'}</p>
+                  <p className="text-sm text-[color:var(--bmpl-text-muted-strong)]">{describeSavedFilters(s.filters)}</p>
+                  <p className="text-xs text-[color:var(--bmpl-text-muted-strong)]">{s.alertsEnabled ? 'Alerts on' : 'Alerts off'}</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <Link href={savedSearchHref(s.filters)} className="inline-flex min-h-[36px] items-center rounded-lg bg-belize-blue px-3 text-sm font-semibold text-white">Run search</Link>

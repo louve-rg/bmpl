@@ -47,8 +47,8 @@ export function SaveSearchButton({ filters }: { filters: Record<string, string |
 
   if (done) {
     return (
-      <p className="text-sm text-slate-700" role="status">
-        Search saved. Find it under <a className="font-medium text-belize-blue underline" href="/dashboard/properties/saved">Saved Properties</a>.
+      <p className="text-sm text-[color:var(--bmpl-text-muted-strong)]" role="status">
+        Search saved. Find it under <a className="font-medium text-[color:var(--bmpl-link)] underline" href="/dashboard/properties/saved">Saved Properties</a>.
       </p>
     );
   }
