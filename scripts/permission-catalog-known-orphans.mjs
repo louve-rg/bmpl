@@ -36,8 +36,16 @@
  * gets carried forward as still true.
  */
 export const KNOWN_ORPHANS = {
-  'agencies.read': 'BMPL-31 (open, blocked on the owner): no admin agency endpoints or UI exist at all — a missing surface, not a mis-guarded one. The only agency-facing surface today is agent self-service.',
-  'agencies.moderate': 'BMPL-31 (open, blocked on the owner): same missing surface as agencies.read — approve/suspend agencies has nothing to attach to yet.',
+  // agencies.read / agencies.moderate — REMOVED 2026-11-29 (#931, 63501222), same
+  // reason logistics.verify was removed above: no longer orphaned. Both now gate
+  // real admin routes on AdminPropertiesController (apps/api/src/realestate/
+  // admin-properties.controller.ts) — agencies.read on GET admin/properties/agencies
+  // and GET admin/properties/agencies/:id (list + detail); agencies.moderate on
+  // POST admin/properties/agencies/:id/suspend and .../restore. Suspend/restore are
+  // presentational and reversible, not a listing-status mutation — confirmed by
+  // test/admin-agencies.integration.spec.ts's own test name ("suspend hides the
+  // agency and its listings from the public site without changing listing status;
+  // restore brings them back").
   // Found by THIS checker's own first run (BMPL-304), not by hand — and worse
   // than a plain orphan: it is GRANTED, not merely catalogued (present in
   // PERMISSION_BUNDLES.ADMIN too), so every ADMIN carries a permission that
