@@ -120,7 +120,12 @@ export function Card({ className = '', title, children, ...props }: ComponentPro
           scope, light text inside it). A hardcoded text-belize-navy here
           fought that and read as near-invisible dark-on-dark once a Card
           could render on the glass dashboard (confirmed on a real logged-in
-          screenshot of /dashboard, not just reasoned about). */}
+          screenshot of /dashboard, not just reasoned about). THE SAME applies
+          to every CALLER of Card, not just Card itself (WEB-CONTRAST-SWEEP,
+          W1/R3) -- a hardcoded dark text class on a Card's child is correct
+          only when that child sits on its OWN fixed, non-adaptive background,
+          never on Card's adaptive one. Full rule and a guard against it
+          regressing: apps/web/lib/adaptive-text-guard.ts. */}
       {title && <h2 className="mb-3 text-lg font-semibold">{title}</h2>}
       {children}
     </div>
