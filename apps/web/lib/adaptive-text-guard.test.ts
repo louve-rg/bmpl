@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
-import { scanFile, type GuardFinding } from './adaptive-text-guard';
+import { scanFile, type GuardCategory, type GuardFinding } from './adaptive-text-guard';
 import { assertBaseline, type GuardBaseline } from './adaptive-text-guard-ratchet';
 import baselineJson from './adaptive-text-guard-baseline.json';
 
@@ -51,10 +51,10 @@ function tsxFilesUnder(root: string): string[] {
   return out;
 }
 
-function scanRoot(root: string): GuardFinding[] {
+function scanRoot(root: string, categories?: GuardCategory[]): GuardFinding[] {
   const findings: GuardFinding[] = [];
   for (const file of tsxFilesUnder(root)) {
-    findings.push(...scanFile(file, readFileSync(file, 'utf8')));
+    findings.push(...scanFile(file, readFileSync(file, 'utf8'), categories));
   }
   return findings;
 }
@@ -110,6 +110,26 @@ describe('scanFile — the heuristic itself', () => {
   });
 });
 
+describe('scanFile — link-text (text-belize-blue), its own category with its own fix (#972)', () => {
+  it('flags a link colour on the glass shell, categorised separately from body-text', () => {
+    const src = `<div className="container-bmpl"><a className="text-belize-blue">Wallet</a></div>`;
+    const findings = scanFile('x.tsx', src);
+    expect(findings.map((f) => f.category)).toEqual(['link-text']);
+  });
+
+  it('allows a link colour sitting on its own fixed background, same rule as body-text', () => {
+    const src = `<div className="bg-white p-4"><a className="text-belize-blue">Wallet</a></div>`;
+    expect(scanFile('x.tsx', src)).toEqual([]);
+  });
+
+  it('categories filter independently -- body-text and link-text do not leak into each other', () => {
+    const src = `<div className="container-bmpl"><p className="text-belize-navy">Title</p><a className="text-belize-blue">Link</a></div>`;
+    expect(scanFile('x.tsx', src, ['body-text']).map((f) => f.category)).toEqual(['body-text']);
+    expect(scanFile('x.tsx', src, ['link-text']).map((f) => f.category)).toEqual(['link-text']);
+    expect(scanFile('x.tsx', src).map((f) => f.category).sort()).toEqual(['body-text', 'link-text']);
+  });
+});
+
 describe('W1 and the pages found to share it — must stay fixed', () => {
   const FIXED_ROOTS = ['apps/web/app/wallet', 'apps/web/app/orders', 'apps/web/app/payments', 'apps/web/app/wishlist'];
 
@@ -119,7 +139,9 @@ describe('W1 and the pages found to share it — must stay fixed', () => {
   });
 
   it('has zero risky dark-text-on-adaptive-surface matches', () => {
-    const findings = FIXED_ROOTS.flatMap(scanRoot);
+    // body-text only -- link-text (text-belize-blue) is tracked separately;
+    // see adaptive-text-guard.ts's header comment and #972.
+    const findings = FIXED_ROOTS.flatMap((root) => scanRoot(root, ['body-text']));
     expect(findings.map(show), `Regressed — see adaptive-text-guard.ts's rule:\n${findings.map(show).join('\n')}`).toEqual([]);
   });
 });
@@ -138,8 +160,15 @@ describe('WEB-CONTRAST-SWEEP — the real enforcing scan, baseline + allowlist r
   // count never needs an edit here, and why these roots specifically (not
   // the whole of apps/web/app and apps/web/components) are the honest
   // boundary of what a per-file AST scan can say anything true about.
-  it('has no new or grown risky matches against the committed baseline', () => {
-    const findings = baseline.scanRoots.flatMap(scanRoot);
+  //
+  // Deliberately `['body-text']` only, not every category: #972 found
+  // `'link-text'`'s real surface is dozens of files under
+  // apps/web/app/dashboard and apps/web/components/realestate -- Erin's and
+  // Creed's territory, not swept here -- and enabling it against the full
+  // scanRoots today would mean baselining debt at a scale nobody has signed
+  // off on. See adaptive-text-guard.ts's header comment.
+  it('has no new or grown risky body-text matches against the committed baseline', () => {
+    const findings = baseline.scanRoots.flatMap((root) => scanRoot(root, ['body-text']));
     const repoRelative = (file: string) => relative(REPO, file).split(sep).join('/');
     expect(() => assertBaseline(findings, baseline, repoRelative)).not.toThrow();
   });

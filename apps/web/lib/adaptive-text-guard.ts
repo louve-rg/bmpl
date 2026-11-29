@@ -67,9 +67,40 @@ import ts from 'typescript';
  * browser, no infra. A scanner with a passing test on fixtures and no real
  * caller is not a scan of the repository; this file existed in exactly that
  * state for one PR before being wired up.
+ *
+ * TWO CATEGORIES, TWO FIXES (god, 2026-11-29, after a wallet back-link at
+ * 2.1:1 -- `text-belize-blue` -- slipped past DARK_TEXT entirely): a link
+ * colour is NOT a body-text colour wearing a different shade, so it cannot
+ * share DARK_TEXT's prescribed fix. Body text's correct fix can be REMOVE
+ * (the surface already supplies `var(--bmpl-text)`, so deleting the class
+ * is enough) or RETARGET to a muted/secondary token. A link's correct fix
+ * is RETARGET ONLY, always to `--bmpl-link` -- the already-established
+ * token for this pattern (components/ui.tsx's ghost button, ten+ dashboard
+ * back-links, #967, #972). Removing a link's colour override instead would
+ * make it inherit body text's colour and disappear as a link entirely,
+ * which is a different, newly-introduced defect, not a fix. Each finding
+ * below carries its `category` so a caller (or a future stricter ratchet)
+ * can tell which fix applies without re-deriving it from the class name.
+ *
+ * `category: 'link-text'` is NOT included in the real-tree scan this file
+ * wires into (adaptive-text-guard.test.ts explicitly passes
+ * `['body-text']`) -- #972 found the live surface of this category is much
+ * larger than the 14 instances first spotted (dozens of files under
+ * apps/web/app/dashboard and apps/web/components/realestate, Erin's and
+ * Creed's territory, not swept here) and enabling it against the full
+ * scanRoots today would mean either failing this branch's own CI or
+ * baselining a debt pile nobody has signed off on at this scale. The
+ * detection exists, proven against fixtures below; turning it on for real
+ * is a separate, scoped decision once that sweep happens.
  */
 
 const DARK_TEXT = /\b(?:text-belize-navy|text-slate-(?:900|700|600|500))\b/;
+// A link colour, never body text standing in a different shade -- see this
+// file's header comment on why it needs its own category and fix.
+const LINK_TEXT = /\btext-belize-blue\b/;
+const CATEGORY_PATTERNS = { 'body-text': DARK_TEXT, 'link-text': LINK_TEXT } as const;
+export type GuardCategory = keyof typeof CATEGORY_PATTERNS;
+const ALL_CATEGORIES = Object.keys(CATEGORY_PATTERNS) as GuardCategory[];
 // Any literal Tailwind background utility is a fixed, non-adaptive colour —
 // it never reads a --bmpl-surface token, so it never goes dark under glass.
 const FIXED_BG = /\bbg-(?:white|black|[a-z]+-\d{2,3})(?:\/\d+)?\b/;
@@ -89,6 +120,7 @@ export interface GuardFinding {
   file: string;
   line: number;
   snippet: string;
+  category: GuardCategory;
 }
 
 type OpeningLike = ts.JsxOpeningElement | ts.JsxSelfClosingElement;
@@ -104,11 +136,16 @@ function attrText(opening: OpeningLike, name: string, sourceFile: ts.SourceFile)
 }
 
 /**
- * Finds every JSX element in `source` carrying a hardcoded dark text class
- * while sitting on a background this file cannot confirm is fixed — see
- * the module comment above for the rule and its intentional bias.
+ * Finds every JSX element in `source` carrying a hardcoded class from one of
+ * `categories` while sitting on a background this file cannot confirm is
+ * fixed — see the module comment above for the rule, the two categories and
+ * their different prescribed fixes, and the intentional over-flagging bias.
+ * Defaults to every category; pass a narrower list to scan for only one
+ * (adaptive-text-guard.test.ts's real-tree check deliberately passes
+ * `['body-text']` today — see the header comment on why `'link-text'` isn't
+ * enabled against the real tree yet).
  */
-export function scanFile(file: string, source: string): GuardFinding[] {
+export function scanFile(file: string, source: string, categories: GuardCategory[] = ALL_CATEGORIES): GuardFinding[] {
   const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
   const findings: GuardFinding[] = [];
 
@@ -129,9 +166,13 @@ export function scanFile(file: string, source: string): GuardFinding[] {
       const ownsFixedBg = FIXED_BG.test(classText) || LIGHT_RESET.test(themeText);
       const fixedHere = ADAPTIVE_SURFACE_COMPONENTS.has(tagName) ? FIXED_BG.test(classText) : ownsFixedBg || fixedBg;
 
-      if (!fixedHere && DARK_TEXT.test(classText)) {
-        const { line } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
-        findings.push({ file, line: line + 1, snippet: classText.slice(0, 160) });
+      if (!fixedHere) {
+        for (const category of categories) {
+          if (CATEGORY_PATTERNS[category].test(classText)) {
+            const { line } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
+            findings.push({ file, line: line + 1, snippet: classText.slice(0, 160), category });
+          }
+        }
       }
 
       childFixedBg = fixedHere;
