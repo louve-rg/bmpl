@@ -142,6 +142,9 @@ export const AUDIT_ACTIONS = [
   'PROPERTY_REPORT_RESOLVED',
   // ---- Belize Connect Jobs (Phase 5 · M24) ----
   'EMPLOYER_PROFILE_UPSERTED',
+  // BMPL-148: the employer/company isTest boundary and delete endpoint.
+  'EMPLOYER_TEST_MODE_CHANGED',
+  'EMPLOYER_PROFILE_DELETED',
   'JOB_SEEKER_PROFILE_UPSERTED',
   'JOB_CATEGORY_MANAGED',
   'JOB_CREATED',
