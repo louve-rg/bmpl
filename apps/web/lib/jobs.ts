@@ -103,8 +103,12 @@ export interface CompanySummary {
 }
 
 /** Full public job detail (GET /jobs/:slug). */
+export type JobAvailability = 'OPEN' | 'EXPIRED' | 'CLOSED';
+
 export interface JobDetail extends JobCard {
   status: JobStatus;
+  /** Server-computed (GET /jobs/:slug). Absent on older API builds: fall back to the deadline. */
+  availability?: JobAvailability;
   category: JobCategoryRef | null;
   remoteEligible: boolean;
   description: string;
@@ -500,6 +504,18 @@ export function deadlineInfo(deadline: string | null | undefined): DeadlineInfo 
   if (days === 0) return { label: 'Closes today', closed: false, soon: true };
   if (days === 1) return { label: 'Closes tomorrow', closed: false, soon: true };
   return { label: `Closes in ${days} days`, closed: false, soon: days <= 7 };
+}
+
+/**
+ * Why a listing is not accepting applications, or null when it is open. The
+ * server's `availability` wins; the deadline is only a fallback for an API that
+ * does not send it yet. The server refuses the application either way.
+ */
+export function closedReason(job: Pick<JobDetail, 'availability' | 'applicationDeadline'>): string | null {
+  if (job.availability === 'CLOSED') return 'The employer has closed this listing.';
+  if (job.availability === 'EXPIRED') return 'The application deadline has passed.';
+  if (job.availability === 'OPEN') return null;
+  return deadlineInfo(job.applicationDeadline)?.closed ? 'The application deadline has passed.' : null;
 }
 
 export function fmtDate(iso: string | null | undefined): string {

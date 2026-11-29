@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { api } from '../../lib/api';
 import type { MeView } from '../../lib/types';
 import type { JobDetail } from '../../lib/jobs';
-import { deadlineInfo, jobsApi } from '../../lib/jobs';
+import { closedReason, jobsApi } from '../../lib/jobs';
 import { JOB_APPLICATION_STATUS_LABELS, type JobApplicationStatus } from '@bmpl/shared';
 import { Alert, Button, ButtonLink, Spinner } from '../ui';
 import { ApplyForm } from './ApplyForm';
@@ -20,8 +20,7 @@ export function JobApplyPanel({ job }: { job: JobDetail }) {
   const [open, setOpen] = useState(false);
   const [done, setDone] = useState(false);
   const [existing, setExisting] = useState<{ id: string; status: JobApplicationStatus } | null>(null);
-  const deadline = deadlineInfo(job.applicationDeadline);
-  const closed = deadline?.closed ?? false;
+  const reason = closedReason(job);
 
   useEffect(() => {
     let active = true;
@@ -71,8 +70,12 @@ export function JobApplyPanel({ job }: { job: JobDetail }) {
     );
   }
 
-  if (closed) {
-    return <Alert tone="neutral">This job is no longer accepting applications.</Alert>;
+  if (reason) {
+    return (
+      <Alert tone="neutral" title="No longer accepting applications">
+        {reason}
+      </Alert>
+    );
   }
 
   if (me === undefined) {
