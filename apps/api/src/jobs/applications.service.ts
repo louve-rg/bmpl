@@ -39,9 +39,13 @@ export class ApplicationsService {
     if (actor.status && actor.status !== 'ACTIVE') throw new ForbiddenException('Your account cannot apply.');
     const job = await this.prisma.jobListing.findUnique({
       where: { id: dto.jobId },
-      include: { employerProfile: { select: { userId: true, companyName: true, approvalStatus: true } }, questions: true },
+      include: { employerProfile: { select: { userId: true, companyName: true, approvalStatus: true, isTest: true } }, questions: true },
     });
-    if (!job || job.status !== 'PUBLISHED' || job.employerProfile.approvalStatus !== 'APPROVED') throw new NotFoundException('Job not found.');
+    // BMPL-148: a simulation employer's job is never publicly reachable (job-discovery
+    // service's own baseWhere excludes isTest), so a real applicant could never have
+    // discovered this jobId through the UI — reads exactly like a missing job.
+    if (!job || job.status !== 'PUBLISHED' || job.employerProfile.approvalStatus !== 'APPROVED' || job.employerProfile.isTest)
+      throw new NotFoundException('Job not found.');
     if (job.applicationMethod !== 'INTERNAL') throw new BadRequestException('This job is not accepting on-platform applications.');
     if (isApplicationDeadlinePassed(job.applicationDeadline)) throw new BadRequestException('The application deadline has passed.');
 

@@ -1,5 +1,5 @@
-import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
-import { jobCategorySchema, jobModerateSchema, resolveJobReportSchema, type JobCategoryInput, type JobModerateInput, type ResolveJobReportInput } from '@bmpl/validation';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { jobCategorySchema, jobModerateSchema, resolveJobReportSchema, testModeSchema, type JobCategoryInput, type JobModerateInput, type ResolveJobReportInput, type TestModeInput } from '@bmpl/validation';
 import { ZodBody } from '../common/zod-validation.pipe';
 import { CurrentUser, RequirePermission } from '../common/decorators';
 import type { AuthContext } from '../common/auth-context';
@@ -79,6 +79,16 @@ export class AdminJobsController {
   @RequirePermission('employers.moderate')
   restoreEmployer(@CurrentUser() u: AuthContext, @Param('id') id: string) {
     return this.employersAdmin.setApproval({ userId: u.userId }, id, 'APPROVED');
+  }
+  @Patch('employers/:id/test-mode')
+  @RequirePermission('employers.moderate')
+  setEmployerTestMode(@CurrentUser() u: AuthContext, @Param('id') id: string, @Body(ZodBody(testModeSchema)) b: TestModeInput) {
+    return this.employersAdmin.setTestMode({ userId: u.userId }, id, b.isTest, b.reason);
+  }
+  @Delete('employers/:id')
+  @RequirePermission('employers.moderate')
+  deleteEmployer(@CurrentUser() u: AuthContext, @Param('id') id: string) {
+    return this.employersAdmin.remove({ userId: u.userId }, id);
   }
 
   // ---- job moderation ----

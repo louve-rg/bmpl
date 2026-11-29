@@ -48,7 +48,9 @@ export class JobDiscoveryService {
   private baseWhere(): Prisma.JobListingWhereInput {
     return {
       status: 'PUBLISHED',
-      employerProfile: { approvalStatus: 'APPROVED' },
+      // BMPL-148: a simulation employer (isTest) is never reachable here, same as a
+      // simulation vendor is never reachable from the public storefront.
+      employerProfile: { approvalStatus: 'APPROVED', isTest: false },
       OR: [{ applicationDeadline: null }, { applicationDeadline: { gte: applicationDeadlineOpenCutoff() } }], // exclude expired (the deadline includes its own day, Belize time)
     };
   }
@@ -111,7 +113,7 @@ export class JobDiscoveryService {
     // availability. Drafts, rejected, archived and suspended listings still 404. Applying
     // is refused server-side for anything but an open listing (applications.service).
     const job = await this.prisma.jobListing.findFirst({
-      where: { slug, status: { in: ['PUBLISHED', 'CLOSED'] }, employerProfile: { approvalStatus: 'APPROVED' } },
+      where: { slug, status: { in: ['PUBLISHED', 'CLOSED'] }, employerProfile: { approvalStatus: 'APPROVED', isTest: false } },
       select: { id: true, status: true, applicationDeadline: true },
     });
     if (!job) throw new NotFoundException('Job not found.');
@@ -138,7 +140,7 @@ export class JobDiscoveryService {
   // Saved jobs (M20 pattern)
   // ===========================================================================
   private async assertViewableJob(jobId: string) {
-    const j = await this.prisma.jobListing.findFirst({ where: { id: jobId, status: 'PUBLISHED', employerProfile: { approvalStatus: 'APPROVED' } }, select: { id: true } });
+    const j = await this.prisma.jobListing.findFirst({ where: { id: jobId, status: 'PUBLISHED', employerProfile: { approvalStatus: 'APPROVED', isTest: false } }, select: { id: true } });
     if (!j) throw new NotFoundException('Job not found.');
   }
 

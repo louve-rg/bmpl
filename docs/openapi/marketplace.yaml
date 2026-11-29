@@ -1512,10 +1512,13 @@ paths:
     get: { tags: [Jobs], summary: "Employer companies (suspend/restore via /:id/suspend|restore)", security: [{ cookieAuth: [] }], responses: { "200": { description: OK } }, description: "Requires employers.read; approval itself is via the role-application queue" }
   /admin/jobs/employers/{id}:
     get: { tags: [Jobs], summary: "Employer company detail (admin)", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [] }], responses: { "200": { description: OK }, "404": { $ref: "#/components/responses/NotFound" } }, description: "Requires employers.read" }
+    delete: { tags: [Jobs], summary: "Delete an employer company profile (BMPL-148)", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "200": { description: OK }, "400": { description: "Refused: not flagged isTest and has job listings/applications — suspend instead" }, "404": { $ref: "#/components/responses/NotFound" } }, description: "Requires employers.moderate; cascades the employer's jobs/applications, refused unless isTest or nothing posted yet" }
   /admin/jobs/employers/{id}/suspend:
     post: { tags: [Jobs], summary: "Suspend an employer company", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: OK } }, description: "Requires employers.moderate; body { reason? }; takes their published listings offline" }
   /admin/jobs/employers/{id}/restore:
     post: { tags: [Jobs], summary: "Restore a suspended employer company", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: OK } }, description: "Requires employers.moderate" }
+  /admin/jobs/employers/{id}/test-mode:
+    patch: { tags: [Jobs], summary: "Flag an employer company as a SIMULATION account, or back to real (BMPL-148)", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "200": { description: OK }, "400": { description: "Already has real job application(s); create a separate employer for simulations" } }, description: "Requires employers.moderate; body { isTest, reason? }" }
   /admin/jobs/{id}:
     get: { tags: [Jobs], summary: "Admin detail of a single job listing", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [] }], responses: { "200": { description: OK }, "404": { $ref: "#/components/responses/NotFound" } }, description: "Requires jobs.read" }
   /admin/jobs/{id}/moderate:
