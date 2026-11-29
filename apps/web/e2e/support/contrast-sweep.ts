@@ -137,6 +137,37 @@ export const MIN_ICON_INK_SHARE = 2 / 18;
  */
 export const OUT_OF_BOUNDS_SHARE_CUTOFF = 0.5;
 
+/**
+ * MDF-1253: the WCAG ratio (L1+0.05)/(L2+0.05) equals exactly 1 only when
+ * the two sampled colours are IDENTICAL -- legible text, by definition,
+ * cannot have ratio 1 against its own real background. A reading at or
+ * almost exactly 1 is therefore not a low-confidence measurement and not a
+ * violation; it is proof the sampler measured the glyph against ITSELF,
+ * because its own ink dominated the background-clustering grid (see
+ * `sampleDominant`'s `excludeForeground` handling in contrast.ts, the
+ * structural fix this check backstops). Found live, Erin's repro: `/jobs`'s
+ * white 36px heading on a navy-to-blue gradient hero measured ratio=1 at
+ * 390/768/834/1440px (768px landing in the FAIL bucket specifically --
+ * dominantShare 0.5 cleared `AMBIGUOUS_DOMINANT_SHARE_CUTOFF`, the bucket
+ * this file's own header calls "where the instrument is trustworthy") while
+ * the SAME unchanged element measured a real 13.6-16.3:1 at the other five
+ * widths. `excludeForeground` fixes the common case (a real background
+ * cluster exists and gets picked once the foreground-matching one is
+ * skipped); this epsilon is the certain, surface-agnostic backstop for
+ * whatever that selection fix cannot reach -- e.g. the grid finding no
+ * pixel at all that isn't the glyph's own ink, where there is no better
+ * candidate to fall back to. NEW FLOOR RULE (god, MDF-1253): a contrast
+ * ratio of exactly or almost exactly 1 is NEVER a real violation and NEVER
+ * belongs in contrast-known-violations.json -- it is an instrument failure,
+ * reported in its own `selfMeasured` bucket (see `SweepBucket`), never
+ * scored pass/fail/ambiguous. 0.02 is deliberately tight: a real violation
+ * this close to ratio 1 would require two visually distinct colours with
+ * near-identical relative luminance, a vanishingly unlikely design choice,
+ * and the whole point of this check is certainty, not a second threshold
+ * to calibrate like AMBIGUOUS_DOMINANT_SHARE_CUTOFF above.
+ */
+export const SELF_MEASUREMENT_RATIO_EPSILON = 0.02;
+
 export interface SweepTextElement {
   kind: 'text';
   tag: string;
@@ -178,6 +209,17 @@ export interface SweepBucket<E> {
   pass: SweepReading<E>[];
   fail: SweepReading<E>[];
   ambiguous: SweepReading<E>[];
+  /**
+   * MDF-1253: the sampler measured an element against ITSELF (ratio within
+   * `SELF_MEASUREMENT_RATIO_EPSILON` of 1.0) -- an instrument failure, not
+   * a measurement of any kind. Reported loudly (see `formatSweepReport`),
+   * counted in the accounting invariant, never scored pass/fail/ambiguous,
+   * never allowlisted. Currently only ever populated for text readings --
+   * the icon path's own single-cluster self-match has a separate,
+   * deliberate, pre-existing treatment (see `sweepContrast`'s icon loop)
+   * that this bucket does not touch.
+   */
+  selfMeasured: SweepReading<E>[];
 }
 
 export interface SweepResult {
@@ -480,7 +522,7 @@ export async function sweepContrast(page: Page, ambiguousShareCutoff: number = A
 
   const sampler = await openPixelSampler(page);
   try {
-    const textBucket: SweepBucket<SweepTextElement> = { pass: [], fail: [], ambiguous: [] };
+    const textBucket: SweepBucket<SweepTextElement> = { pass: [], fail: [], ambiguous: [], selfMeasured: [] };
     for (const t of measurableText) {
       // Foreground color is read during discovery (t.color), not via a
       // document.elementFromPoint lookup here -- found live (2026-10-21, PR
@@ -493,7 +535,14 @@ export async function sweepContrast(page: Page, ambiguousShareCutoff: number = A
       const fgParsed = parseRgbLocal(t.color);
       if (!fgParsed) continue;
 
-      const { rgb: bg, share, outOfBoundsShare } = await sampler.sampleDominant(t.box, { fixedPosition: t.fixedPositionAncestor, clipRect: t.visibleClipRect });
+      // MDF-1253: excludes any grid cluster matching the glyph's own
+      // declared ink from the DOMINANT selection -- see sampleDominant's
+      // own comment in contrast.ts. Keyed on the pre-composite declared
+      // colour (not the post-composite `fg` below, which depends on `bg`
+      // and would be circular) -- exact for the overwhelming majority of
+      // text (opaque, alpha 1), a reasonable anchor even for translucent
+      // text.
+      const { rgb: bg, share, outOfBoundsShare } = await sampler.sampleDominant(t.box, { fixedPosition: t.fixedPositionAncestor, clipRect: t.visibleClipRect, excludeForeground: fgParsed.rgb });
       const fg = compositeOver(fgParsed.rgb, fgParsed.alpha, bg);
       const ratio = Math.round(contrastRatioOf(fg, bg) * 100) / 100;
       const requiredRatio = t.isLargeText ? WCAG_LARGE_TEXT_MIN_RATIO : WCAG_NORMAL_TEXT_MIN_RATIO;
@@ -515,7 +564,15 @@ export async function sweepContrast(page: Page, ambiguousShareCutoff: number = A
       const boxOutOfBounds = outOfBoundsShare > OUT_OF_BOUNDS_SHARE_CUTOFF;
       const reportedTextShare = boxOutOfBounds ? 1 - outOfBoundsShare : share;
       const reading: SweepReading<SweepTextElement> = { element, ratio, dominantShare: reportedTextShare, foreground: fg, dominantBackground: bg, requiredRatio };
-      if (share < ambiguousShareCutoff || boxOutOfBounds) textBucket.ambiguous.push(reading);
+      // MDF-1253: checked BEFORE ambiguous/fail/pass, and takes priority
+      // over all three -- see SELF_MEASUREMENT_RATIO_EPSILON's own comment.
+      // A ratio this close to 1 is never a real reading of any confidence
+      // level; excludeForeground above handles the common case (a real
+      // background cluster existed and got picked instead), this is the
+      // certain backstop for whatever that selection could not fix (e.g.
+      // every sampled point was the glyph's own ink, nothing else to pick).
+      if (ratio - 1 <= SELF_MEASUREMENT_RATIO_EPSILON) textBucket.selfMeasured.push(reading);
+      else if (share < ambiguousShareCutoff || boxOutOfBounds) textBucket.ambiguous.push(reading);
       else if (ratio < requiredRatio) textBucket.fail.push(reading);
       else textBucket.pass.push(reading);
     }
@@ -523,7 +580,12 @@ export async function sweepContrast(page: Page, ambiguousShareCutoff: number = A
     const compositeIcons = iconCandidates.filter((ic) => ic.composite);
     const measurableIcons = iconCandidates.filter((ic) => !ic.composite);
 
-    const iconBucket: SweepBucket<SweepIconElement> = { pass: [], fail: [], ambiguous: [] };
+    // selfMeasured stays permanently empty here -- MDF-1253 only fixes the
+    // text path (sampleDominant). The icon path's own single-cluster
+    // self-match is a separate, deliberate, pre-existing design decision
+    // (see the `clusters[1] ?? bg` comment a few lines below) that this
+    // card does not touch.
+    const iconBucket: SweepBucket<SweepIconElement> = { pass: [], fail: [], ambiguous: [], selfMeasured: [] };
     for (const ic of measurableIcons) {
       const clusters = await sampler.sampleClustersOrdered(ic.box, { fixedPosition: ic.fixedPositionAncestor, clipRect: ic.visibleClipRect });
       const boxOutOfBounds = clusters.outOfBoundsShare > OUT_OF_BOUNDS_SHARE_CUTOFF;
@@ -566,19 +628,19 @@ export async function sweepContrast(page: Page, ambiguousShareCutoff: number = A
     // sweep that cannot account for its own sample must refuse to report,
     // because this guard exists precisely to catch causes neither of us has
     // thought of yet, not just the one bug just fixed.
-    const textAccountedFor = textBucket.pass.length + textBucket.fail.length + textBucket.ambiguous.length + disabled.length;
+    const textAccountedFor = textBucket.pass.length + textBucket.fail.length + textBucket.ambiguous.length + textBucket.selfMeasured.length + disabled.length;
     if (textAccountedFor !== textCandidates.length) {
       throw new Error(
         `sweepContrast: text accounting mismatch -- discovered ${textCandidates.length} elements but ` +
-          `pass(${textBucket.pass.length})+fail(${textBucket.fail.length})+ambiguous(${textBucket.ambiguous.length})+excludedDisabled(${disabled.length}) ` +
+          `pass(${textBucket.pass.length})+fail(${textBucket.fail.length})+ambiguous(${textBucket.ambiguous.length})+selfMeasured(${textBucket.selfMeasured.length})+excludedDisabled(${disabled.length}) ` +
           `= ${textAccountedFor}, leaving ${textCandidates.length - textAccountedFor} silently unaccounted for.`,
       );
     }
-    const iconAccountedFor = iconBucket.pass.length + iconBucket.fail.length + iconBucket.ambiguous.length + compositeIcons.length;
+    const iconAccountedFor = iconBucket.pass.length + iconBucket.fail.length + iconBucket.ambiguous.length + iconBucket.selfMeasured.length + compositeIcons.length;
     if (iconAccountedFor !== iconCandidates.length) {
       throw new Error(
         `sweepContrast: icon accounting mismatch -- discovered ${iconCandidates.length} elements but ` +
-          `pass(${iconBucket.pass.length})+fail(${iconBucket.fail.length})+ambiguous(${iconBucket.ambiguous.length})+compositeNotMeasured(${compositeIcons.length}) ` +
+          `pass(${iconBucket.pass.length})+fail(${iconBucket.fail.length})+ambiguous(${iconBucket.ambiguous.length})+selfMeasured(${iconBucket.selfMeasured.length})+compositeNotMeasured(${compositeIcons.length}) ` +
           `= ${iconAccountedFor}, leaving ${iconCandidates.length - iconAccountedFor} silently unaccounted for.`,
       );
     }
@@ -620,7 +682,7 @@ export interface SweepResultRecord {
   route: string;
   viewport: number;
   elementKind: 'text' | 'icon';
-  bucket: 'pass' | 'fail' | 'ambiguous';
+  bucket: 'pass' | 'fail' | 'ambiguous' | 'selfMeasured';
   accessibleRole: string | null;
   accessibleName: string | null;
   ratio: number;
@@ -645,7 +707,7 @@ export interface SweepResultRecord {
  */
 export function writeSweepResultRecords(result: SweepResult, context: { route: string; viewport: number }): void {
   const records: SweepResultRecord[] = [];
-  function pushBucket(elementKind: 'text' | 'icon', bucket: 'pass' | 'fail' | 'ambiguous', readings: Array<SweepReading<SweepTextElement> | SweepReading<SweepIconElement>>) {
+  function pushBucket(elementKind: 'text' | 'icon', bucket: 'pass' | 'fail' | 'ambiguous' | 'selfMeasured', readings: Array<SweepReading<SweepTextElement> | SweepReading<SweepIconElement>>) {
     for (const r of readings) {
       records.push({
         app: APP_NAME,
@@ -666,9 +728,11 @@ export function writeSweepResultRecords(result: SweepResult, context: { route: s
   pushBucket('text', 'pass', result.text.pass);
   pushBucket('text', 'fail', result.text.fail);
   pushBucket('text', 'ambiguous', result.text.ambiguous);
+  pushBucket('text', 'selfMeasured', result.text.selfMeasured);
   pushBucket('icon', 'pass', result.icon.pass);
   pushBucket('icon', 'fail', result.icon.fail);
   pushBucket('icon', 'ambiguous', result.icon.ambiguous);
+  pushBucket('icon', 'selfMeasured', result.icon.selfMeasured);
   if (records.length === 0) return;
   fs.appendFileSync(SWEEP_RESULTS_NDJSON_PATH, records.map((r) => JSON.stringify(r)).join('\n') + '\n');
 }
@@ -697,10 +761,23 @@ function parseRgbLocal(css: string): { rgb: RGB; alpha: number } | null {
 export function formatSweepReport(label: string, result: SweepResult): string {
   const lines = [
     `[contrast] ${label}`,
-    `  text: measured=${result.text.measuredCount} pass=${result.text.pass.length} fail=${result.text.fail.length} ambiguous=${result.text.ambiguous.length} excludedDisabled=${result.text.excludedDisabledCount}`,
+    `  text: measured=${result.text.measuredCount} pass=${result.text.pass.length} fail=${result.text.fail.length} ambiguous=${result.text.ambiguous.length} selfMeasured=${result.text.selfMeasured.length} excludedDisabled=${result.text.excludedDisabledCount}`,
     `  icon (EXPERIMENTAL METHOD): measured=${result.icon.measuredCount} pass=${result.icon.pass.length} fail=${result.icon.fail.length} ambiguous=${result.icon.ambiguous.length} compositeNotMeasured=${result.icon.compositeGraphics.length}`,
     `  border-only essential graphics: NOT MEASURED`,
   ];
+  // MDF-1253: loud on purpose, distinct wording from the ambiguous section
+  // below -- "ambiguous" already reads as "fine" to a human skimming this
+  // output (Dwight's 4-sample hand-verification, all 4 artifacts), and a
+  // self-measurement is a different claim entirely: not "could not resolve
+  // a background", but "this number is mathematically impossible, do not
+  // trust it even a little." Never scored, never allowlisted -- see
+  // SELF_MEASUREMENT_RATIO_EPSILON's own comment.
+  if (result.text.selfMeasured.length > 0) {
+    lines.push(`  INSTRUMENT FAILURE -- self-measured text (ratio ~1, the sampler measured the glyph against ITSELF -- NOT a violation, NOT ambiguous, NEVER allowlist this):`);
+    for (const r of result.text.selfMeasured) {
+      lines.push(`    - role=${r.element.accessibleRole ?? '(none)'} name="${r.element.accessibleName ?? '(none)'}" ratio=${r.ratio} fg=rgb(${r.foreground.r},${r.foreground.g},${r.foreground.b}) bg=rgb(${r.dominantBackground.r},${r.dominantBackground.g},${r.dominantBackground.b})`);
+    }
+  }
   if (result.icon.compositeGraphics.length > 0) {
     lines.push(`  composite graphics (contains its own filled content, not a single fg/bg pair -- NOT MEASURED, not silently dropped):`);
     for (const g of result.icon.compositeGraphics) {
