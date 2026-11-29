@@ -4,6 +4,7 @@ import { Footer } from '../../components/landing/Footer';
 import { serverGetSafe } from '../../lib/server-api';
 import { Alert, Breadcrumbs } from '../../components/ui';
 import { CompareBar } from '../../components/realestate/CompareBar';
+import { normalizeSearch } from '../../lib/property-search';
 import { PropertyGrid } from '../../components/realestate/PropertyCard';
 import { SearchFilters, type PropertyFilterValues } from '../../components/realestate/SearchFilters';
 import type { PropertyList as PropertyListType } from '../../lib/realestate';
@@ -17,6 +18,12 @@ const FILTER_KEYS = [
   'propertyType',
   'district',
   'locality',
+  'currency',
+  'reference',
+  'parking',
+  'areaUnit',
+  'minPropertySize',
+  'minLandSize',
   'amenities',
   'availableNow',
   'priceMin',
@@ -32,11 +39,9 @@ export default async function PropertiesPage({
 }: {
   searchParams: Record<string, string | undefined>;
 }) {
-  const apiParams = new URLSearchParams();
-  for (const key of FILTER_KEYS) {
-    const val = searchParams[key];
-    if (val) apiParams.set(key, val);
-  }
+  const picked: Record<string, string | undefined> = {};
+  for (const key of FILTER_KEYS) picked[key] = searchParams[key];
+  const apiParams = new URLSearchParams(normalizeSearch(picked));
   apiParams.set('page', searchParams.page ?? '1');
 
   const listRes = await serverGetSafe<PropertyListType>(`/properties?${apiParams.toString()}`);

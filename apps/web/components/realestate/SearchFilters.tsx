@@ -12,8 +12,12 @@ import {
   FURNISHINGS,
   FURNISHING_LABELS,
   PROPERTY_SORTS,
+  AREA_UNITS,
+  AREA_UNIT_LABELS,
+  type AreaUnit,
 } from '@bmpl/shared';
 import { Button, Input, Label, Select } from '../ui';
+import { normalizeSearch } from '../../lib/property-search';
 import { PROPERTY_SORT_LABELS } from '../../lib/realestate';
 
 export interface PropertyFilterValues {
@@ -22,6 +26,12 @@ export interface PropertyFilterValues {
   propertyType?: string;
   district?: string;
   locality?: string;
+  currency?: string;
+  reference?: string;
+  parking?: string;
+  areaUnit?: string;
+  minPropertySize?: string;
+  minLandSize?: string;
   amenities?: string;
   availableNow?: string;
   priceMin?: string;
@@ -48,8 +58,8 @@ export function SearchFilters({ initial }: { initial: PropertyFilterValues }) {
   function apply(e: React.FormEvent) {
     e.preventDefault();
     const p = new URLSearchParams();
-    for (const [k, val] of Object.entries(v)) {
-      if (val) p.set(k, val);
+    for (const [k, val] of Object.entries(normalizeSearch(v as Record<string, string | undefined>))) {
+      p.set(k, val);
     }
     p.set('page', '1');
     router.push(`/properties?${p.toString()}`);
@@ -125,7 +135,63 @@ export function SearchFilters({ initial }: { initial: PropertyFilterValues }) {
           />
         </div>
         <div>
-          <Label htmlFor="re-price-min">Min. price (BZ$)</Label>
+          <Label htmlFor="re-currency">Price currency</Label>
+          <Select id="re-currency" value={v.currency ?? 'BZD'} onChange={(e) => set('currency', e.target.value)}>
+            <option value="BZD">BZD — Belize dollars (BZ$)</option>
+            <option value="USD">USD — US dollars (US$)</option>
+          </Select>
+        </div>
+        <div>
+          <Label htmlFor="re-reference">Reference number</Label>
+          <Input
+            id="re-reference"
+            value={v.reference ?? ''}
+            onChange={(e) => set('reference', e.target.value)}
+            placeholder="Exact listing reference"
+          />
+        </div>
+        <div>
+          <Label htmlFor="re-parking">Min. parking spaces</Label>
+          <Input
+            id="re-parking"
+            inputMode="numeric"
+            value={v.parking ?? ''}
+            onChange={(e) => set('parking', e.target.value)}
+            placeholder="Any"
+          />
+        </div>
+        <div>
+          <Label htmlFor="re-area-unit">Size unit</Label>
+          <Select id="re-area-unit" value={v.areaUnit ?? 'SQ_FT'} onChange={(e) => set('areaUnit', e.target.value)}>
+            {AREA_UNITS.map((u) => (
+              <option key={u} value={u}>
+                {AREA_UNIT_LABELS[u]}
+              </option>
+            ))}
+          </Select>
+        </div>
+        <div>
+          <Label htmlFor="re-floor">Min. floor area ({AREA_UNIT_LABELS[(v.areaUnit as AreaUnit) ?? 'SQ_FT']})</Label>
+          <Input
+            id="re-floor"
+            inputMode="decimal"
+            value={v.minPropertySize ?? ''}
+            onChange={(e) => set('minPropertySize', e.target.value)}
+            placeholder="Any"
+          />
+        </div>
+        <div>
+          <Label htmlFor="re-lot">Min. lot size ({AREA_UNIT_LABELS[(v.areaUnit as AreaUnit) ?? 'SQ_FT']})</Label>
+          <Input
+            id="re-lot"
+            inputMode="decimal"
+            value={v.minLandSize ?? ''}
+            onChange={(e) => set('minLandSize', e.target.value)}
+            placeholder="Any"
+          />
+        </div>
+        <div>
+          <Label htmlFor="re-price-min">Min. price ({v.currency === 'USD' ? 'US$' : 'BZ$'})</Label>
           <Input
             id="re-price-min"
             inputMode="decimal"
@@ -135,7 +201,7 @@ export function SearchFilters({ initial }: { initial: PropertyFilterValues }) {
           />
         </div>
         <div>
-          <Label htmlFor="re-price-max">Max. price (BZ$)</Label>
+          <Label htmlFor="re-price-max">Max. price ({v.currency === 'USD' ? 'US$' : 'BZ$'})</Label>
           <Input
             id="re-price-max"
             inputMode="decimal"
