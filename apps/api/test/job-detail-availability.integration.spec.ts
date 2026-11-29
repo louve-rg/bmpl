@@ -57,13 +57,17 @@ describe('public job detail availability', () => {
     await ctx.prisma.jobListing.update({ where: { id: expired.id }, data: { applicationDeadline: new Date(Date.now() - 86_400_000) } });
     expect((await post(employer, `employer/jobs/${closed.id}/close`)).body.status).toBe('CLOSED');
 
-    expect((await guest(`jobs/${open.slug}`)).body.availability).toBe('OPEN');
+    const o = (await guest(`jobs/${open.slug}`)).body;
+    expect(o.availability).toBe('OPEN');
+    expect(o.applicationsOpen).toBe(true);
     const e = await guest(`jobs/${expired.slug}`);
     expect(e.status).toBe(200);
     expect(e.body.availability).toBe('EXPIRED');
+    expect(e.body.applicationsOpen).toBe(false);
     const c = await guest(`jobs/${closed.slug}`);
     expect(c.status).toBe(200);
     expect(c.body.availability).toBe('CLOSED');
+    expect(c.body.applicationsOpen).toBe(false);
 
     // still refused server-side
     expect((await post(seeker, 'job-seeker/applications', { jobId: expired.id })).status).toBe(400);

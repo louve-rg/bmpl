@@ -113,7 +113,7 @@ export class JobDiscoveryService {
     const full = await this.jobs.serializeFull(job.id, false);
     const company = await this.employers.publicCompany((full.company as { slug: string }).slug).catch(() => null);
     const related = await this.related(job.id);
-    return { ...full, availability, companyProfile: company, related };
+    return { ...full, availability, applicationsOpen: availability === 'OPEN', companyProfile: company, related };
   }
 
   private async related(jobId: string, limit = 6) {
