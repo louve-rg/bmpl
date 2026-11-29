@@ -13,6 +13,7 @@ import { Badge, Breadcrumbs, Card } from '../../../components/ui';
 import { JobBadges, JobList } from '../../../components/jobs/JobCard';
 import { SaveJobButton } from '../../../components/jobs/SaveJobButton';
 import { JobApplyPanel } from '../../../components/jobs/JobApplyPanel';
+import { ShareJobButton } from '../../../components/jobs/ShareJobButton';
 import { ReportJobDialog } from '../../../components/jobs/ReportJobDialog';
 import { RecentlyViewedTracker } from '../../../components/jobs/RecentlyViewedTracker';
 import {
@@ -143,6 +144,7 @@ export default async function JobDetailPage({ params }: { params: { slug: string
                 )}
                 <JobApplyPanel job={job} />
                 <SaveJobButton jobId={job.id} slug={job.slug} withLabel className="w-full justify-center" />
+                <ShareJobButton title={job.title} />
                 <div className="border-t border-slate-100 pt-3">
                   <ReportJobDialog jobId={job.id} slug={job.slug} />
                 </div>
