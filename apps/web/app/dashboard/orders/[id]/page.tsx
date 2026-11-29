@@ -135,6 +135,7 @@ export default function VendorOrderDetailPage() {
               <VendorFulfilmentPanel
                 vendorOrderId={vo.id}
                 status={vo.status as 'PENDING' | 'PREPARING' | 'READY_FOR_PICKUP' | 'PICKED_UP' | 'CANCELLED'}
+                deliveryStatus={vo.delivery?.status ?? null}
                 onChanged={load}
               />
               {vo.delivery?.id && <VendorDeliveryPanel deliveryId={vo.delivery.id} />}

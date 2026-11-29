@@ -3,9 +3,81 @@
 import { useState } from 'react';
 import { type ApiError } from '../lib/api';
 import { ordersApi } from '../lib/orders';
-import { Alert, Button, Card, Spinner } from './ui';
+import { Alert, Button, Card, Field, Spinner, Textarea } from './ui';
 
 type Status = 'PENDING' | 'PREPARING' | 'READY_FOR_PICKUP' | 'PICKED_UP' | 'CANCELLED';
+
+/**
+ * VEND-ORDER-DECLINE: the vendor's self-service way to say they cannot
+ * fulfil this one vendor-order (out of stock, etc.), closing the sharp edge
+ * Stanley found -- once the vendor presses "Start preparing" the customer's
+ * own cancel window is gone, so until this existed NOBODY could stop the
+ * order from here. `reason` is optional, shown only to the customer in their
+ * own notification (VendorFulfilmentService.decline) -- it is never passed
+ * to dispatch, a driver or a carrier (STD §3).
+ */
+function DeclineControl({ vendorOrderId, onDeclined }: { vendorOrderId: string; onDeclined: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  if (!open) {
+    return (
+      <Button type="button" variant="ghost" size="sm" className="text-red-600 hover:bg-red-50" onClick={() => setOpen(true)}>
+        Can’t fulfil this order?
+      </Button>
+    );
+  }
+
+  async function submit() {
+    if (
+      !window.confirm(
+        'Decline this order? Its reserved stock is released and its delivery is cancelled. The customer is notified and the rest of their order is unaffected. This cannot be undone.',
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await ordersApi.vendorDecline(vendorOrderId, reason.trim() || null);
+      onDeclined();
+    } catch (e) {
+      setError((e as ApiError).message || 'That didn’t go through. Please try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mt-3 border-t border-slate-100 pt-3">
+      <Field label="Reason (optional — shown to the customer)" htmlFor="decline-reason">
+        <Textarea
+          id="decline-reason"
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          rows={2}
+          maxLength={500}
+          placeholder="e.g. Out of stock on one item"
+        />
+      </Field>
+      {error && (
+        <Alert tone="error" className="mt-2">
+          {error}
+        </Alert>
+      )}
+      <div className="mt-2 flex gap-2">
+        <Button type="button" variant="destructive" size="sm" disabled={busy} onClick={submit}>
+          {busy ? 'Declining…' : 'Decline order'}
+        </Button>
+        <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => setOpen(false)}>
+          Never mind
+        </Button>
+      </div>
+    </div>
+  );
+}
 
 /**
  * The vendor's fulfilment controls for a DELIVERY order.
@@ -25,10 +97,15 @@ type Status = 'PENDING' | 'PREPARING' | 'READY_FOR_PICKUP' | 'PICKED_UP' | 'CANC
 export function VendorFulfilmentPanel({
   vendorOrderId,
   status,
+  deliveryStatus = null,
   onChanged,
 }: {
   vendorOrderId: string;
   status: Status;
+  /** Real OrderDelivery.status (BMPL-129-adjacent): once it reaches DELIVERED
+   *  the goods are already with the customer, so decline is withdrawn here
+   *  rather than offered and then refused by the API's own collected-check. */
+  deliveryStatus?: string | null;
   onChanged: () => void;
 }) {
   const [busy, setBusy] = useState<'prepare' | 'ready' | null>(null);
@@ -59,6 +136,11 @@ export function VendorFulfilmentPanel({
 
   if (status === 'CANCELLED') return null;
 
+  // Matches VendorFulfilmentService.decline's own collected-check: once the
+  // goods are with the customer, declining is withdrawn here rather than
+  // offered and then refused.
+  const collected = status === 'PICKED_UP' || deliveryStatus === 'DELIVERED';
+
   // Once the order is out for delivery the driver owns it; VendorDeliveryPanel
   // shows progress and there is nothing left for the vendor to press here.
   if (status === 'READY_FOR_PICKUP' || status === 'PICKED_UP') {
@@ -70,6 +152,7 @@ export function VendorFulfilmentPanel({
             ? 'Collected by the driver and on its way to the customer.'
             : 'Packed and waiting for a driver. You’ll be notified when one is on the way.'}
         </Alert>
+        {!collected && <DeclineControl vendorOrderId={vendorOrderId} onDeclined={onChanged} />}
       </Card>
     );
   }
@@ -112,6 +195,8 @@ export function VendorFulfilmentPanel({
           {busy === 'ready' ? <Spinner className="h-4 w-4" /> : 'Mark ready for driver'}
         </Button>
       </div>
+
+      {!collected && <DeclineControl vendorOrderId={vendorOrderId} onDeclined={onChanged} />}
     </Card>
   );
 }
