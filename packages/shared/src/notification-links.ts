@@ -18,7 +18,7 @@
  */
 
 /** The audience whose routes we are resolving. Same event, different pages. */
-export type NotificationAudience = 'CUSTOMER' | 'VENDOR' | 'DRIVER';
+export type NotificationAudience = 'CUSTOMER' | 'VENDOR' | 'DRIVER' | 'EMPLOYER' | 'AGENT' | 'OWNER';
 
 export interface NotificationLinkInput {
   category?: string | null;
@@ -51,6 +51,16 @@ export function notificationHref(
   // driver's own job screen for that leg.
   const shipmentReference = str(d.reference);
   const driverJobId = str(d.driverJobId);
+  // Belize Connect (jobs) and Real Estate. Both audiences' data shapes were
+  // never read here at all -- every notification either module sent landed
+  // every click on "mark read, go nowhere." See notification-links.test.ts
+  // for the full catalog this was checked against.
+  const applicationId = str(d.applicationId);
+  const jobId = str(d.jobId);
+  const enquiryId = str(d.enquiryId);
+  const listingId = str(d.listingId);
+  const assignmentId = str(d.assignmentId);
+  const viewingId = str(d.viewingId);
   // A DELIVERY_DRIVER role application. Keyed on roleCode, not on the presence of
   // an applicationId: job applications carry that key too, and routing a Belize
   // Connect notification to the driver documents page would be worse than not
@@ -94,6 +104,34 @@ export function notificationHref(
     return null;
   }
 
+  if (audience === 'EMPLOYER') {
+    if (applicationId) return `/dashboard/employer/applications/${applicationId}`;
+    if (jobId) return `/dashboard/employer/jobs/${jobId}`;
+    if (n.category === 'ACCOUNT') return '/dashboard/employer';
+    return null;
+  }
+
+  if (audience === 'AGENT') {
+    // assignmentId before listingId: an invited-but-not-yet-accepted agent
+    // cannot open the listing itself (PropertyService only grants an agent
+    // access once their assignment is ACCEPTED) -- the listing link would
+    // 404 on the exact notification that announces the invite.
+    if (assignmentId) return '/dashboard/real-estate-agent/assignments';
+    if (enquiryId) return `/dashboard/real-estate-agent/enquiries/${enquiryId}`;
+    if (viewingId) return '/dashboard/real-estate-agent/viewings';
+    if (listingId) return `/dashboard/real-estate-agent/listings/${listingId}`;
+    if (n.category === 'ACCOUNT') return '/dashboard/real-estate-agent/profile';
+    return null;
+  }
+
+  if (audience === 'OWNER') {
+    if (enquiryId) return `/dashboard/property-owner/enquiries/${enquiryId}`;
+    if (viewingId) return '/dashboard/property-owner/viewings';
+    if (listingId) return `/dashboard/property-owner/listings/${listingId}`;
+    if (n.category === 'ACCOUNT') return '/dashboard/property-owner/profile';
+    return null;
+  }
+
   // CUSTOMER. Order tracking is the page that answers "where is my thing?",
   // which is what every delivery-stage notification is really asking.
   if (orderId) return `/orders/${orderId}`;
@@ -103,6 +141,25 @@ export function notificationHref(
   // opens the ONE tracker. The whole point of the unified view is that the
   // customer never needs a different page per leg.
   if (shipmentReference) return `/dashboard/shipments/${encodeURIComponent(shipmentReference)}`;
+  // A job applicant and a property enquirer are both ordinary CUSTOMER-role
+  // accounts here (job-seeker/property-seeker routes are gated on CUSTOMER,
+  // not a separate role) -- their own application/enquiry is theirs to open.
+  if (applicationId) return `/dashboard/jobs/applications/${applicationId}`;
+  if (enquiryId) return `/dashboard/properties/enquiries/${enquiryId}`;
+  // No per-viewing detail page exists for any audience; the list that
+  // contains it is the honest target, same as earningId below for DRIVER.
+  if (viewingId) return '/dashboard/properties/viewings';
+  // Saved-search alerts (PR #957). A single match opens that one listing;
+  // two or more opens the browse page, which is more useful than guessing
+  // which of several the user meant by clicking the notification.
+  if (n.event === 'SAVED_SEARCH_JOB_MATCH' || n.event === 'SAVED_SEARCH_PROPERTY_MATCH') {
+    const count = typeof d.count === 'number' ? d.count : null;
+    const listings = Array.isArray(d.listings) ? (d.listings as Array<Record<string, unknown>>) : [];
+    const onlySlug = count === 1 ? str(listings[0]?.slug) : null;
+    if (d.kind === 'JOBS') return onlySlug ? `/jobs/${onlySlug}` : '/jobs';
+    if (d.kind === 'PROPERTIES') return onlySlug ? `/properties/${onlySlug}` : '/properties';
+    return null;
+  }
   return null;
 }
 
@@ -121,6 +178,9 @@ export function audienceForRoles(
   const d = (n.data ?? {}) as Record<string, unknown>;
   const isDriverRole = roleCodes.includes('DELIVERY_DRIVER');
   const isVendorRole = roleCodes.includes('VENDOR');
+  const isEmployerRole = roleCodes.includes('EMPLOYER');
+  const isAgentRole = roleCodes.includes('REAL_ESTATE_AGENT');
+  const isOwnerRole = roleCodes.includes('PROPERTY_OWNER');
 
   if (isDriverRole && n.category === 'DELIVERY' && str(d.deliveryId)) return 'DRIVER';
   // A shipping courier leg offer carries driverJobId, never deliveryId — it is
@@ -136,5 +196,29 @@ export function audienceForRoles(
   // while the role itself is still PENDING — which is precisely when these arrive.
   if (str(d.roleCode) === 'DELIVERY_DRIVER') return 'DRIVER';
   if (isVendorRole && str(d.vendorOrderId)) return 'VENDOR';
+
+  // Belize Connect. category JOB + applicationId/jobId is carried by BOTH the
+  // employer-received and the applicant-received events (JobApplicationService
+  // sends the same keys to each side) — the role alone can't tell them apart,
+  // so this is gated on the specific events the employer side actually fires,
+  // not on the data keys. Anything else falls through to CUSTOMER, which is
+  // correct: an applicant is an ordinary CUSTOMER-role account here.
+  const EMPLOYER_EVENTS = new Set(['JOB_APPLICATION_RECEIVED', 'JOB_APPLICATION_WITHDRAWN', 'JOB_LISTING_MODERATED']);
+  if (isEmployerRole && n.category === 'JOB' && EMPLOYER_EVENTS.has(String(n.event))) return 'EMPLOYER';
+  if (isEmployerRole && n.category === 'ACCOUNT' && str(d.employerProfileId)) return 'EMPLOYER';
+
+  // Real Estate. PROPERTY_ENQUIRY_CREATED / PROPERTY_VIEWING_REQUESTED /
+  // PROPERTY_VIEWING_UPDATED go to whichever of owner or agent is this one
+  // listing's actual lister — the API only ever sends it to the account that
+  // is, so holding the role is the real signal (someone who is not this
+  // listing's lister never receives it). An account holding BOTH roles is
+  // resolved to AGENT first; genuinely ambiguous, and no worse than the
+  // existing VENDOR/CUSTOMER tie-break above.
+  const LISTER_EVENTS = new Set(['PROPERTY_ENQUIRY_CREATED', 'PROPERTY_VIEWING_REQUESTED', 'PROPERTY_VIEWING_UPDATED']);
+  if (isAgentRole && n.category === 'PROPERTY' && (String(n.event) === 'PROPERTY_ASSIGNMENT_INVITED' || LISTER_EVENTS.has(String(n.event)))) return 'AGENT';
+  if (isAgentRole && n.category === 'ACCOUNT' && str(d.agentProfileId)) return 'AGENT';
+  if (isOwnerRole && n.category === 'PROPERTY' && (String(n.event) === 'PROPERTY_ASSIGNMENT_ACCEPTED' || LISTER_EVENTS.has(String(n.event)))) return 'OWNER';
+  if (isOwnerRole && n.category === 'ACCOUNT' && str(d.propertyOwnerProfileId)) return 'OWNER';
+
   return 'CUSTOMER';
 }
