@@ -60,7 +60,7 @@ export default async function PropertiesPage({
   return (
     <>
       <Header />
-      <main className="bg-slate-50">
+      <main className="bg-slate-50 pb-20">
         <div className="container-bmpl pt-6">
           <Breadcrumbs
             items={[
