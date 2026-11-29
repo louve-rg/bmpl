@@ -644,3 +644,21 @@ export const jobsApi = {
     analytics: () => api.get<EmployerAnalytics>('/employer/analytics'),
   },
 };
+
+/** GET /jobs/companies: the public employer directory (approved employers only). */
+export interface CompanyDirectoryItem {
+  name: string;
+  slug: string;
+  logoUrl: string | null;
+  district: District | null;
+  city: string | null;
+  industry: string | null;
+  /** Computed live by the API: currently open, non-expired listings. */
+  openJobCount: number;
+}
+export interface CompanyDirectoryPage {
+  total: number;
+  page: number;
+  pageSize: number;
+  items: CompanyDirectoryItem[];
+}
