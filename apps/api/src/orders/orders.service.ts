@@ -782,6 +782,32 @@ export class OrdersService {
   }
 
   /**
+   * VEND-ORDER-DECLINE, last vendor-order: when EVERY vendor-order on an order has been declined
+   * there is nothing left to fulfil, so the order must reach the same terminal state a customer
+   * cancellation does instead of sitting PENDING with its payment hold open forever. Called
+   * inside the decline transaction (which has already locked the order and released each declined
+   * vendor-order's own stock, so stock is NOT released again here). Uses the existing payment
+   * release — the same one cancelOwn composes — so no new money rule: holds released, an
+   * AUTHORIZED payment's escrow returned by the existing balanced reversal, payment CANCELLED.
+   * Returns false (and does nothing) if the order is no longer PENDING.
+   */
+  async finalizeFullyDeclinedOrderInTx(tx: Prisma.TransactionClient, orderId: string, actorId: string) {
+    const flipped = await tx.order.updateMany({ where: { id: orderId, status: 'PENDING' }, data: { status: 'CANCELLED', reservationsReleasedAt: new Date() } });
+    if (flipped.count === 0) return { finalized: false as const };
+    const payment = await this.payments.releaseForOrder(tx, orderId, actorId);
+    const order = await tx.order.findUniqueOrThrow({ where: { id: orderId }, select: { orderNumber: true } });
+    await this.audit.record(
+      {
+        action: 'ORDER_CANCELLED',
+        actorId,
+        newValue: { orderId, orderNumber: order.orderNumber, cancelledBy: 'VENDOR_DECLINE', holdsReleased: payment.holdsReleased, escrowReturnedMinor: Number(payment.escrowReturnedMinor ?? 0) },
+      },
+      tx,
+    );
+    return { finalized: true as const, orderNumber: order.orderNumber };
+  }
+
+  /**
    * THE post-collection refusal (ADMIN-RELEASE-ON-PICKEDUP), shared by the
    * admin release and the admin cancel so the rule exists exactly once: an
    * administrator may never release or cancel goods a customer already has.
