@@ -1,5 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { slugify, slugWithSuffix } from '@bmpl/shared';
+import { normalizeApplicationDeadline, slugify, slugWithSuffix } from '@bmpl/shared';
 import type { CreateJobInput, JobCategoryInput, JobModerateInput, JobQuestionInput, UpdateJobInput } from '@bmpl/validation';
 import { Prisma } from '@bmpl/database';
 import { PrismaService } from '../prisma/prisma.service';
@@ -75,7 +75,7 @@ export class JobsService {
         salaryPeriod: dto.salaryPeriod ?? null,
         salaryVisibility: dto.salaryVisibility ?? 'HIDDEN',
         openings: dto.openings ?? 1,
-        applicationDeadline: dto.applicationDeadline ?? null,
+        applicationDeadline: dto.applicationDeadline ? normalizeApplicationDeadline(dto.applicationDeadline) : null,
         startDate: dto.startDate ?? null,
         applicationMethod: dto.applicationMethod ?? 'INTERNAL',
         externalUrl: dto.externalUrl ?? null,
@@ -114,7 +114,7 @@ export class JobsService {
           salaryPeriod: dto.salaryPeriod === undefined ? undefined : dto.salaryPeriod,
           salaryVisibility: dto.salaryVisibility ?? undefined,
           openings: dto.openings ?? undefined,
-          applicationDeadline: dto.applicationDeadline === undefined ? undefined : dto.applicationDeadline,
+          applicationDeadline: dto.applicationDeadline === undefined ? undefined : dto.applicationDeadline ? normalizeApplicationDeadline(dto.applicationDeadline) : null,
           startDate: dto.startDate === undefined ? undefined : dto.startDate,
           applicationMethod: dto.applicationMethod ?? undefined,
           externalUrl: dto.externalUrl === undefined ? undefined : dto.externalUrl,
