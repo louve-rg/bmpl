@@ -54,7 +54,7 @@ describe('public job detail availability', () => {
     const open = await publish();
     const expired = await publish();
     const closed = await publish();
-    await ctx.prisma.jobListing.update({ where: { id: expired.id }, data: { applicationDeadline: new Date(Date.now() - 86_400_000) } });
+    await ctx.prisma.jobListing.update({ where: { id: expired.id }, data: { applicationDeadline: new Date(Date.now() - 3 * 86_400_000) } });
     expect((await post(employer, `employer/jobs/${closed.id}/close`)).body.status).toBe('CLOSED');
 
     const o = (await guest(`jobs/${open.slug}`)).body;
