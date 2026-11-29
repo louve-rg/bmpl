@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { isAllowedProductImageMime, slugify, slugWithSuffix, STORAGE_PREFIX } from '@bmpl/shared';
+import type { District, Prisma } from '@bmpl/database';
+import { PROPERTIES_PAGE_SIZE, isAllowedProductImageMime, slugify, slugWithSuffix, STORAGE_PREFIX } from '@bmpl/shared';
 import type { UpsertAgencyProfileInput } from '@bmpl/validation';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
@@ -95,6 +96,38 @@ export class AgencyService {
     if (!meta) throw new BadRequestException('The uploaded image could not be found.');
     await this.prisma.agencyProfile.update({ where: { id: a.id }, data: kind === 'banner' ? { bannerKey: storageKey } : { logoKey: storageKey } });
     return this.getOwn(managerUserId);
+  }
+
+  /** Public agency directory. Same visibility rule as the per-slug page (APPROVED); filters run in the database. */
+  async publicDirectory(q: { q?: string; district?: District; page: number }) {
+    const pageSize = PROPERTIES_PAGE_SIZE;
+    const and: Prisma.AgencyProfileWhereInput[] = [{ approvalStatus: 'APPROVED' }];
+    if (q.district) and.push({ district: q.district });
+    const term = q.q?.trim();
+    if (term) and.push({ name: { contains: term, mode: 'insensitive' } });
+    const where: Prisma.AgencyProfileWhereInput = { AND: and };
+    const [rows, total] = await Promise.all([
+      this.prisma.agencyProfile.findMany({ where, orderBy: [{ name: 'asc' }, { id: 'asc' }], skip: (q.page - 1) * pageSize, take: pageSize }),
+      this.prisma.agencyProfile.count({ where }),
+    ]);
+    const ids = rows.map((r) => r.id);
+    const [listingCounts, agentCounts] = await Promise.all([
+      this.prisma.propertyListing.groupBy({ by: ['agencyId'], _count: { _all: true }, where: { agencyId: { in: ids }, status: { in: ['PUBLISHED', 'UNDER_OFFER'] } } }),
+      this.prisma.realEstateAgentProfile.groupBy({ by: ['agencyId'], _count: { _all: true }, where: { agencyId: { in: ids }, approvalStatus: 'APPROVED', isActive: true } }),
+    ]);
+    const lc = new Map(listingCounts.map((c) => [c.agencyId, c._count._all]));
+    const ac = new Map(agentCounts.map((c) => [c.agencyId, c._count._all]));
+    const items = await Promise.all(rows.map(async (a) => ({
+      name: a.name,
+      slug: a.slug,
+      description: a.description,
+      district: a.district,
+      city: a.city,
+      logoUrl: await this.urlOrNull(a.logoKey),
+      activeListings: lc.get(a.id) ?? 0,
+      agentCount: ac.get(a.id) ?? 0,
+    })));
+    return { total, page: q.page, pageSize, items };
   }
 
   /** Public agency page (no private metadata). */
