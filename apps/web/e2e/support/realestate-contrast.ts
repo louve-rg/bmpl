@@ -41,6 +41,9 @@ export interface RealEstateContrastRoute {
   expectContent?: (page: Page) => Promise<void>;
   /** For a legitimately empty route: the explicit empty-state text that must be shown. */
   emptyState?: string | RegExp;
+  /** Native #974/#978 content precondition: selector that must match >= contentMin elements. */
+  contentSelector: string;
+  contentMin?: number;
   /** Floor on visible text-bearing elements (a title + empty state is single-digit). */
   minTextElements?: number;
 }
@@ -88,6 +91,7 @@ export function defineRealEstateContrastSpec(spec: RealEstateContrastRoute): voi
     route: spec.route,
     label: spec.label,
     role: spec.role,
+    content: { selector: spec.contentSelector, min: spec.contentMin ?? 1 },
     prepare: async (page) => {
       if (spec.resolve) {
         const url = await spec.resolve(page);

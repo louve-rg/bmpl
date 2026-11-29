@@ -17,6 +17,8 @@ import { defineRealEstateContrastSpec, SEED, seeText } from '../support/realesta
 defineRealEstateContrastSpec({
   route: '/properties/agencies/[slug]',
   label: 'Real Estate public agency page (profile seeded; listing grid empty by construction)',
+  contentSelector: "h1",
+  contentMin: 1,
   resolve: async () => '/properties/agencies/uat-walkthrough-realty',
   expectContent: async (page) => {
     await seeText(page, SEED.agencyName);

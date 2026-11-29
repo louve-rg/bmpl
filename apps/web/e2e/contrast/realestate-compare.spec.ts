@@ -10,6 +10,8 @@ import { defineRealEstateContrastSpec, SEED, seeText } from '../support/realesta
 defineRealEstateContrastSpec({
   route: '/properties/compare',
   label: "Real Estate compare, two seeded listings",
+  contentSelector: "a:has-text(\"UAT Walkthrough\")",
+  contentMin: 2,
   resolve: async (page) => {
       await page.goto('/properties');
       await seeText(page, SEED.houseTitle);

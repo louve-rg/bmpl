@@ -10,6 +10,8 @@ import { defineRealEstateContrastSpec, SEED, seeText, firstLinkHref } from '../s
 defineRealEstateContrastSpec({
   route: '/properties/agents/[slug]',
   label: "Real Estate public agent page",
+  contentSelector: "a:has-text(\"UAT Walkthrough\")",
+  contentMin: 1,
   resolve: async (page) => {
       const detail = await firstLinkHref(page, '/properties?q=House', '/properties/', ['/properties/compare', '/properties/agents/', '/properties/agencies/']);
       return firstLinkHref(page, detail, '/properties/agents/');

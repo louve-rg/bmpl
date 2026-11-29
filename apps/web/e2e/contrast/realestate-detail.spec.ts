@@ -11,6 +11,8 @@ import { defineRealEstateContrastSpec, SEED, seeText, firstLinkHref } from '../s
 defineRealEstateContrastSpec({
   route: '/properties/[slug]',
   label: "Real Estate listing detail (map, video, amenities)",
+  contentSelector: "iframe[src*=\"youtube-nocookie\"]",
+  contentMin: 1,
   resolve: async (page) => {
       return firstLinkHref(page, '/properties?q=House', '/properties/', ['/properties/compare', '/properties/agents/', '/properties/agencies/']);
   },
