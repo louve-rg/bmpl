@@ -33,7 +33,9 @@ export interface ContrastRouteSpec {
   /** Route as the ratchet keys it, e.g. '/jobs'. Query strings are allowed in `url`, not here. */
   route: string;
   /** URL actually visited (defaults to `route`); use it for a filtered or parameterised state. */
-  url?: string | (() => Promise<string>);
+  url?: string | (() => Promise<string | null>);
+  /** Reason shown when `url()` returns null (the fixture it needs could not be built): the width SKIPS, never passes. */
+  noFixtureReason?: string;
   /** Fixture role to log in as; omit for a public (guest) page. */
   role?: FixtureRoleCode;
   /** Human label for describe()/logs. */
@@ -85,7 +87,9 @@ export function defineContrastRouteSpec(spec: ContrastRouteSpec): void {
           );
         }
 
-        const target = typeof spec.url === 'function' ? await spec.url() : (spec.url ?? route);
+        const resolved = typeof spec.url === 'function' ? await spec.url() : (spec.url ?? route);
+        test.skip(resolved === null, spec.noFixtureReason ?? 'The fixture this route needs could not be built (no live API, missing fixture login, or a refused step).');
+        const target = resolved as string;
         await page.setViewportSize({ width: viewport, height: 900 });
         await page.goto(target);
         await settleForSnapshot(page);
