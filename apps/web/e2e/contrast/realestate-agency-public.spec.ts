@@ -15,10 +15,12 @@ import { defineRealEstateContrastSpec, SEED, seeText } from '../support/realesta
  * agency profile itself (name, description, contact) IS seeded and asserted.
  */
 defineRealEstateContrastSpec({
-  route: '/properties/agencies/[slug]',
+  route: '/properties/agencies/[slug] (empty state)',
   label: 'Real Estate public agency page (profile seeded; listing grid empty by construction)',
-  contentSelector: "h1",
-  contentMin: 1,
+  emptyStateByDesign: {
+    text: 'No active listings',
+    unexpectedContent: 'main a[href^="/properties/"]:not([href^="/properties/agencies"]):not([href^="/properties/agents"]):not([href="/properties/compare"])',
+  },
   resolve: async () => '/properties/agencies/uat-walkthrough-realty',
   expectContent: async (page) => {
     await seeText(page, SEED.agencyName);
