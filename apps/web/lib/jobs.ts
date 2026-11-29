@@ -5,6 +5,7 @@
  * by all job surfaces so nothing drifts. Money is always in MINOR units.
  */
 import {
+  applicationDeadlineClosesAt,
   DISTRICT_LABELS,
   SALARY_PERIOD_LABELS,
   type District,
@@ -501,14 +502,18 @@ export function deadlineInfo(deadline: string | null | undefined): DeadlineInfo 
   if (!deadline) return null;
   const end = new Date(deadline);
   if (Number.isNaN(end.getTime())) return null;
-  // The deadline is a DATE the employer picked, stored at UTC midnight. Read
-  // its calendar day in UTC (not the viewer's zone, which shows the day before
-  // west of UTC) and compare it with the viewer's own calendar "today".
   const now = new Date();
+  // WHETHER it is closed is the shared rule (the same helper the API uses for the
+  // apply refusal, search and availability): a date-only deadline is accepted until
+  // the end of that day in Belize.
+  if (now.getTime() > applicationDeadlineClosesAt(end).getTime()) {
+    return { label: 'Closed', closed: true, soon: false };
+  }
+  // The COUNTDOWN reads the entered calendar day (UTC, not the viewer's zone, which
+  // shows the day before west of UTC) against the viewer's own calendar "today".
   const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
   const endDay = Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate());
-  const days = Math.round((endDay - today) / 86_400_000);
-  if (days < 0) return { label: 'Closed', closed: true, soon: false };
+  const days = Math.max(0, Math.round((endDay - today) / 86_400_000));
   if (days === 0) return { label: 'Closes today', closed: false, soon: true };
   if (days === 1) return { label: 'Closes tomorrow', closed: false, soon: true };
   return { label: `Closes in ${days} days`, closed: false, soon: days <= 7 };

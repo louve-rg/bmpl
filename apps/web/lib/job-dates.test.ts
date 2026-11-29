@@ -43,4 +43,13 @@ describe('date-only values in Belize (UTC-6)', () => {
     expect(deadlineInfo('2026-12-05T00:00:00.000Z')?.label).toBe('Closes in 6 days');
     expect(deadlineInfo('2026-11-29T00:00:00.000Z')?.label).toBe('Closes today');
   });
+
+  it('closes at the END of the entered day in Belize (shared rule), not the evening before', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-21T05:30:00Z')); // Dec 20, 23:30 in Belize
+    expect(deadlineInfo('2026-12-20T00:00:00.000Z')?.label).toBe('Closes today');
+    expect(deadlineInfo('2026-12-20T00:00:00.000Z')?.closed).toBe(false);
+    vi.setSystemTime(new Date('2026-12-21T06:00:00Z')); // Dec 21, 00:00 in Belize
+    expect(deadlineInfo('2026-12-20T00:00:00.000Z')?.closed).toBe(true);
+  });
 });
