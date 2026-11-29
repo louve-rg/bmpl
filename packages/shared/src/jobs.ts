@@ -153,3 +153,36 @@ export const RECENTLY_VIEWED_JOBS_MAX = 50;
 /** Sorts offered on the public job search. */
 export const JOB_SORTS = ['relevance', 'newest', 'deadline', 'salary_asc', 'salary_desc'] as const;
 export type JobSort = (typeof JOB_SORTS)[number];
+
+// ---- Application deadline (one rule, shared by every place that asks "is it past?") ----
+/**
+ * An employer types a DATE ("Dec 20"), not an instant, and the form posts it as YYYY-MM-DD,
+ * which is stored at UTC midnight. The deadline INCLUDES ITS OWN DAY, to the end of that day in
+ * Belize time (fixed UTC-6, no daylight saving): the end of Dec 20 in Belize is 2026-12-21T06:00Z.
+ * The apply refusal, the public search filter, the detail availability and the saved-jobs list
+ * must all use these helpers, never their own comparison, so a page can never read "closed" while
+ * applications are still accepted (or the reverse).
+ */
+const DEADLINE_DAY_END_UTC_HOUR = 6; // 24:00 Belize (UTC-6) == 06:00 UTC the next day
+
+/** Strips any time-of-day: the deadline is a calendar date, stored at UTC midnight. */
+export function normalizeApplicationDeadline(d: Date): Date {
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+}
+
+/** The last instant (inclusive) at which applications are still accepted for this deadline date. */
+export function applicationDeadlineClosesAt(deadline: Date): Date {
+  return new Date(Date.UTC(deadline.getUTCFullYear(), deadline.getUTCMonth(), deadline.getUTCDate() + 1, DEADLINE_DAY_END_UTC_HOUR) - 1);
+}
+
+export function isApplicationDeadlinePassed(deadline: Date | null | undefined, now: Date = new Date()): boolean {
+  return !!deadline && now.getTime() > applicationDeadlineClosesAt(deadline).getTime();
+}
+
+/**
+ * For database filters: a (normalized, UTC-midnight) deadline is still open exactly when
+ * `deadline >= applicationDeadlineOpenCutoff(now)`. Equivalent to !isApplicationDeadlinePassed.
+ */
+export function applicationDeadlineOpenCutoff(now: Date = new Date()): Date {
+  return new Date(now.getTime() - (24 + DEADLINE_DAY_END_UTC_HOUR) * 3_600_000 + 1);
+}
