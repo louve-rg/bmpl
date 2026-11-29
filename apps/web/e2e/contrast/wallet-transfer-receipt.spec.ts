@@ -55,6 +55,13 @@ test.describe('contrast: wallet transfer receipt (TRANSFER) -- W1 sub-route', ()
   for (const viewport of VIEWPORTS) {
     test(`${ROUTE} has no un-allowlisted contrast violations at ${viewport}px`, async ({ page }) => {
       const loggedIn = await loginAsRole(page, 'CUSTOMER');
+      if (!loggedIn) {
+        // LOUD-SKIP (god, OVERNIGHT-MERGE-QUEUE, 2026-11-29): see
+        // wallet-transaction.spec.ts's identical comment -- logging before
+        // the skip call is grep-able regardless of whether afterAll ever
+        // runs for a fully-skipped file.
+        console.log(`[contrast] SKIPPED ${ROUTE} @ ${viewport}px: no live API/seeded UAT customer fixture -- this width was never measured.`);
+      }
       test.skip(!loggedIn, 'Needs a live API + seeded dev database with the UAT customer fixture -- not provisioned in CI unless the visual-regression job seeded it.');
 
       await page.setViewportSize({ width: viewport, height: 900 });
@@ -67,6 +74,9 @@ test.describe('contrast: wallet transfer receipt (TRANSFER) -- W1 sub-route', ()
 
       const transferRow = page.locator('[data-testid="wallet-transaction-row"][data-transaction-type="TRANSFER"]').first();
       const found = (await transferRow.count()) > 0;
+      if (!found) {
+        console.log(`[contrast] SKIPPED ${ROUTE} @ ${viewport}px: the logged-in fixture account has no TRANSFER wallet transaction right now -- this width was never measured, not a clean result.`);
+      }
       test.skip(!found, 'The logged-in fixture account has no TRANSFER wallet transaction right now -- nothing to navigate to. Not a contrast result either way.');
 
       const href = await transferRow.getAttribute('href');

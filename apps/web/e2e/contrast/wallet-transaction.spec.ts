@@ -57,6 +57,18 @@ test.describe('contrast: wallet transaction detail (non-transfer) -- W1 sub-rout
   for (const viewport of VIEWPORTS) {
     test(`${ROUTE} has no un-allowlisted contrast violations at ${viewport}px`, async ({ page }) => {
       const loggedIn = await loginAsRole(page, 'CUSTOMER');
+      if (!loggedIn) {
+        // LOUD-SKIP (god, OVERNIGHT-MERGE-QUEUE, 2026-11-29): "a skip that
+        // nobody sees is indistinguishable from a pass" -- a plain
+        // test.skip() with no console output relies on afterAll's
+        // assertAllWidthsExamined to ever surface a full-file skip, and
+        // that hook may not even run when every test in its describe block
+        // was skipped rather than executed. Logging BEFORE the skip call
+        // (the only statement guaranteed to run) means this is grep-able in
+        // the raw job log the same way a real measurement is, independent
+        // of whether any afterAll hook fires at all.
+        console.log(`[contrast] SKIPPED ${ROUTE} @ ${viewport}px: no live API/seeded UAT customer fixture -- this width was never measured.`);
+      }
       test.skip(!loggedIn, 'Needs a live API + seeded dev database with the UAT customer fixture -- not provisioned in CI unless the visual-regression job seeded it.');
 
       await page.setViewportSize({ width: viewport, height: 900 });
@@ -69,6 +81,9 @@ test.describe('contrast: wallet transaction detail (non-transfer) -- W1 sub-rout
 
       const nonTransferRow = page.locator('[data-testid="wallet-transaction-row"]:not([data-transaction-type="TRANSFER"])').first();
       const found = (await nonTransferRow.count()) > 0;
+      if (!found) {
+        console.log(`[contrast] SKIPPED ${ROUTE} @ ${viewport}px: the logged-in fixture account has no non-TRANSFER wallet transaction right now -- this width was never measured, not a clean result.`);
+      }
       test.skip(!found, 'The logged-in fixture account has no non-TRANSFER wallet transaction right now -- nothing to navigate to. Not a contrast result either way.');
 
       const href = await nonTransferRow.getAttribute('href');

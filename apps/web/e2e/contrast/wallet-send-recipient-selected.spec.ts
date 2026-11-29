@@ -70,6 +70,13 @@ test.describe('contrast: wallet send, recipient selected -- the :313 bg-slate-50
   for (const viewport of VIEWPORTS) {
     test(`${ROUTE} has no un-allowlisted contrast violations at ${viewport}px`, async ({ page }) => {
       const loggedIn = await loginAsRole(page, 'CUSTOMER');
+      if (!loggedIn) {
+        // LOUD-SKIP (god, OVERNIGHT-MERGE-QUEUE, 2026-11-29): "a skip that
+        // nobody sees is indistinguishable from a pass" -- log before the
+        // skip call so this is grep-able regardless of whether afterAll
+        // ever runs for a fully-skipped file.
+        console.log(`[contrast] SKIPPED ${ROUTE} @ ${viewport}px: no live API/seeded UAT customer fixture -- this width was never measured.`);
+      }
       test.skip(!loggedIn, 'Needs a live API + seeded dev database with the UAT customer fixture -- not provisioned in CI unless the visual-regression job seeded it.');
 
       await page.setViewportSize({ width: viewport, height: 900 });
@@ -83,6 +90,9 @@ test.describe('contrast: wallet send, recipient selected -- the :313 bg-slate-50
         .waitFor({ state: 'visible', timeout: 10_000 })
         .then(() => true)
         .catch(() => false);
+      if (!appeared) {
+        console.log(`[contrast] SKIPPED ${ROUTE} @ ${viewport}px: self-lookup did not render the recipient-selected card within 10s -- this width was never measured, not a clean result.`);
+      }
       test.skip(!appeared, 'Self-lookup did not render the recipient-selected card within 10s -- cannot measure this state in this environment.');
 
       await page.waitForTimeout(500);
