@@ -1,5 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { isAllowedProductImageMime, slugify, slugWithSuffix, STORAGE_PREFIX } from '@bmpl/shared';
+import { applicationDeadlineOpenCutoff, isAllowedProductImageMime, slugify, slugWithSuffix, STORAGE_PREFIX } from '@bmpl/shared';
 import type { UpsertEmployerProfileInput } from '@bmpl/validation';
 import type { Prisma } from '@bmpl/database';
 import { PrismaService } from '../prisma/prisma.service';
@@ -151,7 +151,7 @@ export class EmployerService {
     ]);
     const counts = await this.prisma.jobListing.groupBy({
       by: ['employerProfileId'],
-      where: { employerProfileId: { in: rows.map((r) => r.id) }, status: 'PUBLISHED', OR: [{ applicationDeadline: null }, { applicationDeadline: { gte: new Date() } }] },
+      where: { employerProfileId: { in: rows.map((r) => r.id) }, status: 'PUBLISHED', OR: [{ applicationDeadline: null }, { applicationDeadline: { gte: applicationDeadlineOpenCutoff() } }] },
       _count: { _all: true },
     });
     const open = new Map(counts.map((c) => [c.employerProfileId, c._count._all]));
