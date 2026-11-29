@@ -10,4 +10,5 @@ defineContrastRouteSpec({
   role: 'EMPLOYER',
   label: 'employer applicant detail',
   url: async () => { const f = await belizeConnectFixture(); return f ? `/dashboard/employer/applications/${f.applicationId}` : null; },
+  content: { selector: 'text=Private notes' },
 });

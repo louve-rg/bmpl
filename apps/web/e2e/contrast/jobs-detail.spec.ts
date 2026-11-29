@@ -10,4 +10,5 @@ defineContrastRouteSpec({
   route: '/jobs/[slug]',
   label: 'Belize Connect job detail (guest)',
   url: async () => { const f = await belizeConnectFixture(); return f ? `/jobs/${f.slug}` : null; },
+  content: { selector: 'text=Contrast fixture job' },
 });

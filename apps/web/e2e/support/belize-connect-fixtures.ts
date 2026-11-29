@@ -102,6 +102,8 @@ async function build(): Promise<BelizeConnectFixture | null> {
       'apply',
     );
     const draft = await json<{ id: string }>(await employer.post(`${API_BASE}/api/employer/jobs`, { data: jobBody(`Contrast fixture DRAFT job ${stamp}`) }), 'create draft job');
+    // Saved-jobs list needs a row too.
+    await json(await seeker.post(`${API_BASE}/api/job-seeker/saved/${created.id}`), 'save job');
     return { jobId: created.id, slug: created.slug, applicationId: app.id, draftJobId: draft.id };
   } finally {
     await Promise.all([employer?.dispose(), admin?.dispose(), seeker?.dispose()]);

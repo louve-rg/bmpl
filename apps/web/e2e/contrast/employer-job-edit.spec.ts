@@ -7,4 +7,5 @@ defineContrastRouteSpec({
   role: 'EMPLOYER',
   label: 'employer job edit',
   url: async () => { const f = await belizeConnectFixture(); return f ? `/dashboard/employer/jobs/${f.jobId}` : null; },
+  content: { selector: 'text=View public' },
 });

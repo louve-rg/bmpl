@@ -7,4 +7,5 @@ defineContrastRouteSpec({
   role: 'JOB_SEEKER',
   label: 'job-seeker application detail',
   url: async () => { const f = await belizeConnectFixture(); return f ? `/dashboard/jobs/applications/${f.applicationId}` : null; },
+  content: { selector: 'text=Status history' },
 });

@@ -29,13 +29,32 @@ const KNOWN_VIOLATIONS: KnownViolationEntry[] = JSON.parse(
   fs.readFileSync(path.join(__dirname, '..', 'contrast-known-violations.json'), 'utf8'),
 );
 
-export interface ContrastRouteSpec {
+/**
+ * What proves the route rendered its DATA, not just its chrome. A green sweep
+ * over a page that rendered only a title and an empty-state message measures
+ * ~10 nodes and proves nothing (found in #973's CI log: orders/payments/
+ * wishlist measured 8-12 content nodes at every width). assertAllWidthsExamined
+ * checks that nine WIDTHS ran, never that the page had CONTENT, so each spec
+ * must declare, type-enforced, exactly one of:
+ *  - `content`: a Playwright selector that must match >= `min` (default 1)
+ *    elements after the page settles, else the spec FAILS (never skips) with
+ *    'route rendered without its data'; or
+ *  - `emptyStateByDesign`: the exact empty-state text that must be visible --
+ *    the spec measures the EMPTY state on purpose, and says so in its route key.
+ */
+export type ContrastContentExpectation =
+  | { content: { selector: string; min?: number }; emptyStateByDesign?: never }
+  | { emptyStateByDesign: string; content?: never };
+
+export type ContrastRouteSpec = ContrastContentExpectation & {
   /** Route as the ratchet keys it, e.g. '/jobs'. Query strings are allowed in `url`, not here. */
   route: string;
   /** URL actually visited (defaults to `route`); use it for a filtered or parameterised state. */
   url?: string | (() => Promise<string | null>);
   /** Reason shown when `url()` returns null (the fixture it needs could not be built): the width SKIPS, never passes. */
   noFixtureReason?: string;
+  /** Data setup run once before navigation (e.g. belizeConnectFixture); null -> the width SKIPS. */
+  fixture?: () => Promise<unknown | null>;
   /** Fixture role to log in as; omit for a public (guest) page. */
   role?: FixtureRoleCode;
   /** Human label for describe()/logs. */
@@ -44,7 +63,7 @@ export interface ContrastRouteSpec {
   skipReason?: string;
   /** Optional state setup after the page is open (e.g. open a dialog); runs before measuring. */
   prepare?: (page: import('@playwright/test').Page) => Promise<void>;
-}
+};
 
 export function defineContrastRouteSpec(spec: ContrastRouteSpec): void {
   const VIEWPORTS = CONTRAST_VIEWPORTS;
@@ -87,6 +106,10 @@ export function defineContrastRouteSpec(spec: ContrastRouteSpec): void {
           );
         }
 
+        if (spec.fixture) {
+          const built = await spec.fixture();
+          test.skip(built === null, spec.noFixtureReason ?? 'The data fixture this route needs could not be built (no live API, missing fixture login, or a refused step).');
+        }
         const resolved = typeof spec.url === 'function' ? await spec.url() : (spec.url ?? route);
         test.skip(resolved === null, spec.noFixtureReason ?? 'The fixture this route needs could not be built (no live API, missing fixture login, or a refused step).');
         const target = resolved as string;
@@ -99,8 +122,23 @@ export function defineContrastRouteSpec(spec: ContrastRouteSpec): void {
           await settleForSnapshot(page);
         }
 
+        if (spec.content) {
+          const { selector, min = 1 } = spec.content;
+          const found = await page.locator(selector).count();
+          console.log(`[contrast-content] ${route} @ ${viewport}px: selector ${JSON.stringify(selector)} matched ${found} (need >= ${min})`);
+          if (found < min) {
+            throw new Error(`${route} @ ${viewport}px rendered without its data: selector ${JSON.stringify(selector)} matched ${found}, needed >= ${min}. A sweep over this page would measure only its chrome and prove nothing -- fix the fixture, do not relax the precondition.`);
+          }
+        } else {
+          const text = spec.emptyStateByDesign as string;
+          const visible = await page.getByText(text).first().isVisible().catch(() => false);
+          console.log(`[contrast-content] ${route} @ ${viewport}px: empty state ${JSON.stringify(text)} visible=${visible}`);
+          if (!visible) throw new Error(`${route} @ ${viewport}px was declared an empty-state spec but ${JSON.stringify(text)} is not visible -- the page is not in the state this spec claims to measure.`);
+        }
+
         const result = await sweepContrast(page);
         console.log(formatSweepReport(`web ${route}${role ? ` ${role}` : ' (guest)'} @ ${viewport}px`, result));
+        console.log(`[contrast-content] ${route} @ ${viewport}px: measured=${result.text.measuredCount} text node(s)`);
         recordPassNames(result);
         writeSweepResultRecords(result, { route, viewport });
 
