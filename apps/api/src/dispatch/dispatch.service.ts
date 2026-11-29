@@ -3,7 +3,7 @@ import { canPerform, DELIVERY_STATUS_LABELS, deliveryStage, type DeliveryStatus 
 import type { AssignDeliveryInput, CancelDeliveryInput, ReassignDeliveryInput } from '@bmpl/validation';
 import type { Prisma } from '@bmpl/database';
 import { PrismaService } from '../prisma/prisma.service';
-import { DriverService } from '../driver/driver.service';
+import { DriverService, type ExclusionReasonCode } from '../driver/driver.service';
 import { MessagingService } from '../messaging/messaging.service';
 import { AuditService } from '../audit/audit.service';
 import { DeliveryCoreService } from './delivery-core.service';
@@ -151,6 +151,76 @@ export class DispatchService {
   }
 
   /**
+   * MDF-1259 (Jim's finding, god's ruling): the eligible pool above is
+   * correct and unchanged by this method — a driver who narrowed to
+   * specific towns and does not cover this delivery's destination belongs
+   * exactly where they are, outside it. What was missing is WHY: the moment
+   * a driver has even one DriverServiceCity row that omits this delivery's
+   * town, they vanish from the pool with no reason recorded anywhere. This
+   * names every otherwise-plausible driver who is NOT eligible, and the
+   * real blocking rule, the same reasons `assign`'s own 400 already gives —
+   * surfaced here before anyone has to attempt the assignment at all.
+   *
+   * Mirrors `ShipmentDispatchService.excludedDriversForLeg` exactly: same
+   * authority (`DriverService.assignmentEligibility`), same "plausible
+   * candidates" bound (`DriverService.candidateDriverIdsForDistrict`), same
+   * self-requester special case — `eligibleDrivers`'s own `excludeUserId`
+   * already removes the customer from the pool query, so without this they
+   * would never appear anywhere, eligible or excluded. No prior-leg note
+   * here: a marketplace delivery has exactly one driver, never several legs
+   * of the same parcel the way a shipment does. Changes no eligibility
+   * outcome anywhere: this is a read.
+   */
+  async excludedDriversForDelivery(deliveryId: string): Promise<
+    Array<{ driverProfileId: string; name: string; displayName: string | null; reasonCode: ExclusionReasonCode; reason: string }>
+  > {
+    const d = await this.core.loadOrThrow(deliveryId);
+    const district = this.core.districtOrThrow(d);
+    const city = this.core.cityOf(d);
+    const isTest = d.vendorOrder.order.isTest;
+    const customerUserId = d.vendorOrder.order.userId;
+
+    let customerDriverProfileId: string | null = null;
+    if (customerUserId) {
+      const customerProfile = await this.prisma.driverProfile.findUnique({ where: { userId: customerUserId }, select: { id: true } });
+      customerDriverProfileId = customerProfile?.id ?? null;
+    }
+
+    const candidateIds = new Set(await this.drivers.candidateDriverIdsForDistrict(district));
+    if (customerDriverProfileId) candidateIds.add(customerDriverProfileId);
+
+    const excluded: Array<{ driverProfileId: string; name: string; displayName: string | null; reasonCode: ExclusionReasonCode; reason: string }> = [];
+    for (const driverProfileId of candidateIds) {
+      if (driverProfileId === customerDriverProfileId) {
+        const customer = await this.prisma.driverProfile.findUnique({
+          where: { id: driverProfileId },
+          include: { user: { select: { firstName: true, lastName: true } } },
+        });
+        if (customer) {
+          excluded.push({
+            driverProfileId,
+            name: `${customer.user.firstName} ${customer.user.lastName}`,
+            displayName: customer.displayName,
+            reasonCode: 'SENDER_IS_DRIVER',
+            reason: 'This driver is the customer on this order and can never deliver their own purchase.',
+          });
+        }
+        continue;
+      }
+      const e = await this.drivers.assignmentEligibility(driverProfileId, district, undefined, { isTestDelivery: isTest, city });
+      if (e.eligible) continue;
+      excluded.push({
+        driverProfileId,
+        name: `${e.profile.user.firstName} ${e.profile.user.lastName}`,
+        displayName: e.profile.displayName,
+        reasonCode: e.reasonDetails[0]!.code,
+        reason: `${e.reasons.join('; ')}.`,
+      });
+    }
+    return excluded;
+  }
+
+  /**
    * Candidate pool for an admin preview. Automatic dispatch is live (see
    * DispatchEngineService); this is now a read-only "who would be considered"
    * view rather than the old stub that reported the feature as unimplemented.
@@ -245,7 +315,12 @@ export class DispatchService {
       where: { id: driverProfileId },
       select: { userId: true },
     });
-    if (!assignee) throw new BadRequestException('That driver profile does not exist.');
+    // MDF-1259 (god's ruling, item b): NotFoundException, not BadRequestException
+    // — a missing driverProfileId and an ineligible one are different admin
+    // problems ("you typed/linked the wrong id" vs. "this real driver cannot
+    // take this job"), and before this they were impossible to tell apart
+    // from the HTTP status alone, only from parsing the message text.
+    if (!assignee) throw new NotFoundException('That driver profile does not exist.');
     if (assignee.userId === current.vendorOrder.order.userId) {
       throw new BadRequestException('Customer cannot be assigned as the driver for their own delivery.');
     }

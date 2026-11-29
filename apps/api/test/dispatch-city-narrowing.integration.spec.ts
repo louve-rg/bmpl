@@ -19,10 +19,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { bootApp, cookiesOf, resetDb, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
 import { DispatchEngineService } from '../src/dispatch/dispatch-engine.service';
+import { DispatchService } from '../src/dispatch/dispatch.service';
 import { ShipmentDispatchService } from '../src/shipping/shipment-dispatch.service';
 
 let ctx: TestContext;
 let engine: DispatchEngineService;
+let dispatchService: DispatchService;
 let shipmentDispatch: ShipmentDispatchService;
 let adminCookies: string[];
 let categoryId: string;
@@ -148,6 +150,51 @@ async function makeDriver(opts: { district?: string; cities?: string[] } = {}) {
   return { userId, driverProfileId: profile.id };
 }
 
+/** Same as `makeDriver`, but for a userId that already exists (the
+ *  customer-is-also-a-driver case) rather than registering a fresh one. */
+async function makeDriverForUser(userId: string, opts: { district?: string; cities?: string[] } = {}) {
+  const district = opts.district ?? 'BELIZE';
+  const s = uniq();
+  await ctx.prisma.userRole.upsert({
+    where: { userId_roleCode: { userId, roleCode: 'DELIVERY_DRIVER' } },
+    create: { userId, roleCode: 'DELIVERY_DRIVER', status: 'APPROVED', approvedAt: new Date() },
+    update: { status: 'APPROVED', approvedAt: new Date() },
+  });
+  const profile = await ctx.prisma.driverProfile.create({
+    data: {
+      userId,
+      legalName: 'D River',
+      displayName: `Drv${s}`,
+      phone: '+5016000001',
+      homeDistrict: district as never,
+      licenceNumber: `DL-${s}`,
+      licenceExpiry: FUTURE,
+      vehicleOwnership: 'OWNED',
+      availability: 'ONLINE',
+      isActive: true,
+    },
+  });
+  await ctx.prisma.driverVehicle.create({
+    data: {
+      driverProfileId: profile.id,
+      type: 'CAR',
+      make: 'Toyota',
+      model: 'Corolla',
+      licencePlate: `BZ-${s}`.slice(0, 18),
+      registrationExpiry: FUTURE,
+      insuranceExpiry: FUTURE,
+      isActive: true,
+      isPrimary: true,
+      approvalStatus: 'APPROVED',
+    },
+  });
+  await ctx.prisma.driverServiceArea.create({ data: { driverProfileId: profile.id, district: district as never, isActive: true } });
+  for (const city of opts.cities ?? []) {
+    await ctx.prisma.driverServiceCity.create({ data: { driverProfileId: profile.id, district: district as never, city, isActive: true } });
+  }
+  return { driverProfileId: profile.id };
+}
+
 async function enableDispatch(over: Record<string, unknown> = {}) {
   const existing = await ctx.prisma.platformSetting.findFirst();
   const data = {
@@ -206,6 +253,7 @@ beforeAll(async () => {
   const cat = await ctx.prisma.category.create({ data: { name: `Cat ${uniq()}`, slug: `cat-${uniq()}`, isVisible: true } });
   categoryId = cat.id;
   engine = ctx.app.get(DispatchEngineService);
+  dispatchService = ctx.app.get(DispatchService);
   shipmentDispatch = ctx.app.get(ShipmentDispatchService);
 });
 
@@ -300,5 +348,60 @@ describe('BMPL-194: admin manual assignment applies the same narrowing', () => {
     const r = await post(adminCookies, `admin/deliveries/${deliveryId}/assign`, { driverProfileId: driver.driverProfileId, vehicleId: vehicle.id });
     expect(r.status).toBe(400);
     expect(r.body.message).toContain('Belize City');
+  });
+
+  it('a driverProfileId that does not exist is refused 404, distinct from an ineligible driver\'s 400', async () => {
+    const vendor = await makeVendor();
+    const { deliveryId } = await readyDelivery(vendor, { district: 'BELIZE', city: 'Belize City' });
+    // A real cuid from an unrelated table — valid shape, so it clears Zod's
+    // format check and actually exercises the service's own existence check,
+    // never an id guaranteed to exist as a DriverProfile.
+    const r = await post(adminCookies, `admin/deliveries/${deliveryId}/assign`, { driverProfileId: deliveryId, vehicleId: deliveryId });
+    expect(r.status).toBe(404);
+  });
+});
+
+describe('MDF-1259: admin excluded-drivers names a silently city-narrowed driver, for marketplace deliveries', () => {
+  const get = (c: string[], p: string) => request(ctx.server).get(`/api/${p}`).set('Cookie', c);
+
+  it('names a driver narrowed away from the destination town, with the town in the reason', async () => {
+    const vendor = await makeVendor();
+    const { deliveryId } = await readyDelivery(vendor, { district: 'BELIZE', city: 'Belize City' });
+    const driver = await makeDriver({ district: 'BELIZE', cities: ['San Pedro'] });
+
+    const r = await get(adminCookies, `admin/deliveries/${deliveryId}/excluded-drivers`);
+    expect(r.status).toBe(200);
+    const entry = r.body.find((x: { driverProfileId: string }) => x.driverProfileId === driver.driverProfileId);
+    expect(entry).toBeTruthy();
+    expect(entry.reasonCode).toBe('CITY_NOT_SERVED');
+    expect(entry.reason).toContain('Belize City');
+  });
+
+  it('names the customer as excluded when they also hold a driver profile for the district', async () => {
+    const vendor = await makeVendor();
+    const { deliveryId, customerId } = await readyDelivery(vendor, { district: 'BELIZE', city: 'Belize City' });
+    const { driverProfileId } = await makeDriverForUser(customerId, { district: 'BELIZE' });
+
+    const r = await get(adminCookies, `admin/deliveries/${deliveryId}/excluded-drivers`);
+    expect(r.status).toBe(200);
+    const entry = r.body.find((x: { driverProfileId: string }) => x.driverProfileId === driverProfileId);
+    expect(entry).toBeTruthy();
+    expect(entry.reasonCode).toBe('SENDER_IS_DRIVER');
+
+    // The eligible pool must never have surfaced them either — the special
+    // case exists precisely because `excludeUserId` already drops them
+    // before this call runs, not because they genuinely qualify.
+    const eligible = await dispatchService.eligibleDrivers(deliveryId);
+    expect(eligible.some((d) => d.driverProfileId === driverProfileId)).toBe(false);
+  });
+
+  it('does not list a driver who fully covers the destination', async () => {
+    const vendor = await makeVendor();
+    const { deliveryId } = await readyDelivery(vendor, { district: 'BELIZE', city: 'Belize City' });
+    const driver = await makeDriver({ district: 'BELIZE', cities: ['Belize City'] });
+
+    const r = await get(adminCookies, `admin/deliveries/${deliveryId}/excluded-drivers`);
+    expect(r.status).toBe(200);
+    expect(r.body.some((x: { driverProfileId: string }) => x.driverProfileId === driver.driverProfileId)).toBe(false);
   });
 });

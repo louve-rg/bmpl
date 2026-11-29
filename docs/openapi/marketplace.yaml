@@ -1138,6 +1138,8 @@ paths:
     get: { tags: [Dispatch], summary: "Delivery detail (timeline, assignment history, POD, current-driver eligibility, read-only payment)", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [] }], responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Forbidden" } }, description: "Requires deliveries.read" }
   /admin/deliveries/{id}/eligible-drivers:
     get: { tags: [Dispatch], summary: "Eligible drivers for the delivery district", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [] }], responses: { "200": { description: OK } }, description: "Requires deliveries.assign" }
+  /admin/deliveries/{id}/excluded-drivers:
+    get: { tags: [Dispatch], summary: "Drivers excluded from the eligible pool above, each with the reason (and, for city coverage, the missing town)", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [] }], responses: { "200": { description: OK } }, description: "Requires deliveries.assign. Read-only; mirrors admin/logistics/legs/{id}/excluded-drivers (docs/openapi/shipping.yaml) for the courier-leg side. MDF-1259." }
   /admin/deliveries/{id}/auto-assign-preview:
     get: { tags: [Dispatch], summary: "Preview what automatic dispatch would do right now", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [] }], responses: { "200": { description: "{ implemented: true, message, candidateCount, candidates }" } }, description: "Requires deliveries.assign; read-only — does not assign anything" }
   /admin/deliveries/{id}/assign:

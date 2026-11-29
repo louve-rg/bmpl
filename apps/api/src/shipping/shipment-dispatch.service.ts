@@ -688,7 +688,12 @@ export class ShipmentDispatchService {
       where: { id: driverProfileId },
       select: { userId: true },
     });
-    if (!assignee) throw new BadRequestException('That driver profile does not exist.');
+    // MDF-1259 (god's ruling, item b): NotFoundException, not BadRequestException
+    // — a missing driverProfileId and an ineligible one are different admin
+    // problems ("you typed/linked the wrong id" vs. "this real driver cannot
+    // take this leg"), and before this they were impossible to tell apart
+    // from the HTTP status alone, only from parsing the message text.
+    if (!assignee) throw new NotFoundException('That driver profile does not exist.');
     if (leg.shipment.customerUserId && assignee.userId === leg.shipment.customerUserId) {
       throw new BadRequestException('The sender cannot be assigned to courier their own parcel.');
     }
