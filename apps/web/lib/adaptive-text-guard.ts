@@ -22,10 +22,27 @@ import ts from 'typescript';
  * the surface underneath goes dark, which is this bug (W1/R3, WS-D and
  * SECTION8-SHARED-INFRA-AUDIT) every time.
  *
- * Default to `text-[color:var(--bmpl-text)]` (and `--bmpl-text-muted` /
- * `--bmpl-text-muted-strong` / `--bmpl-text-secondary` for the lighter
- * weights) unless you can point at the literal fixed background the dark
- * class is sitting on.
+ * THE FIX, Erin's method from #967 (employer/seeker applicant pages, the
+ * other worked example alongside W1 — measured 1.03:1 before, 5.17:1+
+ * after, zero elements below 4.5 in real Chromium): check each instance's
+ * surface first, THEN pick the fix for that surface specifically —
+ *   - If the element was just carrying the Card's own default weight
+ *     (`text-belize-navy`/`text-slate-900` standing in for ordinary primary
+ *     text), REMOVE the override entirely — `.bmpl-card` already supplies
+ *     `var(--bmpl-text)`, so deleting the class fixes it, and picking a
+ *     different hardcoded dark shade instead would just be the same bug at
+ *     a lighter value.
+ *   - If the element genuinely needs a lighter weight (a caption, a muted
+ *     label), RETARGET to the matching adaptive token —
+ *     `text-[color:var(--bmpl-text-muted)]` / `--bmpl-text-muted-strong` /
+ *     `--bmpl-text-secondary` — never a different hardcoded shade.
+ *   - The one real exception: a dark class sitting on its own fixed,
+ *     non-adaptive background (a literal `bg-white`/`bg-slate-50` box, or a
+ *     `data-theme="light"` reset — #967 found exactly one of these, a note
+ *     box, and correctly left it alone) is ALREADY CORRECT. This is the
+ *     whole reason the rule cannot be "replace this class" — the same class
+ *     is right in one place and wrong in another, and the surface is what
+ *     tells you which.
  *
  * `scanFile` below is the mechanical form of that rule: a heuristic walk of
  * the real TSX syntax tree (via the `typescript` package this repo already
