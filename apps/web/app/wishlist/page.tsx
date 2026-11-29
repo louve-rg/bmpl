@@ -210,11 +210,11 @@ export default function WishlistPage() {
         {state === 'ready' && viewedLoaded && viewed.length > 0 && (
           <section className="mt-14">
             <div className="mb-4 flex items-center justify-between">
-              <h2 className="text-lg font-bold text-belize-navy">Recently viewed</h2>
+              <h2 className="text-lg font-bold text-[color:var(--bmpl-text)]">Recently viewed</h2>
               <button
                 type="button"
                 onClick={clearRecentlyViewed}
-                className="text-sm font-medium text-slate-500 transition hover:text-red-600"
+                className="text-sm font-medium text-[color:var(--bmpl-text-muted)] transition hover:text-red-600"
               >
                 Clear
               </button>

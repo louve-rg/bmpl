@@ -25,6 +25,15 @@ body {
    instead). The VALUES are single-sourced; this structure is the
    smallest change that actually works. */
 @layer components {
+  /* background-color and color here are both ADAPTIVE (--bmpl-surface /
+     --bmpl-text resolve differently inside [data-theme="glass"]) -- that is
+     correct and deliberate (see apps/web/components/ui.tsx's own comment on
+     Card). The bug this architecture does NOT prevent by itself: a CHILD
+     inside a Card hardcoding a dark text class (text-belize-navy,
+     text-slate-900/700/600/500) instead of the matching
+     text-[color:var(--bmpl-text*)] token stays dark when this background
+     goes dark under glass (WEB-CONTRAST-SWEEP, W1/R3). Full rule and a
+     guard against it regressing: apps/web/lib/adaptive-text-guard.ts. */
   .bmpl-card {
     @apply rounded-bmpl-xl border shadow-bmpl-sm;
     background-color: var(--bmpl-surface);

@@ -80,24 +80,24 @@ export default function WalletTransactionDetailPage() {
               <h2 className="bmpl-label">Transaction</h2>
               <dl className="mt-2 space-y-1.5 text-sm">
                 <div className="flex justify-between gap-3">
-                  <dt className="text-slate-500">Type</dt>
+                  <dt className="text-[color:var(--bmpl-text-muted)]">Type</dt>
                   <dd className="font-medium text-right">{t.type.replace(/_/g, ' ')}</dd>
                 </div>
                 <div className="flex justify-between gap-3">
-                  <dt className="text-slate-500">Currency</dt>
+                  <dt className="text-[color:var(--bmpl-text-muted)]">Currency</dt>
                   <dd className="font-medium">{t.currency}</dd>
                 </div>
                 {t.reference && (
                   <div className="flex justify-between gap-3">
-                    <dt className="text-slate-500">Reference</dt>
-                    <dd className="break-all text-right font-mono text-xs text-slate-600">{t.reference}</dd>
+                    <dt className="text-[color:var(--bmpl-text-muted)]">Reference</dt>
+                    <dd className="break-all text-right font-mono text-xs text-[color:var(--bmpl-text-muted-strong)]">{t.reference}</dd>
                   </div>
                 )}
               </dl>
             </Card>
 
             <Card className="mt-6 overflow-hidden">
-              <header className="border-b border-slate-100 px-4 py-3 text-sm font-semibold text-belize-navy">
+              <header className="border-b border-slate-100 px-4 py-3 text-sm font-semibold text-[color:var(--bmpl-text)]">
                 Ledger entries
               </header>
               {/* Every amount below is exactly what the server posted for this entry —
@@ -106,12 +106,12 @@ export default function WalletTransactionDetailPage() {
                 {t.entries.map((e, i) => (
                   <li key={i} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
                     <div className="min-w-0">
-                      <p className="font-medium text-slate-900">{e.isCustomer ? 'Your wallet' : e.accountType.replace(/_/g, ' ')}</p>
-                      <p className="text-xs text-slate-500">{e.direction === 'CREDIT' ? 'Credit' : 'Debit'}</p>
+                      <p className="font-medium text-[color:var(--bmpl-text)]">{e.isCustomer ? 'Your wallet' : e.accountType.replace(/_/g, ' ')}</p>
+                      <p className="text-xs text-[color:var(--bmpl-text-muted)]">{e.direction === 'CREDIT' ? 'Credit' : 'Debit'}</p>
                     </div>
                     <p
                       className={`shrink-0 font-semibold tabular-nums ${
-                        e.direction === 'CREDIT' ? 'text-emerald-700' : 'text-slate-900'
+                        e.direction === 'CREDIT' ? 'text-emerald-700' : 'text-[color:var(--bmpl-text)]'
                       }`}
                     >
                       {e.direction === 'CREDIT' ? '+' : '−'}
