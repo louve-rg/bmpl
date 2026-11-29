@@ -55,7 +55,7 @@ export default async function PropertyDetailPage({ params }: { params: { slug: s
     <>
       <Header />
       <RecentlyViewedTracker listingId={p.id} />
-      <main className="bg-slate-50 pb-16">
+      <main className="bg-slate-50 pb-28">
         <div className="container-bmpl py-8">
           <Breadcrumbs
             items={[
