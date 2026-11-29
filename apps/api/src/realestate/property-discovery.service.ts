@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { PROPERTIES_PAGE_SIZE, RECENTLY_VIEWED_PROPERTIES_MAX } from '@bmpl/shared';
+import { AREA_UNITS, PROPERTIES_PAGE_SIZE, RECENTLY_VIEWED_PROPERTIES_MAX, convertAreaFloor, type AreaUnit } from '@bmpl/shared';
 import { Prisma } from '@bmpl/database';
 import { PrismaService } from '../prisma/prisma.service';
 import { PropertiesService } from './properties.service';
@@ -18,6 +18,8 @@ export interface PropertySearchQuery {
   bathrooms?: number;
   minPropertySize?: number;
   minLandSize?: number;
+  /** The unit minPropertySize / minLandSize are expressed in. Required when either is given. */
+  areaUnit?: AreaUnit;
   furnishing?: string;
   amenities?: string[];
   availableNow?: boolean;
@@ -74,8 +76,8 @@ export class PropertyDiscoveryService {
     if (query.priceMax != null) and.push({ priceMinor: { lte: BigInt(query.priceMax) } });
     if (query.bedrooms != null) and.push({ bedrooms: { gte: query.bedrooms } });
     if (query.bathrooms != null) and.push({ bathrooms: { gte: query.bathrooms } });
-    if (query.minPropertySize != null) and.push({ propertySize: { gte: query.minPropertySize } });
-    if (query.minLandSize != null) and.push({ landSize: { gte: query.minLandSize } });
+    if (query.minPropertySize != null && query.areaUnit) and.push(this.minSize('propertySize', query.minPropertySize, query.areaUnit));
+    if (query.minLandSize != null && query.areaUnit) and.push(this.minSize('landSize', query.minLandSize, query.areaUnit));
     if (query.furnishing) and.push({ furnishing: query.furnishing as never });
     if (query.amenities?.length) and.push({ amenities: { some: { name: { in: query.amenities } } } });
     if (query.availableNow) and.push({ OR: [{ availabilityDate: null }, { availabilityDate: { lte: new Date() } }] });
@@ -96,6 +98,17 @@ export class PropertyDiscoveryService {
       pageSize,
       items: await Promise.all(rows.map((l) => this.publicCard(l))),
     };
+  }
+
+  /**
+   * "At least N <unit>" over a size column. Each listing stores its own areaUnit, so the
+   * threshold is converted into EACH unit with exact arithmetic and the buckets are OR-ed:
+   * a 2-acre lot (landSize 2, ACRE) and a 90,000 sq ft lot both satisfy "min 1 acre",
+   * while the raw number 2 is never compared against square feet. A listing with a size but
+   * NO areaUnit has an unknown unit, so it matches no bucket and is excluded (never assumed).
+   */
+  private minSize(field: 'propertySize' | 'landSize', threshold: number, unit: AreaUnit): Prisma.PropertyListingWhereInput {
+    return { OR: AREA_UNITS.map((u) => ({ areaUnit: u, [field]: { gte: convertAreaFloor(threshold, unit, u) } })) };
   }
 
   private orderBy(sort?: string): Prisma.PropertyListingOrderByWithRelationInput {

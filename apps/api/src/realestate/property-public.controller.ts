@@ -1,4 +1,5 @@
-import { Controller, Get, Param, Query } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Param, Query } from '@nestjs/common';
+import { AREA_UNITS, type AreaUnit } from '@bmpl/shared';
 import { Public } from '../common/decorators';
 import { PropertyDiscoveryService } from './property-discovery.service';
 import { AgentService } from './agent.service';
@@ -27,6 +28,7 @@ export class PropertyPublicController {
     @Query('bathrooms') bathrooms?: string,
     @Query('minPropertySize') minPropertySize?: string,
     @Query('minLandSize') minLandSize?: string,
+    @Query('areaUnit') areaUnit?: string,
     @Query('furnishing') furnishing?: string,
     @Query('amenities') amenities?: string,
     @Query('availableNow') availableNow?: string,
@@ -39,6 +41,8 @@ export class PropertyPublicController {
     @Query('sort') sort?: string,
     @Query('page') page?: string,
   ) {
+    if (areaUnit && !(AREA_UNITS as readonly string[]).includes(areaUnit)) throw new BadRequestException('areaUnit must be one of SQ_FT, SQ_M, ACRE, HECTARE.');
+    if ((minPropertySize || minLandSize) && !areaUnit) throw new BadRequestException('areaUnit is required when filtering by minPropertySize or minLandSize.');
     return this.discovery.publicSearch({
       q,
       purpose,
@@ -51,6 +55,7 @@ export class PropertyPublicController {
       bathrooms: bathrooms ? Number(bathrooms) : undefined,
       minPropertySize: minPropertySize ? Number(minPropertySize) : undefined,
       minLandSize: minLandSize ? Number(minLandSize) : undefined,
+      areaUnit: areaUnit as AreaUnit | undefined,
       furnishing,
       amenities: amenities ? amenities.split(',').map((a) => a.trim()).filter(Boolean) : undefined,
       availableNow: availableNow === 'true',
