@@ -673,7 +673,7 @@ const RENTAL_PERIOD_SUFFIX: Record<RentalPeriod, string> = {
  */
 export function formatPrice(
   minor: number | null | undefined,
-  opts: { purpose: ListingPurpose; rentalPeriod?: RentalPeriod | null },
+  opts: { purpose: ListingPurpose; rentalPeriod?: RentalPeriod | null; currency?: string | null },
 ): string {
   if (minor == null) return 'Price on request';
   const dollars = minor / 100;
@@ -681,7 +681,8 @@ export function formatPrice(
     minimumFractionDigits: 0,
     maximumFractionDigits: dollars % 1 === 0 ? 0 : 2,
   });
-  const base = `BZ$${amount}`;
+  // BZD vs USD must never be ambiguous: labelled BZ$ / US$, never converted.
+  const base = `${opts.currency === 'USD' ? 'US$' : 'BZ$'}${amount}`;
   if (opts.purpose === 'FOR_RENT' && opts.rentalPeriod) {
     return `${base}${RENTAL_PERIOD_SUFFIX[opts.rentalPeriod]}`;
   }

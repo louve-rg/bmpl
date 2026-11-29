@@ -21,6 +21,9 @@ export interface PropertyFilterValues {
   purpose?: string;
   propertyType?: string;
   district?: string;
+  locality?: string;
+  amenities?: string;
+  availableNow?: string;
   priceMin?: string;
   priceMax?: string;
   bedrooms?: string;
@@ -104,6 +107,24 @@ export function SearchFilters({ initial }: { initial: PropertyFilterValues }) {
           </Select>
         </div>
         <div>
+          <Label htmlFor="re-locality">City, town or village</Label>
+          <Input
+            id="re-locality"
+            value={v.locality ?? ''}
+            onChange={(e) => set('locality', e.target.value)}
+            placeholder="e.g. San Pedro"
+          />
+        </div>
+        <div>
+          <Label htmlFor="re-amenities">Amenities</Label>
+          <Input
+            id="re-amenities"
+            value={v.amenities ?? ''}
+            onChange={(e) => set('amenities', e.target.value)}
+            placeholder="Comma separated, exact names"
+          />
+        </div>
+        <div>
           <Label htmlFor="re-price-min">Min. price (BZ$)</Label>
           <Input
             id="re-price-min"
@@ -166,6 +187,15 @@ export function SearchFilters({ initial }: { initial: PropertyFilterValues }) {
           </Select>
         </div>
       </div>
+
+      <label className="flex items-center gap-2 text-sm text-slate-700">
+        <input
+          type="checkbox"
+          checked={v.availableNow === 'true'}
+          onChange={(e) => set('availableNow', e.target.checked ? 'true' : '')}
+        />
+        Available now
+      </label>
 
       <div className="flex flex-wrap gap-2">
         <Button type="submit">Search properties</Button>

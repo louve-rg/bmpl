@@ -43,7 +43,7 @@ export default async function PropertyDetailPage({ params }: { params: { slug: s
   }
 
   const p = res.data;
-  const price = formatPrice(p.priceMinor, { purpose: p.purpose, rentalPeriod: p.rentalPeriod });
+  const price = formatPrice(p.priceMinor, { purpose: p.purpose, rentalPeriod: p.rentalPeriod, currency: p.currency });
 
   return (
     <>

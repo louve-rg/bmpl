@@ -41,6 +41,7 @@ export function PropertyCard({ property, showSave = true }: { property: Property
   const price = formatPrice(property.priceMinor, {
     purpose: property.purpose,
     rentalPeriod: property.rentalPeriod,
+    currency: property.currency,
   });
   const area = property.propertySize ?? property.landSize;
   return (

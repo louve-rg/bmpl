@@ -119,7 +119,7 @@ export function ListingManager({
       <PageHeader
         eyebrow={eyebrow}
         title={l.title}
-        description={`${formatPrice(l.priceMinor, { purpose: l.purpose, rentalPeriod: l.rentalPeriod })} · ${l.reference}`}
+        description={`${formatPrice(l.priceMinor, { purpose: l.purpose, rentalPeriod: l.rentalPeriod, currency: l.currency })} · ${l.reference}`}
         actions={
           l.status === 'PUBLISHED' || l.status === 'UNDER_OFFER' ? (
             <Link href={`/properties/${l.slug}`} className="text-sm font-medium text-belize-blue hover:underline">
