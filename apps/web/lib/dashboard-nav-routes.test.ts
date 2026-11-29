@@ -59,7 +59,7 @@ describe('base nav items outside /dashboard keep the sidebar (WS-D D1)', () => {
     expect(outside.length).toBeGreaterThan(0);
     const bare = outside
       .filter((i) => {
-        const seg = i.href.split('/')[1];
+        const seg = i.href.split('/')[1] ?? '';
         const file = path.join(appDir, seg, 'layout.tsx');
         return !existsSync(file) || !/dashboard\/layout/.test(readFileSync(file, 'utf8'));
       })
