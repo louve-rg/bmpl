@@ -36,7 +36,7 @@ export default function WalletTransactionDetailPage() {
   return (
     <>
       <div className="container-bmpl py-10">
-        <Link href="/wallet" className="text-sm text-belize-blue hover:underline">← Wallet</Link>
+        <Link href="/wallet" className="text-sm text-[color:var(--bmpl-link)] hover:underline">← Wallet</Link>
 
         {state === 'loading' && (
           <div className="mt-8 flex flex-col items-center gap-3 rounded-bmpl-xl border border-slate-200 bg-white p-14 text-center">

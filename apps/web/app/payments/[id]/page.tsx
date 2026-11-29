@@ -51,7 +51,7 @@ export default function PaymentDetailPage() {
   return (
     <>
       <div className="container-bmpl py-10">
-        <Link href="/payments" className="text-sm text-belize-blue hover:underline">← Payments</Link>
+        <Link href="/payments" className="text-sm text-[color:var(--bmpl-link)] hover:underline">← Payments</Link>
 
         {state === 'loading' && (
           <div className="mt-8 flex flex-col items-center gap-3 rounded-bmpl-xl border border-slate-200 bg-white p-14 text-center">
@@ -72,7 +72,7 @@ export default function PaymentDetailPage() {
                 description={new Date(p.createdAt).toLocaleString()}
                 actions={
                   <div className="flex items-center gap-3">
-                    <Link href={`/orders/${p.order.id}`} className="text-sm text-belize-blue hover:underline">
+                    <Link href={`/orders/${p.order.id}`} className="text-sm text-[color:var(--bmpl-link)] hover:underline">
                       Order {p.order.orderNumber}
                     </Link>
                     <PaymentStatusBadge status={p.status} />

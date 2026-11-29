@@ -90,7 +90,7 @@ export default function OrderDetailPage() {
   return (
     <>
       <div className="container-bmpl py-10">
-        <Link href="/orders" className="text-sm text-belize-blue hover:underline">← Your orders</Link>
+        <Link href="/orders" className="text-sm text-[color:var(--bmpl-link)] hover:underline">← Your orders</Link>
 
         {state === 'loading' && (
           <div className="mt-8 flex flex-col items-center gap-3 rounded-bmpl-xl border border-slate-200 bg-white p-14 text-center">
@@ -179,7 +179,7 @@ export default function OrderDetailPage() {
               </div>
               {payment && (
                 <div className="mt-2 flex flex-wrap items-center gap-3 text-sm text-[color:var(--bmpl-text-muted-strong)]">
-                  <Link href={`/payments/${payment.id}`} className="text-belize-blue hover:underline">{payment.paymentNumber}</Link>
+                  <Link href={`/payments/${payment.id}`} className="text-[color:var(--bmpl-link)] hover:underline">{payment.paymentNumber}</Link>
                   <span>{payment.methodType === 'WALLET' ? 'Platform wallet' : payment.methodType}</span>
                   {payment.holds[0] && <HoldStatusBadge status={payment.holds[0].status} />}
                 </div>
@@ -201,7 +201,7 @@ export default function OrderDetailPage() {
                 <Card key={vo.id} className="overflow-hidden">
                   <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 py-3">
                     <div className="flex flex-wrap min-w-0 items-center gap-2">
-                      <Link href={`/store/${vo.vendor.slug}`} className="min-w-0 break-words font-semibold text-[color:var(--bmpl-text)] hover:text-belize-blue">{vo.vendor.businessName}</Link>
+                      <Link href={`/store/${vo.vendor.slug}`} className="min-w-0 break-words font-semibold text-[color:var(--bmpl-text)] hover:text-[color:var(--bmpl-link)]">{vo.vendor.businessName}</Link>
                       <DeliveryBadge method={vo.deliveryMethod} />
                       {/* This store's own progress (PENDING → PREPARING → …) — the
                           sibling vendor-order detail page (dashboard/orders/[id])
