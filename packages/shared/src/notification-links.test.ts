@@ -142,6 +142,48 @@ describe('notificationHref — the customer side of Belize Connect and Real Esta
   });
 });
 
+describe('notificationHref — saved-search alerts (PR #957)', () => {
+  it('opens the one listing directly when there is exactly one match', () => {
+    expect(
+      notificationHref({
+        category: 'JOB',
+        event: 'SAVED_SEARCH_JOB_MATCH',
+        data: { savedSearchId: 's1', kind: 'JOBS', count: 1, listings: [{ slug: 'cook-at-ambergris-grill', title: 'Cook' }] },
+      }),
+    ).toBe('/jobs/cook-at-ambergris-grill');
+    expect(
+      notificationHref({
+        category: 'PROPERTY',
+        event: 'SAVED_SEARCH_PROPERTY_MATCH',
+        data: { savedSearchId: 's1', kind: 'PROPERTIES', count: 1, listings: [{ slug: 'two-bed-san-pedro', title: 'Two-bed' }] },
+      }),
+    ).toBe('/properties/two-bed-san-pedro');
+  });
+
+  it('opens the browse page instead of guessing when there is more than one match', () => {
+    expect(
+      notificationHref({
+        category: 'JOB',
+        event: 'SAVED_SEARCH_JOB_MATCH',
+        data: { savedSearchId: 's1', kind: 'JOBS', count: 3, listings: [{ slug: 'a', title: 'A' }, { slug: 'b', title: 'B' }, { slug: 'c', title: 'C' }] },
+      }),
+    ).toBe('/jobs');
+    expect(
+      notificationHref({
+        category: 'PROPERTY',
+        event: 'SAVED_SEARCH_PROPERTY_MATCH',
+        data: { savedSearchId: 's1', kind: 'PROPERTIES', count: 2, listings: [{ slug: 'a', title: 'A' }, { slug: 'b', title: 'B' }] },
+      }),
+    ).toBe('/properties');
+  });
+
+  it('falls back to the browse page if a single match is somehow missing its slug, rather than building a broken link', () => {
+    expect(
+      notificationHref({ category: 'JOB', event: 'SAVED_SEARCH_JOB_MATCH', data: { kind: 'JOBS', count: 1, listings: [] } }),
+    ).toBe('/jobs');
+  });
+});
+
 describe('notificationHref — no specific target', () => {
   it('returns null rather than dumping the user on a generic dashboard', () => {
     // A broadcast announcement has no entity. Navigating somewhere arbitrary is

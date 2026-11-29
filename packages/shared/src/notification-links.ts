@@ -149,6 +149,17 @@ export function notificationHref(
   // No per-viewing detail page exists for any audience; the list that
   // contains it is the honest target, same as earningId below for DRIVER.
   if (viewingId) return '/dashboard/properties/viewings';
+  // Saved-search alerts (PR #957). A single match opens that one listing;
+  // two or more opens the browse page, which is more useful than guessing
+  // which of several the user meant by clicking the notification.
+  if (n.event === 'SAVED_SEARCH_JOB_MATCH' || n.event === 'SAVED_SEARCH_PROPERTY_MATCH') {
+    const count = typeof d.count === 'number' ? d.count : null;
+    const listings = Array.isArray(d.listings) ? (d.listings as Array<Record<string, unknown>>) : [];
+    const onlySlug = count === 1 ? str(listings[0]?.slug) : null;
+    if (d.kind === 'JOBS') return onlySlug ? `/jobs/${onlySlug}` : '/jobs';
+    if (d.kind === 'PROPERTIES') return onlySlug ? `/properties/${onlySlug}` : '/properties';
+    return null;
+  }
   return null;
 }
 
