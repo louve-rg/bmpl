@@ -9,7 +9,7 @@ import { type ApiError } from '../../lib/api';
 import {
   type ViewingCard,
   type ViewingTransitionInput,
-  fmtDate,
+  fmtDateOnly,
   fmtDateTime,
   viewingStatusLabel,
 } from '../../lib/realestate';
@@ -69,12 +69,12 @@ export function ViewingsInbox({
                 <div>
                   <p className="font-semibold text-belize-navy">{v.listing.title}</p>
                   <p className="text-xs text-slate-500">
-                    {v.requester ? `${v.requester} · ` : ''}requested {fmtDate(v.requestedDate)}
+                    {v.requester ? `${v.requester} · ` : ''}requested {fmtDateOnly(v.requestedDate)}
                     {v.requestedTime ? ` · ${v.requestedTime}` : ''}
                   </p>
                   {v.confirmedDate && (
                     <p className="text-xs text-emerald-600">
-                      Confirmed {fmtDate(v.confirmedDate)}
+                      Confirmed {fmtDateOnly(v.confirmedDate)}
                       {v.confirmedTime ? ` · ${v.confirmedTime}` : ''}
                     </p>
                   )}
