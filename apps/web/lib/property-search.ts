@@ -1,3 +1,4 @@
+import { DISTRICT_LABELS, PROPERTY_TYPE_LABELS } from '@bmpl/shared';
 /**
  * The API requires `areaUnit` with a size minimum and scopes a price range by
  * `currency` (default: all currencies, which would compare BZ$ with US$ numbers).
@@ -52,8 +53,8 @@ export function describeSavedFilters(filters: Record<string, unknown>): string {
   const parts: string[] = [];
   if (s('q')) parts.push(`“${s('q')}”`);
   if (s('purpose')) parts.push(s('purpose') === 'FOR_RENT' ? 'For rent' : 'For sale');
-  if (s('propertyType')) parts.push(s('propertyType').replace(/_/g, ' ').toLowerCase());
-  if (s('district')) parts.push(s('district').replace(/_/g, ' ').toLowerCase());
+  if (s('propertyType')) parts.push((PROPERTY_TYPE_LABELS as Record<string, string>)[s('propertyType')] ?? s('propertyType'));
+  if (s('district')) parts.push((DISTRICT_LABELS as Record<string, string>)[s('district')] ?? s('district'));
   if (s('locality')) parts.push(s('locality'));
   if (s('priceMin') || s('priceMax')) {
     const cur = s('currency') === 'USD' ? 'US$' : 'BZ$';
