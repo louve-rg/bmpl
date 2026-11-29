@@ -23,11 +23,14 @@ export const JOB_FILTER_KEYS = [
   'employmentType',
   'workArrangement',
   'remote',
+  'city',
   'salaryMin',
+  'salaryMax',
   'experienceLevel',
   'educationLevel',
   'postedWithinDays',
   'closingSoon',
+  'deadlineBefore',
   'sort',
 ] as const;
 export type JobFilterKey = (typeof JOB_FILTER_KEYS)[number];
@@ -82,11 +85,14 @@ export function activeFilters(
   if (f.remote === 'true') out.push({ key: 'remote', label: 'Remote' });
   if (f.experienceLevel) out.push({ key: 'experienceLevel', label: EXPERIENCE_LEVEL_LABELS[f.experienceLevel as ExperienceLevel] ?? f.experienceLevel });
   if (f.educationLevel) out.push({ key: 'educationLevel', label: EDUCATION_LEVEL_LABELS[f.educationLevel as EducationLevel] ?? f.educationLevel });
+  if (f.city) out.push({ key: 'city', label: f.city });
   if (f.salaryMin) out.push({ key: 'salaryMin', label: `Salary from $${f.salaryMin}` });
+  if (f.salaryMax) out.push({ key: 'salaryMax', label: `Salary up to $${f.salaryMax}` });
   if (f.postedWithinDays) {
     out.push({ key: 'postedWithinDays', label: POSTED_WITHIN_OPTIONS.find((o) => o.value === f.postedWithinDays)?.label ?? `Last ${f.postedWithinDays} days` });
   }
   if (f.closingSoon === 'true') out.push({ key: 'closingSoon', label: 'Closing within 7 days' });
+  if (f.deadlineBefore) out.push({ key: 'deadlineBefore', label: `Apply by ${f.deadlineBefore}` });
   return out;
 }
 

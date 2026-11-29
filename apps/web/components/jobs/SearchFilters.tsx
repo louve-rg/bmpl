@@ -83,6 +83,10 @@ export function SearchFilters({
           </Select>
         </div>
         <div>
+          <Label htmlFor="job-city">City, town or village</Label>
+          <Input id="job-city" value={v.city ?? ''} onChange={(e) => set('city', e.target.value)} placeholder="e.g. San Ignacio" />
+        </div>
+        <div>
           <Label htmlFor="job-district">District</Label>
           <Select id="job-district" value={v.district ?? ''} onChange={(e) => set('district', e.target.value)}>
             <option value="">All districts</option>
@@ -157,6 +161,21 @@ export function SearchFilters({
             onChange={(e) => set('salaryMin', e.target.value)}
             placeholder="e.g. 1500"
           />
+        </div>
+        <div>
+          <Label htmlFor="job-salary-max">Max. salary ($)</Label>
+          <Input
+            id="job-salary-max"
+            inputMode="decimal"
+            value={v.salaryMax ?? ''}
+            onChange={(e) => set('salaryMax', e.target.value)}
+            placeholder="e.g. 3000"
+          />
+          <p className="mt-1 text-xs text-slate-600">Only jobs that show a salary can match a salary filter.</p>
+        </div>
+        <div>
+          <Label htmlFor="job-deadline">Apply by</Label>
+          <Input id="job-deadline" type="date" value={v.deadlineBefore ?? ''} onChange={(e) => set('deadlineBefore', e.target.value)} />
         </div>
         <div>
           <Label htmlFor="job-sort">Sort by</Label>

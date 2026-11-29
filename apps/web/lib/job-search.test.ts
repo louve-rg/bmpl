@@ -21,6 +21,12 @@ describe('job-search URL state', () => {
     expect(chips.map((c) => c.key)).toEqual(['district', 'postedWithinDays', 'closingSoon']);
   });
 
+  it('carries city, salaryMax and deadlineBefore through the URL and as chips', () => {
+    const f = { city: 'San Ignacio', salaryMax: '3000', deadlineBefore: '2026-12-31' };
+    expect(Object.fromEntries(new URL(jobsHref(f, 1), 'http://x').searchParams)).toEqual({ ...f, page: '1' });
+    expect(activeFilters(f).map((c) => c.key)).toEqual(['city', 'salaryMax', 'deadlineBefore']);
+  });
+
   it('withoutFilter drops exactly one key', () => {
     expect(withoutFilter({ q: 'a', district: 'CAYO' }, 'q')).toEqual({ district: 'CAYO' });
   });
