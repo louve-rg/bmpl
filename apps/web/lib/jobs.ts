@@ -27,6 +27,7 @@ import {
 } from '@bmpl/shared';
 import { api } from './api';
 import { uploadFile } from './uploads';
+import type { JobFilterValues } from './job-search';
 
 /* ------------------------------------------------------------------ types */
 
@@ -580,6 +581,16 @@ export async function uploadEmployerImage(
 
 export type SeekerChildKind = 'skills' | 'education' | 'experience' | 'certifications' | 'languages';
 
+export interface SavedJobSearch {
+  id: string;
+  kind: 'JOBS';
+  name: string;
+  filters: JobFilterValues;
+  alertsEnabled: boolean;
+  lastAlertedAt: string | null;
+  createdAt: string;
+}
+
 function toQuery(params: Record<string, string | number | boolean | undefined | null>): string {
   const p = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) {
@@ -590,6 +601,16 @@ function toQuery(params: Record<string, string | number | boolean | undefined | 
 }
 
 export const jobsApi = {
+  /* ---- saved searches (shared /saved-searches API, kind JOBS) ---- */
+  savedSearches: {
+    list: () => api.get<SavedJobSearch[]>('/saved-searches?kind=JOBS'),
+    create: (name: string, filters: JobFilterValues, alertsEnabled: boolean) =>
+      api.post<SavedJobSearch>('/saved-searches', { kind: 'JOBS', name, filters, alertsEnabled }),
+    setAlerts: (id: string, alertsEnabled: boolean) =>
+      api.patch<SavedJobSearch>(`/saved-searches/${id}`, { alertsEnabled }),
+    remove: (id: string) => api.del(`/saved-searches/${id}`),
+  },
+
   /* ---- public ---- */
   list: (query: string) => api.get<JobList>(`/jobs${query}`),
   categories: () => api.get<JobCategory[]>('/jobs/categories'),
