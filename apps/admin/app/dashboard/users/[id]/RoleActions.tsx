@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { RoleCode } from '@bmpl/shared';
 import { api } from '../../../../lib/api';
+import { customerRevokeWarning, type HeldRoleLite } from '../../../../lib/role-revoke-warning';
 
 /**
  * Per-role admin controls: suspend / restore / revoke. Reasons are required.
@@ -20,6 +21,7 @@ export function RoleActions({
   canSuspend = false,
   canRestore = false,
   canRevoke = false,
+  heldRoles = [],
 }: {
   userId: string;
   roleCode: RoleCode;
@@ -27,11 +29,18 @@ export function RoleActions({
   canSuspend?: boolean;
   canRestore?: boolean;
   canRevoke?: boolean;
+  /** Every role this account holds, so a CUSTOMER revoke can warn about what else it affects. */
+  heldRoles?: HeldRoleLite[];
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
 
   async function run(kind: 'suspend' | 'restore' | 'revoke') {
+    if (kind === 'revoke' && roleCode === 'CUSTOMER') {
+      // A warning, not a block: the revoke is allowed, the admin just learns what it leaves half-working.
+      const warning = customerRevokeWarning(heldRoles);
+      if (warning && !window.confirm(warning)) return;
+    }
     let reason = '';
     if (kind !== 'restore') {
       reason = window.prompt(`Reason to ${kind} this role:`) ?? '';
