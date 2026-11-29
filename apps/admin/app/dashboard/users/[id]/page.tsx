@@ -120,6 +120,7 @@ export default async function UserDetailPage({ params }: { params: { id: string 
                   canSuspend={canSuspendRole}
                   canRestore={canRestoreRole}
                   canRevoke={canRevokeRole}
+                  heldRoles={u.roles.map((x) => ({ roleCode: x.roleCode, status: x.status }))}
                 />
               </div>
             </li>
