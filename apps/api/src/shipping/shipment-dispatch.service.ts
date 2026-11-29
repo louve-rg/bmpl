@@ -605,7 +605,24 @@ export class ShipmentDispatchService {
       isTestDelivery: leg.shipment.isTest,
       city: this.cityFor(leg),
     });
-    if (!e.eligible) throw new BadRequestException(`Driver is not eligible: ${e.reasons.join('; ')}.`);
+    if (!e.eligible) {
+      // WS-A-EDWARD-DISPATCH (Jim's finding): every refusal reason above is
+      // correct and unchanged — this adds nothing to WHETHER the driver is
+      // eligible, only a hint for WHY an admin would be surprised by it. A
+      // driver who already carried an earlier leg of this SAME shipment
+      // reads, from the outside, like the obvious choice for the next one;
+      // when they are refused anyway (city narrowing is the case this was
+      // written for, but any reason applies), nothing anywhere said that
+      // this specific refusal was for the driver who already touched this
+      // parcel, as opposed to an unrelated one who simply never serves the
+      // area. Surfacing that fact changes no outcome — the throw is the
+      // same BadRequestException either way — it only tells the admin where
+      // to look (this driver's own declared coverage) rather than leaving
+      // them to assume the leg or the pool itself is broken.
+      const priorLeg = leg.shipment.legs.find((l) => l.id !== leg.id && l.assignedDriverProfileId === driverProfileId);
+      const note = priorLeg ? ` This driver already carried leg ${priorLeg.sequence} (${priorLeg.kind}) of this same shipment.` : '';
+      throw new BadRequestException(`Driver is not eligible: ${e.reasons.join('; ')}.${note}`);
+    }
 
     const won = await this.prisma.$transaction(async (tx) => {
       // Append-only history: a superseded offer is marked REASSIGNED, never
@@ -702,7 +719,7 @@ export class ShipmentDispatchService {
             originCity: true,
             quotedTotalMinor: true,
             payment: { select: { status: true } },
-            legs: { select: { sequence: true, kind: true, mode: true, status: true } },
+            legs: { select: { id: true, sequence: true, kind: true, mode: true, status: true, assignedDriverProfileId: true } },
           },
         },
       },
