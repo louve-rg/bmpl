@@ -13,6 +13,12 @@ export interface JobSearchQuery {
   workArrangement?: string;
   remote?: boolean;
   salaryMin?: number;
+  /** Upper bound: only jobs whose salary range starts at or below this (jobs that hide their salary are never matched). */
+  salaryMax?: number;
+  /** Case-insensitive contains on the listing city/town. */
+  city?: string;
+  /** Only jobs whose application deadline falls on or before this date (jobs with no deadline are excluded). */
+  deadlineBefore?: Date;
   experienceLevel?: string;
   educationLevel?: string;
   postedWithinDays?: number;
@@ -49,7 +55,7 @@ export class JobDiscoveryService {
     const and: Prisma.JobListingWhereInput[] = [this.baseWhere()];
     if (query.q) {
       const c = { contains: query.q, mode: 'insensitive' as const };
-      and.push({ OR: [{ title: c }, { description: c }, { employerProfile: { companyName: c } }, { skills: { some: { name: c } } }] });
+      and.push({ OR: [{ title: c }, { description: c }, { employerProfile: { companyName: c } }, { city: c }, { skills: { some: { name: c } } }] });
     }
     if (query.categorySlug) and.push({ jobCategory: { slug: query.categorySlug } });
     if (query.district) and.push({ district: query.district as never });
@@ -59,6 +65,9 @@ export class JobDiscoveryService {
     if (query.experienceLevel) and.push({ experienceLevel: query.experienceLevel as never });
     if (query.educationLevel) and.push({ educationLevel: query.educationLevel as never });
     if (query.salaryMin != null) and.push({ OR: [{ salaryMaxMinor: { gte: BigInt(query.salaryMin) } }, { salaryMinMinor: { gte: BigInt(query.salaryMin) } }] });
+    if (query.city) and.push({ city: { contains: query.city, mode: 'insensitive' } });
+    if (query.salaryMax != null) and.push({ salaryVisibility: { not: 'HIDDEN' }, salaryMinMinor: { not: null, lte: BigInt(query.salaryMax) } });
+    if (query.deadlineBefore) and.push({ applicationDeadline: { not: null, gte: new Date(), lte: query.deadlineBefore } });
     if (query.postedWithinDays != null) {
       const since = new Date();
       since.setUTCDate(since.getUTCDate() - query.postedWithinDays);
