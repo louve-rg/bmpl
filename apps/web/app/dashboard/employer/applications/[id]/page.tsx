@@ -191,8 +191,9 @@ function MessageButton({
       variant="outline"
       onClick={async () => {
         try {
-          await jobsApi.employer.openConversation(id);
-          router.push('/dashboard/messages');
+          // Land ON the thread: the list alone leaves nothing selected.
+          const conversation = await jobsApi.employer.openConversation(id);
+          router.push(`/dashboard/messages?c=${conversation.id}`);
         } catch (e) {
           onError((e as ApiError).message ?? 'Could not open the conversation.');
         }
@@ -291,19 +292,15 @@ function NotesEditor({ app, onChanged }: { app: EmployerApplicationDetail; onCha
       </div>
       {error && <Alert tone="error">{error}</Alert>}
       <div className="space-y-2">
-        {app.employerNotes.length === 0 && <p className="text-sm text-[color:var(--bmpl-text-muted-strong)]">No notes yet.</p>}
-        {app.employerNotes.map((n, i) => (
+        {!app.employerNotes?.trim() ? (
+          <p className="text-sm text-[color:var(--bmpl-text-muted-strong)]">No notes yet.</p>
+        ) : (
           // data-theme="light" resets the adaptive-token scope for this note
-          // box. The Card it sits inside is itself adaptive (correct under
-          // glass), but this box repaints its own opaque bg-slate-50 -- the
-          // Card's adaptiveness doesn't survive a child repainting its own
-          // background. The timestamp below (--bmpl-text-muted-strong) was
-          // resolving the glass value against this light surface -- 1.05:1.
-          <div key={i} data-theme="light" className="rounded-bmpl-md border border-slate-200 bg-slate-50 p-3">
-            <p className="text-sm text-slate-700">{n.note}</p>
-            <p className="mt-1 text-xs text-[color:var(--bmpl-text-muted-strong)]">{fmtDateTime(n.at)}</p>
+          // box: it repaints its own opaque bg-slate-50 inside an adaptive Card.
+          <div data-theme="light" className="rounded-bmpl-md border border-slate-200 bg-slate-50 p-3">
+            <p className="whitespace-pre-line text-sm text-slate-700">{app.employerNotes}</p>
           </div>
-        ))}
+        )}
       </div>
       <form onSubmit={submit} className="space-y-2 border-t border-slate-100 pt-3">
         <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Add a private note…" />

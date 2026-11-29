@@ -55,8 +55,8 @@ export default function ApplicationDetailPage() {
   async function messageEmployer() {
     setAction(null);
     try {
-      await jobsApi.openApplicationConversation(id);
-      router.push('/dashboard/messages');
+      const conversation = await jobsApi.openApplicationConversation(id);
+      router.push(`/dashboard/messages?c=${conversation.id}`);
     } catch (e) {
       setAction((e as ApiError).message ?? 'Could not open the conversation.');
     }
