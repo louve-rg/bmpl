@@ -35,4 +35,12 @@ describe('date-only values in Belize (UTC-6)', () => {
     vi.setSystemTime(new Date('2026-12-21T15:00:00Z'));
     expect(deadlineInfo('2026-12-20T00:00:00.000Z')?.closed).toBe(true);
   });
+
+  it('matches the live walk at 02:18 Belize on Nov 29 (typed 11-30 / 12-05 / typed-today)', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-29T08:18:00Z')); // 02:18 Nov 29 in Belize
+    expect(deadlineInfo('2026-11-30T00:00:00.000Z')?.label).toBe('Closes tomorrow');
+    expect(deadlineInfo('2026-12-05T00:00:00.000Z')?.label).toBe('Closes in 6 days');
+    expect(deadlineInfo('2026-11-29T00:00:00.000Z')?.label).toBe('Closes today');
+  });
 });
