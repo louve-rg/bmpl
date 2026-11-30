@@ -77,16 +77,16 @@ first and preferred form, and the codebase already has a clean model of it:
 (`apps/api/src/realestate/property-enquiries.service.ts:81`).
 
 **Fetch-then-compare in application code is the second, permitted form — but
-only when both hold: the comparison runs before any return, and it lives in
-one shared private helper reused by every sibling route, never re-derived per
-route.** `customerDeliveryOrThrow`
-(`apps/api/src/dispatch/delivery-access.service.ts:25-29`) is the model to
-copy: one function backs `GET /:id`, `GET /:id/pin` and `GET /:id/proof`, so
-the PIN route's check cannot drift away from its siblings' — there is only
-one check, not three, so there is nothing for it to drift away from. The
-danger was never the shape — it's the duplication. A comparison re-typed per
-route is one missing line from an authorization hole; the same comparison as
-a single reused function is not.
+only when the comparison runs before any return.** An inline check is fine
+for a single call site. **The moment a second route needs the same ownership
+check, extract it into one shared helper rather than copying it** —
+`customerDeliveryOrThrow`
+(`apps/api/src/dispatch/delivery-access.service.ts:25-29`) is the model:
+one function backs `GET /:id`, `GET /:id/pin` and `GET /:id/proof`, so the
+PIN route's check cannot drift away from its siblings' — there is only one
+check, not three, so there is nothing for it to drift away from. One caller
+may check inline; a second caller means extract. The danger was never the
+shape of the check — it was having two copies of it.
 
 Never trust an id from the request body, in either form.
 
