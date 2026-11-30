@@ -59,7 +59,7 @@ beforeAll(async () => {
 afterAll(async () => { await ctx.app.close(); });
 
 describe('agency <-> agent link', () => {
-  it('invite -> accept links the agent and their listings; leaving reverts the listings to the agent; all repeats are idempotent', async () => {
+  it('invite -> accept links the agent but leaves their listings personal; leaving keeps them with the agent; all repeats are idempotent', async () => {
     const mgr = await agentUser('mgr', true);
     const ag = await agentUser('ag');
     const draft = await listingFor(ag.agent.id, 'DRAFT');
@@ -81,14 +81,16 @@ describe('agency <-> agent link', () => {
     expect((await post(ag.cookies, `agency-invites/${inv.body.id}/accept`)).status).toBe(201);
     expect((await post(ag.cookies, `agency-invites/${inv.body.id}/accept`)).body).toMatchObject({ joined: true }); // idempotent
     expect((await ctx.prisma.realEstateAgentProfile.findUniqueOrThrow({ where: { id: ag.agent.id } })).agencyId).toBe(mgr.agency!.id);
-    for (const id of [draft, live]) expect((await ctx.prisma.propertyListing.findUniqueOrThrow({ where: { id } })).agencyId).toBe(mgr.agency!.id);
+    // joining does not hand the agent's existing listings to the agency (the owner did not consent to that)
+    for (const id of [draft, live]) expect((await ctx.prisma.propertyListing.findUniqueOrThrow({ where: { id } })).agencyId).toBeNull();
     expect(await kinds(mgr.userId)).toContain('AGENCY_AGENT_JOINED');
     const members = (await get(mgr.cookies, 'agency/members')).body;
     expect(members.members.map((m: { id: string }) => m.id)).toEqual([ag.agent.id]);
     expect(members.invites).toHaveLength(0);
     expect((await post(mgr.cookies, 'agency/members', { agentProfileId: ag.agent.id })).body).toMatchObject({ alreadyMember: true });
 
-    // the agent leaves: listings revert to the agent alone, nothing unpublished
+    // a listing that does carry this agency (set explicitly) reverts to the agent alone when they leave
+    await ctx.prisma.propertyListing.update({ where: { id: live }, data: { agencyId: mgr.agency!.id } });
     expect((await del(ag.cookies, `agency/members/${ag.agent.id}`)).body).toEqual({ removed: true });
     expect((await del(ag.cookies, `agency/members/${ag.agent.id}`)).body).toEqual({ removed: false }); // repeat
     expect((await ctx.prisma.realEstateAgentProfile.findUniqueOrThrow({ where: { id: ag.agent.id } })).agencyId).toBeNull();
