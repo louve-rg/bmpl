@@ -103,8 +103,7 @@ export class PassengerProviderService {
 
   async updateVehicle(userId: string, vehicleId: string, dto: PassengerVehicleUpdateInput) {
     const p = await this.ownProfileOrThrow(userId);
-    const v = await this.prisma.passengerVehicle.findUnique({ where: { id: vehicleId }, select: { providerProfileId: true } });
-    if (!v || v.providerProfileId !== p.id) throw new NotFoundException('Vehicle not found.');
+    await this.ownedVehicle(p.id, vehicleId);
     return this.prisma.$transaction(async (tx) => {
       if (dto.isPrimary) {
         await tx.passengerVehicle.updateMany({ where: { providerProfileId: p.id, isPrimary: true, id: { not: vehicleId } }, data: { isPrimary: false } });
@@ -116,10 +115,15 @@ export class PassengerProviderService {
 
   async deleteVehicle(userId: string, vehicleId: string) {
     const p = await this.ownProfileOrThrow(userId);
-    const v = await this.prisma.passengerVehicle.findUnique({ where: { id: vehicleId }, select: { providerProfileId: true } });
-    if (!v || v.providerProfileId !== p.id) throw new NotFoundException('Vehicle not found.');
+    await this.ownedVehicle(p.id, vehicleId);
     await this.prisma.passengerVehicle.delete({ where: { id: vehicleId } });
     return { ok: true };
+  }
+
+  /** One answer for a missing vehicle and another fleet's vehicle, so an id cannot be probed. */
+  private async ownedVehicle(providerProfileId: string, vehicleId: string) {
+    const v = await this.prisma.passengerVehicle.findUnique({ where: { id: vehicleId }, select: { providerProfileId: true } });
+    if (!v || v.providerProfileId !== providerProfileId) throw new NotFoundException('Vehicle not found.');
   }
 
   // ---- shaping ------------------------------------------------------------
