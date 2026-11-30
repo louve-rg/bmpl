@@ -716,7 +716,7 @@ describe('enquiry thread handover when the lister changes', () => {
     return { owner, agent, id, asgId, seeker, conv };
   }
   const systemLines = (conversationId: string) => ctx.prisma.message.findMany({ where: { conversationId, type: 'SYSTEM' }, orderBy: { createdAt: 'asc' } });
-  const messageAlerts = (userId: string) => ctx.prisma.notification.count({ where: { userId, event: 'MESSAGE_RECEIVED' } });
+  const messageAlerts = (userId: string) => ctx.prisma.notification.count({ where: { event: 'MESSAGE_RECEIVED', recipients: { some: { userId } } } });
 
   it('after a revoke the owner is a participant, sees a neutral SYSTEM line, and is notified of the enquirer\'s next message', async () => {
     const t = await thread();
