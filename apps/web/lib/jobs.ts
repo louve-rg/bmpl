@@ -221,6 +221,10 @@ export interface SeekerProfileInput {
   visibility: JobSeekerVisibility;
 }
 
+export interface RecentlyViewedJob extends JobCard {
+  viewedAt: string;
+}
+
 export interface SavedJob extends JobCard {
   savedAt: string;
   jobId: string;
@@ -634,7 +638,7 @@ export const jobsApi = {
   unsaveJob: (jobId: string) => api.del(`/job-seeker/saved/${jobId}`),
 
   recordView: (jobId: string) => api.post(`/job-seeker/recently-viewed/${jobId}`),
-  recentlyViewed: () => api.get<{ items: JobCard[] }>('/job-seeker/recently-viewed'),
+  recentlyViewed: () => api.get<{ items: RecentlyViewedJob[] }>('/job-seeker/recently-viewed'),
 
   apply: (body: CreateApplicationInput) =>
     api.post<{ id: string }>('/job-seeker/applications', body),
