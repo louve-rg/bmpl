@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { PageHeader, Card, Badge, StatusBadge, Button, Field, Input, Textarea, Alert, Spinner, EmptyState } from '../../../components/ui';
 import { StarInput, StarRating } from '../../../components/reviews/StarRating';
+import { ReviewPhotoPicker } from '../../../components/reviews/ReviewPhotoPicker';
+import { useReviewPhotos } from '../../../components/reviews/useReviewPhotos';
 import { relativeTime } from '../../../lib/notifications';
 import { api, type ApiError } from '../../../lib/api';
 import {
@@ -117,12 +119,19 @@ function EligibleItem({ ctx, onPosted }: { ctx: EligibleContext; onPosted: () =>
   const [body, setBody] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const photos = useReviewPhotos();
 
   async function submit() {
     if (rating < 1 || body.trim().length === 0) {
       setError('Please give a star rating and write your review.');
       return;
     }
+    // A photo that is still uploading or failed stops the submit — and only the submit: nothing typed is cleared.
+    if (photos.blockReason) {
+      setError(photos.blockReason);
+      return;
+    }
+    const mediaKeys = photos.keys();
     setBusy(true);
     setError(null);
     try {
@@ -132,6 +141,7 @@ function EligibleItem({ ctx, onPosted }: { ctx: EligibleContext; onPosted: () =>
         rating,
         title: title.trim() || undefined,
         body: body.trim(),
+        ...(mediaKeys.length > 0 ? { mediaKeys } : {}),
       });
       onPosted();
     } catch (e) {
@@ -186,6 +196,15 @@ function EligibleItem({ ctx, onPosted }: { ctx: EligibleContext; onPosted: () =>
             placeholder="What did you like or dislike?"
           />
         </Field>
+        <ReviewPhotoPicker
+          photos={photos.photos}
+          slotsLeft={photos.slotsLeft}
+          disabled={busy}
+          previewOf={photos.previewOf}
+          onAdd={photos.add}
+          onRemove={photos.remove}
+          onRetry={(id) => void photos.retry(id)}
+        />
         <Button type="button" disabled={busy || rating < 1 || body.trim().length === 0} onClick={submit}>
           {busy ? 'Submitting…' : 'Submit review'}
         </Button>
@@ -329,6 +348,21 @@ function MyReviewRow({ review, onUpdated }: { review: Review; onUpdated: (r: Rev
         <>
           {review.title && <p className="mt-3 font-semibold text-belize-navy">{review.title}</p>}
           <p className="mt-1.5 whitespace-pre-wrap text-sm text-slate-600">{review.body}</p>
+          {review.media.some((m) => m.url) && (
+            <div className="mt-3 flex flex-wrap gap-2">
+              {review.media
+                .filter((m) => m.url)
+                .map((m) => (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    key={m.id}
+                    src={m.url as string}
+                    alt="Your review photo"
+                    className="h-16 w-16 rounded-bmpl-md border border-slate-200 object-cover"
+                  />
+                ))}
+            </div>
+          )}
           {review.response && (
             <div className="mt-3 rounded-bmpl-md border-l-2 border-blue-400 bg-blue-50 p-3">
               <p className="bmpl-eyebrow mb-1">Response from the seller</p>
