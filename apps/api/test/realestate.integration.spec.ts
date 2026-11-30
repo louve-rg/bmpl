@@ -663,6 +663,66 @@ describe('owner revokes an agent assignment (MDF-1306)', () => {
   });
 });
 
+/**
+ * STALE-AGENCYID-HANDOFF: `acceptAssignment` writes `listing.agencyId` from the NEW agent's own
+ * `agencyId` every time a new agent accepts — never leaves the previous agent's agency sitting there.
+ * The agency-less direction is the one a `?? undefined` write would get wrong: Prisma omits an
+ * `undefined` field from the update entirely, so the listing's `agencyId` column would keep
+ * whatever it already held instead of being cleared. `agency.service.ts`'s own listing count and
+ * `property-discovery.service.ts`'s own search filter both read this field directly, so a stale
+ * value is a real, public misattribution — an agency publicly listing/counting a property it has
+ * nothing to do with — not an internal bookkeeping detail.
+ */
+describe('agent hand-off always rewrites the listing\'s agencyId (no stale attribution survives)', () => {
+  async function agentWithAgency() {
+    const agent = await makeAgent();
+    const mgr = await register(`mgr_${uniq()}@ex.bz`);
+    const agency = await ctx.prisma.agencyProfile.create({
+      data: { managerUserId: mgr.userId, name: `Agency ${uniq()}`, slug: `agency-${uniq()}`, contactEmail: `ag_${uniq()}@ex.bz`, approvalStatus: 'APPROVED' },
+    });
+    await ctx.prisma.realEstateAgentProfile.update({ where: { id: agent.agentProfileId }, data: { agencyId: agency.id } });
+    return { agent, agencyId: agency.id };
+  }
+  async function handOff(owner: { cookies: string[] }, id: string, agent: { cookies: string[]; agentProfileId: string }) {
+    const asg = await post(owner.cookies, `property-owner/listings/${id}/assign-agent`, { agentProfileId: agent.agentProfileId });
+    expect(asg.status).toBe(201);
+    const asgId = asg.body.assignments[0].id as string;
+    expect((await post(agent.cookies, `real-estate-agent/assignments/${asgId}/accept`)).status).toBe(201);
+  }
+  const listingAgencyId = async (id: string) => (await ctx.prisma.propertyListing.findUniqueOrThrow({ where: { id } })).agencyId;
+
+  it('A (agency X) hands off to B (no agency): agencyId goes to null, not stuck at X', async () => {
+    const owner = await makeOwner();
+    const { agent: agentA, agencyId: agencyX } = await agentWithAgency();
+    const agentB = await makeAgent();
+    const c = await post(owner.cookies, 'property-owner/listings', { purpose: 'FOR_RENT', propertyType: 'CONDO', title: `Handoff ${uniq()}`, description: 'A condo the owner wants an agent to manage on their behalf.', priceMinor: 200000, rentalPeriod: 'MONTH', district: 'BELIZE' });
+    const id = c.body.id as string;
+
+    await handOff(owner, id, agentA);
+    expect(await listingAgencyId(id)).toBe(agencyX);
+
+    await handOff(owner, id, agentB);
+    // The one that matters: NOT "is not agencyX" (a wrong-but-different value would also pass that),
+    // and NOT a falsy check (0/"" would also pass) -- the field itself must be exactly null.
+    expect(await listingAgencyId(id)).toBeNull();
+    expect((await ctx.prisma.propertyListing.findUniqueOrThrow({ where: { id } })).agentProfileId).toBe(agentB.agentProfileId);
+  });
+
+  it('the other direction still works: B (no agency) hands off to C (agency Y) and Y is written, not skipped', async () => {
+    const owner = await makeOwner();
+    const agentB = await makeAgent();
+    const { agent: agentC, agencyId: agencyY } = await agentWithAgency();
+    const c = await post(owner.cookies, 'property-owner/listings', { purpose: 'FOR_RENT', propertyType: 'CONDO', title: `Handoff ${uniq()}`, description: 'A condo the owner wants an agent to manage on their behalf.', priceMinor: 200000, rentalPeriod: 'MONTH', district: 'BELIZE' });
+    const id = c.body.id as string;
+
+    await handOff(owner, id, agentB);
+    expect(await listingAgencyId(id)).toBeNull();
+
+    await handOff(owner, id, agentC);
+    expect(await listingAgencyId(id)).toBe(agencyY);
+  });
+});
+
 describe('a removed or replaced agent can read but no longer send on enquiry threads', () => {
   async function enquiryThread(agent: { cookies: string[] }, owner: { cookies: string[] }, asgFlow: 'revoke' | 'replace') {
     const c = await post(owner.cookies, 'property-owner/listings', { purpose: 'FOR_RENT', propertyType: 'CONDO', title: `Thread ${uniq()}`, description: 'A condo the owner wants an agent to manage on their behalf.', priceMinor: 200000, rentalPeriod: 'MONTH', district: 'BELIZE' });

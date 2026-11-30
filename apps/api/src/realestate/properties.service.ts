@@ -576,7 +576,10 @@ export class PropertiesService {
       // The previous agent's accepted assignment ends when a new agent takes the listing.
       this.prisma.propertyListingAssignment.updateMany({ where: { listingId: asn.listingId, status: 'ACCEPTED', id: { not: assignmentId } }, data: { status: 'ENDED', endedAt: new Date() } }),
       this.prisma.propertyListingAssignment.update({ where: { id: assignmentId }, data: { status: 'ACCEPTED', acceptedAt: new Date() } }),
-      this.prisma.propertyListing.update({ where: { id: asn.listingId }, data: { agentProfileId: agent.id, agencyId: agent.agencyId ?? undefined } }),
+      // `?? null`, not `?? undefined`: an agent-less new agent must CLEAR the field, not leave
+      // the previous agent's agency attribution sitting there (Prisma omits an `undefined` field
+      // from the update entirely, which is exactly the bug this line used to have).
+      this.prisma.propertyListing.update({ where: { id: asn.listingId }, data: { agentProfileId: agent.id, agencyId: agent.agencyId ?? null } }),
     ]);
     const replacedUsers = replaced.map((r) => r.agentProfile?.userId).filter((u): u is string => !!u && u !== actor.userId);
     await this.stopEnquirySendFor(asn.listingId, replacedUsers);
