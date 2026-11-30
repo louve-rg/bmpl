@@ -88,6 +88,11 @@ export class OpsService {
       this.prisma.userRole.count({ where: { status: 'SUSPENDED' } }),
     ]);
     // Belize Connect Jobs (M24) queues.
+    // Deliberately NOT filtered by employerProfile.isTest, unlike the vehicle/role/order counts
+    // above: a simulation job has no approval bypass (setTestMode only flips the flag; a job
+    // reaches PUBLISHED solely through JobsService.moderate), so staff must see it in this queue
+    // to approve it. Hiding it would make simulation jobs unapprovable. The moderation list
+    // (JobsService.adminList) is unfiltered for the same reason; change the two together.
     const [pendingJobModeration, openJobReports] = await Promise.all([
       this.prisma.jobListing.count({ where: { status: { in: ['SUBMITTED', 'UNDER_REVIEW'] } } }),
       this.prisma.jobReport.count({ where: { status: 'OPEN' } }),
