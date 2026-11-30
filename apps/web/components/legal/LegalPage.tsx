@@ -3,7 +3,7 @@ import { Footer } from '../landing/Footer';
 import { Alert, Breadcrumbs } from '../ui';
 import {
   LEGAL_PLACEHOLDER_NOTICE,
-  LEGAL_PLACEHOLDER_UPDATED,
+  LEGAL_PLACEHOLDER_CREATED,
   LEGAL_SECTION_PLACEHOLDER,
   type LegalSection,
 } from '../../lib/legal-placeholder';
@@ -17,7 +17,7 @@ export function LegalPage({ title, sections }: { title: string; sections: LegalS
         <div className="container-bmpl max-w-3xl py-8">
           <Breadcrumbs items={[{ label: 'Home', href: '/' }, { label: title }]} className="mb-3" />
           <h1 className="text-3xl font-bold text-belize-navy">{title}</h1>
-          <p className="mt-2 text-sm text-slate-500">Last updated: {LEGAL_PLACEHOLDER_UPDATED}</p>
+          <p className="mt-2 text-sm text-slate-500">Placeholder structure created: {LEGAL_PLACEHOLDER_CREATED}</p>
           <Alert tone="warning" className="mt-4">
             {LEGAL_PLACEHOLDER_NOTICE}
           </Alert>

@@ -10,8 +10,8 @@
 export const LEGAL_PLACEHOLDER_NOTICE =
   'This page is a placeholder pending owner approval. It is not a binding agreement and does not set out any terms or policy.';
 
-/** The date this placeholder structure was last changed, not the date of any approved text. */
-export const LEGAL_PLACEHOLDER_UPDATED = '2026-11-30';
+/** When this placeholder STRUCTURE was written. Never label it "Last updated": that is the effective date of a policy in force, and there is none. */
+export const LEGAL_PLACEHOLDER_CREATED = '2026-11-30';
 
 export const LEGAL_SECTION_PLACEHOLDER = 'This section is a placeholder. Its content is pending owner approval.';
 

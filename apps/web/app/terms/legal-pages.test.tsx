@@ -32,10 +32,12 @@ describe.each([
   ['Terms', TermsPage, TERMS_SECTIONS],
   ['Privacy Policy', PrivacyPage, PRIVACY_SECTIONS],
 ] as const)('%s page', (title, Page, sections) => {
-  it('has a title, a last-updated date, the not-binding notice and one heading per section', () => {
+  it('has a title, a structure-created date, the not-binding notice and one heading per section', () => {
     const h = render(<Page />);
     expect(h.querySelector('h1')?.textContent).toBe(title);
-    expect(h.textContent).toMatch(/Last updated: \d{4}-\d{2}-\d{2}/);
+    expect(h.textContent).toMatch(/Placeholder structure created: \d{4}-\d{2}-\d{2}/);
+    // "Last updated" is the effective date of a policy in force; this page has none.
+    expect(h.textContent).not.toContain('Last updated');
     expect(h.querySelector('[role="alert"]')?.textContent).toBe(LEGAL_PLACEHOLDER_NOTICE);
     expect(Array.from(h.querySelectorAll('h2')).map((e) => e.textContent)).toEqual(sections.map((s, i) => `${i + 1}. ${s.heading}`));
   });
