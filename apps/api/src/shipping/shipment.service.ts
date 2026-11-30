@@ -1232,14 +1232,21 @@ export class ShipmentService {
   }
 
   /** One journey, whoever is asking. Customers see their own; staff see any. */
+  /**
+   * THE one customer-ownership check for a shipment (staff pass). A shipment that is missing and one that is
+   * somebody else's answer with the SAME caller-supplied NotFound text, deliberately: a "wrong customer" answer
+   * instead of "not found" is a way to enumerate references and ids. Each caller passes its own message (they
+   * differ per route and clients may read them) and calls this at the point where it fetched the row, before
+   * anything is read from or written to it. setAvailabilityWindows is NOT this check (sender OR recipient)
+   * and stays inline.
+   */
+  private ownShipment<T extends { customerUserId: string | null }>(shipment: T | null, viewer: { userId: string; isStaff?: boolean }, notFound: string): T {
+    if (!shipment || (!viewer.isStaff && shipment.customerUserId !== viewer.userId)) throw new NotFoundException(notFound);
+    return shipment;
+  }
+
   async track(reference: string, viewer: { userId: string; isStaff: boolean }) {
-    const shipment = await this.prisma.shipment.findUnique({ where: { reference }, include: SHIPMENT_INCLUDE });
-    if (!shipment) throw new NotFoundException('No shipment with that reference.');
-    if (!viewer.isStaff && shipment.customerUserId !== viewer.userId) {
-      // Deliberately the same message as a miss: a tracking reference that
-      // answers "wrong customer" instead of "not found" is a way to enumerate.
-      throw new NotFoundException('No shipment with that reference.');
-    }
+    const shipment = this.ownShipment(await this.prisma.shipment.findUnique({ where: { reference }, include: SHIPMENT_INCLUDE }), viewer, 'No shipment with that reference.');
     return this.serialize(shipment, { audience: viewer.isStaff ? 'STAFF' : 'CUSTOMER' });
   }
 
@@ -3843,11 +3850,14 @@ export class ShipmentService {
    * uses for a wrong-customer reference lookup.
    */
   async confirmRouting(shipmentId: string, userId: string) {
-    const shipment = await this.prisma.shipment.findUnique({
-      where: { id: shipmentId },
-      select: { id: true, customerUserId: true, legs: { select: { id: true, routingProposal: { select: { kind: true } } } } },
-    });
-    if (!shipment || shipment.customerUserId !== userId) throw new NotFoundException('No shipment with that id.');
+    const shipment = this.ownShipment(
+      await this.prisma.shipment.findUnique({
+        where: { id: shipmentId },
+        select: { id: true, customerUserId: true, legs: { select: { id: true, routingProposal: { select: { kind: true } } } } },
+      }),
+      { userId },
+      'No shipment with that id.',
+    );
     const legWithProposal = shipment.legs.find((l) => l.routingProposal);
     if (!legWithProposal?.routingProposal) throw new NotFoundException('No return or reroute is awaiting your confirmation.');
 
@@ -3887,15 +3897,18 @@ export class ShipmentService {
    * or nothing pending) rather than leaking which case it was.
    */
   async routingProposalForCustomer(shipmentId: string, userId: string) {
-    const shipment = await this.prisma.shipment.findUnique({
-      where: { id: shipmentId },
-      select: {
-        id: true,
-        customerUserId: true,
-        legs: { select: { id: true, routingProposal: { select: { kind: true, destination: true, note: true, preparedAt: true } } } },
-      },
-    });
-    if (!shipment || shipment.customerUserId !== userId) throw new NotFoundException('No shipment with that id.');
+    const shipment = this.ownShipment(
+      await this.prisma.shipment.findUnique({
+        where: { id: shipmentId },
+        select: {
+          id: true,
+          customerUserId: true,
+          legs: { select: { id: true, routingProposal: { select: { kind: true, destination: true, note: true, preparedAt: true } } } },
+        },
+      }),
+      { userId },
+      'No shipment with that id.',
+    );
     const legWithProposal = shipment.legs.find((l) => l.routingProposal);
     if (!legWithProposal?.routingProposal) throw new NotFoundException('No return or reroute is awaiting your confirmation.');
     const { kind, destination, note, preparedAt } = legWithProposal.routingProposal;
@@ -4492,9 +4505,7 @@ export class ShipmentService {
    */
   async cancel(id: string, input: CancelShipmentInput, actor: { userId: string; isStaff: boolean }) {
     const { shipment, releasedDriverProfileIds, custodyTransferred } = await this.prisma.$transaction(async (tx) => {
-      const s = await tx.shipment.findUnique({ where: { id }, include: { legs: true } });
-      if (!s) throw new NotFoundException('Shipment not found.');
-      if (!actor.isStaff && s.customerUserId !== actor.userId) throw new NotFoundException('Shipment not found.');
+      const s = this.ownShipment(await tx.shipment.findUnique({ where: { id }, include: { legs: true } }), actor, 'Shipment not found.');
       if (s.cancelledAt) throw new BadRequestException('That shipment is already cancelled.');
       // BMPL-300: a shipment that has already delivered has already been
       // settled (see `transition()` below) — drivers and the platform were
@@ -5246,8 +5257,8 @@ export class ShipmentService {
    * `newValue.shipmentId` (checked: `AuditLog` has no indexed scalar column
    * identifying the subject entity — only `action` and `actorId` are
    * indexed, so the JSON path is the only way in). The ownership guard in
-   * `cancel()` (`if (!actor.isStaff && s.customerUserId !== actor.userId)
-   * throw NotFoundException`) is what makes `actorId === customerUserId` an
+   * `cancel()` (`ownShipment`: a non-staff caller whose id is not `customerUserId` gets
+   * NotFoundException) is what makes `actorId === customerUserId` an
    * EXACT test rather than a heuristic: a non-staff caller can only ever
    * reach `cancel()` as the shipment's own customer, so there is no third
    * case to misread.
