@@ -292,6 +292,7 @@ export class ReviewsService {
     const r = await this.prisma.review.findUnique({ where: { id: reviewId } });
     if (!r) throw new NotFoundException('Review not found.');
     await this.assertVendorOwnsSubject(actor.userId, r);
+    if (r.status !== 'PUBLISHED') throw new BadRequestException('Only a published review can be responded to.');
     const existing = await this.prisma.reviewResponse.findUnique({ where: { reviewId } });
     if (existing) {
       await this.prisma.reviewResponse.update({ where: { reviewId }, data: { body: dto.body, editedAt: new Date() } });
@@ -334,6 +335,9 @@ export class ReviewsService {
   }
 
   async toggleHelpful(actor: Actor, reviewId: string) {
+    const review = await this.prisma.review.findUnique({ where: { id: reviewId }, select: { status: true, reviewerId: true } });
+    if (!review || review.status !== 'PUBLISHED') throw new NotFoundException('Review not found.');
+    if (review.reviewerId === actor.userId) throw new BadRequestException('You cannot mark your own review helpful.');
     const existing = await this.prisma.reviewHelpfulVote.findUnique({ where: { reviewId_userId: { reviewId, userId: actor.userId } } });
     if (existing) {
       await this.prisma.$transaction([

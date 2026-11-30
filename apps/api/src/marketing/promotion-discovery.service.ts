@@ -162,7 +162,8 @@ export class PromotionDiscoveryService {
    */
   async track(promotionId: string, dto: TrackPromotionEventInput) {
     try {
-      const promo = await this.prisma.promotion.findUnique({ where: { id: promotionId }, select: { id: true } });
+      // Only a promotion that is actually being served accepts events; draft/unapproved ones cannot be inflated.
+      const promo = await this.prisma.promotion.findFirst({ where: { id: promotionId, status: 'APPROVED', isActive: true }, select: { id: true } });
       if (!promo) return;
       // One captured instant feeds both the event's occurredAt and the daily
       // bucket, rather than letting occurredAt fall back to the database's own

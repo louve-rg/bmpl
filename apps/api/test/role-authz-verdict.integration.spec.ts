@@ -70,6 +70,15 @@ describe('role authorization fixes', () => {
     expect((await call('get', a.cookies, `real-estate-agent/listings/${listingId}/documents`)).status).toBe(404);
     expect((await ctx.prisma.propertyListingAssignment.findUniqueOrThrow({ where: { id: asnA } })).status).toBe('ENDED');
     expect((await ctx.prisma.propertyListingAssignment.findUniqueOrThrow({ where: { id: asnB } })).status).toBe('ACCEPTED');
+
+    // a SUSPENDED current agent keeps no manage rights; the owner still does; restoring the agent restores access
+    await ctx.prisma.realEstateAgentProfile.update({ where: { id: b.profile.id }, data: { approvalStatus: 'SUSPENDED' } });
+    expect((await call('get', b.cookies, `real-estate-agent/listings/${listingId}`)).status).toBe(404);
+    expect((await call('get', owner.cookies, `property-owner/listings/${listingId}`)).status).toBe(200);
+    await ctx.prisma.realEstateAgentProfile.update({ where: { id: b.profile.id }, data: { approvalStatus: 'APPROVED', isActive: false } });
+    expect((await call('get', b.cookies, `real-estate-agent/listings/${listingId}`)).status).toBe(404);
+    await ctx.prisma.realEstateAgentProfile.update({ where: { id: b.profile.id }, data: { isActive: true } });
+    expect((await call('get', b.cookies, `real-estate-agent/listings/${listingId}`)).status).toBe(200);
   });
 
   it('DELETE /job-seeker/saved/:jobId really unsaves (a catch-all route used to swallow it)', async () => {
