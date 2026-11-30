@@ -217,9 +217,11 @@ const SHIPMENT_INCLUDE = {
     },
   },
   custodyEvents: { orderBy: { occurredAt: 'asc' } },
-  // BMPL-285: storage and the sender write surface only — nothing reads
-  // this list to gate or warn about anything yet, so it rides along in the
-  // same include as everything else the shipment owner already sees.
+  // BMPL-285/287: read by dispatch, not just stored — dispatchLeg defers a
+  // leg whose sender/recipient is outside this window at the projected
+  // pickup/delivery instant (shipment-dispatch.service.ts). Rides along in
+  // the same include as everything else the shipment owner already sees
+  // because that was already true; it is no longer the only reason it's here.
   availabilityWindows: { orderBy: [{ role: 'asc' }, { startTime: 'asc' }] },
   // BMPL-367: the one piece either `status` alone cannot fully explain and a
   // caller resolving an exception needs to act on, not just display — which

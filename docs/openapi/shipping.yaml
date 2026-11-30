@@ -1334,8 +1334,13 @@ paths:
       tags: [AdminLogistics]
       summary: Is this hub open right now, or at a supplied instant (logistics.read) (BMPL-271)
       description: >-
-        Read-only: answers a question for operations, does not gate or warn
-        about anything on its own — nothing else in the system calls it.
+        This resolution gates shipping dispatch, not just a diagnostic: a
+        FIRST_MILE leg whose destination hub is closed at the projected
+        arrival instant is DEFERRED, not merely flagged (BMPL-287) —
+        configuring a hub's hours can change which leg moves today. The
+        customer-facing terminal picker and an active shipment's journey
+        view show the same open/closed status to a customer, and this route
+        itself backs a "right now" status line in the admin hours editor.
         `at` defaults to this server's own clock; a supplied `at` is an
         explicit override for "what about at this time", never a
         client-trusted substitute for it. THE FIELD A CLIENT MUST NOT READ

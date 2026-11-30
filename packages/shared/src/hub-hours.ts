@@ -14,9 +14,16 @@
 /// twice is a rule that eventually disagrees with itself (the same reason
 /// belize-time.ts exists at all, per BMPL-197).
 ///
-/// NO CONSUMER YET (BMPL-262 scope): this file is the pure resolver only.
-/// Nothing in apps/api calls it this round - that is deliberate, not an
-/// oversight, so there is nothing yet to wire to the wrong place.
+/// A FILE DENYING ITS OWN USE WOULD BE WORSE THAN SILENT - record this: this
+/// resolver backs ShipmentDispatchService.dispatchLeg's hub-hours gate
+/// (apps/api/src/shipping/shipment-dispatch.service.ts, BMPL-287), which
+/// DEFERS a FIRST_MILE leg whose destination hub is closed at the projected
+/// arrival instant - a dispatch decision, not a display. The same resolution
+/// also feeds the customer-facing terminal picker, an active shipment's
+/// journey view, and the admin hours editor's own "right now" status line
+/// (apps/api/src/shipping/logistics-network.service.ts's hubHoursStatus /
+/// hubHoursStatusBatch, both composed from this file, never a second
+/// implementation of it).
 
 import { belizeCalendarDate, belizeCalendarDateKey, belizeMidday, belizeWeekday, startOfBelizeDay, toBelizeLocal } from './belize-time';
 

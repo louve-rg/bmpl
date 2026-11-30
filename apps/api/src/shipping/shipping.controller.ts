@@ -688,12 +688,19 @@ export class AdminLogisticsController {
   }
 
   /**
-   * Read-only: is this hub open right now, or at a supplied instant, and if
-   * not, when does it next open (BMPL-271). `at` is an optional explicit
-   * override for "what about at this time" — the default is always this
-   * server's own clock, never a client-supplied one. Nothing else in the
-   * system calls this: it answers a question for operations, it does not
-   * gate or warn about anything on its own.
+   * Is this hub open right now, or at a supplied instant, and if not, when
+   * does it next open (BMPL-271). `at` is an optional explicit override for
+   * "what about at this time" — the default is always this server's own
+   * clock, never a client-supplied one.
+   *
+   * THIS IS NOT MERELY A DIAGNOSTIC: `LogisticsNetworkService.hubHoursStatus`
+   * is the exact resolution `ShipmentDispatchService.dispatchLeg` calls
+   * in-process to DEFER a FIRST_MILE leg whose destination hub is closed at
+   * the projected arrival instant (shipment-dispatch.service.ts, BMPL-287)
+   * — a dispatch gate, not a display. This HTTP route itself also backs the
+   * admin hours editor's "right now" status line (#1052), and the batched
+   * form of the same resolution (`hubHoursStatusBatch`) feeds the
+   * customer-facing terminal picker and an active shipment's journey view.
    */
   @RequirePermission('logistics.read')
   @Get('hubs/:id/hours/status')
