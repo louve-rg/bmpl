@@ -180,12 +180,49 @@ pnpm test:unit
 
 **Any foreground/background color pairing** (glass-scoped or light-surface)
 is governed by a permanent owner standard, not style preference —
-[`docs/design/CONTRAST-STANDARD.md`](design/CONTRAST-STANDARD.md).
-Automated CI contrast checks (its requirement 7) are not built yet, so
-there is no command to run here; until there is, verify any touched pairing
-by hand against its actual rendered background, not its parent's declared
-theme — that distinction is exactly how the platform's known violations were
-missed.
+[`docs/design/CONTRAST-STANDARD.md`](design/CONTRAST-STANDARD.md). **This
+paragraph used to say the automated check wasn't built yet — it is now**:
+`apps/web/lib/adaptive-text-guard.ts` (plus `.test.ts`, `-ratchet.ts` and
+`-baseline.json`, all four real, confirmed on `origin/main`) runs inside
+`apps/web`'s unit-test job, which is part of the required `Build, typecheck
+& unit tests` check, and a new risky body-text class on a page the guard
+scans **fails that required check**, not just a style nit. Verify any
+touched pairing by hand against its actual rendered background, not its
+parent's declared theme, before relying on the guard alone — that
+distinction is exactly how the platform's known violations were missed in
+the first place.
+
+### A brand-new `apps/web` component with ordinary Tailwind text colours can fail a required check your own component's tests never see
+
+Measured (2026-11-30, PR #1032): the author's own component tests (8/8) and
+a forced `typecheck` (4/4) both passed; CI's `Build, typecheck & unit
+tests` still failed. The full `apps/web` suite reproduced it — 142 files
+passed, 1 failed: `adaptive-text-guard`'s own test, reporting a *new* risky
+match not in its baseline, from two ordinary classes (`text-slate-700`,
+`text-slate-600`) on a component nobody had touched the guard for.
+
+**The fix goes in the component, never in the baseline.** Replace the
+ordinary Tailwind color class with the adaptive token
+(`text-[color:var(--bmpl-text)]`, `text-[color:var(--bmpl-text-muted-strong)]`,
+etc. — see `CONTRAST-STANDARD.md` for the token list) and re-run the full
+suite. **Editing a baseline entry or `scanRoots` in
+`adaptive-text-guard-baseline.json`/`-ratchet.ts` to make a specific new
+file pass is the forbidden move**, not a shortcut — it widens what the
+ratchet accepts platform-wide for every future file, not just this one.
+
+**Why "my tests passed" didn't catch this: a component-scoped run and the
+repo's required unit job are different claims.** The full `apps/web` suite
+is on the order of 143 files / ~1200 tests at time of writing (this count
+moves with every merge, same caveat as `CLAUDE.md` §10's integration-suite
+count) — **if your own verification run reports a number anywhere near your
+own file's test count, you ran the wrong scope** and have not actually
+exercised this guard at all.
+
+Unlike every other entry in this file and in `CLAUDE.md` §10/§12, this trap
+is **loud, not silent** — a required check genuinely reddens. What makes it
+worth writing down anyway: the failure names the file you just wrote, and
+the obvious-looking fix (add a baseline entry so the red goes away) is
+exactly the one that is forbidden.
 
 The integration suite needs `TEST_DATABASE_URL` and a live Postgres, Redis and
 MinIO (`pnpm infra:up`). **If you cannot run it, say so explicitly in your
