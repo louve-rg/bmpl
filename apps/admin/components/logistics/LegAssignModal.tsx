@@ -258,7 +258,7 @@ export function LegAssignModal({
   );
 }
 
-function ExcludedList({ excluded }: { excluded: ExcludedDriver[] }) {
+export function ExcludedList({ excluded }: { excluded: ExcludedDriver[] }) {
   return (
     <ul className="space-y-2" aria-label="Drivers not listed">
       {excluded.map((d) => (

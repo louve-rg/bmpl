@@ -7,6 +7,7 @@ import { api, type ApiError } from '../../../../lib/api';
 import { StatusBadge } from '../../../../components/StatusBadge';
 import { Alert, Badge, Button, Field, LoadingRow, PageHeader, Select, Textarea } from '../../../../components/ui';
 import { adminCrumbs } from '../../../../lib/admin-nav';
+import { ExcludedList, type ExcludedDriver } from '../../../../components/logistics/LegAssignModal';
 import {
   addressLines,
   byFewestActiveJobs,
@@ -118,6 +119,7 @@ interface Permissions {
   canAssignDriver: boolean;
   canCancelDelivery: boolean;
   canRevealPins: boolean;
+  canReadProof: boolean;
 }
 
 export default function DispatchDetailPage() {
@@ -126,7 +128,7 @@ export default function DispatchDetailPage() {
   const [detail, setDetail] = useState<DeliveryDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [perms, setPerms] = useState<Permissions>({ canAssignDriver: false, canCancelDelivery: false, canRevealPins: false });
+  const [perms, setPerms] = useState<Permissions>({ canAssignDriver: false, canCancelDelivery: false, canRevealPins: false, canReadProof: false });
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -160,10 +162,31 @@ export default function DispatchDetailPage() {
           canAssignDriver: held.includes('deliveries.assign'),
           canCancelDelivery: held.includes('deliveries.manage'),
           canRevealPins: held.includes('deliveries.verify'),
+          canReadProof: held.includes('proof_of_delivery.read'),
         });
       })
-      .catch(() => setPerms({ canAssignDriver: false, canCancelDelivery: false, canRevealPins: false }));
+      .catch(() => setPerms({ canAssignDriver: false, canCancelDelivery: false, canRevealPins: false, canReadProof: false }));
   }, []);
+
+  // The driver's own delivery note is served only by GET /admin/deliveries/:id/proof,
+  // which the API guards with proof_of_delivery.read - a different permission from
+  // the deliveries.read that loads the rest of this page. Fetched only when held;
+  // a failure leaves the note out and the rest of the proof panel untouched.
+  const [deliveryNotes, setDeliveryNotes] = useState<string | null>(null);
+  useEffect(() => {
+    setDeliveryNotes(null);
+    if (!perms.canReadProof) return;
+    let active = true;
+    api
+      .get<{ deliveryNotes?: string | null }>(`/admin/deliveries/${id}/proof`)
+      .then((p) => {
+        if (active) setDeliveryNotes(p.deliveryNotes?.trim() ? p.deliveryNotes : null);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [id, perms.canReadProof]);
 
   return (
     <div className="mx-auto max-w-4xl">
@@ -177,12 +200,24 @@ export default function DispatchDetailPage() {
         <p className="mt-6 rounded-bmpl-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>
       )}
 
-      {!loading && detail && <DetailView detail={detail} id={id} onChanged={load} perms={perms} />}
+      {!loading && detail && <DetailView detail={detail} id={id} onChanged={load} perms={perms} deliveryNotes={deliveryNotes} />}
     </div>
   );
 }
 
-function DetailView({ detail: d, id, onChanged, perms }: { detail: DeliveryDetail; id: string; onChanged: () => void; perms: Permissions }) {
+function DetailView({
+  detail: d,
+  id,
+  onChanged,
+  perms,
+  deliveryNotes,
+}: {
+  detail: DeliveryDetail;
+  id: string;
+  onChanged: () => void;
+  perms: Permissions;
+  deliveryNotes: string | null;
+}) {
   return (
     <div>
       <PageHeader
@@ -299,6 +334,11 @@ function DetailView({ detail: d, id, onChanged, perms }: { detail: DeliveryDetai
           </>
         ) : (
           <p className="text-sm text-[color:var(--bmpl-text-muted-strong)]">No proof of delivery on file.</p>
+        )}
+        {deliveryNotes && (
+          <div className="mt-3">
+            <Row label="Driver's note">{deliveryNotes}</Row>
+          </div>
         )}
       </InfoCard>
 
@@ -420,6 +460,8 @@ function AssignModal({
   onDone: () => void;
 }) {
   const [drivers, setDrivers] = useState<EligibleDriver[] | null>(null);
+  // null = not known (still loading or failed): say nothing rather than guess.
+  const [excluded, setExcluded] = useState<ExcludedDriver[] | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [driverId, setDriverId] = useState('');
   const [vehicleId, setVehicleId] = useState('');
@@ -433,6 +475,13 @@ function AssignModal({
       try {
         const list = await api.get<EligibleDriver[]>(`/admin/deliveries/${id}/eligible-drivers`);
         if (active) setDrivers(list);
+        // The explanation is additive: if it cannot be read, assignment still works.
+        api
+          .get<ExcludedDriver[]>(`/admin/deliveries/${id}/excluded-drivers`)
+          .then((ex) => {
+            if (active && Array.isArray(ex)) setExcluded(ex);
+          })
+          .catch(() => {});
       } catch (e) {
         const ex = e as ApiError;
         if (active) setLoadErr(ex.status === 403 ? 'You do not have permission to assign drivers.' : ex.message ?? 'Failed to load drivers.');
@@ -478,7 +527,17 @@ function AssignModal({
       ) : drivers === null ? (
         <LoadingRow label="Loading eligible drivers…" />
       ) : drivers.length === 0 ? (
-        <p className="text-sm text-slate-500">No eligible drivers available for this delivery.</p>
+        excluded && excluded.length > 0 ? (
+          <div className="space-y-2">
+            <p className="text-sm text-slate-700">
+              No driver can take this delivery right now, but {excluded.length === 1 ? 'one driver exists' : `${excluded.length} drivers exist`} and
+              {excluded.length === 1 ? ' is' : ' are'} left out for the reason{excluded.length === 1 ? '' : 's'} below. Fixing the cause may be all that is needed.
+            </p>
+            <ExcludedList excluded={excluded} />
+          </div>
+        ) : (
+          <p className="text-sm text-slate-500">No eligible drivers available for this delivery.</p>
+        )
       ) : (
         <div className="space-y-4">
           <Field label="Driver">
@@ -511,6 +570,17 @@ function AssignModal({
             Only drivers who are online, approved, in this district and holding an approved vehicle with
             valid registration and insurance are listed.
           </p>
+
+          {excluded && excluded.length > 0 && (
+            <details className="rounded-bmpl-lg border border-slate-200 px-3 py-2 text-sm">
+              <summary className="cursor-pointer font-medium text-slate-700">
+                {excluded.length} driver{excluded.length === 1 ? '' : 's'} not listed, and why
+              </summary>
+              <div className="mt-2">
+                <ExcludedList excluded={excluded} />
+              </div>
+            </details>
+          )}
 
           {selectedDriver && (
             <Field label="Vehicle">
