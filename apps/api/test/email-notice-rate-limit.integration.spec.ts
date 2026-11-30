@@ -66,21 +66,24 @@ describe('per-address notice rate limit (MDF-24)', () => {
     sendSpy.mockClear();
     const realShapes = [];
     for (let i = 0; i < 6; i++) realShapes.push(await shape('forgot-password', real));
+    // Sends start in the background: wait for them rather than guess how long that takes.
+    await vi.waitFor(() => expect(sendSpy.mock.calls.length).toBe(3), { timeout: 3000 });
     const realSends = sendSpy.mock.calls.length;
     const realTokens = (await ctx.prisma.passwordResetToken.count()) - tokensBefore;
 
     sendSpy.mockClear();
     const unknownShapes = [];
     for (let i = 0; i < 6; i++) unknownShapes.push(await shape('forgot-password', unknown));
+    await new Promise((r) => setTimeout(r, 60));
     const unknownSends = sendSpy.mock.calls.length;
 
     // The caller sees the same thing for every request, capped or not, real or not...
     expect(realShapes).toEqual(unknownShapes);
     expect(new Set(realShapes.map((s) => JSON.stringify(s))).size).toBe(1);
-    // ...while the work behind it stops at the limit, and stops at the SAME point for both.
+    // ...while the work behind it stops at the limit (3 tokens, 3 mails for the real address).
     expect(realTokens).toBe(3);
     expect(realSends).toBe(3);
-    expect(unknownSends).toBe(3);
+    expect(unknownSends).toBe(0); // an unknown address never has mail sent, capped or not
   });
 
   it('applies the same cap to resend-verification and counts the routes separately', async () => {

@@ -19,17 +19,11 @@ import { ENV } from '../config/config.module';
 import type { Env } from '../config/env';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { EmailService } from '../email/email.service';
 import { RedisService } from '../redis/redis.service';
 import { SessionService, type IssuedSession } from './session.service';
 
 const EMAIL_TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 24h
 const RESET_TOKEN_TTL_MS = 60 * 60 * 1000; // 1h
-
-// RFC 2606 reserved TLD: never routes to a real mailbox whichever EMAIL_PROVIDER is live.
-// Used only to pay the real send path's cost on a request that must not send (see
-// payNoSendCost); never a recipient a person could own.
-const TIMING_GUARD_RECIPIENT = 'timing-guard@example.invalid';
 
 interface RequestMeta {
   client: string;
@@ -46,24 +40,35 @@ export class AuthService {
     private readonly sessions: SessionService,
     private readonly audit: AuditService,
     private readonly notifications: NotificationsService,
-    private readonly email: EmailService,
     private readonly redis: RedisService,
     @Inject(ENV) private readonly env: Env,
   ) {}
 
   /**
    * Anti-enumeration, timing half (MDF-24). The anonymous routes below answer { ok: true }
-   * whether or not the address has an account, so the body is identical; but the real path
-   * writes a token and awaits an email round trip, and a "nothing to do" path that returned
-   * at once would be told apart by response time alone. Every no-send outcome (no such
-   * account, deleted account, already verified) therefore pays the same shape of cost: one
-   * token hash, one indexed read and one send through the real email transport, addressed to
-   * a reserved .invalid mailbox that cannot deliver. The outcome is ignored.
+   * whether or not the address has an account, so the body is identical; but a request that
+   * awaits a mail round trip only when an account exists is told apart by response time alone.
+   * So NO request waits for mail: the token is written (a local database write) and the send
+   * is started in the background, after which the response goes out. The paths are identical
+   * because neither waits on the transport, not because two costs were matched, and that
+   * stays true if the transport changes. A request that sends nothing (no such account, deleted
+   * account, already verified) does only the lookup plus one cheap indexed read, standing in for
+   * the token write, so the remaining difference is database jitter.
    */
-  private async payNoSendCost(): Promise<void> {
-    const tokenHash = hashToken(generateToken());
-    await this.prisma.passwordResetToken.findUnique({ where: { tokenHash }, select: { id: true } });
-    await this.email.send({ to: TIMING_GUARD_RECIPIENT, subject: 'noop', body: 'noop' });
+  private async noSendDatabaseCost(): Promise<void> {
+    await this.prisma.passwordResetToken.findUnique({ where: { tokenHash: hashToken(generateToken()) }, select: { id: true } });
+  }
+
+  /**
+   * Starts the send and returns without waiting. The caller cannot see a failure (the response
+   * is uniform by design), so a broken transport would otherwise silently stop every password
+   * reset: failures are logged at error level here and by NotificationsService.sendEmail when
+   * the provider declines, so they are detectable from the server side.
+   */
+  private sendInBackground(what: string, message: Parameters<NotificationsService['sendEmail']>[0], to: string): void {
+    this.notifications.sendEmail(message, to).catch((err: unknown) => {
+      this.logger.error(`${what} email could not be sent: ${err instanceof Error ? err.message : 'unknown error'}`);
+    });
   }
 
   /**
@@ -228,7 +233,7 @@ export class AuthService {
     // account whose owner asked to be erased. Same rule, same shape, in
     // forgotPassword below.
     if (!user || user.emailVerifiedAt || user.deletedAt) {
-      await this.payNoSendCost();
+      await this.noSendDatabaseCost();
       return;
     }
     const token = generateToken();
@@ -241,10 +246,7 @@ export class AuthService {
     });
     const link = `${this.env.NEXT_PUBLIC_SITE_URL}/verify-email?token=${token}`;
     const tpl = templates.emailVerification(link);
-    await this.notifications.sendEmail(
-      { userId: user.id, type: 'ACCOUNT', title: tpl.title, body: tpl.body },
-      user.email,
-    );
+    this.sendInBackground('Verification', { userId: user.id, type: 'ACCOUNT', title: tpl.title, body: tpl.body }, user.email);
   }
 
   /**
@@ -260,7 +262,7 @@ export class AuthService {
     if (!(await this.underAddressNoticeLimit('forgot-password', email))) return;
     const user = await this.prisma.user.findUnique({ where: { email } });
     if (!user || user.deletedAt) {
-      await this.payNoSendCost();
+      await this.noSendDatabaseCost();
       return;
     }
     const token = generateToken();
@@ -273,10 +275,7 @@ export class AuthService {
     });
     const link = `${this.env.NEXT_PUBLIC_SITE_URL}/reset-password?token=${token}`;
     const tpl = templates.passwordReset(link);
-    await this.notifications.sendEmail(
-      { userId: user.id, type: 'SECURITY', title: tpl.title, body: tpl.body },
-      user.email,
-    );
+    this.sendInBackground('Password reset', { userId: user.id, type: 'SECURITY', title: tpl.title, body: tpl.body }, user.email);
   }
 
   async resetPassword(input: ResetPasswordInput, meta: RequestMeta): Promise<void> {
