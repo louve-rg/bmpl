@@ -47,6 +47,10 @@ export interface PropertySearchQuery {
  * excluded. Respects each listing's locationVisibility; never leaks exact address or
  * private documents. Saved + recently-viewed mirror the M24 job-discovery collections.
  */
+/** A profile page shows at most this many listings per page (the old fixed take: it is not raised). */
+const PROFILE_LISTINGS_MAX = 50;
+const PROFILE_LISTINGS_DEFAULT = 50;
+
 @Injectable()
 export class PropertyDiscoveryService {
   constructor(
@@ -220,30 +224,42 @@ export class PropertyDiscoveryService {
     return Promise.all(rows.map((l) => this.publicCard(l)));
   }
 
+  /**
+   * Paging for a profile page's listings. The page is NEVER silently truncated: the caller always gets `total`,
+   * counted with the SAME where-clause as the rows (one `where` const feeds both queries), so "N of M" is honest.
+   * Same names and shape as publicSearch (`page`, `pageSize`, `total`, `items`); `limit` is bounded.
+   * `listings` repeats `items` for the pages that already read it.
+   */
+  private async profileListings(profileWhere: Prisma.PropertyListingWhereInput, paging: { page?: number; limit?: number }) {
+    const page = Math.max(1, Math.floor(paging.page ?? 1) || 1);
+    const pageSize = Math.min(PROFILE_LISTINGS_MAX, Math.max(1, Math.floor(paging.limit ?? PROFILE_LISTINGS_DEFAULT) || PROFILE_LISTINGS_DEFAULT));
+    const where: Prisma.PropertyListingWhereInput = { AND: [this.baseWhere(), profileWhere] };
+    const [rows, total] = await Promise.all([
+      this.prisma.propertyListing.findMany({
+        where,
+        orderBy: [{ publishedAt: 'desc' }, { id: 'asc' }], // id breaks ties so a page boundary never repeats or skips a row
+        skip: (page - 1) * pageSize,
+        take: pageSize,
+        include: { images: true, agentProfile: { select: { displayName: true, slug: true } }, agency: { select: { name: true, slug: true } } },
+      }),
+      this.prisma.propertyListing.count({ where }),
+    ]);
+    const items = await Promise.all(rows.map((l) => this.publicCard(l)));
+    return { total, page, pageSize, items, listings: items };
+  }
+
   /** Public listings for an agent's page. */
-  async agentListings(slug: string) {
+  async agentListings(slug: string, paging: { page?: number; limit?: number } = {}) {
     const agent = await this.agents.publicAgent(slug);
     const p = await this.prisma.realEstateAgentProfile.findUniqueOrThrow({ where: { slug } });
-    const rows = await this.prisma.propertyListing.findMany({
-      where: { AND: [this.baseWhere(), { agentProfileId: p.id }] },
-      orderBy: { publishedAt: 'desc' },
-      take: 50,
-      include: { images: true, agentProfile: { select: { displayName: true, slug: true } }, agency: { select: { name: true, slug: true } } },
-    });
-    return { agent, listings: await Promise.all(rows.map((l) => this.publicCard(l))) };
+    return { agent, ...(await this.profileListings({ agentProfileId: p.id }, paging)) };
   }
 
   /** Public listings for an agency page. */
-  async agencyListings(slug: string) {
+  async agencyListings(slug: string, paging: { page?: number; limit?: number } = {}) {
     const agency = await this.agencies.publicAgency(slug);
     const a = await this.prisma.agencyProfile.findUniqueOrThrow({ where: { slug } });
-    const rows = await this.prisma.propertyListing.findMany({
-      where: { AND: [this.baseWhere(), { agencyId: a.id }] },
-      orderBy: { publishedAt: 'desc' },
-      take: 50,
-      include: { images: true, agentProfile: { select: { displayName: true, slug: true } }, agency: { select: { name: true, slug: true } } },
-    });
-    return { agency, listings: await Promise.all(rows.map((l) => this.publicCard(l))) };
+    return { agency, ...(await this.profileListings({ agencyId: a.id }, paging)) };
   }
 
   private async publicCard(l: Parameters<PropertiesService['card']>[0] & { agentProfile?: { displayName: string; slug: string } | null; agency?: { name: string; slug: string } | null }) {
