@@ -262,6 +262,8 @@ export interface ListingAssignment {
   id: string;
   status: ListingAssignmentStatus;
   agent: { id: string; displayName: string; slug: string } | null;
+  /** The agency this listing is under (compare `agency.id` with the agent's own `agencyId`). */
+  agency?: { id: string; name: string; slug: string } | null;
   assignedAt: string;
   acceptedAt: string | null;
   endedAt: string | null;
@@ -993,6 +995,11 @@ export const realEstateApi = {
     declineAssignment: (id: string) =>
       api.post<{ ok: boolean }>(`/real-estate-agent/assignments/${id}/decline`),
     analytics: () => api.get<AgentAnalytics>('/real-estate-agent/analytics'),
+    // put one of my listings under my agency / take it back out
+    assignListingToAgency: (listingId: string) =>
+      api.post<{ listingId: string; agencyId: string; assigned: true }>(`/real-estate-agent/listings/${listingId}/agency`),
+    unassignListingFromAgency: (listingId: string) =>
+      api.del<{ listingId: string; assigned: false }>(`/real-estate-agent/listings/${listingId}/agency`),
   },
 };
 

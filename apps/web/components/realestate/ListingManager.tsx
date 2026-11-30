@@ -19,6 +19,7 @@ import { PropertyForm } from './PropertyForm';
 import { ImageManager } from './ImageManager';
 import { DocumentManager } from './DocumentManager';
 import { RevokeAgentControl } from './RevokeAgentControl';
+import { AgencyListingControl, type AgentAgencyContext } from './AgencyListingControl';
 
 const EDITABLE: PropertyStatus[] = ['DRAFT', 'REJECTED', 'MORE_INFO_REQUIRED'];
 const SUBMITTABLE: PropertyStatus[] = ['DRAFT', 'REJECTED', 'MORE_INFO_REQUIRED'];
@@ -55,6 +56,7 @@ export function ListingManager({
   onForbidden,
   assignAgent,
   revokeAssignment,
+  agentAgency,
 }: {
   api: ManagerApi;
   listingId: string;
@@ -65,6 +67,8 @@ export function ListingManager({
   assignAgent?: (agentProfileId: string) => Promise<ManagedProperty>;
   /** Owner-only: end an assignment (PENDING or ACCEPTED). */
   revokeAssignment?: (assignmentId: string, reason?: string) => Promise<ManagedProperty>;
+  /** Agent-only: put this listing under the agent's own agency, or take it out. */
+  agentAgency?: AgentAgencyContext;
 }) {
   const [listing, setListing] = useState<ManagedProperty | null>(null);
   const [loading, setLoading] = useState(true);
@@ -196,6 +200,8 @@ export function ListingManager({
 
       <ImageManager lister={api} listing={l} onChanged={setListing} />
       <DocumentManager lister={api} listing={l} onChanged={setListing} />
+
+      {agentAgency && <AgencyListingControl listing={l} ctx={agentAgency} reload={load} />}
 
       {assignAgent && <AssignAgent onAssign={assignAgent} onChanged={setListing} listing={l} />}
 
