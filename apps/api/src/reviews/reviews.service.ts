@@ -199,9 +199,17 @@ export class ReviewsService {
    * query at 65535 parameters, so a large enough backlog would otherwise
    * make the sweep throw instead of degrade, failing exactly when there is
    * the most to clean up.
+   *
+   * `chunkSize` exists so a test can force multiple chunks against a
+   * handful of objects: the union-across-chunks is the one thing in this
+   * sweep that is silent, not loud, when broken — a dropped chunk's owned
+   * keys means its attached photos look orphaned and get deleted, with no
+   * error anywhere. Real callers never pass it.
    */
-  async sweepOrphanedMedia(olderThanHours: number): Promise<{ examined: number; deleted: string[] }> {
-    const CHUNK_SIZE = 1000;
+  async sweepOrphanedMedia(
+    olderThanHours: number,
+    chunkSize = 1000,
+  ): Promise<{ examined: number; deleted: string[] }> {
     const cutoff = new Date(Date.now() - olderThanHours * 60 * 60 * 1000);
     const objects = (await this.storage.listObjects('reviews/', 'private')).filter(
       (o) => o.lastModified < cutoff,
@@ -209,8 +217,8 @@ export class ReviewsService {
     if (objects.length === 0) return { examined: 0, deleted: [] };
 
     const ownedKeys = new Set<string>();
-    for (let i = 0; i < objects.length; i += CHUNK_SIZE) {
-      const chunk = objects.slice(i, i + CHUNK_SIZE);
+    for (let i = 0; i < objects.length; i += chunkSize) {
+      const chunk = objects.slice(i, i + chunkSize);
       const owned = await this.prisma.reviewMedia.findMany({
         where: { storageKey: { in: chunk.map((o) => o.key) } },
         select: { storageKey: true },

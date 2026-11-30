@@ -455,4 +455,43 @@ describe('ORPHANED-STORAGE-CLEANUP: sweeping review photos never attached to a r
     expect(result.deleted).not.toContain(freshKey);
     expect(await storage.headObject(freshKey, 'private')).not.toBeNull();
   });
+
+  it('with chunkSize forced to 1, an attached photo in a later chunk than an orphan still survives — the owned-key set is a UNION across chunks, not whichever chunk ran last', async () => {
+    const o = await seedFulfilled('DELIVERY');
+
+    // Crafted keys so sort order (ListObjectsV2 returns keys in ascending
+    // byte order) is known regardless of the real cuid/UUID segments
+    // everything else in this suite uses: '!' (0x21) sorts before any
+    // digit/lowercase letter, '~' (0x7e) sorts after all of them.
+    const earlyOrphanKey = `reviews/!!!chunk-test-early-orphan/orphan.jpg`;
+    const lateOrphanKey = `reviews/~~~chunk-test-late-orphan/orphan.jpg`;
+    await storage.putObject(earlyOrphanKey, JPEG, 'image/jpeg', 'private');
+    await storage.putObject(lateOrphanKey, JPEG, 'image/jpeg', 'private');
+
+    // The attached photo must go through the real upload + create path so
+    // its ReviewMedia row is real; its cuid/UUID-based key sorts strictly
+    // between the two crafted orphan keys above.
+    const attached = await uploadRaw(o.customerCookies, 'attached.jpg');
+    expect(attached.status).toBe(201);
+    const attachedKey = attached.body.key as string;
+    const review = await post(o.customerCookies, 'reviews', {
+      subjectType: 'PRODUCT',
+      contextId: o.orderItemId,
+      rating: 4,
+      body: 'Sits between two chunks; must not be swept.',
+      mediaKeys: [attachedKey],
+    });
+    expect(review.status).toBe(201);
+    expect(earlyOrphanKey < attachedKey && attachedKey < lateOrphanKey).toBe(true);
+
+    // chunkSize: 1 forces every listed object — including the two crafted
+    // orphans and the attached photo — into its own single-key ownership
+    // query, so the attached photo's own chunk is neither the first nor
+    // the last processed.
+    const result = await reviews.sweepOrphanedMedia(0, 1);
+    expect(result.deleted).toContain(earlyOrphanKey);
+    expect(result.deleted).toContain(lateOrphanKey);
+    expect(result.deleted).not.toContain(attachedKey);
+    expect(await storage.headObject(attachedKey, 'private')).not.toBeNull();
+  });
 });
