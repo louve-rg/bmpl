@@ -61,3 +61,12 @@ export function listingsView(data: PagedResponse): ProfileListingsView {
     counted,
   };
 }
+
+/** "Showing 1–50 of 130"; a one-row range reads "Showing 51 of 51", not "51–51". Empty page: null. */
+export function rangeLabel(view: ProfileListingsView): string | null {
+  const { rows, page, pageSize, total } = view;
+  if (!view.counted || total <= 0 || rows.length === 0) return null;
+  const from = (page - 1) * pageSize + 1;
+  const to = (page - 1) * pageSize + rows.length;
+  return from === to ? `Showing ${from} of ${total}` : `Showing ${from}–${to} of ${total}`;
+}

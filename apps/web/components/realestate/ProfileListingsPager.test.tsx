@@ -48,6 +48,12 @@ describe('ProfileListingsPager', () => {
     expect(h.textContent).toContain('Showing 1–7 of 7');
     expect(h.querySelector('nav')).toBeNull();
   });
+  it('a single-row last page reads "Showing 51 of 51", not "51–51"', () => {
+    const h = mount('agents', 'jo', { items: rows(1), listings: rows(1), total: 51, page: 2, pageSize: 50 });
+    const p = h.querySelector('p');
+    expect(p?.textContent).toBe('Showing 51 of 51');
+    expect(h.textContent).not.toContain('51–51');
+  });
   it('renders nothing when the API sent no total', () => {
     const h = mount('agents', 'jo', { listings: rows(5) });
     expect(h.innerHTML).toBe('');
