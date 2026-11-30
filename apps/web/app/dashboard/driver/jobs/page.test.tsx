@@ -240,7 +240,11 @@ describe('DriverJobsPage — unclaimed rows appended to Available (EDW-P3)', () 
   });
 
   it('claims via claim.claimPath — never a path built from the job id — and navigates to the resulting job', async () => {
-    apiPost.mockResolvedValue({ id: 'won1' });
+    // The real response shape from UnclaimedJobsService.claimLeg — { ok,
+    // legId, courierStatus }, never `id` — so this proves the redirect uses
+    // the leg's own id (already known as job.id), not a field the leg route
+    // does not return.
+    apiPost.mockResolvedValue({ ok: true, legId: 'leg-claim', courierStatus: 'ASSIGNED' });
     const { container } = await renderAvailablePage([claimRow()]);
     const button = Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'Claim this job')!;
     await act(async () => {
@@ -249,7 +253,7 @@ describe('DriverJobsPage — unclaimed rows appended to Available (EDW-P3)', () 
       await Promise.resolve();
     });
     expect(apiPost).toHaveBeenCalledWith('/driver/jobs/leg-claim/claim');
-    expect(router.push).toHaveBeenCalledWith('/dashboard/driver/shipping/won1');
+    expect(router.push).toHaveBeenCalledWith('/dashboard/driver/shipping/leg-claim');
   });
 
   it('on a 409, removes the row and shows a plain notice rather than an error', async () => {

@@ -157,7 +157,10 @@ describe('ClaimableJobsPage — courier-leg rows (EDW-P3)', () => {
   });
 
   it('claims via claim.claimPath and navigates to the shipping detail route for a courier leg', async () => {
-    apiPost.mockResolvedValue({ id: 'leg1' });
+    // The real response shape from UnclaimedJobsService.claimLeg — { ok,
+    // legId, courierStatus }, never `id` — so this proves the redirect uses
+    // job.id, not a field the leg route does not return.
+    apiPost.mockResolvedValue({ ok: true, legId: 'leg1', courierStatus: 'ASSIGNED' });
     const { container } = await renderPage([legJob()]);
     const button = Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'Claim this job')!;
     await act(async () => {
