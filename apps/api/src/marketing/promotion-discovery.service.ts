@@ -86,7 +86,9 @@ export class PromotionDiscoveryService {
     const now = new Date();
     const placementEligible: Prisma.PromotionPlacementWhereInput = {
       placement,
-      ...(categoryId ? { categoryId } : {}),
+      // A placement assigned to one category serves only that category's page; with no category named, only
+      // placements that have none (global slots) match, so a category-scoped ad cannot leak into the unscoped slot.
+      categoryId: categoryId ?? null,
       isActive: true,
       AND: [
         { OR: [{ startAt: null }, { startAt: { lte: now } }] },
