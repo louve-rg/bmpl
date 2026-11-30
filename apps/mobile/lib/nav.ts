@@ -3,8 +3,9 @@
  *
  * The role CHECK is @bmpl/authorization (`hasAnyApprovedRole`) — the same
  * primitive the API guards call. This file adds only the presentation list:
- * which audience sections exist and which roles surface each, mirroring the
- * web dashboard's grouping (apps/web/lib/dashboard-nav-items.ts).
+ * which audience sections exist. WHICH ROLES surface each comes from
+ * `SECTION_ROLES` in @bmpl/shared — the same table web's sidebar uses — so the
+ * two cannot disagree.
  *
  * Two rules the tests pin:
  *  1. A section is visible when the user holds ANY of its roles APPROVED —
@@ -14,14 +15,16 @@
  *     API stays authoritative and re-checks every request.
  */
 import { hasAnyApprovedRole, type AuthzSubject } from '@bmpl/authorization';
-import { ROLE_STATUSES, type RoleCode, type RoleStatus } from '@bmpl/shared';
+import { ROLE_STATUSES, SECTION_ROLES, type RoleCode, type RoleSectionId, type RoleStatus } from '@bmpl/shared';
 
 export type SectionId = 'customer' | 'driver' | 'connect' | 'realestate';
 
 export interface NavSection {
   id: SectionId;
   title: string;
-  /** Roles that surface this section. Required and non-empty: an empty list would mean "nobody". */
+  /** The shared catalog entry whose roles surface this section. */
+  sectionId: RoleSectionId;
+  /** Roles that surface this section (always SECTION_ROLES[sectionId], never hand-written). */
   requires: readonly RoleCode[];
   /**
    * The role that must be ACTIVE for this section's API calls to work, when
@@ -31,11 +34,19 @@ export interface NavSection {
   needsActiveRole?: RoleCode;
 }
 
+const section = (id: SectionId, title: string, sectionId: RoleSectionId, needsActiveRole?: RoleCode): NavSection => ({
+  id,
+  title,
+  sectionId,
+  requires: SECTION_ROLES[sectionId],
+  needsActiveRole,
+});
+
 export const NAV_SECTIONS: readonly NavSection[] = [
-  { id: 'customer', title: 'Shop', requires: ['CUSTOMER'] },
-  { id: 'driver', title: 'Driver', requires: ['DELIVERY_DRIVER'], needsActiveRole: 'DELIVERY_DRIVER' },
-  { id: 'connect', title: 'Belize Connect', requires: ['JOB_SEEKER'] },
-  { id: 'realestate', title: 'Real Estate', requires: ['PROPERTY_OWNER', 'REAL_ESTATE_AGENT'] },
+  section('customer', 'Shop', 'customer'),
+  section('driver', 'Driver', 'driver', 'DELIVERY_DRIVER'),
+  section('connect', 'Belize Connect', 'belize-connect'),
+  section('realestate', 'Real Estate', 'real-estate'),
 ];
 
 /** The slice of `MeView` the shell needs (status is a free-form string on the wire). */

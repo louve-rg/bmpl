@@ -1,3 +1,4 @@
+import { SECTION_ROLES, type RoleSectionId } from '@bmpl/shared';
 import type { RoleGatedGroup } from './dashboard-nav';
 
 /**
@@ -228,20 +229,31 @@ const MARKETING_NAV: NavItem[] = [
  * `useTerminalMembership` (TERM-11), the same override shape MDF-526 built
  * for Carrier.
  */
+/**
+ * Which shared section each group's `requires` comes from. The roles live in
+ * @bmpl/shared (SECTION_ROLES) so web and mobile cannot disagree about who sees
+ * what; only the heading, items and order are web's own.
+ */
+export const ROLE_GROUP_SECTION: Record<string, RoleSectionId> = {};
+function group(heading: string, section: RoleSectionId, items: NavItem[]): RoleGatedGroup<NavItem> {
+  ROLE_GROUP_SECTION[heading] = section;
+  return { heading, items, requires: SECTION_ROLES[section] };
+}
+
 export const ROLE_GROUPS: ReadonlyArray<RoleGatedGroup<NavItem>> = [
-  { heading: 'Belize Connect', items: JOBS_NAV, requires: ['JOB_SEEKER'] },
-  { heading: 'Real Estate', items: REALESTATE_NAV, requires: ['PROPERTY_OWNER', 'REAL_ESTATE_AGENT'] },
-  { heading: 'Driver', items: DRIVER_NAV, requires: ['DELIVERY_DRIVER'] },
-  { heading: 'Passenger Driver', items: PASSENGER_DRIVER_NAV, requires: ['PASSENGER_DRIVER'] },
-  { heading: 'Passenger Operator', items: PASSENGER_OPERATOR_NAV, requires: ['PASSENGER_PROVIDER'] },
-  { heading: 'Carrier', items: SHIPPING_PROVIDER_NAV, requires: ['SHIPPING_PROVIDER'] },
-  { heading: 'Terminal', items: TERMINAL_NAV, requires: [] },
-  { heading: 'Vendor', items: VENDOR_NAV, requires: ['VENDOR'] },
-  { heading: 'Employer', items: EMPLOYER_NAV, requires: ['EMPLOYER'] },
-  { heading: 'Property Owner', items: PROPERTY_OWNER_NAV, requires: ['PROPERTY_OWNER'] },
-  { heading: 'Real-Estate Agent', items: AGENT_NAV, requires: ['REAL_ESTATE_AGENT'] },
+  group('Belize Connect', 'belize-connect', JOBS_NAV),
+  group('Real Estate', 'real-estate', REALESTATE_NAV),
+  group('Driver', 'driver', DRIVER_NAV),
+  group('Passenger Driver', 'passenger-driver', PASSENGER_DRIVER_NAV),
+  group('Passenger Operator', 'passenger-operator', PASSENGER_OPERATOR_NAV),
+  group('Carrier', 'carrier', SHIPPING_PROVIDER_NAV),
+  group('Terminal', 'terminal', TERMINAL_NAV),
+  group('Vendor', 'vendor', VENDOR_NAV),
+  group('Employer', 'employer', EMPLOYER_NAV),
+  group('Property Owner', 'property-owner', PROPERTY_OWNER_NAV),
+  group('Real-Estate Agent', 'real-estate-agent', AGENT_NAV),
   // Marketing tools are available to any approved business role.
-  { heading: 'Marketing', items: MARKETING_NAV, requires: ['VENDOR', 'EMPLOYER', 'PROPERTY_OWNER', 'REAL_ESTATE_AGENT'] },
+  group('Marketing', 'marketing', MARKETING_NAV),
 ];
 
 /**
