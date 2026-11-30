@@ -22,7 +22,7 @@ export class JobReportsService {
   ) {}
 
   async report(actor: Actor, jobId: string, dto: JobReportInput) {
-    const job = await this.prisma.jobListing.findFirst({ where: { id: jobId, status: 'PUBLISHED' }, select: { id: true, title: true } });
+    const job = await this.prisma.jobListing.findFirst({ where: { id: jobId, status: 'PUBLISHED', employerProfile: { isTest: false } }, select: { id: true, title: true } });
     if (!job) throw new NotFoundException('Job not found.');
     try {
       await this.prisma.jobReport.create({ data: { jobId, reporterId: actor.userId, reason: dto.reason, note: dto.note ?? null } });

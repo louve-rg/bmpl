@@ -158,11 +158,12 @@ export class JobDiscoveryService {
     return { saved: false };
   }
   async savedIds(userId: string) {
-    const rows = await this.prisma.savedJob.findMany({ where: { userId }, select: { jobId: true } });
+    // A job saved before its employer was flagged as a simulation account is no longer the seeker's to see.
+    const rows = await this.prisma.savedJob.findMany({ where: { userId, job: { employerProfile: { isTest: false } } }, select: { jobId: true } });
     return { jobIds: rows.map((r) => r.jobId) };
   }
   async listSaved(userId: string) {
-    const rows = await this.prisma.savedJob.findMany({ where: { userId }, orderBy: { createdAt: 'desc' }, take: 200, include: { job: { include: { employerProfile: { select: { companyName: true, slug: true } } } } } });
+    const rows = await this.prisma.savedJob.findMany({ where: { userId, job: { employerProfile: { isTest: false } } }, orderBy: { createdAt: 'desc' }, take: 200, include: { job: { include: { employerProfile: { select: { companyName: true, slug: true } } } } } });
     return {
       items: rows.map((r) => {
         const j = r.job;
@@ -180,7 +181,7 @@ export class JobDiscoveryService {
     return { ok: true };
   }
   async listRecentlyViewed(userId: string) {
-    const rows = await this.prisma.recentlyViewedJob.findMany({ where: { userId }, orderBy: { viewedAt: 'desc' }, take: RECENTLY_VIEWED_JOBS_MAX, include: { job: { include: { employerProfile: { select: { companyName: true, slug: true } } } } } });
+    const rows = await this.prisma.recentlyViewedJob.findMany({ where: { userId, job: { employerProfile: { isTest: false } } }, orderBy: { viewedAt: 'desc' }, take: RECENTLY_VIEWED_JOBS_MAX, include: { job: { include: { employerProfile: { select: { companyName: true, slug: true } } } } } });
     return {
       items: rows
         .filter((r) => r.job.status === 'PUBLISHED')

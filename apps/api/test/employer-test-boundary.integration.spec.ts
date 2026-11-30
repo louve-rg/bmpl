@@ -172,3 +172,93 @@ describe('BMPL-148: employer delete', () => {
     expect((await del(adminCookies, 'admin/jobs/employers/nonexistent00000000000000')).status).toBe(404);
   });
 });
+
+describe('JOBS-ISTEST-BOUNDARY: the boundary holds on counts, related jobs, saved lists and promotions', () => {
+  const setTest = (id: string, isTest: boolean) => patch(adminCookies, `admin/jobs/employers/${id}/test-mode`, { isTest });
+
+  it('public totals count only real employers; the number and the rows agree', async () => {
+    const real = await makeEmployer(`CountReal ${uniq()}`);
+    const sim = await makeEmployer(`CountSim ${uniq()}`);
+    expect((await setTest(sim.employerProfileId, true)).status).toBe(200);
+    await publishJob(real, `Counted ${uniq()}`);
+    await publishJob(sim, `Simulated ${uniq()}`);
+    const search = await guest('jobs');
+    const realPublished = await ctx.prisma.jobListing.count({ where: { status: 'PUBLISHED', employerProfile: { approvalStatus: 'APPROVED', isTest: false } } });
+    const allPublished = await ctx.prisma.jobListing.count({ where: { status: 'PUBLISHED', employerProfile: { approvalStatus: 'APPROVED' } } });
+    expect(allPublished).toBeGreaterThan(realPublished); // a simulation job exists, so a leaking total would differ
+    expect(search.body.total).toBe(realPublished);
+    const dir = await guest('jobs/companies');
+    expect(dir.body.total).toBe(await ctx.prisma.employerProfile.count({ where: { approvalStatus: 'APPROVED', isTest: false } }));
+    expect(dir.body.items.find((c: { slug: string }) => c.slug === real.slug).openJobCount).toBe(1);
+  });
+
+  it('a simulation job is not offered as a related job on a real job page', async () => {
+    const real = await makeEmployer(`RelReal ${uniq()}`);
+    const sibling = await makeEmployer(`RelSibling ${uniq()}`);
+    const sim = await makeEmployer(`RelSim ${uniq()}`);
+    expect((await setTest(sim.employerProfileId, true)).status).toBe(200);
+    const page = await publishJob(real, `Page ${uniq()}`);
+    const realSibling = await publishJob(sibling, `Sibling ${uniq()}`); // same district: the control that related jobs DO appear
+    const simJob = await publishJob(sim, `SimRelated ${uniq()}`);
+    const detail = await guest(`jobs/${page.slug}`);
+    expect(detail.status).toBe(200);
+    const ids = detail.body.related.map((j: { id: string }) => j.id);
+    expect(ids).toContain(realSibling.jobId);
+    expect(ids).not.toContain(simJob.jobId);
+  });
+
+  it('a job saved or viewed before its employer was flagged disappears from the seeker lists, and returns if unflagged', async () => {
+    const emp = await makeEmployer(`SaveCo ${uniq()}`);
+    const job = await publishJob(emp, `Saved ${uniq()}`);
+    const seeker = await register(`sv_${uniq()}@example.bz`);
+    expect((await post(seeker.cookies, `job-seeker/saved/${job.jobId}`)).status).toBeLessThan(300);
+    expect((await post(seeker.cookies, `job-seeker/recently-viewed/${job.jobId}`)).status).toBeLessThan(300);
+    const ids = async () => ({
+      saved: (await get(seeker.cookies, 'job-seeker/saved')).body.items.map((i: { jobId: string }) => i.jobId),
+      savedIds: (await get(seeker.cookies, 'job-seeker/saved/ids')).body.jobIds,
+      viewed: (await get(seeker.cookies, 'job-seeker/recently-viewed')).body.items.map((i: { id: string }) => i.id),
+    });
+    const before = await ids();
+    expect(before.saved).toContain(job.jobId);
+    expect(before.savedIds).toContain(job.jobId);
+    expect(before.viewed).toContain(job.jobId);
+    expect((await setTest(emp.employerProfileId, true)).status).toBe(200);
+    const flagged = await ids();
+    expect(flagged.saved).not.toContain(job.jobId);
+    expect(flagged.savedIds).not.toContain(job.jobId);
+    expect(flagged.viewed).not.toContain(job.jobId);
+    expect((await setTest(emp.employerProfileId, false)).status).toBe(200);
+    expect((await ids()).saved).toContain(job.jobId); // nothing was deleted, only hidden
+  });
+
+  it('a seeker cannot report a simulation job', async () => {
+    const emp = await makeEmployer(`RepCo ${uniq()}`);
+    const job = await publishJob(emp, `Reportable ${uniq()}`);
+    const seeker = await register(`rp_${uniq()}@example.bz`);
+    const body = { reason: 'SCAM', note: 'looks wrong' };
+    expect((await post(seeker.cookies, `job-seeker/report/${job.jobId}`, body)).status).toBeLessThan(300); // control: a real job can be reported
+    const sim = await makeEmployer(`RepSim ${uniq()}`);
+    expect((await setTest(sim.employerProfileId, true)).status).toBe(200);
+    const simJob = await publishJob(sim, `SimReportable ${uniq()}`);
+    expect((await post(seeker.cookies, `job-seeker/report/${simJob.jobId}`, body)).status).toBe(404);
+  });
+
+  it.each([['JOB'], ['EMPLOYER']] as const)('a promotion targeting a simulation employer (%s) does not serve on the homepage, and serves again once unflagged', async (kind) => {
+    const emp = await makeEmployer(`PromoCo ${kind} ${uniq()}`);
+    const job = await publishJob(emp, `Promoted ${uniq()}`);
+    const target = kind === 'JOB' ? { targetType: 'JOB', jobListingId: job.jobId } : { targetType: 'EMPLOYER', employerProfileId: emp.employerProfileId };
+    const c = await post(emp.cookies, 'business/marketing/promotions', { type: kind === 'JOB' ? 'FEATURED_JOB' : 'HOMEPAGE_BANNER', title: `Promo ${uniq()}`, targets: [target] });
+    expect(c.status).toBe(201);
+    const id = c.body.id as string;
+    expect((await post(emp.cookies, `business/marketing/promotions/${id}/submit`)).status).toBeLessThan(300);
+    expect((await post(adminCookies, `admin/marketing/promotions/${id}/moderate`, { action: 'APPROVE' })).status).toBe(201);
+    expect((await post(adminCookies, `admin/marketing/promotions/${id}/placements`, { placement: 'HOMEPAGE_FEATURED_JOBS' })).status).toBeLessThan(300);
+    const served = async () => ((await guest('marketing/homepage')).body.featuredJobs as Array<{ id: string }>).some((p) => p.id === id);
+    expect(await served()).toBe(true); // control: a real employer's promotion serves
+    expect((await setTest(emp.employerProfileId, true)).status).toBe(200);
+    expect(await served()).toBe(false);
+    expect((await guest(`marketing/promotions/${id}`)).status).toBe(404); // nor by its direct id
+    expect((await setTest(emp.employerProfileId, false)).status).toBe(200);
+    expect(await served()).toBe(true);
+  });
+});
