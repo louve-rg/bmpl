@@ -7,12 +7,8 @@ import { api, type ApiError } from '../../../../../lib/api';
 import { tripMapPoints } from '../../../../../lib/trip-map';
 import { formatWindow } from '../../../../../lib/availability-window';
 import { uploadFile } from '../../../../../lib/uploads';
-import {
-  isExceptionBlocked,
-  pickupPhotoSection,
-  reportIssueState,
-  showsOwnHandoffCode,
-} from '../../../../../lib/driver-shipping-job';
+import { driverLegAction, isExceptionBlocked, showsOwnHandoffCode } from '@bmpl/shared';
+import { pickupPhotoSection, reportIssueState } from '../../../../../lib/driver-shipping-job';
 import {
   Alert,
   Badge,
@@ -59,7 +55,7 @@ import { ExpandableRouteMap } from '../../../../../components/maps/ExpandableRou
  * authorized staff resolve it. apps/api owns the actual guard on the
  * transition endpoints; this screen's job is only to stop offering a control
  * the API is about to refuse, and say why — see `isExceptionBlocked` in
- * lib/driver-shipping-job.ts for the `legStatus` field this reads (additive,
+ * @bmpl/shared (driver-leg-actions.ts) for the `legStatus` field this reads (additive,
  * degrades to today's unblocked behaviour while absent). No timeframe or
  * promise about what happens next is stated.
  *
@@ -144,7 +140,7 @@ interface ShippingJob {
    * The shipment layer's own view of this leg (PENDING/READY/IN_PROGRESS/
    * EXCEPTION) — distinct from `status` above, which is the driver's
    * `courierStatus` view of the same row. Optional/additive: see
-   * `isExceptionBlocked` in lib/driver-shipping-job.ts.
+   * `isExceptionBlocked` in @bmpl/shared (driver-leg-actions.ts).
    */
   legStatus?: string | null;
   /**
@@ -175,55 +171,6 @@ interface ShippingJob {
 
 const money = (minor: number) => `$${(minor / 100).toFixed(2)}`;
 const errMessage = (e: unknown) => (e as ApiError)?.message ?? 'Something went wrong.';
-
-/**
- * Which endpoint the primary button posts to, given where the job is.
- *
- * MDF-560: pickup's code requirement is conditional (`requiresPickupPin`,
- * read off the job — a leg can legitimately have none), unlike handoff's,
- * which is unconditional (every leg has a receiving end). `needsReceivedBy`
- * mirrors that: only handoff's schema (`legHandoffSchema`) has a
- * `receivedByName` field at all — pickup's (`legPickupSchema`) is pin-only,
- * so a pickup confirmation must never send that field.
- *
- * EDW-P4 (Edward, client-reported): `DRIVER_ACCEPTED` and `ARRIVING` are each
- * shared by two very different moments for the SAME courier — a door leg,
- * where the courier genuinely enters someone else's code, and a terminal
- * leg, where `showsOwnHandoffCode` (lib/driver-shipping-job.ts) already shows
- * the courier his OWN code to present. Only `jobKind` tells those apart (see
- * that function's own doc). Both terminal cases return no action at all here
- * — not because there's nothing happening, but because the thing that
- * happens next is terminal staff's own "Record handoff" / "Release to
- * courier" action (apps/web/app/dashboard/terminal/page.tsx), never this
- * screen's. For LAST_MILE/DRIVER_ACCEPTED this also matches the API's own
- * unconditional refusal (shipment-driver.service.ts: a leg held at a hub
- * 400s `/pickup` regardless of pin) — asserted here defensively rather than
- * trusted to `requiresPickupPin` alone, which was never scoped to this case.
- * FIRST_MILE/ARRIVING has no equivalent backend guard yet (reported to
- * god/Pam, not fixed here — apps/api is out of scope for this change).
- */
-function actionFor(
-  jobKind: 'FIRST_MILE' | 'LAST_MILE',
-  status: string,
-  requiresPickupPin: boolean,
-): { path: string; needsCode?: boolean; needsReceivedBy?: boolean } | null {
-  switch (status) {
-    case 'ASSIGNED':
-      return { path: 'accept' };
-    case 'DRIVER_ACCEPTED':
-      if (jobKind === 'LAST_MILE') return null;
-      return { path: 'pickup', needsCode: requiresPickupPin };
-    case 'PICKUP_CONFIRMED':
-      return { path: 'in-transit' };
-    case 'IN_TRANSIT':
-      return { path: 'arriving' };
-    case 'ARRIVING':
-      if (jobKind === 'FIRST_MILE') return null;
-      return { path: 'handoff', needsCode: true, needsReceivedBy: true };
-    default:
-      return null;
-  }
-}
 
 function PlaceBlock({
   step,
@@ -385,8 +332,8 @@ export default function DriverShippingJobPage() {
   }, [job?.id, job?.jobKind, job?.status]);
 
   const blocked = job ? isExceptionBlocked(job) : false;
-  const action =
-    job && !blocked ? actionFor(job.jobKind, job.status, job.requiresPickupPin ?? false) : null;
+  // Which control to offer is decided in @bmpl/shared (driverLegAction), which also returns null while an exception blocks the leg.
+  const action = job ? driverLegAction(job) : null;
   const photoSection = job ? pickupPhotoSection(job, action !== null) : 'hidden';
   const reportState = job ? reportIssueState(job.status, reportedReason !== null) : 'unavailable';
   // EDW-P4: true for exactly the two terminal "present, don't type" moments

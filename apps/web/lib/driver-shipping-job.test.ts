@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { pickupPhotoSection, reportIssueState, showsOwnHandoffCode } from './driver-shipping-job';
+import { showsOwnHandoffCode } from '@bmpl/shared';
+import { pickupPhotoSection, reportIssueState } from './driver-shipping-job';
 
 describe('pickupPhotoSection', () => {
   it('is hidden before the driver has accepted — nothing to photograph at a door you have not committed to', () => {
