@@ -499,13 +499,13 @@ export class PropertiesService {
     return this.managedDetail(actor, listingId);
   }
 
-  /**
+/**
    * Owner ends an assignment (MDF-1306): a PENDING invite is withdrawn, an ACCEPTED agent is removed and the
    * listing returns to the owner. Mirrors assignAgent's standing: owner-only, and no publishable check, so an
    * owner can always end the relationship, even when the owner or the agent is suspended (the stuck case).
    * Open viewings and enquiries are neither blocked on nor cancelled: they hang off the listing, not the agent,
    * and the owner always has manage access, so they fall to the owner.
-   */
+ */
   async revokeAssignment(actor: Actor, listingId: string, assignmentId: string, dto: RevokeAssignmentInput) {
     const ctx = await this.requireManageable(actor, listingId);
     if (ctx.role !== 'OWNER') throw new ForbiddenException('Only the listing owner can revoke an agent.');
@@ -528,12 +528,12 @@ export class PropertiesService {
     return this.managedDetail(actor, listingId);
   }
 
-  /**
+/**
    * An agent who no longer represents a listing keeps READ of the enquiry threads they were already in (their
    * record of the conversation, as a reassigned driver keeps theirs under M17 s4) but can no longer SEND to the
    * enquirer. The participant row is kept (history stays attributed); only canSend is cleared. Scoped to this
    * listing's enquiry threads and to the LISTER role of the given users.
-   */
+ */
   private async stopEnquirySendFor(listingId: string, userIds: string[]) {
     if (!userIds.length) return;
     const enquiries = await this.prisma.propertyEnquiry.findMany({ where: { listingId }, select: { id: true } });
@@ -544,11 +544,11 @@ export class PropertiesService {
     });
   }
 
-  /**
+/**
    * The thread handover: when the lister of a listing changes, every not-yet-closed enquiry thread gets the new
    * lister as a participant (so they are notified of the enquirer's next message, which a participant row is
    * what notifyOthers keys on) and one neutral SYSTEM line. Best effort; never throws, and in-app only.
-   */
+ */
   private async handOverEnquiryThreads(listingId: string, newListerUserId: string, text: string) {
     const enquiries = await this.prisma.propertyEnquiry.findMany({ where: { listingId, status: { not: 'CLOSED' } }, select: { id: true, enquirerId: true } });
     for (const e of enquiries) await this.messaging.postPropertyEnquirySystem(e.id, newListerUserId, e.enquirerId, text);
