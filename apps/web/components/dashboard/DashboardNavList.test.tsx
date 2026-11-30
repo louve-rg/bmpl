@@ -76,9 +76,12 @@ async function mount(me: MeView) {
   await act(async () => {
     root!.render(<DashboardNavList me={me} unread={0} />);
   });
+  // Let every chained call the nav makes settle before the test continues. usePropertySeekerActivity
+  // keeps a module-level in-flight request that only clears when it settles; if a test ends first,
+  // the next test's mount shares the previous test's (stale) request. Microtask turns, not timers,
+  // so it also works under vi.useFakeTimers().
   await act(async () => {
-    await Promise.resolve();
-    await Promise.resolve();
+    for (let i = 0; i < 25; i++) await Promise.resolve();
   });
   return container;
 }
@@ -580,9 +583,22 @@ describe('DashboardNavList — seeker Real Estate group (MDF-1311)', () => {
   });
 
   it('renders the nav before the call resolves', async () => {
-    apiGet.mockImplementation(() => new Promise(() => {}));
+    // usePropertySeekerActivity keeps ONE module-level in-flight request that is only cleared when
+    // it settles. A call that never resolves would leave it pending for every later test in this
+    // file (order-dependent failures under --sequence.shuffle), so hold the call open, assert,
+    // then release it and let it settle.
+    // The hook may chain a second call once the first settles, so keep every pending resolver and
+    // drain them all.
+    const pending: Array<(v: unknown) => void> = [];
+    apiGet.mockImplementation(() => new Promise((r) => { pending.push(r); }));
     const c = await mount(meWith(driver));
     expect(c.textContent).toMatch(/Overview/);
     expect(c.textContent).not.toMatch(/Saved Properties/);
+    await act(async () => {
+      for (let i = 0; i < 10; i++) {
+        while (pending.length) pending.shift()!({ listingIds: [], items: [] });
+        await Promise.resolve();
+      }
+    });
   });
 });
