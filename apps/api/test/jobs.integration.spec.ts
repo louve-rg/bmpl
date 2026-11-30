@@ -207,7 +207,7 @@ describe('applications: submit rules + pipeline + privacy', () => {
   it('blocks applications to closed/expired jobs and supports withdraw', async () => {
     const emp = await makeEmployer();
     // expired job
-    const expired = await publishJob(emp, { deadline: new Date(Date.now() - 86400000) });
+    const expired = await publishJob(emp, { deadline: new Date(Date.now() - 3 * 86400000) });
     const seeker = await makeSeekerWithResume();
     expect((await post(seeker.cookies, 'job-seeker/applications', { jobId: expired.jobId, resumeId: seeker.resumeId, answers: [{ questionId: expired.questionId, text: 'x' }] })).status).toBe(400);
     // closed job

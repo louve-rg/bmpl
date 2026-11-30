@@ -1054,7 +1054,7 @@ export class TerminalService {
    * `findFirst` to do if a second slice ever asked for multi-company reads
    * there.
    */
-  async myActiveHubIds(userId: string): Promise<string[]> {
+  async myActiveHubIds(userId: string, onlyCompanyId?: string): Promise<string[]> {
     // Same existence check `myWorkspace` makes, same exception — a caller
     // with NO active membership anywhere is refused, same as `terminal/me`;
     // a genuine member with zero CURRENT grants gets an empty queue instead,
@@ -1066,7 +1066,8 @@ export class TerminalService {
     if (!hasMembership) throw new ForbiddenException('No active terminal company membership.');
     const grants = await this.prisma.terminalCompanyMemberLocation.findMany({
       where: {
-        member: { userId, status: 'ACTIVE', terminalCompany: { isActive: true } },
+        // onlyCompanyId narrows to ONE company's grants (a user can hold different roles in different companies).
+        member: { userId, status: 'ACTIVE', terminalCompany: { isActive: true }, ...(onlyCompanyId ? { terminalCompanyId: onlyCompanyId } : {}) },
         location: { isActive: true },
       },
       select: { location: { select: { hubId: true } } },
