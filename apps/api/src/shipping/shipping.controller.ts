@@ -657,7 +657,12 @@ export class AdminLogisticsController {
    * 263). Under logistics.read/logistics.manage — the same permission that
    * already governs hub configuration above, because hub hours are
    * operations configuring a terminal, not a vendor's self-service surface.
-   * No consumer reads these rows yet — configuration only, this round.
+   * Read, not just configured: ShipmentDispatchService.dispatchLeg DEFERS a
+   * FIRST_MILE leg whose destination hub is closed at the projected arrival
+   * instant (BMPL-287) — a dispatch gate, not a display — and the same
+   * resolution also feeds the customer-facing terminal picker, an active
+   * shipment's journey view, and the admin hours editor's own "right now"
+   * status line (#1052).
    */
   @RequirePermission('logistics.read')
   @Get('hubs/:id/hours')
