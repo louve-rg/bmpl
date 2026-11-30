@@ -9,8 +9,8 @@ import { Footer } from './Footer';
 /**
  * P3 defect fix: the footer's "Platform" links pointed at "/#services" or a
  * dead "#". MDF-110 finished the job: every remaining dead link is either a real
- * destination or removed. Privacy and Terms stay as "#" on purpose: they are
- * owner-gated legal pages, not ours to create or point anywhere.
+ * destination or removed. Privacy and Terms point at /privacy and /terms, which are
+ * placeholder pages pending owner-approved text (lib/legal-placeholder.ts).
  */
 
 let root: Root | null = null;
@@ -78,11 +78,12 @@ describe('Footer links', () => {
     expect(links.has('Contact')).toBe(false);
   });
 
-  it('leaves Privacy and Terms as the only "#" links, both owner-gated', () => {
+  it('links Privacy and Terms to their pages and leaves no "#" link', () => {
     const links = render();
     expect(links.get('Marketplace')).toBe('/products');
-    const dead = [...links].filter(([, href]) => href === '#').map(([label]) => label);
-    expect([...new Set(dead)].sort()).toEqual(['Privacy', 'Terms']);
+    expect(links.get('Privacy')).toBe('/privacy');
+    expect(links.get('Terms')).toBe('/terms');
+    expect([...links].filter(([, href]) => href === '#')).toEqual([]);
   });
 
   it('shows no social icons, because no BMPL account is verified in the repo', () => {
