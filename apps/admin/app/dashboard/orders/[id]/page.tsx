@@ -69,6 +69,12 @@ interface VendorOrder {
   originLocation?: { id: string; label: string } | null;
   // Present once the API reports reservation state (WS6); absent on an older API.
   reservation?: { state: string; itemsReserved: number };
+  // MDF-ADMIN-CONFIRM-PICKUP: context for the confirm-pickup override panel
+  // (#1065, orders.service.ts:1271-1272). Absent on an older cached read;
+  // readyForPickupAt is nullable (not yet marked ready). Both are
+  // informational only -- see AdminConfirmPickupPanel's docstring.
+  pickupPinAttempts?: number | null;
+  readyForPickupAt?: string | null;
 }
 interface AdminOrder {
   id: string;
@@ -99,7 +105,7 @@ export default function AdminOrderDetailPage() {
   const [order, setOrder] = useState<AdminOrder | null>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [canManage, setCanManage] = useState(false);
-  const [confirmingPickup, setConfirmingPickup] = useState<{ id: string; orderNumber: string } | null>(null);
+  const [confirmingPickup, setConfirmingPickup] = useState<{ id: string; orderNumber: string; pickupPinAttempts?: number | null; readyForPickupAt?: string | null } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -227,7 +233,13 @@ export default function AdminOrderDetailPage() {
                     permission this is gated on (orders.manage, the same /me read
                     this page already does for canManage). */}
                 {canManage && canOfferAdminConfirmPickup(vo, order.reservationsReleasedAt) && (
-                  <Button variant="outline" size="sm" onClick={() => setConfirmingPickup({ id: vo.id, orderNumber: vo.orderNumber })}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() =>
+                      setConfirmingPickup({ id: vo.id, orderNumber: vo.orderNumber, pickupPinAttempts: vo.pickupPinAttempts, readyForPickupAt: vo.readyForPickupAt })
+                    }
+                  >
                     Confirm pickup (admin)
                   </Button>
                 )}
@@ -287,6 +299,8 @@ export default function AdminOrderDetailPage() {
         <AdminConfirmPickupPanel
           vendorOrderId={confirmingPickup.id}
           orderNumber={confirmingPickup.orderNumber}
+          pickupPinAttempts={confirmingPickup.pickupPinAttempts}
+          readyForPickupAt={confirmingPickup.readyForPickupAt}
           onClose={() => setConfirmingPickup(null)}
           onConfirmed={async () => {
             setConfirmingPickup(null);

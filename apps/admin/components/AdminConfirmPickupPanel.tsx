@@ -60,20 +60,31 @@ import { Alert, Button, Field, Input, Textarea } from './ui';
  * (`canOfferAdminConfirmPickup` in the parent page) — in particular this
  * panel does NOT re-check pickup-PIN lockout state, because the server
  * itself does not gate the override on it (`adminConfirmPickup` never reads
- * `pickupPinAttempts`). The admin order API also does not currently expose
- * `pickupPinAttempts`/`readyForPickupAt` on a vendor-order (see
- * `shapeVendorOrder`, orders.service.ts) — if it ever does, that would be
- * informational context here, never a gate, same as #1061's custody line;
- * adding that field is an `apps/api` change and out of scope for this panel.
+ * `pickupPinAttempts`, pickup.service.ts:96-106). `pickupPinAttempts` and
+ * `readyForPickupAt` are now exposed on the admin order read (#1065,
+ * `orders.service.ts:1271-1272`) and are passed in below purely as display
+ * context — same convention as #1061's `custodyTransferred` on
+ * `ShipmentCancelPanel`: computed/read by the caller, rendered here, never
+ * read by the enable/disable logic for the confirm button. The lockout
+ * threshold shown is `PICKUP_PIN_MAX_ATTEMPTS` read directly from the
+ * server's own constant (`apps/api/src/orders/pickup.service.ts:19`), not a
+ * guess from UI copy that happens to mention "5" elsewhere.
  */
+const PICKUP_PIN_MAX_ATTEMPTS = 5; // apps/api/src/orders/pickup.service.ts:19 — informational only, never a gate here.
 export function AdminConfirmPickupPanel({
   vendorOrderId,
   orderNumber,
+  pickupPinAttempts,
+  readyForPickupAt,
   onClose,
   onConfirmed,
 }: {
   vendorOrderId: string;
   orderNumber: string;
+  /** Informational only -- see the component docstring. Never a gate on the button. Absent on an older cached read. */
+  pickupPinAttempts?: number | null;
+  /** Informational only -- see the component docstring. Never a gate on the button. Absent on an older cached read. */
+  readyForPickupAt?: string | null;
   onClose: () => void;
   onConfirmed: () => Promise<void>;
 }) {
@@ -85,6 +96,7 @@ export function AdminConfirmPickupPanel({
 
   const orderNumberMatches = typedOrderNumber.trim() === orderNumber;
   const check = pickupOverrideSchema.safeParse({ reason: reason.trim() });
+  const pinLockedOut = pickupPinAttempts != null && pickupPinAttempts >= PICKUP_PIN_MAX_ATTEMPTS;
 
   async function confirm() {
     if (!orderNumberMatches || !check.success) return;
@@ -123,6 +135,20 @@ export function AdminConfirmPickupPanel({
           <div className="space-y-4">
             <Alert tone="warning" title="This moves real money and real stock, and cannot be undone">
               <ul className="mt-1 list-disc space-y-1 pl-4">
+                <li>
+                  {pickupPinAttempts == null
+                    ? "This order's pickup PIN attempt count isn't available on this read."
+                    : pinLockedOut
+                      ? `The customer's pickup PIN is locked out (${pickupPinAttempts} of ${PICKUP_PIN_MAX_ATTEMPTS} wrong attempts) — this is the case this override exists for.`
+                      : `The customer's pickup PIN is NOT locked out yet (${pickupPinAttempts} of ${PICKUP_PIN_MAX_ATTEMPTS} wrong attempts). Confirming now bypasses a PIN that still works.`}
+                </li>
+                {readyForPickupAt !== undefined && (
+                  <li>
+                    {readyForPickupAt
+                      ? `Marked ready for pickup at ${new Date(readyForPickupAt).toLocaleString()}.`
+                      : 'Not yet marked ready for pickup by the vendor.'}
+                  </li>
+                )}
                 <li>Stock is finalized now: real on-hand inventory is decremented, the same as a genuine PIN-verified pickup.</li>
                 <li>Settlement runs immediately after — the vendor (and any driver earning tied to this order) gets paid out.</li>
                 <li>The customer and vendor are both notified the order was collected.</li>
