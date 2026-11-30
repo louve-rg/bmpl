@@ -141,3 +141,30 @@ describe('Operations console — email transport diagnostics (W8)', () => {
     expect(document.body.textContent).toMatch(/ops\.read/);
   });
 });
+
+/**
+ * ADMIN-UNGATED-UI-FIX: the audit log CSV link rendered unconditionally in
+ * the page header — audit.read is a different permission family from the
+ * rest of this page (ops.*), which is exactly why it had never been
+ * checked. The link itself is a plain <a href download>, not a fetch, so
+ * the test asserts the anchor's absence/presence rather than a requested
+ * URL.
+ */
+describe('Operations console — audit log CSV link gated on audit.read', () => {
+  it('without audit.read the download link is absent', async () => {
+    stubFetch({ provider: 'console', credentialPresent: true, canDeliver: false }, ['ops.read']);
+    await mount();
+
+    expect(document.body.textContent).not.toMatch(/Download audit log CSV/);
+    expect(document.querySelector('a[href="/api/admin/ops/audit.csv"]')).toBeNull();
+  });
+
+  it('with audit.read the download link renders, pointed at the CSV route', async () => {
+    stubFetch({ provider: 'console', credentialPresent: true, canDeliver: false }, ['ops.read', 'audit.read']);
+    await mount();
+
+    const link = document.querySelector('a[href="/api/admin/ops/audit.csv"]');
+    expect(link).not.toBeNull();
+    expect(link!.textContent).toMatch(/Download audit log CSV/);
+  });
+});
