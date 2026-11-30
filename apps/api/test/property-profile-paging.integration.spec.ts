@@ -59,7 +59,7 @@ describe('agent and agency pages page honestly (51 listings)', () => {
     expect(p1.status).toBe(200);
     expect(p1.body.total).toBe(51); // the old code had no total at all
     expect(p1.body.items).toHaveLength(50);
-    expect(p1.body.listings).toHaveLength(50);
+    expect(p1.body.listings).toBeUndefined(); // the one shape is `items`; the old duplicate is gone
     const p2 = await get(`${route}/${slug}?page=2`);
     expect(p2.body.total).toBe(51);
     expect(p2.body.items).toHaveLength(1); // the 51st listing, which the old take:50 could never return

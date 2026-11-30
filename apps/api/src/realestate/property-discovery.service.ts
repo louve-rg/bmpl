@@ -228,7 +228,6 @@ export class PropertyDiscoveryService {
    * Paging for a profile page's listings. The page is NEVER silently truncated: the caller always gets `total`,
    * counted with the SAME where-clause as the rows (one `where` const feeds both queries), so "N of M" is honest.
    * Same names and shape as publicSearch (`page`, `pageSize`, `total`, `items`); `limit` is bounded.
-   * `listings` repeats `items` for the pages that already read it.
    */
   private async profileListings(profileWhere: Prisma.PropertyListingWhereInput, paging: { page?: number; limit?: number }) {
     const page = Math.max(1, Math.floor(paging.page ?? 1) || 1);
@@ -245,7 +244,7 @@ export class PropertyDiscoveryService {
       this.prisma.propertyListing.count({ where }),
     ]);
     const items = await Promise.all(rows.map((l) => this.publicCard(l)));
-    return { total, page, pageSize, items, listings: items };
+    return { total, page, pageSize, items };
   }
 
   /** Public listings for an agent's page. */
