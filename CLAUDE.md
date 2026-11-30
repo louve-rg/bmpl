@@ -728,6 +728,25 @@ non-obvious technique from that same test: to force a fixture item into a
 a naive fixture would have put the guarded item first and passed against
 the broken code regardless.
 
+**The generalisation behind that practice, and behind two more incidents
+the same night: the SHAPE of an assertion, not its presence, decides
+whether a test can fail. "There is already a test for that" is not
+evidence — a test that cannot distinguish the broken state from the
+working one is a comment with a green tick.** Three worked examples, same
+night:
+- Pam, #1022 (above): a fixture ordering that let the guarded item land in
+  the first chunk regardless of whether the bug existed.
+- Kevin, #1031: asserting an insert fails with Postgres error `23502` proves
+  nothing by itself — that code fires for *any* missing `NOT NULL` column.
+  The proof is a **positive control**: the identical insert, plus the field
+  under test, succeeding — only the pair together shows which column was
+  actually missing.
+- Pam, #1035: an existing test asserted a signed URL's string contained
+  `"http"`. A signed URL for the **wrong bucket** also contains `"http"` —
+  the assertion was present, looked reasonable, and could never have
+  detected that defect. Replaced with a real fetch of the bytes, then
+  proved by reverting the fix and watching a genuine 404.
+
 **Stay in scope.** Do not refactor, rename, reformat or "tidy" code unrelated to
 your task. A scoped change that touches 6 files is reviewable; the same change
 buried in 200 files of drive-by cleanup is not. If you find unrelated problems,

@@ -287,6 +287,31 @@ returned `1`. **Always measure both directions yourself** —
 `git diff --name-only` before trusting either a stated count or a claim
 about what a branch contains.
 
+**`gh api .../actions/jobs/<id>/logs` can print NOTHING and still exit 0.**
+A job log containing terminal escape sequences (color codes — almost any
+real CI log) makes the CLI refuse to print it, but **the refusal message
+goes to stderr**, not stdout: `"the response contains terminal escape
+sequences; pass --allow-escape-sequences to output it anyway."` Redirect
+stdout to a file the ordinary way and you get a silent zero-byte file —
+indistinguishable from "the run hasn't produced a log yet," which
+`gh run view --log-failed` genuinely does say while a run is still
+incomplete. Those two different situations print the same nothing; this
+cost two full rounds of wrongly concluding "still in progress" one night.
+**The working recipe:**
+
+```bash
+gh api repos/<owner>/<repo>/actions/jobs/<id>/logs --allow-escape-sequences \
+  | sed -e 's/\x1b\[[0-9;]*[a-zA-Z]//g' -e 's/[^[:print:]\t]//g' > out.txt
+```
+
+To find which step failed with no log at all (fastest, and confirms which
+commit was actually measured):
+
+```bash
+gh api repos/<owner>/<repo>/actions/jobs/<id> \
+  --jq '.head_sha, (.steps[]|select(.conclusion=="failure")|.name)'
+```
+
 ---
 
 ## 5. Handing work back
