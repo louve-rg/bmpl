@@ -147,6 +147,10 @@ export type PropertyDocumentConfirmInput = z.infer<typeof propertyDocumentConfir
 export const assignAgentSchema = z.object({ agentProfileId: cuid, authorizationDocId: cuid.nullable().optional() });
 export type AssignAgentInput = z.infer<typeof assignAgentSchema>;
 
+/** Owner ends an agent assignment (a PENDING invite or the ACCEPTED agent). */
+export const revokeAssignmentSchema = z.object({ reason: z.string().trim().max(500).optional() });
+export type RevokeAssignmentInput = z.infer<typeof revokeAssignmentSchema>;
+
 // ===========================================================================
 // Enquiries / viewing requests / reports
 // ===========================================================================

@@ -16,6 +16,7 @@ import type {
   PropertyDocumentConfirmInput,
   PropertyImageConfirmInput,
   PropertyModerateInput,
+  RevokeAssignmentInput,
   PropertyOwnerStatusInput,
   UpdatePropertyInput,
 } from '@bmpl/validation';
@@ -496,6 +497,31 @@ export class PropertiesService {
     return this.managedDetail(actor, listingId);
   }
 
+  /**
+   * Owner ends an assignment (MDF-1306): a PENDING invite is withdrawn, an ACCEPTED agent is removed and the
+   * listing returns to the owner. Mirrors assignAgent's standing: owner-only, and no publishable check, so an
+   * owner can always end the relationship, even when the owner or the agent is suspended (the stuck case).
+   * Open viewings and enquiries are neither blocked on nor cancelled: they hang off the listing, not the agent,
+   * and the owner always has manage access, so they fall to the owner.
+   */
+  async revokeAssignment(actor: Actor, listingId: string, assignmentId: string, dto: RevokeAssignmentInput) {
+    const ctx = await this.requireManageable(actor, listingId);
+    if (ctx.role !== 'OWNER') throw new ForbiddenException('Only the listing owner can revoke an agent.');
+    const asn = await this.prisma.propertyListingAssignment.findFirst({ where: { id: assignmentId, listingId }, include: { agentProfile: { select: { userId: true } } } });
+    if (!asn) throw new NotFoundException('Assignment not found.');
+    if (asn.status !== 'PENDING' && asn.status !== 'ACCEPTED') throw new BadRequestException('This assignment has already ended.');
+    const clearsListing = asn.status === 'ACCEPTED' && ctx.listing.agentProfileId === asn.agentProfileId;
+    await this.prisma.$transaction([
+      this.prisma.propertyListingAssignment.update({ where: { id: assignmentId }, data: { status: 'ENDED', endedAt: new Date() } }),
+      ...(clearsListing
+        ? [this.prisma.propertyListing.update({ where: { id: listingId }, data: { agentProfileId: null, ...(asn.agencyId && ctx.listing.agencyId === asn.agencyId ? { agencyId: null } : {}) } })]
+        : []),
+    ]);
+    await this.audit.record({ action: 'PROPERTY_ASSIGNMENT_CHANGED', actorId: actor.userId, newValue: { listingId, assignmentId, agentProfileId: asn.agentProfileId, status: 'ENDED', by: 'OWNER', reason: dto.reason ?? null } });
+    if (asn.agentProfile) await this.notifications.createInApp({ userId: asn.agentProfile.userId, type: 'MARKETPLACE', category: 'PROPERTY', event: 'PROPERTY_ASSIGNMENT_ENDED', title: 'Assignment ended', body: `The owner ended your assignment on "${ctx.listing.title}".`, data: { listingId, assignmentId } });
+    return this.managedDetail(actor, listingId);
+  }
+
   /** Agent accepts a pending assignment → ACCEPTED + listing.agentProfileId set. */
   async acceptAssignment(actor: Actor, assignmentId: string) {
     const agent = await this.agents.requirePublishableAgent(actor.userId);
@@ -665,6 +691,7 @@ export class PropertiesService {
         statusHistory: { orderBy: { createdAt: 'asc' } },
         priceHistory: { orderBy: { createdAt: 'asc' } },
         assignments: { orderBy: { assignedAt: 'desc' }, include: { agentProfile: { select: { id: true, displayName: true, slug: true } } } },
+        _count: { select: { viewingRequests: { where: { status: { in: ['REQUESTED', 'PROPOSED', 'CONFIRMED', 'RESCHEDULED'] } } }, enquiries: { where: { status: 'OPEN' } } } },
         ownerProfile: { select: { id: true, legalName: true, displayName: true, phone: true, email: true } },
         agentProfile: { select: { id: true, displayName: true, slug: true } },
         agency: { select: { id: true, name: true, slug: true } },
@@ -720,6 +747,8 @@ export class PropertiesService {
       statusHistory: l.statusHistory.map((h) => ({ from: h.fromStatus, to: h.toStatus, note: h.note, at: h.createdAt })),
       priceHistory: l.priceHistory.map((p) => ({ priceMinor: n(p.priceMinor), currency: p.currency, at: p.createdAt })),
       assignments: l.assignments.map((a) => ({ id: a.id, status: a.status, agent: a.agentProfile, assignedAt: a.assignedAt, acceptedAt: a.acceptedAt, endedAt: a.endedAt })),
+      openViewingCount: l._count.viewingRequests,
+      openEnquiryCount: l._count.enquiries,
       owner: { id: l.ownerProfile.id, name: l.ownerProfile.displayName ?? l.ownerProfile.legalName, phone: l.ownerProfile.phone, email: l.ownerProfile.email },
       agent: l.agentProfile,
       agency: l.agency,

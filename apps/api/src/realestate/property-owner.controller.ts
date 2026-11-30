@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import {
   assignAgentSchema,
@@ -8,6 +8,7 @@ import {
   propertyDocumentConfirmSchema,
   propertyImageConfirmSchema,
   propertyOwnerStatusSchema,
+  revokeAssignmentSchema,
   updatePropertySchema,
   upsertPropertyOwnerProfileSchema,
   viewingTransitionSchema,
@@ -18,6 +19,7 @@ import {
   type PropertyDocumentConfirmInput,
   type PropertyImageConfirmInput,
   type PropertyOwnerStatusInput,
+  type RevokeAssignmentInput,
   type UpdatePropertyInput,
   type UpsertPropertyOwnerProfileInput,
   type ViewingTransitionInput,
@@ -87,6 +89,11 @@ export class PropertyOwnerController {
   @Post('listings/:id/assign-agent')
   assignAgent(@CurrentUser() u: AuthContext, @Param('id') id: string, @Body(ZodBody(assignAgentSchema)) b: AssignAgentInput) {
     return this.properties.assignAgent(this.actor(u), id, b);
+  }
+  @Post('listings/:id/assignments/:assignmentId/revoke')
+  @HttpCode(200)
+  revokeAssignment(@CurrentUser() u: AuthContext, @Param('id') id: string, @Param('assignmentId') assignmentId: string, @Body(ZodBody(revokeAssignmentSchema)) b: RevokeAssignmentInput) {
+    return this.properties.revokeAssignment(this.actor(u), id, assignmentId, b);
   }
 
   // ---- images (public bucket) ----

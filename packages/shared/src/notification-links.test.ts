@@ -118,6 +118,10 @@ describe('notificationHref — property owner', () => {
     );
   });
 
+  it('sends an agent whose assignment was ended to their assignments page, not to a listing they can no longer open', () => {
+    expect(notificationHref({ category: 'PROPERTY', event: 'PROPERTY_ASSIGNMENT_ENDED', data: { listingId: 'l1', assignmentId: 'as1' } }, 'AGENT')).toBe('/dashboard/real-estate-agent/assignments');
+  });
+
   it('opens the owner profile for an account-status event', () => {
     expect(notificationHref({ category: 'ACCOUNT', data: { propertyOwnerProfileId: 'o1' } }, 'OWNER')).toBe('/dashboard/property-owner/profile');
   });
