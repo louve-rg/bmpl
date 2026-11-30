@@ -243,6 +243,30 @@ describe('MDF-701 (TERM-HISTORY): GET /terminal/history', () => {
     expect(res.body.items).toHaveLength(0);
   });
 
+  /** ROLE-AUTHZ-VERDICT: MANAGER-only history must not widen to a company where the caller is only an OPERATOR. */
+  it('a user who is MANAGER at one company and only OPERATOR at another sees history of the first only', async () => {
+    const netA = await makeNetwork();
+    const companyA = await makeCompany(`Managed Co ${uniq()}`);
+    const locA = await addLocation(companyA.id, netA.originHubId);
+    const user = await inviteAndAccept(companyA.id, [locA.id], 'MANAGER');
+    const mine = await bookDoorToDoor(await fundedSender(), netA, 'Managed company parcel');
+
+    const netB = await makeNetwork();
+    const companyB = await makeCompany(`Operated Co ${uniq()}`);
+    const locB = await addLocation(companyB.id, netB.originHubId);
+    const member = await ctx.prisma.terminalCompanyMember.create({ data: { terminalCompanyId: companyB.id, userId: user.userId, memberRole: 'OPERATOR', status: 'ACTIVE' } });
+    await ctx.prisma.terminalCompanyMemberLocation.create({ data: { memberId: member.id, locationId: locB.id } });
+    const theirs = await bookDoorToDoor(await fundedSender(), netB, 'Operator-only company parcel');
+
+    const res = await get(user.cookies, 'terminal/history');
+    expect(res.status).toBe(200);
+    const ids = res.body.items.map((i: { shipmentId: string }) => i.shipmentId);
+    expect(ids).toContain(mine.id);
+    expect(ids).not.toContain(theirs.id);
+    // as an OPERATOR the same user still works company B's queue (capability preserved)
+    expect((await get(user.cookies, 'terminal/queue')).status).toBe(200);
+  });
+
   /**
    * P2-PARITY-API: same contradiction as the Lookup tab's own test
    * (terminal-lookup.integration.spec.ts) — AWAITING_PICKUP means two
