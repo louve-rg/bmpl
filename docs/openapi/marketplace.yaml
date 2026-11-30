@@ -1306,8 +1306,10 @@ paths:
     get: { tags: [Reviews], summary: "Fulfilled contexts the customer can still review", security: [{ cookieAuth: [] }], responses: { "200": { description: "[{ subjectType, contextId, label, orderNumber }]" }, "403": { $ref: "#/components/responses/Forbidden" } }, description: "Requires CUSTOMER role; delivery after DELIVERED, pickup after PICKED_UP" }
   /reviews/mine:
     get: { tags: [Reviews], summary: "The caller's own reviews (any status)", security: [{ cookieAuth: [] }], responses: { "200": { description: OK } }, description: "Requires CUSTOMER role" }
+  /reviews/media/upload:
+    post: { tags: [Reviews], summary: "Server-side review-photo upload (rate-limited)", security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: "{ key }" }, "400": { description: "Disallowed/sniffed type or oversize" } }, description: "Raw file bytes as the request body, not JSON — the caller-side alternative to presign below. JPEG/PNG/WebP, sniffed from the bytes; ≤5 per review" }
   /reviews/media/presign:
-    post: { tags: [Reviews], summary: "Presigned private PUT for a review photo (rate-limited)", security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: OK }, "400": { description: "Disallowed type" } }, description: "JPEG/PNG/WebP; ≤5 per review; body { fileName, contentType }" }
+    post: { tags: [Reviews], summary: "Presigned private PUT for a review photo (rate-limited)", security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: OK }, "400": { description: "Disallowed type" } }, description: "Deprecated — prefer media/upload above, which the browser PUT fails for (no bucket CORS). JPEG/PNG/WebP; ≤5 per review; body { fileName, contentType }" }
   /reviews:
     post: { tags: [Reviews], summary: "Create a verified review (rate-limited)", security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: Review }, "400": { description: "Duplicate / invalid rating" }, "403": { description: "Order not completed / suspended" }, "404": { description: "Context not the caller's" } }, description: "body { subjectType, contextId, rating 1-5, title?, body, mediaKeys? }" }
   /reviews/{id}:

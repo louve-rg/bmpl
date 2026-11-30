@@ -195,7 +195,7 @@ pnpm + Turborepo monorepo. Node 22–24, pnpm 9.
 | `apps/api` | NestJS API. The only thing that talks to the database. |
 | `apps/web` | Next.js 14 customer + vendor + driver app. |
 | `apps/admin` | Next.js admin console. |
-| `apps/mobile` | Expo app. Not part of the current milestone. |
+| `apps/mobile` | Expo app. One real journey: a driver signs in (same `/auth` as web, SecureStore bearer tokens), sees their shipment legs by Offered/Assigned/Active/Completed, and runs a leg (accept, pickup with code, start trip, arrived, handover with code, report issue, pass on) with honest offline/retry behaviour. Marketplace deliveries, claiming unclaimed jobs and the pickup photo are web-only. Rendering has not been verified on a device or emulator (none on the build machine). Leg action rules live in `@bmpl/shared` `driver-leg-actions`. |
 | `packages/database` | Prisma schema, migrations, seed. |
 | `packages/shared` | Framework-free domain logic. **The route planner lives here.** |
 | `packages/validation` | Zod schemas shared by API and browser. |

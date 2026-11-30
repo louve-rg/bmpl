@@ -1681,7 +1681,7 @@ function PrincipalDetailPanel<T extends OwnerDetail | AgentDetail | AgencyDetail
 }) {
   const [detail, setDetail] = useState<T | null>(null);
   const [state, setState] = useState<ListState>('loading');
-  const [pending, setPending] = useState<'suspend' | 'restore' | null>(null);
+  const [pending, setPending] = useState<'suspend' | 'restore' | 'approve' | null>(null);
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -1701,7 +1701,7 @@ function PrincipalDetailPanel<T extends OwnerDetail | AgentDetail | AgencyDetail
     void load();
   }, [load]);
 
-  async function submit(action: 'suspend' | 'restore') {
+  async function submit(action: 'suspend' | 'restore' | 'approve') {
     setBusy(true);
     setError(null);
     try {
@@ -1758,6 +1758,7 @@ function PrincipalDetailPanel<T extends OwnerDetail | AgentDetail | AgencyDetail
   const email = agent?.email ?? owner?.email ?? agency?.contactEmail ?? null;
   const phone = agent?.phone ?? owner?.phone ?? agency?.contactPhone ?? null;
   const suspended = detail.approvalStatus === 'SUSPENDED';
+  const awaitingApproval = detail.approvalStatus === 'PENDING'; // the restore endpoint also approves a PENDING account
 
   return (
     // data-theme="light" resets the adaptive-token scope for this subtree,
@@ -1844,7 +1845,9 @@ function PrincipalDetailPanel<T extends OwnerDetail | AgentDetail | AgencyDetail
             <p className="text-sm text-slate-500">
               {pending === 'suspend'
                 ? 'Suspending takes all of this account’s published listings offline.'
-                : 'Restore this account to Active. Previously suspended listings stay suspended until re-published.'}
+                : pending === 'approve'
+                  ? 'Approve this account. It becomes publicly visible and can start publishing.'
+                  : 'Restore this account to Active. Previously suspended listings stay suspended until re-published.'}
             </p>
             <div className="flex flex-wrap items-center gap-2">
               <Button
@@ -1859,6 +1862,8 @@ function PrincipalDetailPanel<T extends OwnerDetail | AgentDetail | AgencyDetail
                   </>
                 ) : pending === 'suspend' ? (
                   'Confirm suspend'
+                ) : pending === 'approve' ? (
+                  'Confirm approve'
                 ) : (
                   'Confirm restore'
                 )}
@@ -1879,7 +1884,11 @@ function PrincipalDetailPanel<T extends OwnerDetail | AgentDetail | AgencyDetail
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
-            {suspended ? (
+            {awaitingApproval ? (
+              <Button size="sm" onClick={() => setPending('approve')}>
+                Approve
+              </Button>
+            ) : suspended ? (
               <Button size="sm" onClick={() => setPending('restore')}>
                 Restore
               </Button>

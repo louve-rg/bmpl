@@ -37,14 +37,19 @@ async function makeOwner() {
   return { cookies, userId: u.userId };
 }
 /** An agent who creates an agency (the real product path), returning the agency row. */
-async function makeAgency() {
+async function makeAgency(approve = true) {
   const s = uniq();
   const u = await register(`agt_${s}@ex.bz`);
   await ctx.prisma.userRole.create({ data: { userId: u.userId, roleCode: 'REAL_ESTATE_AGENT', status: 'APPROVED', approvedAt: new Date() } });
   const cookies = await login(`agt_${s}@ex.bz`, 'CustomerPass123');
   expect((await put(cookies, 'real-estate-agent/profile', { displayName: `Agent ${s}` })).status).toBe(200);
   expect((await put(cookies, 'real-estate-agent/agency', { name: `Agency ${s}`, contactEmail: `agency_${s}@ex.bz` })).status).toBe(200);
-  const agency = await ctx.prisma.agencyProfile.findFirstOrThrow({ where: { managerUserId: u.userId } });
+  let agency = await ctx.prisma.agencyProfile.findFirstOrThrow({ where: { managerUserId: u.userId } });
+  // ROLE-AUTHZ-VERDICT: a new agency is PENDING until an admin approves it
+  if (approve) {
+    expect((await post(admin, `admin/properties/agencies/${agency.id}/restore`, {})).status).toBe(201);
+    agency = await ctx.prisma.agencyProfile.findFirstOrThrow({ where: { managerUserId: u.userId } });
+  }
   return { cookies, userId: u.userId, agency };
 }
 async function publishListing(owner: { cookies: string[] }) {
@@ -72,6 +77,21 @@ beforeAll(async () => {
 afterAll(async () => { await ctx.app.close(); });
 
 describe('admin agency oversight', () => {
+  it('a new agency is PENDING and hidden until an admin approves it', async () => {
+    const ag = await makeAgency(false);
+    expect(ag.agency.approvalStatus).toBe('PENDING');
+    expect((await guest(`properties/agencies/${ag.agency.slug}`)).status).toBe(404);
+    expect((await get(admin, 'admin/properties/agencies?status=PENDING')).body.some((r: { id: string }) => r.id === ag.agency.id)).toBe(true);
+    // editing the profile while pending does not approve it
+    expect((await put(ag.cookies, 'real-estate-agent/agency', { name: `Renamed ${uniq()}`, contactEmail: 'x@ex.bz' })).status).toBe(200);
+    expect((await ctx.prisma.agencyProfile.findUniqueOrThrow({ where: { id: ag.agency.id } })).approvalStatus).toBe('PENDING');
+    const ok = await post(admin, `admin/properties/agencies/${ag.agency.id}/restore`, {});
+    expect(ok.status).toBe(201);
+    expect(ok.body.approvalStatus).toBe('APPROVED');
+    const slug = (await ctx.prisma.agencyProfile.findUniqueOrThrow({ where: { id: ag.agency.id } })).slug;
+    expect((await guest(`properties/agencies/${slug}`)).status).toBe(200);
+  });
+
   it('lists and shows an agency, with counts and no storage keys', async () => {
     const ag = await makeAgency();
     const list = await get(admin, 'admin/properties/agencies');

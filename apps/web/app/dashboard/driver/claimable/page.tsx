@@ -147,7 +147,11 @@ export default function ClaimableJobsPage() {
       // already resolves which of the two server routes (delivery or
       // courier leg) this particular job needs.
       const won = await api.post<{ id: string }>(job.claim.claimPath);
-      router.push(job.kind && isShipmentJob(job.kind) ? `/dashboard/driver/shipping/${won.id}` : `/dashboard/driver/jobs/${won.id}`);
+      // The courier-leg claim route replies with `{ legId, courierStatus }`,
+      // never `id` — unlike the delivery route. `job.id` is already the leg
+      // id (it is what built `claimPath`), so the shipping redirect uses it
+      // directly rather than a field the leg response does not have.
+      router.push(job.kind && isShipmentJob(job.kind) ? `/dashboard/driver/shipping/${job.id}` : `/dashboard/driver/jobs/${won.id}`);
     } catch (e) {
       const status = errStatus(e);
       if (status === 409 || status === 404) {
