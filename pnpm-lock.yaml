@@ -212,6 +212,9 @@ importers:
 
   apps/mobile:
     dependencies:
+      '@bmpl/authorization':
+        specifier: workspace:*
+        version: link:../../packages/authorization
       '@bmpl/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -249,6 +252,9 @@ importers:
       typescript:
         specifier: ^5.5.4
         version: 5.9.3
+      vitest:
+        specifier: ^2.0.5
+        version: 2.1.9(@types/node@22.20.1)(jsdom@30.1.1(@noble/hashes@1.8.0))(terser@5.49.0)
 
   apps/web:
     dependencies:

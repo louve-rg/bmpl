@@ -9,9 +9,11 @@
     "ios": "expo start --ios",
     "typecheck": "tsc --noEmit",
     "lint": "expo lint",
-    "clean": "rimraf .expo"
+    "clean": "rimraf .expo",
+    "test": "vitest run"
   },
   "dependencies": {
+    "@bmpl/authorization": "workspace:*",
     "@bmpl/shared": "workspace:*",
     "expo": "~51.0.28",
     "expo-constants": "~16.0.2",
@@ -25,6 +27,7 @@
   },
   "devDependencies": {
     "@types/react": "~18.2.79",
-    "typescript": "^5.5.4"
+    "typescript": "^5.5.4",
+    "vitest": "^2.0.5"
   }
 }

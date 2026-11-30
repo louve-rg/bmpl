@@ -1,0 +1,70 @@
+import { describe, expect, it } from 'vitest';
+import type { RoleCode } from '@bmpl/shared';
+import { NAV_SECTIONS, needsRoleSwitch, visibleSections, type NavUser } from './nav';
+
+const user = (roles: Array<[RoleCode, string]>, activeRole: RoleCode | null = null): NavUser => ({
+  id: 'u1',
+  activeRole,
+  roles: roles.map(([roleCode, status]) => ({ roleCode, status })),
+});
+const ids = (me: NavUser | null) => visibleSections(me).map((s) => s.id);
+
+describe('visibleSections', () => {
+  it('shows nothing when signed out', () => {
+    expect(ids(null)).toEqual([]);
+  });
+
+  it('shows only what the approved roles surface', () => {
+    expect(ids(user([['CUSTOMER', 'APPROVED']]))).toEqual(['customer']);
+  });
+
+  it('one role never suppresses another: a customer who is also an approved driver sees both, whichever is active', () => {
+    const roles: Array<[RoleCode, string]> = [
+      ['CUSTOMER', 'APPROVED'],
+      ['DELIVERY_DRIVER', 'APPROVED'],
+    ];
+    expect(ids(user(roles, 'CUSTOMER'))).toEqual(['customer', 'driver']);
+    expect(ids(user(roles, 'DELIVERY_DRIVER'))).toEqual(['customer', 'driver']);
+  });
+
+  it.each(['PENDING', 'MORE_INFO_REQUIRED', 'REJECTED', 'SUSPENDED', 'REVOKED'])(
+    'a %s role does not surface its section',
+    (status) => {
+      expect(ids(user([['CUSTOMER', 'APPROVED'], ['DELIVERY_DRIVER', status]]))).toEqual(['customer']);
+    },
+  );
+
+  it('an unrecognised status is never treated as approved', () => {
+    expect(ids(user([['DELIVERY_DRIVER', 'approved'], ['JOB_SEEKER', 'WHATEVER']]))).toEqual([]);
+  });
+
+  it('either of a sections roles surfaces it (real estate: owner or agent)', () => {
+    expect(ids(user([['PROPERTY_OWNER', 'APPROVED']]))).toEqual(['realestate']);
+    expect(ids(user([['REAL_ESTATE_AGENT', 'APPROVED']]))).toEqual(['realestate']);
+  });
+
+  it('keeps declaration order', () => {
+    const all = NAV_SECTIONS.flatMap((s) => s.requires).map((r): [RoleCode, string] => [r, 'APPROVED']);
+    expect(ids(user(all))).toEqual(NAV_SECTIONS.map((s) => s.id));
+  });
+});
+
+describe('NAV_SECTIONS', () => {
+  it('every section declares at least one role (an empty list would mean nobody, not everybody)', () => {
+    for (const s of NAV_SECTIONS) expect(s.requires.length).toBeGreaterThan(0);
+  });
+});
+
+describe('needsRoleSwitch', () => {
+  const driver = NAV_SECTIONS.find((s) => s.id === 'driver')!;
+  const customer = NAV_SECTIONS.find((s) => s.id === 'customer')!;
+
+  it('driver section needs the driver role ACTIVE; showing it is not the same as being active', () => {
+    expect(needsRoleSwitch(driver, user([['DELIVERY_DRIVER', 'APPROVED']], 'CUSTOMER'))).toBe(true);
+    expect(needsRoleSwitch(driver, user([['DELIVERY_DRIVER', 'APPROVED']], 'DELIVERY_DRIVER'))).toBe(false);
+  });
+
+  it('a section with no active-role requirement never asks for a switch', () => {
+    expect(needsRoleSwitch(customer, user([['CUSTOMER', 'APPROVED']], 'DELIVERY_DRIVER'))).toBe(false);
+  });
+});

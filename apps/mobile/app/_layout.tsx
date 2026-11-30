@@ -11,7 +11,7 @@ export default function RootLayout() {
         <Stack screenOptions={{ headerStyle: { backgroundColor: '#1e40af' }, headerTintColor: '#fff' }}>
           <Stack.Screen name="index" options={{ headerShown: false }} />
           <Stack.Screen name="login" options={{ title: 'Sign in' }} />
-          <Stack.Screen name="home" options={{ title: 'Belize Marketplace' }} />
+          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           <Stack.Screen name="jobs/index" options={{ title: 'My deliveries' }} />
           <Stack.Screen name="jobs/[id]" options={{ title: 'Job' }} />
         </Stack>
