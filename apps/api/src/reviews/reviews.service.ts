@@ -193,21 +193,30 @@ export class ReviewsService {
    *
    * `olderThanHours` is the ONLY thing standing between this and deleting a
    * photo a reviewer is mid-upload on; it must stay generous. Batches the
-   * ownership check as one `storageKey IN (...)` query per page of listed
-   * objects, rather than one query per object.
+   * ownership check as one `storageKey IN (...)` query per chunk of listed
+   * objects, rather than one query per object — and chunked, not a single
+   * `IN (...)` over everything at once: Postgres' wire protocol caps a
+   * query at 65535 parameters, so a large enough backlog would otherwise
+   * make the sweep throw instead of degrade, failing exactly when there is
+   * the most to clean up.
    */
   async sweepOrphanedMedia(olderThanHours: number): Promise<{ examined: number; deleted: string[] }> {
+    const CHUNK_SIZE = 1000;
     const cutoff = new Date(Date.now() - olderThanHours * 60 * 60 * 1000);
     const objects = (await this.storage.listObjects('reviews/', 'private')).filter(
       (o) => o.lastModified < cutoff,
     );
     if (objects.length === 0) return { examined: 0, deleted: [] };
 
-    const owned = await this.prisma.reviewMedia.findMany({
-      where: { storageKey: { in: objects.map((o) => o.key) } },
-      select: { storageKey: true },
-    });
-    const ownedKeys = new Set(owned.map((m) => m.storageKey));
+    const ownedKeys = new Set<string>();
+    for (let i = 0; i < objects.length; i += CHUNK_SIZE) {
+      const chunk = objects.slice(i, i + CHUNK_SIZE);
+      const owned = await this.prisma.reviewMedia.findMany({
+        where: { storageKey: { in: chunk.map((o) => o.key) } },
+        select: { storageKey: true },
+      });
+      for (const m of owned) ownedKeys.add(m.storageKey);
+    }
     const deleted: string[] = [];
     for (const o of objects) {
       if (ownedKeys.has(o.key)) continue;
