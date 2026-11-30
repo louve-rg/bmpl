@@ -174,7 +174,8 @@ export class RolesService {
       );
     }
 
-    const needsApproval = roleRequiresApproval(roleCode);
+    // A role an admin REVOKED never comes back on its own, even if it normally needs no approval.
+    const needsApproval = roleRequiresApproval(roleCode) || existingRole?.status === 'REVOKED';
 
     // Enforce document requirements — a role that lists required documents cannot
     // be submitted with none (prevents bypassing the requirement).
