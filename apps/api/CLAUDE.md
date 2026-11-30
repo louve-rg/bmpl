@@ -82,10 +82,11 @@ one shared private helper reused by every sibling route, never re-derived per
 route.** `customerDeliveryOrThrow`
 (`apps/api/src/dispatch/delivery-access.service.ts:25-29`) is the model to
 copy: one function backs `GET /:id`, `GET /:id/pin` and `GET /:id/proof`, so
-the PIN route's check cannot drift away from its siblings'. The danger was
-never the shape — it's the duplication. A comparison re-typed per route is one
-missing line from an authorization hole; the same comparison as a single
-reused function is not.
+the PIN route's check cannot drift away from its siblings' — there is only
+one check, not three, so there is nothing for it to drift away from. The
+danger was never the shape — it's the duplication. A comparison re-typed per
+route is one missing line from an authorization hole; the same comparison as
+a single reused function is not.
 
 Never trust an id from the request body, in either form.
 
