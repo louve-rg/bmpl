@@ -44,13 +44,13 @@ const round2 = (v: number | null | undefined) => (v == null ? null : Math.round(
 
 /**
  * Property listings (M25). Owner-authored. Moderation gates whether a listing becomes
- * PUBLICLY DISCOVERABLE (submit → admin approve → PUBLISHED) — a lister cannot put an
+ * PUBLICLY DISCOVERABLE (submit � admin approve � PUBLISHED)  a lister cannot put an
  * unapproved listing in front of a public search. That gate does NOT extend to every
  * later write on an already-published listing: TEXT edits (update()) are locked back to
  * EDITABLE statuses and need a fresh submission, but the image methods below
- * (upload/replace/reorder/delete) go through requireManageable() only — ownership, not
- * status — so a lister CAN add, swap or remove a published listing's photos with no
- * re-review (MDF-22 audit, 2026-10-10). Every write is ownership-scoped — an owner
+ * (upload/replace/reorder/delete) go through requireManageable() only  ownership, not
+ * status  so a lister CAN add, swap or remove a published listing's photos with no
+ * re-review (MDF-22 audit, 2026-10-10). Every write is ownership-scoped  an owner
  * reaches only their own listings, an agent only ones with an ACCEPTED assignment (or
  * listing.agentProfileId) pointing to them; cross access is a 404. Private documents and
  * the exact address are NEVER exposed on public surfaces.
@@ -304,8 +304,8 @@ export class PropertiesService {
         break;
       case 'SUSPEND':
         // Live listings only. RESTORE takes SUSPENDED straight to PUBLISHED,
-        // so suspending a never-approved listing (DRAFT, SUBMITTED, …) would
-        // open a two-step path onto the public site that skips moderation —
+        // so suspending a never-approved listing (DRAFT, SUBMITTED, &) would
+        // open a two-step path onto the public site that skips moderation 
         // and suspending SOLD/RENTED/ARCHIVED rewrites a closed record.
         if (!['PUBLISHED', 'UNDER_OFFER'].includes(listing.status)) throw new BadRequestException('Only a live listing can be suspended.');
         to = 'SUSPENDED';
@@ -335,7 +335,7 @@ export class PropertiesService {
   // ===========================================================================
   // Images (PUBLIC bucket)
   // ===========================================================================
-  /** Server-side listing-image upload (browser → API → public storage). */
+  /** Server-side listing-image upload (browser � API � public storage). */
   async uploadImage(actor: Actor, listingId: string, buffer: Buffer | undefined, fileName?: string) {
     await this.requireManageable(actor, listingId);
     const count = await this.prisma.propertyImage.count({ where: { listingId } });
@@ -346,7 +346,7 @@ export class PropertiesService {
     });
   }
 
-  /** @deprecated Prefer {@link uploadImage} — the browser PUT is cross-origin and fails as "Load failed". */
+  /** @deprecated Prefer {@link uploadImage}  the browser PUT is cross-origin and fails as "Load failed". */
   async presignImage(actor: Actor, listingId: string, fileName: string, contentType: string) {
     await this.requireManageable(actor, listingId);
     if (!isAllowedProductImageMime(contentType)) throw new BadRequestException('Use a JPEG, PNG, or WebP image.');
@@ -409,9 +409,9 @@ export class PropertiesService {
   }
 
   // ===========================================================================
-  // Documents (PRIVATE bucket) — owner / assigned-accepted agent / permitted admin
+  // Documents (PRIVATE bucket)  owner / assigned-accepted agent / permitted admin
   // ===========================================================================
-  /** Server-side listing-document upload (browser → API → private storage). */
+  /** Server-side listing-document upload (browser � API � private storage). */
   async uploadDocument(actor: Actor, listingId: string, buffer: Buffer | undefined, fileName?: string) {
     await this.requireManageable(actor, listingId);
     return this.ingest.document(buffer, STORAGE_PREFIX.propertyDocument(listingId), 'private', {
@@ -420,7 +420,7 @@ export class PropertiesService {
     });
   }
 
-  /** @deprecated Prefer {@link uploadDocument} — the browser PUT is cross-origin and fails as "Load failed". */
+  /** @deprecated Prefer {@link uploadDocument}  the browser PUT is cross-origin and fails as "Load failed". */
   async presignDocument(actor: Actor, listingId: string, fileName: string, contentType: string) {
     await this.requireManageable(actor, listingId);
     if (!isAllowedDocumentMime(contentType)) throw new BadRequestException('Upload a PDF or image (JPEG, PNG, WebP, HEIC).');
@@ -452,7 +452,7 @@ export class PropertiesService {
     return docs.map((d) => this.docMeta(d));
   }
 
-  /** Signed URL for a private listing document — owner / accepted-agent only. */
+  /** Signed URL for a private listing document  owner / accepted-agent only. */
   async documentUrl(actor: Actor, listingId: string, documentId: string) {
     await this.requireManageable(actor, listingId);
     const doc = await this.prisma.propertyDocument.findFirst({ where: { id: documentId, listingId } });
@@ -518,11 +518,28 @@ export class PropertiesService {
         : []),
     ]);
     await this.audit.record({ action: 'PROPERTY_ASSIGNMENT_CHANGED', actorId: actor.userId, newValue: { listingId, assignmentId, agentProfileId: asn.agentProfileId, status: 'ENDED', by: 'OWNER', reason: dto.reason ?? null } });
+    if (asn.agentProfile && clearsListing) await this.stopEnquirySendFor(listingId, [asn.agentProfile.userId]);
     if (asn.agentProfile) await this.notifications.createInApp({ userId: asn.agentProfile.userId, type: 'MARKETPLACE', category: 'PROPERTY', event: 'PROPERTY_ASSIGNMENT_ENDED', title: 'Assignment ended', body: `The owner ended your assignment on "${ctx.listing.title}".`, data: { listingId, assignmentId } });
     return this.managedDetail(actor, listingId);
   }
 
-  /** Agent accepts a pending assignment → ACCEPTED + listing.agentProfileId set. */
+  /**
+   * An agent who no longer represents a listing keeps READ of the enquiry threads they were already in (their
+   * record of the conversation, as a reassigned driver keeps theirs under M17 s4) but can no longer SEND to the
+   * enquirer. The participant row is kept (history stays attributed); only canSend is cleared. Scoped to this
+   * listing's enquiry threads and to the LISTER role of the given users.
+   */
+  private async stopEnquirySendFor(listingId: string, userIds: string[]) {
+    if (!userIds.length) return;
+    const enquiries = await this.prisma.propertyEnquiry.findMany({ where: { listingId }, select: { id: true } });
+    if (!enquiries.length) return;
+    await this.prisma.conversationParticipant.updateMany({
+      where: { userId: { in: userIds }, role: 'LISTER', conversation: { contextType: 'PROPERTY_ENQUIRY', contextId: { in: enquiries.map((e) => e.id) } } },
+      data: { canSend: false },
+    });
+  }
+
+  /** Agent accepts a pending assignment � ACCEPTED + listing.agentProfileId set. */
   async acceptAssignment(actor: Actor, assignmentId: string) {
     const agent = await this.agents.requirePublishableAgent(actor.userId);
     const asn = await this.prisma.propertyListingAssignment.findFirst({
@@ -531,12 +548,14 @@ export class PropertiesService {
     });
     if (!asn) throw new NotFoundException('Assignment not found.');
     if (asn.status !== 'PENDING') throw new BadRequestException('This assignment can no longer be accepted.');
+    const replaced = await this.prisma.propertyListingAssignment.findMany({ where: { listingId: asn.listingId, status: 'ACCEPTED', id: { not: assignmentId } }, select: { agentProfile: { select: { userId: true } } } });
     await this.prisma.$transaction([
       // The previous agent's accepted assignment ends when a new agent takes the listing.
       this.prisma.propertyListingAssignment.updateMany({ where: { listingId: asn.listingId, status: 'ACCEPTED', id: { not: assignmentId } }, data: { status: 'ENDED', endedAt: new Date() } }),
       this.prisma.propertyListingAssignment.update({ where: { id: assignmentId }, data: { status: 'ACCEPTED', acceptedAt: new Date() } }),
       this.prisma.propertyListing.update({ where: { id: asn.listingId }, data: { agentProfileId: agent.id, agencyId: agent.agencyId ?? undefined } }),
     ]);
+    await this.stopEnquirySendFor(asn.listingId, replaced.map((r) => r.agentProfile?.userId).filter((u): u is string => !!u && u !== actor.userId));
     await this.audit.record({ action: 'PROPERTY_ASSIGNMENT_CHANGED', actorId: actor.userId, newValue: { listingId: asn.listingId, assignmentId, status: 'ACCEPTED' } });
     await this.notifications.createInApp({ userId: asn.listing.ownerProfile.userId, type: 'MARKETPLACE', category: 'PROPERTY', event: 'PROPERTY_ASSIGNMENT_ACCEPTED', title: 'Agent accepted assignment', body: `An agent accepted managing "${asn.listing.title}".`, data: { listingId: asn.listingId, assignmentId } });
     return this.managedDetail(actor, asn.listingId);
@@ -636,7 +655,7 @@ export class PropertiesService {
     const withLocality = { ...base, locality: l.locality ?? null };
     if (vis === 'LOCALITY_ONLY') return withLocality;
     if (vis === 'APPROXIMATE_MAP') return { ...withLocality, latitude: round2(l.latitude), longitude: round2(l.longitude) };
-    // EXACT_ADDRESS — general address + exact coords (still never the private exactAddress field)
+    // EXACT_ADDRESS  general address + exact coords (still never the private exactAddress field)
     return { ...withLocality, generalAddress: l.generalAddress ?? null, latitude: l.latitude ?? null, longitude: l.longitude ?? null };
   }
 
@@ -678,7 +697,7 @@ export class PropertiesService {
     };
   }
 
-  /** Full owner/agent/admin view — includes exact address, private documents list,
+  /** Full owner/agent/admin view  includes exact address, private documents list,
    *  status/price history, and assignments. */
   async privateDetail(listingId: string) {
     const l = await this.prisma.propertyListing.findUniqueOrThrow({
