@@ -183,6 +183,40 @@ export class ReviewsService {
     return this.storage.presignUpload(key, contentType, 'private');
   }
 
+  /**
+   * ORPHANED-STORAGE-CLEANUP: a photo uploaded via {@link uploadMedia} but never
+   * attached to a review (the reviewer abandoned the draft, or removed the
+   * photo before submitting) leaves bytes in storage with no `ReviewMedia` row
+   * ever created. Not fetchable by anyone — the bucket is private, the only
+   * signer of download URLs reads an existing `ReviewMedia` row, and the key's
+   * random UUID defeats guessing — so this is wasted storage, not a leak.
+   *
+   * `olderThanHours` is the ONLY thing standing between this and deleting a
+   * photo a reviewer is mid-upload on; it must stay generous. Batches the
+   * ownership check as one `storageKey IN (...)` query per page of listed
+   * objects, rather than one query per object.
+   */
+  async sweepOrphanedMedia(olderThanHours: number): Promise<{ examined: number; deleted: string[] }> {
+    const cutoff = new Date(Date.now() - olderThanHours * 60 * 60 * 1000);
+    const objects = (await this.storage.listObjects('reviews/', 'private')).filter(
+      (o) => o.lastModified < cutoff,
+    );
+    if (objects.length === 0) return { examined: 0, deleted: [] };
+
+    const owned = await this.prisma.reviewMedia.findMany({
+      where: { storageKey: { in: objects.map((o) => o.key) } },
+      select: { storageKey: true },
+    });
+    const ownedKeys = new Set(owned.map((m) => m.storageKey));
+    const deleted: string[] = [];
+    for (const o of objects) {
+      if (ownedKeys.has(o.key)) continue;
+      await this.storage.deleteObject(o.key, 'private');
+      deleted.push(o.key);
+    }
+    return { examined: objects.length, deleted };
+  }
+
   // ===========================================================================
   // Aggregation (recomputed from source; cached on the subject)
   // ===========================================================================

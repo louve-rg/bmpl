@@ -8,6 +8,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { bootApp, cookiesOf, resetDb, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
+import { ReviewsService } from '../src/reviews/reviews.service';
+import { StorageService } from '../src/storage/storage.service';
 
 let ctx: TestContext;
 let adminCookies: string[];
@@ -384,5 +386,73 @@ describe('REVIEW-MEDIA-UPLOAD: server-side review-photo upload', () => {
     const presign = await post(o.customerCookies, 'reviews/media/presign', { fileName: 'legacy.jpg', contentType: 'image/jpeg', sizeBytes: 4 });
     expect(presign.status).toBe(201);
     expect(typeof presign.body.key).toBe('string');
+  });
+});
+
+/**
+ * ORPHANED-STORAGE-CLEANUP — a photo uploaded via `media/upload` but never
+ * attached to a review (draft abandoned, photo removed before submitting)
+ * leaves bytes in the private bucket with no `ReviewMedia` row. Not a leak —
+ * the bucket is private, download URLs are only signed for an existing
+ * `ReviewMedia` row, and the key carries an unguessable UUID — so this is
+ * wasted storage, cleaned up by `ReviewsService.sweepOrphanedMedia`.
+ */
+describe('ORPHANED-STORAGE-CLEANUP: sweeping review photos never attached to a review', () => {
+  let reviews: ReviewsService;
+  let storage: StorageService;
+  beforeAll(() => {
+    reviews = ctx.app.get(ReviewsService);
+    storage = ctx.app.get(StorageService);
+  });
+
+  const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9]);
+  const uploadRaw = (cookies: string[], fileName: string) =>
+    request(ctx.server)
+      .post(`/api/reviews/media/upload?filename=${encodeURIComponent(fileName)}`)
+      .set('Cookie', cookies)
+      .set('Content-Type', 'image/jpeg')
+      .send(JPEG);
+
+  it('deletes an orphaned object and spares one a real ReviewMedia row still owns, proven against the real bucket (not a mocked clock)', async () => {
+    const o = await seedFulfilled('DELIVERY');
+    const orphan = await uploadRaw(o.customerCookies, 'orphan.jpg');
+    expect(orphan.status).toBe(201);
+    const orphanKey = orphan.body.key as string;
+
+    const attached = await uploadRaw(o.customerCookies, 'attached.jpg');
+    expect(attached.status).toBe(201);
+    const attachedKey = attached.body.key as string;
+    const review = await post(o.customerCookies, 'reviews', {
+      subjectType: 'PRODUCT',
+      contextId: o.orderItemId,
+      rating: 5,
+      body: 'Keeper photo, do not sweep this one.',
+      mediaKeys: [attachedKey],
+    });
+    expect(review.status).toBe(201);
+
+    // Both objects are real in storage before the sweep runs.
+    expect(await storage.headObject(orphanKey, 'private')).not.toBeNull();
+    expect(await storage.headObject(attachedKey, 'private')).not.toBeNull();
+
+    // olderThanHours: 0 — both uploads already happened, so the real
+    // storage-side LastModified is before "now" with no clock mocking needed.
+    const result = await reviews.sweepOrphanedMedia(0);
+    expect(result.deleted).toContain(orphanKey);
+    expect(result.deleted).not.toContain(attachedKey);
+
+    expect(await storage.headObject(orphanKey, 'private')).toBeNull();
+    expect(await storage.headObject(attachedKey, 'private')).not.toBeNull();
+  });
+
+  it('the real 24h staleness window never catches a photo that just finished uploading', async () => {
+    const o = await seedFulfilled('DELIVERY');
+    const fresh = await uploadRaw(o.customerCookies, 'fresh.jpg');
+    expect(fresh.status).toBe(201);
+    const freshKey = fresh.body.key as string;
+
+    const result = await reviews.sweepOrphanedMedia(24); // the real production threshold
+    expect(result.deleted).not.toContain(freshKey);
+    expect(await storage.headObject(freshKey, 'private')).not.toBeNull();
   });
 });

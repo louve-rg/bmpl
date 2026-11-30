@@ -14,6 +14,7 @@ import {
   GetObjectCommand,
   HeadBucketCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
 } from '@aws-sdk/client-s3';
@@ -338,6 +339,38 @@ export class StorageService implements OnModuleInit {
     } catch (err) {
       this.logger.warn(`Failed to delete object "${key}": ${String(err)}`);
     }
+  }
+
+  /**
+   * List every object under `prefix`, with each one's storage-side
+   * `LastModified` — the only clock a cleanup sweep can trust, since an
+   * orphaned object has no DB row to carry an upload time. Paginates
+   * internally (S3 caps a single response at 1000 keys); a cleanup sweep is
+   * a background job, not a request path, so looping to completion rather
+   * than capping is the correct trade here.
+   */
+  async listObjects(
+    prefix: string,
+    visibility: Visibility,
+  ): Promise<Array<{ key: string; lastModified: Date }>> {
+    const client = this.requireClient();
+    const bucket = this.bucketFor(visibility);
+    const out: Array<{ key: string; lastModified: Date }> = [];
+    let continuationToken: string | undefined;
+    do {
+      const res = await client.send(
+        new ListObjectsV2Command({
+          Bucket: bucket,
+          Prefix: prefix,
+          ContinuationToken: continuationToken,
+        }),
+      );
+      for (const obj of res.Contents ?? []) {
+        if (obj.Key && obj.LastModified) out.push({ key: obj.Key, lastModified: obj.LastModified });
+      }
+      continuationToken = res.IsTruncated ? res.NextContinuationToken : undefined;
+    } while (continuationToken);
+    return out;
   }
 
   /**
