@@ -1,39 +1,49 @@
 import { describe, expect, it } from 'vitest';
 import { PERMISSION_BUNDLES } from '@bmpl/shared';
-import { MENU_REQUIRES, isMenuEntryVisible } from './admin-menu';
+import { ADMIN_NAV, isMenuEntryVisible } from './admin-menu';
 
-const GATED = Object.keys(MENU_REQUIRES);
-const shown = (role: string) => GATED.filter((h) => isMenuEntryVisible(h, PERMISSION_BUNDLES[role] ?? []));
+const GATED = ADMIN_NAV.filter((i) => i.permission || i.permissions);
+const hrefsFor = (held: string[] | null) => ADMIN_NAV.filter((i) => isMenuEntryVisible(i, held)).map((i) => i.href);
+const ALL = ADMIN_NAV.map((i) => i.href);
 
 describe('admin menu filtering', () => {
-  it('SUPPORT_AGENT is not offered the four entries it cannot open', () => {
-    expect(shown('SUPPORT_AGENT')).toEqual([]);
+  it('declares its permission on exactly these four entries', () => {
+    expect(GATED.map((i) => [i.href, i.permission])).toEqual([
+      ['/dashboard/ops', 'ops.read'],
+      ['/dashboard/avatars', 'avatars.moderate'],
+      ['/dashboard/analytics', 'analytics.read'],
+      ['/dashboard/categories', 'categories.manage'],
+    ]);
   });
 
-  it('ADMIN and SUPER_ADMIN keep every entry they have today', () => {
-    expect(shown('ADMIN')).toEqual(GATED);
-    expect(shown('SUPER_ADMIN')).toEqual(GATED);
+  it('SUPPORT_AGENT loses exactly the four gated entries and nothing else', () => {
+    const shown = hrefsFor(PERMISSION_BUNDLES.SUPPORT_AGENT!);
+    expect(ALL.filter((h) => !shown.includes(h))).toEqual(GATED.map((i) => i.href));
   });
 
-  it('each gated entry shows for exactly the accounts holding its permission', () => {
-    for (const [href, needs] of Object.entries(MENU_REQUIRES)) {
-      expect(isMenuEntryVisible(href, [needs[0]!])).toBe(true);
-      expect(isMenuEntryVisible(href, ['users.read'])).toBe(false);
+  it('ADMIN and SUPER_ADMIN see the whole menu, as today', () => {
+    expect(hrefsFor(PERMISSION_BUNDLES.ADMIN!)).toEqual(ALL);
+    expect(hrefsFor(PERMISSION_BUNDLES.SUPER_ADMIN!)).toEqual(ALL);
+  });
+
+  it('a gated entry shows for a holder of its permission and not for someone without it', () => {
+    for (const i of GATED) {
+      expect(isMenuEntryVisible(i, [i.permission!])).toBe(true);
+      expect(isMenuEntryVisible(i, ['users.read'])).toBe(false);
     }
   });
 
-  it('an entry that is not gated is always offered', () => {
-    for (const href of ['/dashboard', '/dashboard/users', '/dashboard/support', '/dashboard/audit']) {
-      expect(isMenuEntryVisible(href, [])).toBe(true);
-    }
+  it('an entry with no declared permission is always offered; a list needs just one', () => {
+    for (const i of ADMIN_NAV.filter((x) => !x.permission && !x.permissions)) expect(isMenuEntryVisible(i, [])).toBe(true);
+    expect(isMenuEntryVisible({ label: 'x', href: '/x', icon: '', permissions: ['a.read', 'b.read'] }, ['b.read'])).toBe(true);
   });
 
   it('shows everything while the permissions are unknown (loading or /me failed)', () => {
-    for (const h of GATED) expect(isMenuEntryVisible(h, null)).toBe(true);
+    expect(hrefsFor(null)).toEqual(ALL);
   });
 
-  it('only gates entries whose permission exists in the catalog (no new permission, no typo)', () => {
+  it('only declares permissions that exist in the catalog (no new permission, no typo)', () => {
     const all = new Set(Object.values(PERMISSION_BUNDLES).flat());
-    for (const needs of Object.values(MENU_REQUIRES)) for (const p of needs) expect(all.has(p as never)).toBe(true);
+    for (const i of GATED) for (const p of i.permissions ?? [i.permission!]) expect(all.has(p as never)).toBe(true);
   });
 });
