@@ -5512,11 +5512,13 @@ model Shipment {
 /// service for the reasoning, which must travel with the default rather
 /// than living only here.
 ///
-/// NO CONSUMER YET: nothing in dispatch, quoting or leg scheduling reads
-/// this table this round. That is deliberate, not an oversight — the
-/// consumer surface is wider than hub hours (FIRST_MILE and LAST_MILE
-/// symmetrically, plus DIRECT needing both parties checked at two
-/// different instants within one leg) and is its own card.
+/// READ BY DISPATCH (BMPL-287): ShipmentDispatchService.dispatchLeg DEFERS a
+/// FIRST_MILE/DIRECT leg whose sender is outside their window at the
+/// projected pickup instant, and a LAST_MILE/DIRECT leg whose recipient is
+/// outside theirs at the projected delivery instant — the same mechanism
+/// used for a hub's own opening hours, reused rather than duplicated, and
+/// covering BOTH ends of the journey (a hub is never a LAST_MILE
+/// destination; a recipient's own door always is).
 ///
 /// OVERNIGHT WINDOWS ARE STORABLE (endTime < startTime, e.g. 22:00-02:00) —
 /// only a zero-duration window is rejected, deliberately not startTime <

@@ -589,15 +589,16 @@ export class LogisticsNetworkService {
   /* ---------------------------------------------------------- hub hours */
   //
   // A terminal's structured opening hours and date exceptions (BMPL-260/
-  // 262/263) — configuration only. Nothing here, or anywhere else this
-  // round, reads these rows to gate or warn about anything: that is a
-  // separate, not-yet-decided consumer (BMPL-259 is still open on the
-  // business-hours side of that question, and the arrival side is a later
-  // card). Under logistics.manage/logistics.read, the same permission that
-  // already governs hub configuration above — hub hours are operations
-  // configuring a terminal, not a vendor's self-service surface, which is
-  // the whole reason HubOpeningDay has its own table rather than sharing
-  // VendorOpeningHours'.
+  // 262/263). Read, not just configured: ShipmentDispatchService.dispatchLeg
+  // DEFERS a FIRST_MILE leg whose destination hub is closed at the projected
+  // arrival instant (BMPL-287) — a dispatch gate, not a display — and the
+  // same resolution (hubHoursStatus/hubHoursStatusBatch below) also feeds the
+  // customer-facing terminal picker, an active shipment's journey view, and
+  // the admin hours editor's own "right now" status line (#1052). Under
+  // logistics.manage/logistics.read, the same permission that already
+  // governs hub configuration above — hub hours are operations configuring a
+  // terminal, not a vendor's self-service surface, which is the whole reason
+  // HubOpeningDay has its own table rather than sharing VendorOpeningHours'.
 
   async hubHours(hubId: string) {
     const hub = await this.prisma.logisticsHub.findUnique({ where: { id: hubId }, select: { id: true } });

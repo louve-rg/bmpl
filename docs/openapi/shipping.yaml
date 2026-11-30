@@ -1245,8 +1245,11 @@ paths:
         Same permission as the hub CRUD above — hub hours are operations
         configuring a terminal, not a vendor's self-service surface. Both
         tables ship empty for every hub until an operator enters real,
-        verified hours; no consumer besides the status endpoint below reads
-        these rows yet.
+        verified hours. Once entered, they are read, not just configured:
+        the status endpoint below backs ShipmentDispatchService.dispatchLeg's
+        gate, which DEFERS a FIRST_MILE leg whose destination hub is closed
+        at the projected arrival instant (BMPL-287) — a dispatch decision,
+        not a display.
       parameters: [ { $ref: "#/components/parameters/hubId" } ]
       responses:
         "200":
@@ -1334,8 +1337,13 @@ paths:
       tags: [AdminLogistics]
       summary: Is this hub open right now, or at a supplied instant (logistics.read) (BMPL-271)
       description: >-
-        Read-only: answers a question for operations, does not gate or warn
-        about anything on its own — nothing else in the system calls it.
+        This resolution gates shipping dispatch, not just a diagnostic: a
+        FIRST_MILE leg whose destination hub is closed at the projected
+        arrival instant is DEFERRED, not merely flagged (BMPL-287) —
+        configuring a hub's hours can change which leg moves today. The
+        customer-facing terminal picker and an active shipment's journey
+        view show the same open/closed status to a customer, and this route
+        itself backs a "right now" status line in the admin hours editor.
         `at` defaults to this server's own clock; a supplied `at` is an
         explicit override for "what about at this time", never a
         client-trusted substitute for it. THE FIELD A CLIENT MUST NOT READ
@@ -3504,7 +3512,7 @@ components:
       description: CLOSED carries no openTime/closeTime; MODIFIED carries both. There is no third value — an absent row already means "unchanged from the weekly default".
     HubHours:
       type: object
-      description: A hub's configured weekly opening-hours pattern plus any date-specific overrides (BMPL-260/262/263). No consumer besides the status endpoint reads these rows yet; both tables ship empty for every hub until an operator enters real hours.
+      description: A hub's configured weekly opening-hours pattern plus any date-specific overrides (BMPL-260/262/263). Both tables ship empty for every hub until an operator enters real hours. Once entered, the status endpoint's resolution of these rows gates shipping dispatch (ShipmentDispatchService.dispatchLeg defers a closed-hub FIRST_MILE leg, BMPL-287), not just a diagnostic.
       properties:
         hubId: { type: string }
         days:

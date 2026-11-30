@@ -121,11 +121,15 @@ export const isCourierLeg = (k: LegKind): boolean => COURIER_LEG_KINDS.includes(
 /**
  * BMPL-284/285: which door-touching attempt a sender/recipient availability
  * window governs. SENDER governs the FIRST_MILE pickup; RECIPIENT governs
- * the LAST_MILE delivery. No resolver lives here (yet) — this is storage
- * and validation only, no consumer reads it this round — so this is just
- * the string-literal source of truth @bmpl/validation and @bmpl/database's
- * generated Prisma enum agree on, the same role this file already plays
- * for LEG_KINDS.
+ * the LAST_MILE delivery. The resolver lives in
+ * `packages/shared/src/availability-windows.ts` (`isAvailable`), not here —
+ * this file stays just the string-literal source of truth
+ * @bmpl/validation and @bmpl/database's generated Prisma enum agree on, the
+ * same role this file already plays for LEG_KINDS. That resolver is read by
+ * `ShipmentDispatchService.dispatchLeg` (BMPL-287), which DEFERS a leg
+ * whose sender or recipient is outside their configured window at the
+ * projected pickup/delivery instant — a dispatch gate, not a display, wired
+ * the same PR that first added the resolver.
  */
 export const AVAILABILITY_WINDOW_ROLES = ['SENDER', 'RECIPIENT'] as const;
 export type AvailabilityWindowRole = (typeof AVAILABILITY_WINDOW_ROLES)[number];
