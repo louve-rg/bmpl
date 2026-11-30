@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto';
 import {
   BadRequestException,
   Inject,
   Injectable,
+  Logger,
   UnauthorizedException,
 } from '@nestjs/common';
 import {
@@ -17,10 +19,17 @@ import { ENV } from '../config/config.module';
 import type { Env } from '../config/env';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { EmailService } from '../email/email.service';
+import { RedisService } from '../redis/redis.service';
 import { SessionService, type IssuedSession } from './session.service';
 
 const EMAIL_TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 24h
 const RESET_TOKEN_TTL_MS = 60 * 60 * 1000; // 1h
+
+// RFC 2606 reserved TLD: never routes to a real mailbox whichever EMAIL_PROVIDER is live.
+// Used only to pay the real send path's cost on a request that must not send (see
+// payNoSendCost); never a recipient a person could own.
+const TIMING_GUARD_RECIPIENT = 'timing-guard@example.invalid';
 
 interface RequestMeta {
   client: string;
@@ -30,13 +39,58 @@ interface RequestMeta {
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly sessions: SessionService,
     private readonly audit: AuditService,
     private readonly notifications: NotificationsService,
+    private readonly email: EmailService,
+    private readonly redis: RedisService,
     @Inject(ENV) private readonly env: Env,
   ) {}
+
+  /**
+   * Anti-enumeration, timing half (MDF-24). The anonymous routes below answer { ok: true }
+   * whether or not the address has an account, so the body is identical; but the real path
+   * writes a token and awaits an email round trip, and a "nothing to do" path that returned
+   * at once would be told apart by response time alone. Every no-send outcome (no such
+   * account, deleted account, already verified) therefore pays the same shape of cost: one
+   * token hash, one indexed read and one send through the real email transport, addressed to
+   * a reserved .invalid mailbox that cannot deliver. The outcome is ignored.
+   */
+  private async payNoSendCost(): Promise<void> {
+    const tokenHash = hashToken(generateToken());
+    await this.prisma.passwordResetToken.findUnique({ where: { tokenHash }, select: { id: true } });
+    await this.email.send({ to: TIMING_GUARD_RECIPIENT, subject: 'noop', body: 'noop' });
+  }
+
+  /**
+   * Per-ADDRESS (not per-IP) ceiling on reset / verification-resend requests, so a caller
+   * spread over many IPs still cannot mail-bomb one inbox. Counted BEFORE any account lookup
+   * and identically for real and unknown addresses, so the limiter cannot be used to learn
+   * existence. The key is a hash, so no address is stored in Redis. Fails open if Redis is
+   * unavailable: the per-IP guard still applies, and a Redis outage must not stop password
+   * reset. Skipped in the test environment on the same condition as BmplThrottlerGuard.
+   */
+  private async underAddressNoticeLimit(route: string, email: string): Promise<boolean> {
+    if (
+      process.env.NODE_ENV === 'test' &&
+      !(process.env.THROTTLE_TEST_ENABLED === 'true' || process.env.THROTTLE_TEST_ENABLED === '1')
+    ) {
+      return true;
+    }
+    try {
+      const key = `email-notice-limit:${route}:${createHash('sha256').update(email.trim().toLowerCase()).digest('hex')}`;
+      const count = await this.redis.client.incr(key);
+      if (count === 1) await this.redis.client.expire(key, this.env.THROTTLE_TTL_SECONDS);
+      return count <= this.env.EMAIL_NOTICE_ADDRESS_LIMIT;
+    } catch (err) {
+      this.logger.warn(`Per-address notice limit unavailable, allowing: ${err instanceof Error ? err.message : 'unknown error'}`);
+      return true;
+    }
+  }
 
   /**
    * Register a new account. Every new user is created ACTIVE with an APPROVED
@@ -164,6 +218,7 @@ export class AuthService {
   }
 
   async resendVerification(email: string): Promise<void> {
+    if (!(await this.underAddressNoticeLimit('resend-verification', email))) return;
     const user = await this.prisma.user.findUnique({ where: { email } });
     // ACCT-DELETED-ACCOUNT-RESURRECTION: a deleted account is folded into
     // the same silent no-op as "already verified" or "no such email" —
@@ -172,7 +227,10 @@ export class AuthService {
     // should ever go out, and no token should ever be mintable, for an
     // account whose owner asked to be erased. Same rule, same shape, in
     // forgotPassword below.
-    if (!user || user.emailVerifiedAt || user.deletedAt) return;
+    if (!user || user.emailVerifiedAt || user.deletedAt) {
+      await this.payNoSendCost();
+      return;
+    }
     const token = generateToken();
     await this.prisma.emailVerificationToken.create({
       data: {
@@ -199,8 +257,12 @@ export class AuthService {
    * asked to be erased. Read as one decision made twice, not two.
    */
   async forgotPassword(email: string): Promise<void> {
+    if (!(await this.underAddressNoticeLimit('forgot-password', email))) return;
     const user = await this.prisma.user.findUnique({ where: { email } });
-    if (!user || user.deletedAt) return;
+    if (!user || user.deletedAt) {
+      await this.payNoSendCost();
+      return;
+    }
     const token = generateToken();
     await this.prisma.passwordResetToken.create({
       data: {
