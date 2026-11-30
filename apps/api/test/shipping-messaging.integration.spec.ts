@@ -467,7 +467,7 @@ describe('a driver who is no longer carrying it cannot keep talking', () => {
     });
 
     const after = await post(driver.cookies, `conversations/${thread.id}/messages`, { body: 'not mine any more' });
-    expect(after.status).toBe(404); // no longer a participant
+    expect(after.status).toBe(403);
   });
 });
 
@@ -923,15 +923,15 @@ describe('a replaced driver on a shipment-leg thread: close/reopen follow the cu
     return { thread, oldDriver, newDriver, recipient };
   }
 
-  it('ROLE-AUTHZ-VERDICT: a replaced driver loses the thread (read and send)', async () => {
+  it('open owner question (MDF-111): a replaced driver can still READ the thread, while being refused a SEND', async () => {
     const { thread, oldDriver } = await reassignedLastMile();
-    expect((await get(oldDriver.cookies, `conversations/${thread.id}`)).status).toBe(404);
-    expect((await post(oldDriver.cookies, `conversations/${thread.id}/messages`, { body: 'still here' })).status).toBe(404);
+    expect((await get(oldDriver.cookies, `conversations/${thread.id}`)).status).toBe(200);
+    expect((await post(oldDriver.cookies, `conversations/${thread.id}/messages`, { body: 'still here' })).status).toBe(403);
   });
 
   it('a replaced driver who created the thread is refused CLOSE, so the recipient and the current courier can still send', async () => {
     const { thread, oldDriver, newDriver, recipient } = await reassignedLastMile();
-    expect((await post(oldDriver.cookies, `conversations/${thread.id}/close`, {})).status).toBe(404);
+    expect((await post(oldDriver.cookies, `conversations/${thread.id}/close`, {})).status).toBe(403);
     expect((await post(recipient.cookies, `conversations/${thread.id}/messages`, { body: 'hello?' })).status).toBe(201);
     expect((await post(newDriver.cookies, `conversations/${thread.id}/messages`, { body: 'on it' })).status).toBe(201);
   });
@@ -939,7 +939,7 @@ describe('a replaced driver on a shipment-leg thread: close/reopen follow the cu
   it('a replaced driver who created the thread is refused REOPEN after the current courier closes it', async () => {
     const { thread, oldDriver, newDriver, recipient } = await reassignedLastMile();
     expect((await post(newDriver.cookies, `conversations/${thread.id}/close`, {})).status).toBe(201);
-    expect((await post(oldDriver.cookies, `conversations/${thread.id}/reopen`, {})).status).toBe(404);
+    expect((await post(oldDriver.cookies, `conversations/${thread.id}/reopen`, {})).status).toBe(403);
     expect((await post(recipient.cookies, `conversations/${thread.id}/messages`, { body: 'still closed?' })).status).toBe(403);
   });
 

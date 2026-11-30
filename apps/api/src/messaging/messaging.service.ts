@@ -422,11 +422,7 @@ export class MessagingService {
     const conv = await this.prisma.conversation.findUnique({ where: { id: conversationId }, include: CONV_INCLUDE });
     if (!conv) throw new NotFoundException('Conversation not found.');
     const parties = await this.resolveParties(conv.contextType, conv.contextId);
-    const participantRow = conv.participants.find((p) => p.userId === actor.userId);
-    // A driver who is no longer the assigned driver (reassigned, unassigned) loses the thread; the assigned driver,
-    // including one who completed the job and is still recorded on it, keeps it as their record of the work.
-    const staleDriver = participantRow?.role === 'DRIVER' && (conv.contextType === 'DELIVERY' || conv.contextType === 'SHIPMENT_LEG') && parties.currentDriverUserId !== actor.userId;
-    const participant = staleDriver ? undefined : participantRow;
+    const participant = conv.participants.find((p) => p.userId === actor.userId);
     const isSupport = this.isSupport(actor);
     // Relationship-based access (covers a current driver / customer / vendor even
     // before a participant row exists) — but ONLY if that role belongs to THIS
