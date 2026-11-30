@@ -536,9 +536,8 @@ describe('DashboardNavList — seeker group on recently viewed', () => {
         ? Promise.resolve({ items: viewed })
         : Promise.resolve([]);
 
-  // NOTE: kept ABOVE the MDF-1311 block on purpose. Its last test leaves the hook's module-level
-  // in-flight request pending forever, which every later test in this file would then share.
-  // Two sequential calls need more microtask turns than the shared mount() waits for.
+  // Two sequential calls (saved ids, then recently viewed) can need more microtask turns than a short
+  // mount() wait, so wait for them explicitly rather than depend on how long mount() waits.
   const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 20)); });
 
   it('viewed but saved nothing -> group shown; viewed nothing and saved nothing -> hidden (same account)', async () => {
