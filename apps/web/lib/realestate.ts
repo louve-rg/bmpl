@@ -165,6 +165,9 @@ export interface PropertyDetail {
   videoUrl: string | null;
   authorityVerified: boolean;
   viewCount: number;
+  /** MDF-1306: returned with the response of a revoke. */
+  openViewingCount?: number;
+  openEnquiryCount?: number;
   publishedAt: string | null;
   location: PropertyLocation;
   amenities: string[];
@@ -290,6 +293,9 @@ export interface ManagedProperty {
   authorityVerified: boolean;
   moderationReason: string | null;
   viewCount: number;
+  /** MDF-1306: returned with the response of a revoke. */
+  openViewingCount?: number;
+  openEnquiryCount?: number;
   publishedAt: string | null;
   soldAt: string | null;
   rentedAt: string | null;
@@ -939,6 +945,8 @@ export const realEstateApi = {
       api.post<ManagedProperty>('/property-owner/listings', body),
     assignAgent: (id: string, body: AssignAgentInput) =>
       api.post<ManagedProperty>(`/property-owner/listings/${id}/assign-agent`, body),
+    revokeAssignment: (listingId: string, assignmentId: string, body: { reason?: string } = {}) =>
+      api.post<ManagedProperty>(`/property-owner/listings/${listingId}/assignments/${assignmentId}/revoke`, body),
     analytics: () => api.get<OwnerAnalytics>('/property-owner/analytics'),
   },
 

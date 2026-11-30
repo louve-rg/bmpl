@@ -18,6 +18,7 @@ export default function OwnerListingDetailPage() {
       eyebrow="Property owner"
       onForbidden={() => setForbidden(true)}
       assignAgent={(agentProfileId) => realEstateApi.owner.assignAgent(id, { agentProfileId })}
+      revokeAssignment={(assignmentId, reason) => realEstateApi.owner.revokeAssignment(id, assignmentId, { reason })}
     />
   );
 }

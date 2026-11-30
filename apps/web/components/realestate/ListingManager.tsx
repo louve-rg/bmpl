@@ -18,6 +18,7 @@ import { StatusBadge } from './StatusBadge';
 import { PropertyForm } from './PropertyForm';
 import { ImageManager } from './ImageManager';
 import { DocumentManager } from './DocumentManager';
+import { RevokeAgentControl } from './RevokeAgentControl';
 
 const EDITABLE: PropertyStatus[] = ['DRAFT', 'REJECTED', 'MORE_INFO_REQUIRED'];
 const SUBMITTABLE: PropertyStatus[] = ['DRAFT', 'REJECTED', 'MORE_INFO_REQUIRED'];
@@ -53,6 +54,7 @@ export function ListingManager({
   eyebrow,
   onForbidden,
   assignAgent,
+  revokeAssignment,
 }: {
   api: ManagerApi;
   listingId: string;
@@ -61,11 +63,14 @@ export function ListingManager({
   onForbidden: () => void;
   /** Owner-only: assign an approved agent by profile id. */
   assignAgent?: (agentProfileId: string) => Promise<ManagedProperty>;
+  /** Owner-only: end an assignment (PENDING or ACCEPTED). */
+  revokeAssignment?: (assignmentId: string, reason?: string) => Promise<ManagedProperty>;
 }) {
   const [listing, setListing] = useState<ManagedProperty | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [action, setAction] = useState<string | null>(null);
+  const [revokedNote, setRevokedNote] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -197,13 +202,25 @@ export function ListingManager({
       {l.assignments.length > 0 && (
         <Card className="space-y-3 p-5">
           <h2 className="bmpl-eyebrow">Agent assignments</h2>
+          {revokedNote && <Alert tone="success">{revokedNote}</Alert>}
           {l.assignments.map((a) => (
-            <div key={a.id} className="flex items-center justify-between rounded-bmpl-md border border-slate-200 p-3 text-sm">
+            <div key={a.id} className="flex flex-wrap items-center justify-between gap-2 rounded-bmpl-md border border-slate-200 p-3 text-sm">
               <div>
                 <p className="font-medium">{a.agent?.displayName ?? 'Agent'}</p>
                 <p className="text-xs text-slate-500">Assigned {fmtDateTime(a.assignedAt)}</p>
               </div>
-              <Badge tone="neutral">{LISTING_ASSIGNMENT_STATUS_LABELS[a.status]}</Badge>
+              <div className="flex items-center gap-2">
+                <Badge tone="neutral">{LISTING_ASSIGNMENT_STATUS_LABELS[a.status]}</Badge>
+                {revokeAssignment && (
+                  <RevokeAgentControl
+                    assignment={a}
+                    revoke={revokeAssignment}
+                    reload={load}
+                    onChanged={setListing}
+                    onDone={setRevokedNote}
+                  />
+                )}
+              </div>
             </div>
           ))}
         </Card>
