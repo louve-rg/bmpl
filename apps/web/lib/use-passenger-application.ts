@@ -31,3 +31,5 @@ function useHasProfile(path: string): boolean {
 
 export const usePassengerProviderApplication = () => useHasProfile('/passenger/provider/profile');
 export const usePassengerDriverApplication = () => useHasProfile('/passenger/driver/profile');
+/** Delivery driver: GET /driver/profile is open to any customer and answers null when none was started. */
+export const useDeliveryDriverApplication = () => useHasProfile('/driver/profile');

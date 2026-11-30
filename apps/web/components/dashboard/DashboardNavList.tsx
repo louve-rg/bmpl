@@ -9,7 +9,7 @@ import { BASE_NAV, ROLE_GROUPS, allNavHrefs, isNavItemActive, type NavItem } fro
 import { badgeCount, unreadLabel } from '../../lib/badge';
 import { useCarrierApplicationStatus } from '../../lib/use-carrier-application-status';
 import { useSharedTerminalMembership } from '../../lib/terminal-membership-context';
-import { usePassengerDriverApplication, usePassengerProviderApplication } from '../../lib/use-passenger-application';
+import { useDeliveryDriverApplication, usePassengerDriverApplication, usePassengerProviderApplication } from '../../lib/use-passenger-application';
 import { usePropertySeekerActivity } from '../../lib/use-property-seeker-activity';
 import { navApplicationBadge } from '../../lib/shipping-provider';
 
@@ -79,9 +79,11 @@ export function DashboardNavList({
   // applicant builds the profile before the role is approved and needs a way back to it.
   const passengerProviderProfile = usePassengerProviderApplication();
   const passengerDriverProfile = usePassengerDriverApplication();
+  const deliveryDriverProfile = useDeliveryDriverApplication();
   const heldApproved = useMemo(() => approvedRoles(me.roles), [me.roles]);
   const passengerOperatorForcedVisible = passengerProviderProfile && !heldApproved.has('PASSENGER_PROVIDER');
   const passengerDriverForcedVisible = passengerDriverProfile && !heldApproved.has('PASSENGER_DRIVER');
+  const deliveryDriverForcedVisible = deliveryDriverProfile && !heldApproved.has('DELIVERY_DRIVER');
 
   // TERM-11: terminal company staff hold no account role code at all, so
   // "Terminal" can never earn its way into visibleRoleGroups through
@@ -108,10 +110,11 @@ export function DashboardNavList({
     if (carrierForcedVisible) s.add('Carrier');
     if (passengerOperatorForcedVisible) s.add('Passenger Operator');
     if (passengerDriverForcedVisible) s.add('Passenger Driver');
+    if (deliveryDriverForcedVisible) s.add('Driver');
     if (terminalForcedVisible) s.add('Terminal');
     if (seekerForcedVisible) s.add('Real Estate');
     return s;
-  }, [carrierForcedVisible, passengerOperatorForcedVisible, passengerDriverForcedVisible, terminalForcedVisible, seekerForcedVisible]);
+  }, [carrierForcedVisible, passengerOperatorForcedVisible, passengerDriverForcedVisible, deliveryDriverForcedVisible, terminalForcedVisible, seekerForcedVisible]);
 
   const groups: Array<{ heading?: string; items: NavItem[] }> = useMemo(() => {
     const roleGroups = visibleRoleGroupsWithOverrides(ROLE_GROUPS, me.roles, forceVisible);
