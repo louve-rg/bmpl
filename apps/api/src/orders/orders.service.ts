@@ -1260,6 +1260,16 @@ export class OrdersService {
             state: released || vo.status === 'CANCELLED' ? 'RELEASED' : tracked > 0 && vo.status !== 'PICKED_UP' && vo.delivery?.status !== 'DELIVERED' ? 'HELD' : 'NONE',
             itemsReserved: tracked,
           },
+          // VENDOR-ORDER-PICKUP-CONTEXT: lets the admin order detail page tell
+          // a legitimate lockout override (5 wrong PIN attempts, PickupService's
+          // own PICKUP_PIN_MAX_ATTEMPTS) apart from a routine admin bypass,
+          // next to the confirm-pickup override control (#1064). Admin-only, so
+          // added here rather than in shapeVendorOrder() — that shaper's other
+          // two callers (customer, vendor) must not see a PIN attempt counter.
+          // No consumer on main yet; the admin UI for this lands once this
+          // field is merged.
+          pickupPinAttempts: vo.pickupPinAttempts,
+          readyForPickupAt: vo.readyForPickupAt,
         };
       }),
       customer: { name: `${order.user.firstName} ${order.user.lastName}`, email: order.user.email },
