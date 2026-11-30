@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('next/headers', () => ({ headers: () => new Headers() }));
 
-import { deviceFromUserAgent, placementPath } from './viewer-device';
+import { deviceFromUserAgent, homepagePath, placementPath } from './viewer-device';
 
 const IPHONE =
   'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
@@ -51,5 +51,13 @@ describe('placementPath', () => {
   it('adds nothing when the device is unknown', () => {
     expect(placementPath('MARKETPLACE')).toBe('/marketing/placements/MARKETPLACE');
     expect(placementPath('CATEGORY_PAGE', { categoryId: 'a b' })).toBe('/marketing/placements/CATEGORY_PAGE?categoryId=a+b');
+  });
+});
+
+describe('homepagePath', () => {
+  it('sends the viewer device on the single homepage call, or nothing when unknown', () => {
+    expect(homepagePath('MOBILE')).toBe('/marketing/homepage?device=MOBILE');
+    expect(homepagePath('DESKTOP')).toBe('/marketing/homepage?device=DESKTOP');
+    expect(homepagePath()).toBe('/marketing/homepage');
   });
 });
