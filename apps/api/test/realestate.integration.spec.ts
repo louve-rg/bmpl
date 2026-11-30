@@ -697,3 +697,54 @@ describe('a removed or replaced agent can read but no longer send on enquiry thr
     expect((await post(first.cookies, `conversations/${t.conv.id}/messages`, { body: 'still me?' })).status).toBe(403);
   });
 });
+
+describe('enquiry thread handover when the lister changes', () => {
+  async function thread() {
+    const owner = await makeOwner();
+    const agent = await makeAgent();
+    const c = await post(owner.cookies, 'property-owner/listings', { purpose: 'FOR_RENT', propertyType: 'CONDO', title: `Handover ${uniq()}`, description: 'A condo the owner wants an agent to manage on their behalf.', priceMinor: 200000, rentalPeriod: 'MONTH', district: 'BELIZE' });
+    const id = c.body.id as string;
+    const asg = await post(owner.cookies, `property-owner/listings/${id}/assign-agent`, { agentProfileId: agent.agentProfileId });
+    const asgId = asg.body.assignments[0].id as string;
+    expect((await post(agent.cookies, `real-estate-agent/assignments/${asgId}/accept`)).status).toBe(201);
+    expect((await post(owner.cookies, `property-owner/listings/${id}/submit`)).status).toBeLessThan(400);
+    await post(admin, `admin/properties/${id}/moderate`, { action: 'APPROVE' });
+    const seeker = await register(`hs_${uniq()}@ex.bz`);
+    const enq = await post(seeker.cookies, 'property-seeker/enquiries', { listingId: id, type: 'PRICE', message: 'Is the price negotiable?' });
+    expect(enq.status).toBe(201);
+    const conv = await ctx.prisma.conversation.findFirstOrThrow({ where: { contextType: 'PROPERTY_ENQUIRY', contextId: enq.body.id } });
+    return { owner, agent, id, asgId, seeker, conv };
+  }
+  const systemLines = (conversationId: string) => ctx.prisma.message.findMany({ where: { conversationId, type: 'SYSTEM' }, orderBy: { createdAt: 'asc' } });
+  const messageAlerts = (userId: string) => ctx.prisma.notification.count({ where: { userId, event: 'MESSAGE_RECEIVED' } });
+
+  it('after a revoke the owner is a participant, sees a neutral SYSTEM line, and is notified of the enquirer\'s next message', async () => {
+    const t = await thread();
+    const ownerUser = (await ctx.prisma.propertyOwnerProfile.findFirstOrThrow({ where: { listings: { some: { id: t.id } } } })).userId;
+    expect(await ctx.prisma.conversationParticipant.count({ where: { conversationId: t.conv.id, userId: ownerUser } })).toBe(0);
+    expect((await post(t.owner.cookies, `property-owner/listings/${t.id}/assignments/${t.asgId}/revoke`, {})).status).toBe(200);
+    const row = await ctx.prisma.conversationParticipant.findFirstOrThrow({ where: { conversationId: t.conv.id, userId: ownerUser } });
+    expect(row).toMatchObject({ role: 'LISTER', canSend: true });
+    const lines = await systemLines(t.conv.id);
+    const last = lines[lines.length - 1]!.body;
+    expect(last).toBe('This listing is now handled by the owner.');
+    const agentName = (await ctx.prisma.realEstateAgentProfile.findUniqueOrThrow({ where: { id: t.agent.agentProfileId } })).displayName;
+    expect(last).not.toContain(agentName);
+    const before = await messageAlerts(ownerUser);
+    expect((await post(t.seeker.cookies, `conversations/${t.conv.id}/messages`, { body: 'Hello? Anyone there?' })).status).toBe(201);
+    expect(await messageAlerts(ownerUser)).toBe(before + 1);
+  });
+
+  it('after a replace the new agent is a participant with a SYSTEM line and is notified', async () => {
+    const t = await thread();
+    const second = await makeAgent();
+    const asg2 = await post(t.owner.cookies, `property-owner/listings/${t.id}/assign-agent`, { agentProfileId: second.agentProfileId });
+    expect((await post(second.cookies, `real-estate-agent/assignments/${asg2.body.assignments[0].id}/accept`)).status).toBe(201);
+    expect(await ctx.prisma.conversationParticipant.count({ where: { conversationId: t.conv.id, userId: second.userId, role: 'LISTER' } })).toBe(1);
+    const lines = await systemLines(t.conv.id);
+    expect(lines[lines.length - 1]!.body).toBe('This listing is now handled by a new agent.');
+    const before = await messageAlerts(second.userId);
+    expect((await post(t.seeker.cookies, `conversations/${t.conv.id}/messages`, { body: 'Hello?' })).status).toBe(201);
+    expect(await messageAlerts(second.userId)).toBe(before + 1);
+  });
+});
