@@ -304,7 +304,7 @@ export class PropertiesService {
         break;
       case 'SUSPEND':
         // Live listings only. RESTORE takes SUSPENDED straight to PUBLISHED,
-        // so suspending a never-approved listing (DRAFT, SUBMITTED, &) would
+        // so suspending a never-approved listing (DRAFT, SUBMITTED, …) would
         // open a two-step path onto the public site that skips moderation —
         // and suspending SOLD/RENTED/ARCHIVED rewrites a closed record.
         if (!['PUBLISHED', 'UNDER_OFFER'].includes(listing.status)) throw new BadRequestException('Only a live listing can be suspended.');
