@@ -336,6 +336,54 @@ describe('AdminOrderDetailPage — admin confirm-pickup override wiring (MDF-ADM
     });
   });
 
+  /**
+   * MDF-ADMIN-CONFIRM-PICKUP (lockout context, #1065's consumer): the real
+   * page now reads pickupPinAttempts/readyForPickupAt off the vendor-order
+   * it already fetched (no second request) and threads them into the real
+   * AdminConfirmPickupPanel. Asserted against the real panel, not a mock, so
+   * a disconnect between what the page reads and what it passes down would
+   * show up here.
+   */
+  it('passes the vendor-order\'s pickupPinAttempts/readyForPickupAt into the confirm-pickup panel as display context', async () => {
+    stubConfirmPickup(['orders.manage'], withVendorOrder({ pickupPinAttempts: 5, readyForPickupAt: '2026-11-28T10:00:00.000Z' }));
+    await mount();
+
+    const trigger = Array.from(container!.querySelectorAll('button')).find((b) => b.textContent?.trim() === TRIGGER)!;
+    await act(async () => {
+      trigger.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await Promise.resolve();
+    });
+
+    const dialog = document.querySelector('[role="dialog"][aria-label="Confirm pickup without PIN"]') as HTMLElement;
+    expect(dialog.textContent).toContain('locked out (5 of 5 wrong attempts)');
+    expect(dialog.textContent).toContain('Marked ready for pickup at');
+  });
+
+  it('still renders the panel correctly, with a not-available line rather than "null", when the vendor-order lacks pickupPinAttempts/readyForPickupAt (older cached read -- baseOrder() does not set either field)', async () => {
+    stubConfirmPickup(['orders.manage'], withVendorOrder({}));
+    await mount();
+
+    const trigger = Array.from(container!.querySelectorAll('button')).find((b) => b.textContent?.trim() === TRIGGER)!;
+    await act(async () => {
+      trigger.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await Promise.resolve();
+    });
+
+    const dialog = document.querySelector('[role="dialog"][aria-label="Confirm pickup without PIN"]') as HTMLElement;
+    expect(dialog.textContent).toContain("pickup PIN attempt count isn't available");
+    expect(dialog.textContent).not.toContain('null');
+    expect(dialog.textContent).not.toContain('undefined');
+    // Eligibility and the confirm button's enable logic are untouched by the missing fields.
+    const confirmButton = Array.from(dialog.querySelectorAll('button')).find((b) => b.textContent === 'Confirm pickup')!;
+    expect(confirmButton.hasAttribute('disabled')).toBe(true); // empty form, same as always
+  });
+
+  it('a vendor-order whose PIN is locked out (attempts at the server\'s own threshold) is still offered exactly like one at zero attempts -- the trigger and panel eligibility never read this field', async () => {
+    stubConfirmPickup(['orders.manage'], withVendorOrder({ pickupPinAttempts: 5 }));
+    await mount();
+    expect(buttonTexts()).toContain(TRIGGER);
+  });
+
   it('MUTATION CHECK: neither half of the gate alone is sufficient -- the right permission with eligibility forced closed, and eligibility forced open with the wrong permission, both hide the trigger', async () => {
     // Right permission, but the vendor-order is already PICKED_UP (eligibility forced closed).
     stubConfirmPickup(['orders.manage'], withVendorOrder({ status: 'PICKED_UP' }));

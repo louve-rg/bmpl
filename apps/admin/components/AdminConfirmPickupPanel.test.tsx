@@ -34,13 +34,20 @@ afterEach(() => {
   container = null;
 });
 
-function mount() {
+function mount(extra: { pickupPinAttempts?: number | null; readyForPickupAt?: string | null } = {}) {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
   act(() => {
     root!.render(
-      <AdminConfirmPickupPanel vendorOrderId="vo_1" orderNumber="ORD-ABC123-V1" onClose={onClose} onConfirmed={onConfirmed} />,
+      <AdminConfirmPickupPanel
+        vendorOrderId="vo_1"
+        orderNumber="ORD-ABC123-V1"
+        pickupPinAttempts={extra.pickupPinAttempts}
+        readyForPickupAt={extra.readyForPickupAt}
+        onClose={onClose}
+        onConfirmed={onConfirmed}
+      />,
     );
   });
   return container;
@@ -169,5 +176,53 @@ describe('AdminConfirmPickupPanel — typed confirmation must be an exact match 
       await Promise.resolve();
     });
     expect(apiPost).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * MDF-ADMIN-CONFIRM-PICKUP (lockout context, #1065's consumer): the operator
+ * can now tell a legitimate lockout override apart from an arbitrary PIN
+ * bypass. This is informational ONLY -- the critical negative below proves
+ * it never becomes a gate.
+ */
+describe('AdminConfirmPickupPanel — pickup PIN lockout context (informational only)', () => {
+  it('shows the attempt count as not locked out when attempts is zero', () => {
+    mount({ pickupPinAttempts: 0, readyForPickupAt: '2026-11-29T12:00:00.000Z' });
+    expect(container!.textContent).toContain('NOT locked out yet (0 of 5 wrong attempts)');
+    expect(container!.textContent).toContain('Marked ready for pickup at');
+  });
+
+  it('shows the attempt count as locked out at the server\'s own threshold (5, pickup.service.ts:19)', () => {
+    mount({ pickupPinAttempts: 5, readyForPickupAt: '2026-11-29T12:00:00.000Z' });
+    expect(container!.textContent).toContain('locked out (5 of 5 wrong attempts)');
+    expect(container!.textContent).not.toContain('NOT locked out');
+  });
+
+  it('renders a not-available line, not "null" or a crash, when both fields are absent (older cached read)', () => {
+    mount({});
+    expect(container!.textContent).toContain("pickup PIN attempt count isn't available");
+    expect(container!.textContent).not.toContain('null');
+    expect(container!.textContent).not.toContain('undefined');
+  });
+
+  it('renders a not-available line, not "null", when pickupPinAttempts is explicitly null', () => {
+    mount({ pickupPinAttempts: null, readyForPickupAt: null });
+    expect(container!.textContent).toContain("pickup PIN attempt count isn't available");
+    expect(container!.textContent).toContain('Not yet marked ready for pickup');
+    expect(container!.textContent).not.toContain('null');
+  });
+
+  it('CRITICAL NEGATIVE: the confirm button\'s enabled state is unchanged across attempts=0, attempts=5 (locked), and fields missing', async () => {
+    for (const extra of [{ pickupPinAttempts: 0 }, { pickupPinAttempts: 5 }, {}, { pickupPinAttempts: null }]) {
+      mount(extra);
+      const button = findButton('Confirm pickup')!;
+      expect(button.hasAttribute('disabled')).toBe(true); // empty form, same as always
+      await fillValidForm();
+      expect(button.hasAttribute('disabled')).toBe(false); // full form, same as always -- attempts/lockout never consulted
+      act(() => root!.unmount());
+      container!.remove();
+      root = null;
+      container = null;
+    }
   });
 });
