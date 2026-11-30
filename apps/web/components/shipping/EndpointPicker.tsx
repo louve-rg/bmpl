@@ -2,7 +2,7 @@
 
 import { AddressField, emptyAddress, type AddressMethod, type AddressValue } from '../address/AddressField';
 import { FormCard } from '../ui';
-import type { ShippingHub } from '../../lib/shipping';
+import { hubHoursSummary, type ShippingHub } from '../../lib/shipping';
 
 export interface EndpointValue {
   mode: 'DOOR' | 'HUB';
@@ -160,11 +160,15 @@ export function EndpointPicker({
               className="w-full min-h-[44px] rounded-bmpl-md border border-slate-300 px-3 text-base text-slate-900"
             >
               <option value="">Choose a terminal</option>
-              {hubs.map((h) => (
-                <option key={h.id} value={h.id}>
-                  {h.name} · {h.city}
-                </option>
-              ))}
+              {hubs.map((h) => {
+                const summary = hubHoursSummary(h.hours);
+                return (
+                  <option key={h.id} value={h.id}>
+                    {h.name} · {h.city}
+                    {summary ? ` — ${summary.text}` : ''}
+                  </option>
+                );
+              })}
             </select>
           </label>
 
@@ -174,6 +178,23 @@ export function EndpointPicker({
               {hubs.find((h) => h.id === value.hubId)!.instructions}
             </p>
           )}
+
+          {/*
+           * HUB-HOURS-NO-CONSUMER: display/report only, exactly as the API
+           * ships it — never a reason to disable this option or remove it
+           * from the list above. A closed hub stays fully selectable; this
+           * only tells the customer what to expect when they get there.
+           */}
+          {(() => {
+            const summary = hubHoursSummary(hubs.find((h) => h.id === value.hubId)?.hours);
+            if (!summary) return null;
+            return (
+              <p className={`mt-2 text-sm font-medium ${summary.tone === 'open' ? 'text-emerald-700' : 'text-amber-700'}`}>
+                {summary.text}
+                {summary.reason && <span className="ml-1 font-normal text-slate-500">({summary.reason})</span>}
+              </p>
+            );
+          })()}
 
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
             <label className="block">

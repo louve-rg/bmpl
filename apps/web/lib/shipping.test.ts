@@ -3,11 +3,13 @@ import {
   etaLine,
   formatTransitTime,
   headlineFor,
+  hubHoursSummary,
   legEtaNote,
   legPhase,
   legStatusLabel,
   shippingMoney,
   showsEta,
+  type HubHoursStatus,
   type ShipmentEtaSummary,
   type ShipmentLegEta,
   type ShipmentLegView,
@@ -151,7 +153,20 @@ describe('headlineFor', () => {
       status: 'AWAITING_COLLECTION',
       statusLabel: 'Ready to collect',
       endsAtHub: true,
-      legs: [leg({ destinationHub: { id: 'h1', code: 'SPA', name: 'San Pedro Airstrip', city: 'San Pedro', instructions: null, latitude: 17.9139, longitude: -87.9711 } })],
+      legs: [
+        leg({
+          destinationHub: {
+            id: 'h1',
+            code: 'SPA',
+            name: 'San Pedro Airstrip',
+            city: 'San Pedro',
+            instructions: null,
+            latitude: 17.9139,
+            longitude: -87.9711,
+            hours: null,
+          },
+        }),
+      ],
     });
     expect(headlineFor(s)).toBe('Ready to collect at San Pedro Airstrip');
   });
@@ -200,6 +215,80 @@ describe('showsEta', () => {
     expect(showsEta('AWAITING_COLLECTION')).toBe(true);
     expect(showsEta('EXCEPTION')).toBe(true);
     expect(showsEta('SOME_FUTURE_STATUS')).toBe(true);
+  });
+});
+
+function hubHours(over: Partial<HubHoursStatus> = {}): HubHoursStatus {
+  return {
+    hubId: 'h1',
+    at: '2026-11-29T18:00:00.000Z',
+    configured: true,
+    isOpen: true,
+    openTime: null,
+    closeTime: null,
+    isException: false,
+    reason: null,
+    nextOpen: null,
+    ...over,
+  };
+}
+
+/**
+ * HUB-HOURS-NO-CONSUMER (worker-hub-hours-web-consumer): the four rendering
+ * states the API's `HubHoursStatusOut` can be in, and the one line this
+ * reads as for each. `configured: false` is the one that must never read as
+ * open or closed — see CLAUDE.md sec 5's no-fabrication rule — so that case
+ * is checked first and separately from the others.
+ */
+describe('hubHoursSummary', () => {
+  it('renders nothing for an unconfigured hub, even though the resolver itself reports isOpen: true', () => {
+    // This is the API's own unconstrained default (hub-hours.ts) — a hub
+    // nobody has entered hours for is NOT the same thing as a hub confirmed
+    // open, and must never be presented as one.
+    expect(hubHoursSummary(hubHours({ configured: false, isOpen: true }))).toBeNull();
+  });
+
+  it('renders nothing when hours is absent entirely (web/api deploy independently)', () => {
+    expect(hubHoursSummary(null)).toBeNull();
+    expect(hubHoursSummary(undefined)).toBeNull();
+  });
+
+  it('reports open, with the close time, visibly distinct from closed', () => {
+    const summary = hubHoursSummary(hubHours({ isOpen: true, openTime: '09:00', closeTime: '17:00' }));
+    expect(summary).toMatchObject({ tone: 'open', reason: null });
+    expect(summary!.text).toContain('Open now');
+    expect(summary!.text).not.toContain('Closed');
+  });
+
+  it('reports closed with when it next opens', () => {
+    const summary = hubHoursSummary(
+      hubHours({ isOpen: false, nextOpen: { date: '2026-12-01', openTime: '08:00', closeTime: '16:00' } }),
+    );
+    expect(summary).toMatchObject({ tone: 'closed', reason: null });
+    expect(summary!.text).toContain('Closed');
+    // The locale-formatted month/day order is an ICU detail this test does
+    // not pin down (observed as "01 Dec" in this environment, "Dec 1" in
+    // others) — only that the right month and day made it in, somewhere.
+    expect(summary!.text).toMatch(/Dec/);
+    expect(summary!.text).toMatch(/\b0?1\b/);
+    expect(summary!.text).toContain('8:00');
+  });
+
+  it('reports closed with no further detail when no next-open window is within the search horizon', () => {
+    const summary = hubHoursSummary(hubHours({ isOpen: false, nextOpen: null }));
+    expect(summary).toMatchObject({ tone: 'closed', text: 'Closed', reason: null });
+  });
+
+  it('surfaces an exception reason — the single most useful thing in this payload', () => {
+    const summary = hubHoursSummary(
+      hubHours({ isOpen: false, isException: true, reason: 'Closed for Garifuna Settlement Day', nextOpen: null }),
+    );
+    expect(summary!.reason).toBe('Closed for Garifuna Settlement Day');
+  });
+
+  it('never surfaces a reason from a day that resolved from the WEEKLY pattern, not an exception', () => {
+    const summary = hubHoursSummary(hubHours({ isOpen: false, isException: false, reason: 'should never reach the UI' }));
+    expect(summary!.reason).toBeNull();
   });
 });
 
