@@ -111,20 +111,35 @@ describe('ShipmentJourney — pickup code (SHIPPING-E2E)', () => {
     expect(el.textContent).not.toContain('Your pickup code');
   });
 
-  it('fixes the delivery-code copy so it no longer claims the sender is the only one who needs it', () => {
-    const el = mount(shipment({ legs: [leg({ kind: 'LAST_MILE', handoffPin: '1357' })] }));
-    expect(el.textContent).toContain('Your delivery code');
-    expect(el.textContent).not.toContain('Nobody else needs it');
-    expect(el.textContent).toContain('Share this with whoever will receive the parcel');
+  it('MDF-1040: never renders the recipient\'s own delivery code to the sender, even if the wire somehow still carried the digits', () => {
+    const el = mount(shipment({ legs: [leg({ kind: 'LAST_MILE', handoffPin: '1357', handoffPinIssued: true })] }));
+    expect(el.textContent).toContain('Your recipient has a delivery code');
+    expect(el.textContent).not.toContain('1357');
   });
 
-  it('shows both codes at once when a shipment has not yet been picked up AND the final leg already carries its own delivery code', () => {
+  it('MDF-1040: says nothing at all once there is no delivery code to speak of', () => {
+    const el = mount(shipment({ legs: [leg({ kind: 'LAST_MILE', handoffPin: null, handoffPinIssued: false })] }));
+    expect(el.textContent).not.toContain('delivery code');
+  });
+
+  it('MDF-1040: falls back to the old field\'s presence when handoffPinIssued is absent (web shipped before api)', () => {
+    const raw = JSON.parse(JSON.stringify(shipment({ legs: [leg({ kind: 'LAST_MILE', handoffPin: '1357' })] }))) as Record<string, unknown>;
+    const el = mount(raw as unknown as ShipmentView);
+    expect(el.textContent).toContain('Your recipient has a delivery code');
+    expect(el.textContent).not.toContain('1357');
+  });
+
+  it('shows both at once when a shipment has not yet been picked up AND the final leg already has a delivery code issued', () => {
     const el = mount(
       shipment({
-        legs: [leg({ kind: 'FIRST_MILE', pickupPin: '4821' }), leg({ id: 'l2', sequence: 2, kind: 'LAST_MILE', handoffPin: '1357' })],
+        legs: [
+          leg({ kind: 'FIRST_MILE', pickupPin: '4821' }),
+          leg({ id: 'l2', sequence: 2, kind: 'LAST_MILE', handoffPinIssued: true }),
+        ],
       }),
     );
     expect(el.textContent).toContain('Your pickup code');
-    expect(el.textContent).toContain('Your delivery code');
+    expect(el.textContent).toContain('4821');
+    expect(el.textContent).toContain('Your recipient has a delivery code');
   });
 });

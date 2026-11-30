@@ -1051,19 +1051,24 @@ describe('handoff PIN access', () => {
     expect(r.status).toBe(200);
   };
 
-  it('shows a DIRECT leg PIN to the customer, and never in the staff serialization', async () => {
+  it('MDF-1040: a DIRECT leg\'s code reaches the customer as existence only — never the digits, same as staff', async () => {
     await makeDriver();
     await setLocalCourierFee(1500n);
     const s = await book(localDoorToDoor());
     const [leg] = await legs(s.id);
     expect(leg!.kind).toBe('DIRECT');
     const reference = await referenceOf(s.id);
+    const realPin = await pinOf(leg!.id);
 
     const mine = await get(customer, `shipping/${reference}`);
     expect(mine.status).toBe(200);
-    expect(mine.body.legs[0].handoffPin).toBe(await pinOf(leg!.id));
+    expect(mine.body.legs[0].handoffPin).toBeNull();
+    // Existence only: the DIRECT leg legitimately has a live code, so the
+    // sender's UI may say so — it must never say what it is.
+    expect(mine.body.legs[0].handoffPinIssued).toBe(true);
+    expect(JSON.stringify(mine.body)).not.toContain(realPin);
 
-    // Staff serialization stays null — staff reveal it deliberately, not by listing.
+    // Staff serialization stays null too — staff reveal it deliberately, not by listing.
     const staff = await get(admin, `admin/logistics/shipments/${reference}`);
     expect(staff.status).toBe(200);
     expect(staff.body.legs[0].handoffPin).toBeNull();
