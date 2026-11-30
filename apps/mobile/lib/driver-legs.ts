@@ -1,0 +1,147 @@
+/**
+ * Driver shipment-leg view types and phone-side helpers. Pure — no React
+ * Native, no network. The leg RULES (which action applies, exception blocking,
+ * own-code moments, report/decline windows) live in @bmpl/shared
+ * (driver-leg-actions.ts) and are imported here, never restated. Render only
+ * what the API returns: nothing here estimates or invents a time, distance,
+ * status or amount.
+ */
+
+import {
+  canDeclineLeg,
+  canReportLegIssue,
+  driverLegAction,
+  isAwaitingTerminalStaff,
+  isExceptionBlocked,
+  showsOwnHandoffCode,
+  type DriverLegAction,
+  type DriverLegActionPath,
+} from '@bmpl/shared';
+
+export type LegKind = 'FIRST_MILE' | 'LAST_MILE';
+export type JobKind = 'MARKETPLACE' | 'DIRECT' | LegKind;
+export type JobView = 'available' | 'assigned' | 'active' | 'completed';
+export const JOB_VIEWS: readonly JobView[] = ['assigned', 'active', 'available', 'completed'];
+export const VIEW_LABELS: Record<JobView, string> = {
+  assigned: 'Assigned',
+  active: 'Active',
+  available: 'Offered',
+  completed: 'Completed',
+};
+
+export interface ListPlace {
+  name: string | null;
+  area: string | null;
+  kind?: 'ADDRESS' | 'HUB';
+  address?: string | null;
+}
+
+/** One row of GET /driver/jobs (both kinds of work arrive in one list). */
+export interface JobSummary {
+  id: string;
+  kind: JobKind;
+  kindLabel: string;
+  reference: string;
+  pickup: ListPlace;
+  dropoff: ListPlace;
+  load: string;
+  status: string;
+  statusLabel: string;
+  view: JobView | null;
+  feeMinor: number;
+  availabilityWindows?: Array<{ role: 'SENDER' | 'RECIPIENT'; startTime: string; endTime: string }>;
+  claim?: { claimPath: string };
+}
+
+export interface LegPlace {
+  kind: 'ADDRESS' | 'HUB';
+  name: string | null;
+  phone: string | null;
+  address: string | null;
+  area: string | null;
+  instructions: string | null;
+  navigationUrl: string | null;
+}
+
+/** GET /driver/shipping-jobs/:id */
+export interface LegJob {
+  id: string;
+  jobKind: LegKind;
+  reference: string;
+  status: string;
+  statusLabel: string;
+  nextActionLabel: string | null;
+  modeLabel: string;
+  addressUnlocked: boolean;
+  contactUnlocked?: boolean;
+  pickup: LegPlace | null;
+  dropoff: LegPlace | null;
+  parcel: { description: string | null; pieces: number; weightGrams: number | null };
+  feeMinor: number;
+  handoffCodeHeldBy: string;
+  pinAttemptsRemaining: number;
+  legStatus?: string | null;
+  requiresPickupPin?: boolean;
+  availabilityWindows?: Array<{ role: 'SENDER' | 'RECIPIENT'; startTime: string; endTime: string }>;
+}
+
+/** The driver's list shows shipment work; marketplace deliveries stay on the web. */
+export const isLegSummary = (j: JobSummary): boolean => j.kind !== 'MARKETPLACE' && !j.claim;
+
+/** Button wording is the phone's own; WHICH action applies comes from @bmpl/shared. */
+const ACTION_LABELS: Record<DriverLegActionPath, string> = {
+  accept: 'Accept job',
+  pickup: 'Confirm pickup',
+  'in-transit': 'Start trip',
+  arriving: "I've arrived",
+  handoff: 'Complete handover',
+};
+
+export type LegAction = DriverLegAction & { label: string };
+
+export function legAction(job: LegJob): LegAction | null {
+  const a = driverLegAction(job);
+  return a ? { ...a, label: ACTION_LABELS[a.path] } : null;
+}
+
+export const canReportIssue = (job: LegJob): boolean => canReportLegIssue(job);
+export const canDecline = (job: LegJob): boolean => canDeclineLeg(job);
+export const awaitingTerminalStaff = (job: LegJob): boolean => isAwaitingTerminalStaff(job);
+export { isExceptionBlocked, showsOwnHandoffCode };
+
+/* Input checks only catch an empty field before a round trip on a weak link.
+ * Code format and length are validated by the server (packages/validation). */
+export function checkAction(action: LegAction, code: string, receivedBy: string): string | null {
+  if (action.needsCode && !code.trim()) {
+    return action.needsReceivedBy ? 'Enter the handover code.' : 'Enter the collection code.';
+  }
+  if (action.needsReceivedBy && !receivedBy.trim()) return 'Enter who took the parcel.';
+  return null;
+}
+
+export function actionBody(action: LegAction, code: string, receivedBy: string): Record<string, string> {
+  if (!action.needsCode) return {};
+  return {
+    pin: code.trim(),
+    ...(action.needsReceivedBy ? { receivedByName: receivedBy.trim() } : {}),
+  };
+}
+
+export const checkReason = (reason: string, min: number): string | null =>
+  reason.trim().length >= min ? null : `Say what happened (at least ${min} characters).`;
+
+/** Fee as the API gave it, in Belize dollars. No conversion. */
+export const formatFee = (minor: number): string => `BZ$${(minor / 100).toFixed(2)}`;
+
+/** "HH:MM" Belize wall-clock -> "H:MM AM/PM". Never through Date (see apps/web lib/availability-window.ts). */
+export function formatClock(hhmm: string): string {
+  const [hs, ms] = hhmm.split(':');
+  const h = Number(hs ?? 0);
+  const m = Number(ms ?? 0);
+  return `${h % 12 === 0 ? 12 : h % 12}:${String(m).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`;
+}
+
+export function formatWindow(w: { startTime: string; endTime: string }): string {
+  const overnight = w.endTime < w.startTime;
+  return `${formatClock(w.startTime)}–${formatClock(w.endTime)}${overnight ? ' (overnight)' : ''}`;
+}
