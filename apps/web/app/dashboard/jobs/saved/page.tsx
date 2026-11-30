@@ -5,6 +5,7 @@ import { api, type ApiError } from '../../../../lib/api';
 import { jobsApi, type SavedJob } from '../../../../lib/jobs';
 import { JobCard } from '../../../../components/jobs/JobCard';
 import { SavedSearches } from '../../../../components/jobs/SavedSearches';
+import { RecentlyViewed } from '../../../../components/jobs/RecentlyViewed';
 import { Alert, Badge, EmptyState, PageHeader, Spinner, ButtonLink } from '../../../../components/ui';
 
 export default function SavedJobsPage() {
@@ -54,6 +55,8 @@ export default function SavedJobsPage() {
           ))}
         </div>
       )}
+
+      <RecentlyViewed />
     </div>
   );
 }
