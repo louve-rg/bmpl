@@ -1,13 +1,16 @@
 import { useState } from 'react';
+import { useRouter } from 'expo-router';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import type { RoleCode } from '@bmpl/shared';
 import { Banner, Button, Card, colors, SectionLabel } from '../../components/ui';
 import { useAuth } from '../../lib/auth-context';
 import { errorMessage } from '../../lib/http';
+import { visibleSections } from '../../lib/nav';
 
 /** Account: identity, the approved-role switcher, every role with its status, sign out. */
 export default function Account() {
   const { me, switchRole, signOut } = useAuth();
+  const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   if (!me) return null;
@@ -33,6 +36,10 @@ export default function Account() {
       <Text style={{ color: colors.muted, marginBottom: 20 }}>{me.email}</Text>
 
       {error ? <Banner tone="error">{error}</Banner> : null}
+
+      {visibleSections(me).some((s) => s.id === 'customer') ? (
+        <Button label="My orders" variant="secondary" onPress={() => router.push('/orders')} />
+      ) : null}
 
       <SectionLabel>Active role</SectionLabel>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 24 }}>

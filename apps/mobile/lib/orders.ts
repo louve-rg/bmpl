@@ -1,0 +1,156 @@
+/**
+ * Order history and delivery tracking: types for what the EXISTING customer
+ * endpoints return (GET /orders, GET /orders/:id, GET /deliveries/:id — the
+ * same ones the web app calls) and thin wrappers over them.
+ *
+ * NOTHING HERE DECIDES WHAT AN ORDER OR DELIVERY IS DOING. The status, the
+ * delivery's `statusLabel` and its pre-dispatch `stageLabel`, the timeline and
+ * every amount are the API's. The helpers only choose which API-supplied text
+ * to show and format it for reading; none maps one status to another, derives a
+ * stage, or adds up money.
+ */
+import type { ApiClient } from './http';
+
+export interface OrderListItem {
+  id: string;
+  orderNumber: string;
+  status: string;
+  currency: string;
+  itemCount: number;
+  totalMinor: number;
+  placedAt: string;
+  vendorCount: number;
+  vendors: string[];
+}
+
+export interface OrderLine {
+  productTitle: string;
+  variantTitle: string | null;
+  unitPriceMinor: number;
+  quantity: number;
+  subtotalMinor: number;
+  currency: string;
+  imageUrl: string | null;
+}
+
+export interface DeliveryInfo {
+  id?: string;
+  status: string;
+  stage?: string | null;
+  stageLabel?: string | null;
+  feeMinor: number;
+  freeApplied: boolean;
+  estimate: { minHours: number | null; maxHours: number | null; label: string | null } | null;
+  instructions: string | null;
+}
+
+export interface VendorOrderView {
+  id: string;
+  orderNumber: string;
+  status: string;
+  deliveryMethod: 'PICKUP' | 'DELIVERY';
+  customerNotes: string | null;
+  currency: string;
+  itemCount: number;
+  subtotalMinor: number;
+  vendor: { businessName: string; slug: string };
+  items: OrderLine[];
+  delivery?: DeliveryInfo | null;
+}
+
+export interface OrderAddress {
+  fullName: string;
+  phone: string | null;
+  addressLine1: string | null;
+  addressLine2: string | null;
+  city: string;
+  district: string;
+  country: string;
+  landmark: string | null;
+}
+
+export interface OrderView {
+  id: string;
+  orderNumber: string;
+  status: string;
+  currency: string;
+  itemCount: number;
+  subtotalMinor: number;
+  deliveryFeeMinor: number;
+  totalMinor: number;
+  placedAt: string;
+  deliveryAddress: OrderAddress | null;
+  vendorOrders: VendorOrderView[];
+}
+
+export interface DeliveryTimelineEvent {
+  event: string;
+  toStatus: string;
+  actorRole: string | null;
+  note: string | null;
+  createdAt: string;
+}
+
+/** GET /deliveries/:id (customer view). */
+export interface DeliveryDetail {
+  id: string;
+  status: string;
+  /** The API's own words for `status`. */
+  statusLabel: string;
+  /** Pre-dispatch stage and its words, when the API names one. */
+  stage?: string | null;
+  stageLabel?: string | null;
+  driver: { displayName: string; ratingAverage: number | null; completedDeliveries: number | null } | null;
+  vehicle: { type: string | null; make: string | null; model: string | null; color: string | null; licencePlate: string | null } | null;
+  estimate: { minHours: number | null; maxHours: number | null; label: string | null } | null;
+  timeline: DeliveryTimelineEvent[];
+}
+
+export function ordersApi(api: Pick<ApiClient, 'get'>) {
+  return {
+    list: () => api.get<OrderListItem[]>('/orders'),
+    get: (id: string) => api.get<OrderView>(`/orders/${encodeURIComponent(id)}`),
+    delivery: (id: string) => api.get<DeliveryDetail>(`/deliveries/${encodeURIComponent(id)}`),
+  };
+}
+
+export const isNoOrders = (list: readonly unknown[]): boolean => list.length === 0;
+
+/** An enum value in reading form ("READY_FOR_PICKUP" -> "Ready for pickup"). Wording only; no mapping. */
+export function statusText(status: string): string {
+  const s = status.replace(/_/g, ' ').toLowerCase();
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+/**
+ * The headline for a delivery: the API's pre-dispatch stage sentence when it
+ * names one, otherwise the API's own status label. The same preference the web
+ * tracker applies (apps/web/lib/delivery-stage.ts); the phone never works out
+ * which party the delivery is waiting on.
+ */
+export function deliveryHeadline(d: Pick<DeliveryDetail, 'stage' | 'stageLabel' | 'statusLabel'>): string {
+  return d.stage && d.stageLabel ? d.stageLabel : d.statusLabel;
+}
+
+/** Same preference for the short delivery line on the order screen, where only the raw status is sent. */
+export function deliveryInlineText(d: Pick<DeliveryInfo, 'status' | 'stage' | 'stageLabel'>): string {
+  return d.stage && d.stageLabel ? d.stageLabel : statusText(d.status);
+}
+
+/** The API's recorded history, newest first (a sort, not a derivation). */
+export function timelineNewestFirst(t: readonly DeliveryTimelineEvent[]): DeliveryTimelineEvent[] {
+  return [...t].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+}
+
+export function estimateText(e: DeliveryInfo['estimate']): string | null {
+  if (!e) return null;
+  if (e.label) return e.label;
+  if (e.minHours != null && e.maxHours != null) return `${e.minHours}–${e.maxHours} h`;
+  return null;
+}
+
+/** Plain amount with the currency the API sent; integer minor units, no conversion. */
+export function formatMinor(minor: number, currency: string): string {
+  const prefix = currency === 'BZD' ? 'BZ$' : currency === 'USD' ? 'US$' : `${currency} `;
+  return `${prefix}${(minor / 100).toFixed(2)}`;
+}
