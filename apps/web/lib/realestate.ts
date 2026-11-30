@@ -7,6 +7,7 @@
  * The public API NEVER returns a listing's exact address — no helper or type here reads
  * `exactAddress`, and no UI surfaces it (public or lister).
  */
+import { profilePath } from './profile-listings';
 import {
   DISTRICT_LABELS,
   LISTING_PURPOSE_LABELS,
@@ -199,8 +200,14 @@ export interface PublicAgent {
   initials: string;
   activeListings: number;
 }
+/** Paging fields are optional so the page still renders against an API that predates them. */
 export interface AgentPage {
   agent: PublicAgent;
+  total?: number;
+  page?: number;
+  pageSize?: number;
+  items?: PropertyCard[];
+  /** Legacy duplicate of `items`; read `items`. */
   listings: PropertyCard[];
 }
 
@@ -220,6 +227,11 @@ export interface PublicAgency {
 }
 export interface AgencyPage {
   agency: PublicAgency;
+  total?: number;
+  page?: number;
+  pageSize?: number;
+  items?: PropertyCard[];
+  /** Legacy duplicate of `items`; read `items`. */
   listings: PropertyCard[];
 }
 
@@ -901,8 +913,8 @@ export const realEstateApi = {
   /* ---- public ---- */
   list: (query: string) => api.get<PropertyList>(`/properties${query}`),
   detail: (slug: string) => api.get<PropertyDetail>(`/properties/${encodeURIComponent(slug)}`),
-  agent: (slug: string) => api.get<AgentPage>(`/properties/agents/${encodeURIComponent(slug)}`),
-  agency: (slug: string) => api.get<AgencyPage>(`/properties/agencies/${encodeURIComponent(slug)}`),
+  agent: (slug: string, page = 1) => api.get<AgentPage>(profilePath('agents', slug, page)),
+  agency: (slug: string, page = 1) => api.get<AgencyPage>(profilePath('agencies', slug, page)),
 
   /* ---- property seeker (CUSTOMER) ---- */
   seeker: {
