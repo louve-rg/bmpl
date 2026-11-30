@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import {
+  CATEGORY_CONTEXT_PLACEMENTS,
   DEFAULT_MARKETING_TIMEZONE,
   IMAGE_ASSET_KINDS,
   isAllowedProductImageMime,
@@ -316,11 +317,26 @@ export class PromotionsService {
     return this.managedDetail(actor, promotionId);
   }
 
-  /** Validate + dedupe placements; categoryId must reference an existing category. */
+  /**
+   * Validate + dedupe placements; categoryId must reference an existing category.
+   *
+   * PLACEMENT-VALIDATION-ASYMMETRY: a category-context placement
+   * (`CATEGORY_CONTEXT_PLACEMENTS`, i.e. `CATEGORY_PAGE`) requires a
+   * categoryId here too — the same rule `assignPlacement`
+   * (marketing-admin.service.ts) already enforces for the admin-assigned
+   * path. Before this, an owner could submit a `CATEGORY_PAGE` placement
+   * with no categoryId through `create`/`setPlacements`, get it approved
+   * (moderation never re-validates placements), and have it sit live
+   * forever matching no page's read — admin's own rule said the identical
+   * row was invalid.
+   */
   private async buildPlacements(placements: SetPlacementsInput['placements']) {
     const out: Array<{ placement: PromotionWithRelations['placements'][number]['placement']; position: number; categoryId: string | null }> = [];
     const seen = new Set<string>();
     for (const p of placements) {
+      if (CATEGORY_CONTEXT_PLACEMENTS.includes(p.placement) && !p.categoryId) {
+        throw new BadRequestException('This placement requires a category.');
+      }
       if (p.categoryId) {
         const cat = await this.prisma.category.findUnique({ where: { id: p.categoryId }, select: { id: true } });
         if (!cat) throw new BadRequestException('Placement category not found.');
