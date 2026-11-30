@@ -121,6 +121,37 @@ change. Migrations carry the same explanation in their SQL (see
 Do not include unrelated files. If `git status` shows something you did not
 intend to change, find out why before committing it.
 
+### A script-driven edit can silently eat non-ASCII characters in a comment
+
+Nothing catches this on its own: no test fails, typecheck passes, ESLint is
+silent. Em dashes, arrows and ellipses in **code comments** can be dropped
+by an edit script, and the only evidence is deleted comment lines sitting in
+a diff — exactly the part of a diff people skim past. Confirmed tonight
+(2026-11-30) on `apps/api/src/realestate/properties.service.ts` across two
+PRs, found only because its author read their own diff and noticed the
+deleted lines.
+
+Before pushing a branch where an edit script (not a hand-typed change)
+touched a file with non-ASCII comments, check it rather than skim it:
+
+```bash
+git show <ref>:<path> | grep -cP '[^\x00-\x7F]'   # run on your branch AND on main
+```
+
+**The counts must match.** 15 on `main` and 12 on your branch means three
+lines lost their characters. Also grep the branch for the classic signs of
+*double*-encoding rather than loss — `â€`, `Ã`, the replacement character —
+since those indicate a different failure than deletion. And the one that
+gets skipped because it is the obvious one: **read the deleted lines in
+your own diff before you push.**
+
+This is the same shape as `grep -c` miscounting a one-line JSON array and a
+cached typecheck that never read a newly added file (`CLAUDE.md` §10): the
+tooling reports success while the thing you actually cared about did not
+happen. git-bash heredocs have the same failure mode for non-ASCII in a
+*commit message* — use the `Write` tool plus `git commit -F <file>` there
+instead of a heredoc.
+
 ---
 
 ## 4. Verification — run it before you claim it
@@ -149,12 +180,49 @@ pnpm test:unit
 
 **Any foreground/background color pairing** (glass-scoped or light-surface)
 is governed by a permanent owner standard, not style preference —
-[`docs/design/CONTRAST-STANDARD.md`](design/CONTRAST-STANDARD.md).
-Automated CI contrast checks (its requirement 7) are not built yet, so
-there is no command to run here; until there is, verify any touched pairing
-by hand against its actual rendered background, not its parent's declared
-theme — that distinction is exactly how the platform's known violations were
-missed.
+[`docs/design/CONTRAST-STANDARD.md`](design/CONTRAST-STANDARD.md). **This
+paragraph used to say the automated check wasn't built yet — it is now**:
+`apps/web/lib/adaptive-text-guard.ts` (plus `.test.ts`, `-ratchet.ts` and
+`-baseline.json`, all four real, confirmed on `origin/main`) runs inside
+`apps/web`'s unit-test job, which is part of the required `Build, typecheck
+& unit tests` check, and a new risky body-text class on a page the guard
+scans **fails that required check**, not just a style nit. Verify any
+touched pairing by hand against its actual rendered background, not its
+parent's declared theme, before relying on the guard alone — that
+distinction is exactly how the platform's known violations were missed in
+the first place.
+
+### A brand-new `apps/web` component with ordinary Tailwind text colours can fail a required check your own component's tests never see
+
+Measured (2026-11-30, PR #1032): the author's own component tests (8/8) and
+a forced `typecheck` (4/4) both passed; CI's `Build, typecheck & unit
+tests` still failed. The full `apps/web` suite reproduced it — 142 files
+passed, 1 failed: `adaptive-text-guard`'s own test, reporting a *new* risky
+match not in its baseline, from two ordinary classes (`text-slate-700`,
+`text-slate-600`) on a component nobody had touched the guard for.
+
+**The fix goes in the component, never in the baseline.** Replace the
+ordinary Tailwind color class with the adaptive token
+(`text-[color:var(--bmpl-text)]`, `text-[color:var(--bmpl-text-muted-strong)]`,
+etc. — see `CONTRAST-STANDARD.md` for the token list) and re-run the full
+suite. **Editing a baseline entry or `scanRoots` in
+`adaptive-text-guard-baseline.json`/`-ratchet.ts` to make a specific new
+file pass is the forbidden move**, not a shortcut — it widens what the
+ratchet accepts platform-wide for every future file, not just this one.
+
+**Why "my tests passed" didn't catch this: a component-scoped run and the
+repo's required unit job are different claims.** The full `apps/web` suite
+is on the order of 143 files / ~1200 tests at time of writing (this count
+moves with every merge, same caveat as `CLAUDE.md` §10's integration-suite
+count) — **if your own verification run reports a number anywhere near your
+own file's test count, you ran the wrong scope** and have not actually
+exercised this guard at all.
+
+Unlike every other entry in this file and in `CLAUDE.md` §10/§12, this trap
+is **loud, not silent** — a required check genuinely reddens. What makes it
+worth writing down anyway: the failure names the file you just wrote, and
+the obvious-looking fix (add a baseline entry so the red goes away) is
+exactly the one that is forbidden.
 
 The integration suite needs `TEST_DATABASE_URL` and a live Postgres, Redis and
 MinIO (`pnpm infra:up`). **If you cannot run it, say so explicitly in your
@@ -200,6 +268,50 @@ mask a real failure either — read the output.
 
 **Never run `pnpm format:write`.**
 
+### Counting results — a compact JSON array is one line, and a harness notice is not a measurement
+
+**`grep -c` counts matching *lines*, not matches.** A CI job-results array
+fetched as compact JSON is a single line, so `grep -c success` returns `1`
+whether it holds one success or twenty — silent, confident, and wrong. Count
+tokens, not lines: `tr ',' '\n' | grep -cx success`, or parse the JSON
+properly. This one habit has produced more false confidence on this floor
+than any other single thing.
+
+**A harness notice's commit count is not a measurement, however precise it
+looks.** Two were wrong the same night: a worktree-reap notice claimed a
+branch was 50 commits ahead of `main` when the truth was 0 commits ahead
+with six uncommitted files; a temp-branch notice claimed `main` was missing
+103 commits a branch held, when `git rev-list --count origin/main..<branch>`
+returned `1`. **Always measure both directions yourself** —
+`git rev-list --count A..B` and `git rev-list --count B..A` — and read
+`git diff --name-only` before trusting either a stated count or a claim
+about what a branch contains.
+
+**`gh api .../actions/jobs/<id>/logs` can print NOTHING and still exit 0.**
+A job log containing terminal escape sequences (color codes — almost any
+real CI log) makes the CLI refuse to print it, but **the refusal message
+goes to stderr**, not stdout: `"the response contains terminal escape
+sequences; pass --allow-escape-sequences to output it anyway."` Redirect
+stdout to a file the ordinary way and you get a silent zero-byte file —
+indistinguishable from "the run hasn't produced a log yet," which
+`gh run view --log-failed` genuinely does say while a run is still
+incomplete. Those two different situations print the same nothing; this
+cost two full rounds of wrongly concluding "still in progress" one night.
+**The working recipe:**
+
+```bash
+gh api repos/<owner>/<repo>/actions/jobs/<id>/logs --allow-escape-sequences \
+  | sed -e 's/\x1b\[[0-9;]*[a-zA-Z]//g' -e 's/[^[:print:]\t]//g' > out.txt
+```
+
+To find which step failed with no log at all (fastest, and confirms which
+commit was actually measured):
+
+```bash
+gh api repos/<owner>/<repo>/actions/jobs/<id> \
+  --jq '.head_sha, (.steps[]|select(.conclusion=="failure")|.name)'
+```
+
 ---
 
 ## 5. Handing work back
@@ -242,6 +354,38 @@ The route to `main` is a **pull request**, because CI runs on pull requests into
 `main` and on pushes to `main` — **and nowhere else**. Pushing a feature branch
 runs nothing and tests nothing. The integration suite runs in CI *only* on the
 PR, so for anyone without local Postgres the PR is the first real test.
+
+### A stacked pull request (base = another feature branch, not `main`) gets ZERO CI — not deferred, absent
+
+`.github/workflows/ci.yml` declares `on.pull_request.branches: [main]`. A PR
+whose base is a feature branch never triggers a run at all. Measured
+tonight: two stacked PRs (one based on a feature branch, one based on
+*that* PR's branch) showed only the two Vercel preview-deploy checks — none
+of the six required checks existed on either, while a sibling PR based
+directly on `main` had all six. **In the GitHub UI a PR like this shows no
+failures, which reads as healthy. It is not healthy — it is untested.**
+Same shape as the rest of this section: nothing reported a problem because
+nothing ran.
+
+**Retargeting a stacked PR's base to `main` does not start its CI either.**
+`gh pr edit <n> --base main` changes the base and `mergeable` recomputes,
+but the check list is unchanged seconds later. The reason: a base change
+fires GitHub's `edited` pull-request activity type, and `ci.yml`'s trigger
+only listens for the default set — `opened`, `synchronize`, `reopened` —
+which does not include `edited`.
+
+**What actually starts it: close the PR, then reopen it** (`gh pr close
+<n>` then `gh pr reopen <n>`) — `reopened` *is* in the default set, so all
+six required checks appear and start immediately, with no new commit and
+review state intact. An empty commit (`git commit --allow-empty`) also
+works, by firing `synchronize` instead, at the cost of a junk commit in the
+history. `workflow_dispatch` is not an option here — `ci.yml` has no manual
+trigger (tracked separately as MDF-679).
+
+**The practical consequence:** a stack of three PRs is three *sequential*
+CI cycles, not three parallel ones, and every retarget in that stack needs
+its own close/reopen to actually begin — assuming a retarget alone is
+enough means sitting and waiting on checks that were never going to appear.
 
 CI must be green: build + typecheck + unit, the integration job, and the
 gitleaks secret scan. (`format:check` and `lint` are `continue-on-error` and are
