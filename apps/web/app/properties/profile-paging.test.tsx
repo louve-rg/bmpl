@@ -48,14 +48,14 @@ describe('profile pages render the pager with the API total', () => {
   const agent = { displayName: 'Jo', initials: 'J', specialties: [], serviceDistricts: [], activeListings: 130, agency: null, photoUrl: null, bio: null, phone: null, email: null, website: null, yearsExperience: null, ratingCount: 0, ratingAverage: null };
   const agency = { name: 'Acme', slug: 'acme', description: null, website: null, district: null, city: null, contactEmail: 'a@b.c', contactPhone: null, logoUrl: null, bannerUrl: null, activeListings: 130, agents: [] };
   it('agent', async () => {
-    serverGetSafe.mockResolvedValue({ ok: true, data: { agent, total: 130, page: 2, pageSize: 50, items: [], listings: [] } });
+    serverGetSafe.mockResolvedValue({ ok: true, data: { agent, total: 130, page: 2, pageSize: 50, items: [] } });
     const tree = await AgentPublicPage({ params: { slug: 'jo' }, searchParams: { page: '2' } });
     const pager = find(tree as ReactNode, ProfileListingsPager);
     expect(pager?.props.kind).toBe('agents');
     expect((pager?.props.view as { total: number }).total).toBe(130);
   });
   it('agency', async () => {
-    serverGetSafe.mockResolvedValue({ ok: true, data: { agency, total: 130, page: 1, pageSize: 50, items: [], listings: [] } });
+    serverGetSafe.mockResolvedValue({ ok: true, data: { agency, total: 130, page: 1, pageSize: 50, items: [] } });
     const tree = await AgencyPublicPage({ params: { slug: 'acme' }, searchParams: {} });
     const pager = find(tree as ReactNode, ProfileListingsPager);
     expect(pager?.props.kind).toBe('agencies');
