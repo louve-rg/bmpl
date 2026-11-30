@@ -651,3 +651,49 @@ describe('owner revokes an agent assignment (MDF-1306)', () => {
     expect((await ctx.prisma.propertyViewingRequest.findUniqueOrThrow({ where: { id: vid } })).status).toBe('CONFIRMED');
   });
 });
+
+describe('a removed or replaced agent can read but no longer send on enquiry threads', () => {
+  async function enquiryThread(agent: { cookies: string[] }, owner: { cookies: string[] }, asgFlow: 'revoke' | 'replace') {
+    const c = await post(owner.cookies, 'property-owner/listings', { purpose: 'FOR_RENT', propertyType: 'CONDO', title: `Thread ${uniq()}`, description: 'A condo the owner wants an agent to manage on their behalf.', priceMinor: 200000, rentalPeriod: 'MONTH', district: 'BELIZE' });
+    const id = c.body.id as string;
+    const asg = await post(owner.cookies, `property-owner/listings/${id}/assign-agent`, { agentProfileId: (agent as unknown as { agentProfileId: string }).agentProfileId });
+    const asgId = asg.body.assignments[0].id as string;
+    expect((await post(agent.cookies, `real-estate-agent/assignments/${asgId}/accept`)).status).toBe(201);
+    expect((await post(owner.cookies, `property-owner/listings/${id}/submit`)).status).toBeLessThan(400);
+    await post(admin, `admin/properties/${id}/moderate`, { action: 'APPROVE' });
+    const seeker = await register(`es_${uniq()}@ex.bz`);
+    const enq = await post(seeker.cookies, 'property-seeker/enquiries', { listingId: id, type: 'PRICE', message: 'Is the price negotiable?' });
+    expect(enq.status).toBe(201);
+    const conv = await ctx.prisma.conversation.findFirstOrThrow({ where: { contextType: 'PROPERTY_ENQUIRY', contextId: enq.body.id } });
+    // while they represent the listing the agent can send
+    expect((await post(agent.cookies, `conversations/${conv.id}/messages`, { body: 'Yes, a little.' })).status).toBe(201);
+    return { id, asgId, conv, seeker, asgFlow };
+  }
+
+  it('revoked agent: read kept, send refused; the owner and the enquirer can still send', async () => {
+    const owner = await makeOwner();
+    const agent = await makeAgent();
+    const t = await enquiryThread(agent, owner, 'revoke');
+    expect((await post(owner.cookies, `property-owner/listings/${t.id}/assignments/${t.asgId}/revoke`, {})).status).toBe(200);
+    expect((await get(agent.cookies, `conversations/${t.conv.id}`)).status).toBe(200);
+    const send = await post(agent.cookies, `conversations/${t.conv.id}/messages`, { body: 'still me?' });
+    expect(send.status).toBe(403);
+    expect((await post(t.seeker.cookies, `conversations/${t.conv.id}/messages`, { body: 'anyone there?' })).status).toBe(201);
+    expect((await post(owner.cookies, `conversations/${t.conv.id}/messages`, { body: 'I handle this now.' })).status).toBe(201);
+    // the participant row is kept, only send is cleared
+    const row = await ctx.prisma.conversationParticipant.findFirstOrThrow({ where: { conversationId: t.conv.id, userId: agent.userId } });
+    expect(row.canSend).toBe(false);
+  });
+
+  it('replaced agent: read kept, send refused once another agent accepts', async () => {
+    const owner = await makeOwner();
+    const first = await makeAgent();
+    const second = await makeAgent();
+    const t = await enquiryThread(first, owner, 'replace');
+    const asg2 = await post(owner.cookies, `property-owner/listings/${t.id}/assign-agent`, { agentProfileId: second.agentProfileId });
+    const asg2Id = asg2.body.assignments[0].id as string;
+    expect((await post(second.cookies, `real-estate-agent/assignments/${asg2Id}/accept`)).status).toBe(201);
+    expect((await get(first.cookies, `conversations/${t.conv.id}`)).status).toBe(200);
+    expect((await post(first.cookies, `conversations/${t.conv.id}/messages`, { body: 'still me?' })).status).toBe(403);
+  });
+});
