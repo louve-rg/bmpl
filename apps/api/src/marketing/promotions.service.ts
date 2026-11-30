@@ -71,12 +71,12 @@ const SERVE_INCLUDE = {
   targets: {
     include: {
       vendorProfile: { select: { id: true, userId: true, businessName: true, slug: true, logoKey: true, approvalStatus: true, isTest: true } },
-      employerProfile: { select: { id: true, userId: true, companyName: true, slug: true, logoKey: true, approvalStatus: true } },
+      employerProfile: { select: { id: true, userId: true, companyName: true, slug: true, logoKey: true, approvalStatus: true, isTest: true } },
       agencyProfile: { select: { id: true, managerUserId: true, name: true, slug: true, logoKey: true, approvalStatus: true } },
       agentProfile: { select: { id: true, userId: true, displayName: true, slug: true, photoKey: true, approvalStatus: true, isActive: true } },
       propertyOwnerProfile: { select: { id: true, userId: true, displayName: true, legalName: true, approvalStatus: true } },
       product: { select: { id: true, title: true, slug: true, status: true, priceMinor: true, currency: true, vendorProfile: { select: { userId: true, approvalStatus: true, isTest: true } }, images: { where: { isPrimary: true }, take: 1, select: { storageKey: true } } } },
-      jobListing: { select: { id: true, title: true, slug: true, status: true, employerProfile: { select: { userId: true, approvalStatus: true, companyName: true } } } },
+      jobListing: { select: { id: true, title: true, slug: true, status: true, employerProfile: { select: { userId: true, approvalStatus: true, companyName: true, isTest: true } } } },
       propertyListing: { select: { id: true, title: true, slug: true, status: true, priceMinor: true, currency: true, ownerProfile: { select: { userId: true, approvalStatus: true } }, agentProfile: { select: { userId: true, approvalStatus: true } }, images: { where: { isPrimary: true }, take: 1, select: { storageKey: true } } } },
     },
   },
@@ -583,7 +583,8 @@ export class PromotionsService {
         // real customer's page, however legitimately it was approved.
         return t.vendorProfile?.approvalStatus === 'APPROVED' && !t.vendorProfile.isTest;
       case 'EMPLOYER':
-        return t.employerProfile?.approvalStatus === 'APPROVED';
+        // isTest: same rule as VENDOR/PRODUCT above; a simulation company's promotion never serves on a real job seeker's page.
+        return t.employerProfile?.approvalStatus === 'APPROVED' && !t.employerProfile.isTest;
       case 'AGENCY':
         return t.agencyProfile?.approvalStatus === 'APPROVED';
       case 'AGENT':
@@ -593,7 +594,7 @@ export class PromotionsService {
       case 'PRODUCT':
         return t.product?.status === 'PUBLISHED' && t.product.vendorProfile.approvalStatus === 'APPROVED' && !t.product.vendorProfile.isTest;
       case 'JOB':
-        return t.jobListing?.status === 'PUBLISHED' && t.jobListing.employerProfile.approvalStatus === 'APPROVED';
+        return t.jobListing?.status === 'PUBLISHED' && t.jobListing.employerProfile.approvalStatus === 'APPROVED' && !t.jobListing.employerProfile.isTest;
       case 'PROPERTY':
         return (
           t.propertyListing != null &&
