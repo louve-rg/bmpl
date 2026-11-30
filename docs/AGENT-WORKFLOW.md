@@ -293,6 +293,38 @@ The route to `main` is a **pull request**, because CI runs on pull requests into
 runs nothing and tests nothing. The integration suite runs in CI *only* on the
 PR, so for anyone without local Postgres the PR is the first real test.
 
+### A stacked pull request (base = another feature branch, not `main`) gets ZERO CI — not deferred, absent
+
+`.github/workflows/ci.yml` declares `on.pull_request.branches: [main]`. A PR
+whose base is a feature branch never triggers a run at all. Measured
+tonight: two stacked PRs (one based on a feature branch, one based on
+*that* PR's branch) showed only the two Vercel preview-deploy checks — none
+of the six required checks existed on either, while a sibling PR based
+directly on `main` had all six. **In the GitHub UI a PR like this shows no
+failures, which reads as healthy. It is not healthy — it is untested.**
+Same shape as the rest of this section: nothing reported a problem because
+nothing ran.
+
+**Retargeting a stacked PR's base to `main` does not start its CI either.**
+`gh pr edit <n> --base main` changes the base and `mergeable` recomputes,
+but the check list is unchanged seconds later. The reason: a base change
+fires GitHub's `edited` pull-request activity type, and `ci.yml`'s trigger
+only listens for the default set — `opened`, `synchronize`, `reopened` —
+which does not include `edited`.
+
+**What actually starts it: close the PR, then reopen it** (`gh pr close
+<n>` then `gh pr reopen <n>`) — `reopened` *is* in the default set, so all
+six required checks appear and start immediately, with no new commit and
+review state intact. An empty commit (`git commit --allow-empty`) also
+works, by firing `synchronize` instead, at the cost of a junk commit in the
+history. `workflow_dispatch` is not an option here — `ci.yml` has no manual
+trigger (tracked separately as MDF-679).
+
+**The practical consequence:** a stack of three PRs is three *sequential*
+CI cycles, not three parallel ones, and every retarget in that stack needs
+its own close/reopen to actually begin — assuming a retarget alone is
+enough means sitting and waiting on checks that were never going to appear.
+
 CI must be green: build + typecheck + unit, the integration job, and the
 gitleaks secret scan. (`format:check` and `lint` are `continue-on-error` and are
 expected to be red.)
