@@ -126,7 +126,7 @@ export function AdminConfirmPickupPanel({
                 <li>Stock is finalized now: real on-hand inventory is decremented, the same as a genuine PIN-verified pickup.</li>
                 <li>Settlement runs immediately after — the vendor (and any driver earning tied to this order) gets paid out.</li>
                 <li>The customer and vendor are both notified the order was collected.</li>
-                <li>This skips the customer's pickup PIN. Every other effect is identical to a real confirmed pickup.</li>
+                <li>This skips the customer&apos;s pickup PIN. Every other effect is identical to a real confirmed pickup.</li>
                 <li>A permanent audit record of this override, with your reason, will be written.</li>
               </ul>
             </Alert>
