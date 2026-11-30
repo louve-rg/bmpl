@@ -116,3 +116,27 @@ describe('homes: reference, parking, currency', () => {
     expect((await guest('properties?currency=EUR')).status).toBe(200);
   });
 });
+
+describe('homes: malformed numeric query params are a 400, not a crash', () => {
+  it('rejects non-numeric priceMin/priceMax/bedrooms/bathrooms with a usable message, and still filters on a valid value', async () => {
+    const owner = await withRole('num', 'PROPERTY_OWNER');
+    expect((await put(owner, 'property-owner/profile', { legalName: `Owner ${uniq()}` })).status).toBe(200);
+    const twoBed = await publishHome(owner, { bedrooms: 2, bathrooms: 1 });
+    const fourBed = await publishHome(owner, { bedrooms: 4, bathrooms: 3 });
+
+    // a mistyped value: 400 with a message naming the field, never the 500 BigInt(NaN) used to throw
+    for (const qs of ['priceMin=abc', 'priceMax=abc', 'bedrooms=abc', 'bathrooms=abc']) {
+      const r = await guest(`properties?${qs}`);
+      expect(r.status).toBe(400);
+      expect(typeof r.body.message).toBe('string');
+    }
+    // a negative or fractional count is refused too, not silently floored
+    expect((await guest('properties?bedrooms=-1')).status).toBe(400);
+    expect((await guest('properties?bedrooms=2.5')).status).toBe(400);
+
+    // and a valid value still filters (bedrooms is a "at least" threshold) — a rule that
+    // rejected everything would also pass the loop above
+    expect(ids(await guest('properties?bedrooms=3'))).toEqual([fourBed]);
+    expect(ids(await guest('properties?bedrooms=2')).sort()).toEqual([fourBed, twoBed].sort());
+  });
+});
