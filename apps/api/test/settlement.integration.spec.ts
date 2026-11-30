@@ -174,7 +174,7 @@ async function fundRealWallet(userId: string, amountMinor: number) {
   realTopupCounter += 1;
   await ctx.prisma.walletTransaction.create({
     data: {
-      type: 'TOPUP', status: 'POSTED', currency: 'BZD', reference: `mdf777-real-topup-${realTopupCounter}`, postedAt: new Date(),
+      type: 'TOPUP', status: 'POSTED', currency: 'BZD', isTest: false, reference: `mdf777-real-topup-${realTopupCounter}`, postedAt: new Date(),
       entries: { create: [{ accountId: wallet.id, direction: 'CREDIT', amountMinor: BigInt(amountMinor) }, { accountId: clearing.id, direction: 'DEBIT', amountMinor: BigInt(amountMinor) }] },
     },
   });
