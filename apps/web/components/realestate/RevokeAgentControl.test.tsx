@@ -68,7 +68,7 @@ describe('RevokeAgentControl', () => {
     expect(revoke).toHaveBeenCalledWith('as1', undefined);
     expect(onChanged).toHaveBeenCalledWith(updated);
     expect(onDone).toHaveBeenCalledWith(
-      'Agent removed. You now handle this listing. 2 viewing requests and 1 open enquiry are in your inbox.',
+      'Agent removed. You now handle this listing. 2 viewing requests and 1 open inquiry are in your inbox.',
     );
     expect(reload).not.toHaveBeenCalled();
   });
