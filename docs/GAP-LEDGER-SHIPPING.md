@@ -1,6 +1,13 @@
 # Gap ledger: the shipping and logistics journey
 
-Read against `origin/main` at `59355c16f5e318a8759a2a6f42cbad136de185fb` (fresh
+**Refreshed against `origin/main` at `1ef76253c0dab082a23000256f282af4bf20f696`
+(2026-11-30) — see "Refresh log" at the bottom for exactly what changed and
+why.** Gaps are not re-derived on a refresh pass; only items this repo can
+show are now closed (or were never actually open) get updated, each with its
+own evidence. Everything else below is unchanged from the original read.
+
+Originally read against `origin/main` at
+`59355c16f5e318a8759a2a6f42cbad136de185fb` (fresh
 `git fetch origin main`; not the shared `C:/GSP/BMPL` checkout). Read-only throughout —
 no mutation, no fixture touched, nothing of Edward's real shipment read or changed.
 Every "no caller" claim below was confirmed by opening the actual component, not by a
@@ -51,20 +58,22 @@ the page directly, which also matches what the already-shipped
 | Step | Route | Screen | Status |
 | --- | --- | --- | --- |
 | Accept / decline an offered leg | `POST driver/shipping-jobs/:id/{accept,decline}` | `apps/web/app/dashboard/driver/shipping/[id]/page.tsx` | wired |
-| **Claim a leg nobody accepted** | `POST driver/jobs/legs/:id/claim` | *(none)* | **GAP** |
+| **Claim a leg nobody accepted** | `POST driver/jobs/legs/:id/claim` | `apps/web/app/dashboard/driver/claimable/page.tsx` | **CLOSED — see below** |
 | Pickup / in-transit / arriving / handoff | `POST driver/shipping-jobs/:id/{pickup,in-transit,arriving,handoff}` | same page, via a dynamic `action.path` dispatch — confirmed by reading the page, not just the pattern | wired |
 | Pickup-evidence photo | `POST driver/shipping-jobs/:id/pickup-photo/{upload,confirm}` | same page | wired |
 | Report an issue | `POST driver/shipping-jobs/:id/report-issue` | same page | wired |
 
-**GAP — driver cannot claim an abandoned leg.** `POST driver/jobs/legs/:id/claim`
-(`apps/api/src/dispatch/driver-jobs.controller.ts:120`, comment: "claim a shipment
-courier LEG automatic dispatch has given up on") has no caller anywhere in `apps/web`.
-The driver's claimable-jobs list (`apps/web/app/dashboard/driver/claimable/page.tsx`)
-reads a server-provided `claim.claimPath` per item rather than templating a literal
-path, which is exactly why a plain grep would miss this either way — confirmed by
-reading that page directly. **Already surfaced in ORPHANED-API and routed to Jim** as a
-possible second root cause alongside his eligibility finding; not re-dispatching it here.
-Size: **small** (one button + the one already-built endpoint).
+**CLOSED (refresh, 2026-11-30) — driver can now claim an abandoned leg.**
+`POST driver/jobs/legs/:id/claim` (`apps/api/src/dispatch/driver-jobs.controller.ts:120`)
+has a real caller as of **PR #901, merge commit `d0dcfd66`** ("claim dispatch-exhausted
+jobs from Available, and courier legs on Unclaimed Jobs", EDW-P3):
+`apps/web/app/dashboard/driver/claimable/page.tsx` posts to a server-provided
+`job.claim.claimPath` (line 149) rather than a literal path, and
+`apps/api/src/dispatch/unclaimed-jobs.service.ts:558` builds that path as
+`` `/driver/jobs/legs/${l.id}/claim` `` for a courier-leg row — the exact route this
+ledger flagged as having no caller. The controller's own comment at the route now says
+so directly: "the list above hands the client the right one in `claim.claimPath`, so
+nothing has to guess." Not a new finding to route anywhere; already shipped.
 
 ## 4. Transit / hub terminal — the step reported broken
 
@@ -80,46 +89,54 @@ route existing.
 | --- | --- | --- | --- |
 | See who's eligible for a leg | `GET admin/logistics/legs/:id/{eligible,excluded}-drivers` | `components/logistics/LegAssignModal.tsx` | wired |
 | Assign / reassign a driver | `POST admin/logistics/legs/:id/{assign,reassign}` | same | wired |
-| **See which operators are eligible before picking one** | `GET admin/logistics/legs/:id/eligible-operators` | *(none)* | **GAP** |
-| Set a leg's carrier/operator | `POST admin/logistics/legs/:id/operator` | `[reference]/page.tsx`, picks from the full unfiltered provider list | wired, but see the gap above |
+| **See which operators are eligible before picking one** | `GET admin/logistics/legs/:id/eligible-operators` | `[reference]/page.tsx:286` | **CLOSED — see below** |
+| Set a leg's carrier/operator | `POST admin/logistics/legs/:id/operator` | `[reference]/page.tsx`, now filtered by eligibility | wired |
 | Depart / arrive / handoff / release to courier | `POST admin/logistics/legs/:id/{depart,arrive,handoff,release-to-courier}` | `[reference]/page.tsx` | wired |
-| **Start a leg** | `POST admin/logistics/legs/:id/start` | *(none)* | **GAP, unclear why** |
+| **Start a leg** | `POST admin/logistics/legs/:id/start` | `[reference]/page.tsx:676` | **NOT A GAP — see below** |
 | Flag an exception | `POST admin/logistics/legs/:id/exception` | `components/logistics/ExceptionResolution.tsx` | wired |
 | Resume / release driver after an exception | `POST admin/logistics/legs/:id/resolve-exception` | `components/logistics/ExceptionRecovery.tsx` | wired |
 | Return to sender / reroute | `POST admin/logistics/legs/:id/{return-to-sender,reroute}` | `ExceptionResolution.tsx` | wired |
-| **Recover a leg stranded by its own shipment's resolution** | `POST admin/logistics/legs/:id/recover-stranded` | *(none)* | **GAP — the standout finding of this ledger** |
+| **Recover a leg stranded by its own shipment's resolution** | `POST admin/logistics/legs/:id/recover-stranded` | `components/logistics/ExceptionRecovery.tsx` | **CLOSED — see below** |
 | Cancel a shipment | `POST admin/logistics/shipments/:id/cancel` | *(none)* | **GAP** (already found in ORPHANED-API, routed to Phyllis) |
 | See a hub's open/closed status | `GET admin/logistics/hubs/:id/hours/status` | *(none)* | **GAP** (already found in ORPHANED-API, routed to Phyllis) |
 
-**GAP — a leg stranded by its own shipment's resolution has no way out of the admin
-console.** `POST admin/logistics/legs/:id/recover-stranded`
-(`apps/api/src/shipping/shipping.controller.ts:929`) exists specifically because
-`resolve-exception` *refuses* this one case by design — its own comment (MDF-1074)
-says so: "the one way out of a leg stranded because its OWN shipment was already
-resolved another way (returned/rerouted) — `resolve-exception` above refuses both of
-its resolutions for exactly this leg, by design." `ExceptionRecovery.tsx` implements
-RESUME and RELEASE_DRIVER against `resolve-exception` only; nothing in `apps/admin` or
-`apps/web` calls `recover-stranded`. If Edward's leg landed in this specific state —
-its shipment already returned or rerouted while the leg itself was still mid-flight —
-there is today **no button anywhere that can move it off "stranded."** This is the
-single most load-bearing finding in this ledger: it sits exactly at the step the owner
-named as broken, it is a real endpoint built for a named, specific failure mode, and it
-is completely unreachable. Size: **small** (one more action in `ExceptionRecovery.tsx`,
-same shape as RESUME/RELEASE_DRIVER).
+**CLOSED (refresh, 2026-11-30) — a leg stranded by its own shipment's resolution now
+has a way out of the admin console.** `POST admin/logistics/legs/:id/recover-stranded`
+(`apps/api/src/shipping/shipping.controller.ts:929`) is wired as of **PR #1005, merge
+commit `9f089ded`**. `apps/admin/components/logistics/ExceptionRecovery.tsx` now takes
+a `stranded` prop (line 57) and, when true, renders a distinct `RECOVER_STRANDED`
+action posting to `recover-stranded` instead of `resolve-exception` (lines 73-87,
+114-122). The caller, `[reference]/page.tsx:942`, computes
+`stranded = s.status === 'RETURNED' || s.status === 'REROUTED'` inside the
+`leg.status === 'EXCEPTION'` branch — an exact mirror of the server's own
+`isStrandedDeadEnd` (`apps/api/src/shipping/shipment.service.ts:3096`, same two-part
+condition) — and passes it straight through at line 946. This was the single most
+load-bearing finding in the original ledger; it is no longer open. Whether any
+particular shipment (including the owner's reported one) is actually in this state is
+a separate, production question this repo cannot answer — not resolved here.
 
-**GAP — operator assignment has no eligibility check, unlike driver assignment.**
-`eligible-operators`'s own comment calls itself "the check an admin runs immediately
-before `setOperator`" — but the operator picker in `[reference]/page.tsx` (line ~756)
-is populated from the full, unfiltered `GET admin/logistics/providers` list fetched on
-page load, never from `eligible-operators`. The parallel driver flow does this
-correctly (`LegAssignModal` calls both `eligible-drivers` and `excluded-drivers` before
-offering a choice); the operator flow was never given the same treatment. Size:
-**small** (swap the picker's source list; the filtering logic already exists server-side).
+**CLOSED (refresh, 2026-11-30) — operator assignment now has an eligibility check,
+matching driver assignment.** `GET admin/logistics/legs/:id/eligible-operators` is
+called per `LINE_HAUL` leg at `[reference]/page.tsx:286`, and the result now gates the
+picker itself: `selectable` (line 804) filters the provider list to
+`p.eligible || p.providerProfileId === leg.operatedByProviderId` — the same
+already-assigned-stays-selectable shape `LegAssignModal`'s driver flow uses, by the
+same comment's own description ("mirrors `LegAssignModal`'s own split exactly"). The
+picker is no longer populated from the unfiltered provider list.
 
-**`start` — genuinely no caller found, purpose unclear from this read.** Distinct from
-`depart` (both exist, both `logistics.operate`-gated, no comment explains the
-difference, and no UI calls either `start` specifically — only `depart`). Flagging
-rather than guessing what it's for.
+**NOT A GAP (refresh, 2026-11-30) — `start` was always wired; the original read missed
+it the same way several other rows in this table did.** The admin leg page dispatches
+many of §4's actions through one dynamic `act(legId, path)` call rather than a literal
+per-action handler, which this ledger's own header already names as the reason a plain
+grep can miss a real caller. `start` is exactly that case:
+`[reference]/page.tsx:676-677` renders a button labelled **"Mark picked up"** that
+calls `act(leg.id, 'start')`. It is also a genuinely distinct transition from `depart`,
+not a duplicate: `startLeg` (`apps/api/src/shipping/shipment.service.ts:1866`) refuses
+`LINE_HAUL` legs ("A transport leg does not start here — record its departure
+instead."), while `departLeg` (`apps/api/src/shipping/shipment.service.ts:2018`)
+refuses everything *except* `LINE_HAUL` — the two routes split the same step by leg
+kind. Recorded as a resolved question, not a closed gap, because nothing here was ever
+actually broken.
 
 ## 5. Destination terminal
 
@@ -163,9 +180,33 @@ read as silent on something the owner explicitly asked about by name.
   `${job.id}/${action.path}` call in `apps/web/app/dashboard/driver/shipping/[id]/
   page.tsx` — reading that file directly found all 11 wired, including
   `pickup-photo/upload`+`confirm` and `report-issue`.
-- **Leg exception recovery** (`resolve-exception`, `return-to-sender`, `reroute`).
-  These three have their own real, already-shipped components
-  (`ExceptionRecovery.tsx`, `ExceptionResolution.tsx`) — a leg exception test file's own
+- **Leg exception recovery** (`resolve-exception`, `return-to-sender`, `reroute`,
+  `recover-stranded`). All four now have real, shipped UI callers in
+  `ExceptionRecovery.tsx`/`ExceptionResolution.tsx` — a leg exception test file's own
   comment records that `resolve-exception` itself was once exactly this kind of gap
-  ("had zero UI callers") and was fixed. `recover-stranded`, its narrower sibling added
-  later (MDF-1074), was not given the same fix — see section 4.
+  ("had zero UI callers") and was fixed; `recover-stranded`, its narrower sibling added
+  later (MDF-1074), got the same fix in PR #1005 — see section 4.
+
+## Refresh log
+
+2026-11-30, against `origin/main` at `1ef76253c0dab082a23000256f282af4bf20f696`:
+only items this repo can show are now closed, or were never actually open, were
+updated; no gap was re-derived and none was added.
+
+- **Section 4 — `recover-stranded`: CLOSED.** PR #1005, merge `9f089ded`.
+- **Section 4 — `eligible-operators`: CLOSED.** Same PR #1005/`9f089ded`.
+- **Section 4 — `start`: NOT A GAP.** Was always wired, via the same dynamic
+  `act(legId, path)` dispatch this ledger already names as a source of false
+  negatives elsewhere in this table; corrected the original read rather than
+  recording it as newly fixed.
+- **Section 3 — driver leg claim: CLOSED.** PR #901, merge `d0dcfd66` (EDW-P3).
+- **Checked and still open, unchanged:** `admin/logistics/shipments/:id/cancel`
+  (still no caller), `GET admin/logistics/hubs/:id/hours/status` (still no
+  caller — `hours-editor.tsx` reads `/hours` and `/hours/exceptions`, neither
+  is `/hours/status`), and the marketplace-delivery `excluded-drivers`/
+  `auto-assign-preview` diagnostics in section 7 (different system, still
+  routed to Phyllis).
+- **Not re-checked this pass:** sections 1, 2, 5, 6 and the rest of section 7
+  — no dispatch named them as possibly closed, and re-deriving every "no gap"
+  verdict on every refresh is exactly the repetitive auditing this refresh is
+  meant to avoid repeating.
