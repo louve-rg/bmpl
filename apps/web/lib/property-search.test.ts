@@ -32,3 +32,26 @@ describe('saved searches', () => {
     expect(describeSavedFilters({ priceMin: '90000', currency: 'USD' })).toContain('US$90,000');
   });
 });
+
+import { invalidNumericFields } from './property-search';
+
+describe('malformed numbers never reach the API', () => {
+  it('drops a non-numeric value instead of sending NaN-bound input', () => {
+    expect(normalizeSearch({ priceMin: 'abc', bedrooms: 'two', minLandSize: '1x', district: 'CAYO' })).toEqual({ district: 'CAYO' });
+  });
+  it('drops a price that is not a number, and with it the currency that only a price needs', () => {
+    expect(normalizeSearch({ priceMax: '$$', currency: 'USD' })).toEqual({});
+  });
+  it('counts must be whole numbers (the columns are integers)', () => {
+    expect(normalizeSearch({ bedrooms: '2.5', bathrooms: '-1', parking: '3' })).toEqual({ parking: '3' });
+  });
+  it('keeps valid numbers, tolerating thousands commas and spaces', () => {
+    expect(normalizeSearch({ priceMin: '250,000', priceMax: '1 000 000.50' })).toEqual({
+      priceMin: '250000', priceMax: '1000000.50', currency: 'BZD',
+    });
+  });
+  it('names the invalid fields for the form, ignoring blanks', () => {
+    expect(invalidNumericFields({ priceMin: 'abc', bedrooms: '', bathrooms: '2', minLandSize: '1x' })).toEqual(['priceMin', 'minLandSize']);
+    expect(invalidNumericFields({ priceMin: '1000' })).toEqual([]);
+  });
+});

@@ -647,8 +647,10 @@ export const PROPERTY_REPORT_REASON_LABELS: Record<PropertyReportReason, string>
 };
 
 export const PROPERTY_SORT_LABELS: Record<PropertySort, string> = {
-  relevance: 'Relevance',
-  newest: 'Newest',
+  // The API sorts both of these newest-first (publishedAt desc); it does no relevance ranking.
+  // SearchFilters shows ONE option for them, labelled honestly.
+  relevance: 'Newest first',
+  newest: 'Newest first',
   price_asc: 'Price: low to high',
   price_desc: 'Price: high to low',
   property_size: 'Largest property',
