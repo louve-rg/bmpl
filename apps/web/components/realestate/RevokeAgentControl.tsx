@@ -75,7 +75,7 @@ export function RevokeAgentControl({
   return (
     <div role="group" aria-label={`Remove ${name}`} className="mt-3 w-full space-y-2 rounded-bmpl-md border border-slate-200 p-3">
       <p className="text-sm text-[color:var(--bmpl-text)]">
-        Remove {name} from this listing? They lose access to the listing right away. Message threads with enquirers that they’re already in are not closed. Open viewing requests and enquiries stay on the listing and come to you.
+        Remove {name} from this listing? They lose access to the listing right away. They can still read, but not send in, threads they’re already in. Open viewing requests and enquiries stay on the listing and come to you.
       </p>
       <label className="block text-xs text-[color:var(--bmpl-text-muted-strong)]">
         Reason (optional)
