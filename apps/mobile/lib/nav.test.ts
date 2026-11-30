@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SECTION_ROLES, type RoleCode } from '@bmpl/shared';
-import { NAV_SECTIONS, needsRoleSwitch, visibleSections, type NavUser } from './nav';
+import { NAV_SECTIONS, sectionAction, visibleSections, type NavUser } from './nav';
 
 const user = (roles: Array<[RoleCode, string]>, activeRole: RoleCode | null = null): NavUser => ({
   id: 'u1',
@@ -55,17 +55,28 @@ describe('NAV_SECTIONS', () => {
   });
 });
 
-describe('needsRoleSwitch', () => {
+describe('driver section is not gated on the ACTIVE role', () => {
   const driver = NAV_SECTIONS.find((s) => s.id === 'driver')!;
-  const customer = NAV_SECTIONS.find((s) => s.id === 'customer')!;
 
-  it('driver section needs the driver role ACTIVE; showing it is not the same as being active', () => {
-    expect(needsRoleSwitch(driver, user([['DELIVERY_DRIVER', 'APPROVED']], 'CUSTOMER'))).toBe(true);
-    expect(needsRoleSwitch(driver, user([['DELIVERY_DRIVER', 'APPROVED']], 'DELIVERY_DRIVER'))).toBe(false);
+  // The API (RolesGuard) grants /driver/jobs and /driver/shipping-jobs to anyone
+  // HOLDING an approved DELIVERY_DRIVER role. A stricter gate hid entitled work.
+  it.each<[string, RoleCode | null]>([
+    ['CUSTOMER', 'CUSTOMER'],
+    ['VENDOR', 'VENDOR'],
+    ['no active role', null],
+    ['DELIVERY_DRIVER', 'DELIVERY_DRIVER'],
+  ])('a driver whose active role is %s still sees the driver section and reaches the feed', (_n, active) => {
+    const me = user([['CUSTOMER', 'APPROVED'], ['VENDOR', 'APPROVED'], ['DELIVERY_DRIVER', 'APPROVED']], active);
+    expect(ids(me)).toContain('driver');
+    expect(sectionAction(driver)).toEqual({ kind: 'open', href: '/jobs' });
   });
 
-  it('a section with no active-role requirement never asks for a switch', () => {
-    expect(needsRoleSwitch(customer, user([['CUSTOMER', 'APPROVED']], 'DELIVERY_DRIVER'))).toBe(false);
+  it('a section carries no active-role requirement of any kind', () => {
+    for (const s of NAV_SECTIONS) expect(Object.keys(s)).not.toContain('needsActiveRole');
+  });
+
+  it('a driver role that is not APPROVED still does not surface the section', () => {
+    expect(ids(user([['CUSTOMER', 'APPROVED'], ['DELIVERY_DRIVER', 'PENDING']], 'CUSTOMER'))).not.toContain('driver');
   });
 });
 
