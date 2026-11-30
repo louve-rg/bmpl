@@ -379,6 +379,68 @@ describe('assignPlacement: categoryId existence, visibility, and the new-vs-exis
   });
 });
 
+/**
+ * PLACEMENT-VALIDATION-ASYMMETRY: assignPlacement (admin path) refuses a
+ * CATEGORY_PAGE placement with no categoryId (MDF-503, above), but
+ * buildPlacements — shared by create and setPlacements, the OWNER path —
+ * accepted categoryId: null for any placement type. Moderation never
+ * re-validates placements, so an owner could get such a row approved and
+ * live, matching no page's read forever. Mirrors MDF-503's own shape,
+ * through the owner path instead of the admin one.
+ */
+describe('setPlacements/create: a CATEGORY_PAGE placement without a categoryId is refused through the owner path too (PLACEMENT-VALIDATION-ASYMMETRY)', () => {
+  it('setPlacements refuses CATEGORY_PAGE with no categoryId, and persists nothing', async () => {
+    const vendor = await makeApprovedVendor();
+    const productId = await makeProduct(vendor);
+    const c = await post(vendor.cookies, 'business/marketing/promotions', {
+      type: 'FEATURED_PRODUCT',
+      title: `Promo ${uniq()}`,
+      targets: [{ targetType: 'PRODUCT', productId }],
+    });
+    expect(c.status).toBe(201);
+    const id = c.body.id as string;
+
+    const r = await put(vendor.cookies, `business/marketing/promotions/${id}/placements`, {
+      placements: [{ placement: 'CATEGORY_PAGE' }],
+    });
+    expect(r.status).toBe(400);
+    const rows = await ctx.prisma.promotionPlacement.findMany({ where: { promotionId: id } });
+    expect(rows).toHaveLength(0);
+  });
+
+  it('create refuses a CATEGORY_PAGE placement with no categoryId at the same point (no draft is left half-built)', async () => {
+    const vendor = await makeApprovedVendor();
+    const productId = await makeProduct(vendor);
+    const c = await post(vendor.cookies, 'business/marketing/promotions', {
+      type: 'FEATURED_PRODUCT',
+      title: `Promo ${uniq()}`,
+      targets: [{ targetType: 'PRODUCT', productId }],
+      placements: [{ placement: 'CATEGORY_PAGE' }],
+    });
+    expect(c.status).toBe(400);
+  });
+
+  it('a categoryId that exists is still accepted through the owner path — this is a required-ness fix, not a new restriction', async () => {
+    const vendor = await makeApprovedVendor();
+    const productId = await makeProduct(vendor);
+    const c = await post(vendor.cookies, 'business/marketing/promotions', {
+      type: 'FEATURED_PRODUCT',
+      title: `Promo ${uniq()}`,
+      targets: [{ targetType: 'PRODUCT', productId }],
+    });
+    expect(c.status).toBe(201);
+    const id = c.body.id as string;
+
+    const r = await put(vendor.cookies, `business/marketing/promotions/${id}/placements`, {
+      placements: [{ placement: 'CATEGORY_PAGE', categoryId }],
+    });
+    expect(r.status).toBe(200);
+    const rows = await ctx.prisma.promotionPlacement.findMany({ where: { promotionId: id } });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.categoryId).toBe(categoryId);
+  });
+});
+
 describe('coupons: validation policy (no wallet mutation)', () => {
   it('applies percentage/fixed discounts, caps, min-spend, scope, and status rules', async () => {
     const vendor = await makeApprovedVendor();
