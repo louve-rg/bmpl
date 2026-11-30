@@ -166,8 +166,7 @@ export function AgencyInvitesForAgent({ onJoined }: { onJoined: () => void }) {
     <Card className="space-y-3 bg-white p-5 text-slate-800">
       <h2 className="bmpl-eyebrow">Agency invitations</h2>
       <p className="text-sm text-slate-600">
-        Joining adds your current listings to the agency&apos;s public page. If you leave later they return to you alone;
-        nothing is unpublished.
+        Joining does not move your existing listings; they stay yours. Nothing is unpublished if you leave later.
       </p>
       {error && <Alert tone="error">{error}</Alert>}
       <ul className="space-y-2" data-testid="agency-invites-received">
@@ -223,7 +222,7 @@ export function AgencyMembership({
         <Link href={`/properties/agencies/${agencySlug}`} className="font-medium text-belize-blue hover:underline">
           {agencyName}
         </Link>
-        . Your listings appear on its public page.
+        . Your existing listings stay personal.
       </p>
       {error && <Alert tone="error">{error}</Alert>}
       <Button size="sm" variant="outline" onClick={leave} disabled={busy}>

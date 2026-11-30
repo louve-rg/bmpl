@@ -18,8 +18,10 @@ type LinkKind = 'AGENCY_AGENT_INVITE' | 'AGENCY_AGENT_JOINED' | 'AGENCY_AGENT_DE
  *   only while the agency is still APPROVED.
  * - An agent belongs to at most one agency. The link is written with a conditional update
  *   (`agencyId IS NULL`) so two concurrent accepts cannot double-link.
- * - On accept, the agent's listings that carry no agency become the agency's; on leave/removal the
- *   listings that carry THIS agency revert to the agent alone (agentProfileId and status untouched).
+ * - Joining does NOT move listings: a listing exists because an owner engaged that agent, and the agent's
+ *   consent to join is not the owner's consent to a new company handling and displaying the property.
+ *   Existing listings stay personal. On leave/removal any listing that carries THIS agency reverts to the
+ *   agent alone (agentProfileId and status untouched).
  * - One invite row per (agency, agent): repeats are idempotent, a later re-invite reuses the row.
  * Notifications reuse the existing notification service (no new event codes; clients route on data.kind).
  */
@@ -128,17 +130,15 @@ export class AgencyMembersService {
     if (inv.status !== 'PENDING') throw new ConflictException('This invitation can no longer be accepted.');
     if (inv.agency.approvalStatus !== 'APPROVED') throw new ConflictException('This agency is not currently approved.');
 
-    const listingsLinked = await this.prisma.$transaction(async (tx) => {
+    await this.prisma.$transaction(async (tx) => {
       // Conditional link: only an agent with no agency can join one (concurrent accepts cannot double-link).
       const linked = await tx.realEstateAgentProfile.updateMany({ where: { id: agent.id, agencyId: null }, data: { agencyId: inv.agencyId } });
       if (linked.count === 0) throw new ConflictException('You already belong to an agency. Leave it before joining another.');
       const flipped = await tx.agencyAgentInvite.updateMany({ where: { id: inviteId, status: 'PENDING' }, data: { status: 'ACCEPTED', respondedAt: new Date() } });
       if (flipped.count === 0) throw new ConflictException('This invitation can no longer be accepted.');
-      const l = await tx.propertyListing.updateMany({ where: { agentProfileId: agent.id, agencyId: null }, data: { agencyId: inv.agencyId } });
-      await this.record(agentUserId, { agencyId: inv.agencyId, agentProfileId: agent.id, inviteId, status: 'ACCEPTED', listingsLinked: l.count }, tx);
-      return l.count;
+      await this.record(agentUserId, { agencyId: inv.agencyId, agentProfileId: agent.id, inviteId, status: 'ACCEPTED' }, tx);
     });
-    await this.notify(inv.agency.managerUserId, 'AGENCY_AGENT_JOINED', 'Agent joined your agency', `${agent.displayName} accepted your invitation.`, { agencyId: inv.agencyId, inviteId, agentProfileId: agent.id, listingsLinked });
+    await this.notify(inv.agency.managerUserId, 'AGENCY_AGENT_JOINED', 'Agent joined your agency', `${agent.displayName} accepted your invitation.`, { agencyId: inv.agencyId, inviteId, agentProfileId: agent.id });
     return { agencyId: inv.agencyId, joined: true as const };
   }
 
