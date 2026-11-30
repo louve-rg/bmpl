@@ -1,6 +1,7 @@
 import { BadRequestException, Controller, Get, Param, Query } from '@nestjs/common';
 import { AREA_UNITS, asDistrict, type AreaUnit } from '@bmpl/shared';
 import { AgentSpecialty } from '@bmpl/database';
+import { propertySearchNumericParamsSchema } from '@bmpl/validation';
 import { Public } from '../common/decorators';
 import { PropertyDiscoveryService } from './property-discovery.service';
 import { AgentService } from './agent.service';
@@ -44,18 +45,28 @@ export class PropertyPublicController {
   ) {
     if (areaUnit && !(AREA_UNITS as readonly string[]).includes(areaUnit)) throw new BadRequestException('areaUnit must be one of SQ_FT, SQ_M, ACRE, HECTARE.');
     if ((minPropertySize || minLandSize) && !areaUnit) throw new BadRequestException('areaUnit is required when filtering by minPropertySize or minLandSize.');
+    const parsedNumeric = propertySearchNumericParamsSchema.safeParse({
+      ...(priceMin ? { priceMin } : {}),
+      ...(priceMax ? { priceMax } : {}),
+      ...(bedrooms ? { bedrooms } : {}),
+      ...(bathrooms ? { bathrooms } : {}),
+      ...(minPropertySize ? { minPropertySize } : {}),
+      ...(minLandSize ? { minLandSize } : {}),
+    });
+    if (!parsedNumeric.success) throw new BadRequestException(parsedNumeric.error.issues[0]?.message ?? 'Invalid numeric search parameter.');
+    const n = parsedNumeric.data;
     return this.discovery.publicSearch({
       q,
       purpose,
       propertyType,
       district,
       locality,
-      priceMin: priceMin ? Math.round(Number(priceMin) * 100) : undefined,
-      priceMax: priceMax ? Math.round(Number(priceMax) * 100) : undefined,
-      bedrooms: bedrooms ? Number(bedrooms) : undefined,
-      bathrooms: bathrooms ? Number(bathrooms) : undefined,
-      minPropertySize: minPropertySize ? Number(minPropertySize) : undefined,
-      minLandSize: minLandSize ? Number(minLandSize) : undefined,
+      priceMin: n.priceMin != null ? Math.round(n.priceMin * 100) : undefined,
+      priceMax: n.priceMax != null ? Math.round(n.priceMax * 100) : undefined,
+      bedrooms: n.bedrooms,
+      bathrooms: n.bathrooms,
+      minPropertySize: n.minPropertySize,
+      minLandSize: n.minLandSize,
       areaUnit: areaUnit as AreaUnit | undefined,
       furnishing,
       amenities: amenities ? amenities.split(',').map((a) => a.trim()).filter(Boolean) : undefined,

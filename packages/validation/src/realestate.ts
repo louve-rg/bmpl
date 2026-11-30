@@ -26,6 +26,22 @@ const moneyMinor = z.coerce.number().int().min(0).max(100_000_000_000);
 const count = z.coerce.number().int().min(0).max(1000);
 const area = z.coerce.number().min(0).max(100_000_000);
 
+/**
+ * GET /properties' numeric query params. Raw query values arrive as strings (or absent);
+ * a non-numeric value must be a 400 here, never reach `Number()`/`BigInt()` downstream and
+ * crash as a 500 (`BigInt(NaN)` throws). Each field keeps its own bound and message so the
+ * error names the exact param that was wrong.
+ */
+export const propertySearchNumericParamsSchema = z.object({
+  priceMin: z.coerce.number({ invalid_type_error: 'priceMin must be a number.' }).nonnegative('priceMin cannot be negative.').optional(),
+  priceMax: z.coerce.number({ invalid_type_error: 'priceMax must be a number.' }).nonnegative('priceMax cannot be negative.').optional(),
+  bedrooms: z.coerce.number({ invalid_type_error: 'bedrooms must be a number.' }).int('bedrooms must be a whole number.').nonnegative('bedrooms cannot be negative.').optional(),
+  bathrooms: z.coerce.number({ invalid_type_error: 'bathrooms must be a number.' }).int('bathrooms must be a whole number.').nonnegative('bathrooms cannot be negative.').optional(),
+  minPropertySize: z.coerce.number({ invalid_type_error: 'minPropertySize must be a number.' }).positive('minPropertySize must be greater than zero.').optional(),
+  minLandSize: z.coerce.number({ invalid_type_error: 'minLandSize must be a number.' }).positive('minLandSize must be greater than zero.').optional(),
+});
+export type PropertySearchNumericParams = z.infer<typeof propertySearchNumericParamsSchema>;
+
 // ===========================================================================
 // Profiles
 // ===========================================================================
