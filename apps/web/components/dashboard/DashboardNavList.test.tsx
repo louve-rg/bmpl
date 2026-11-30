@@ -710,3 +710,64 @@ describe('DashboardNavList — seeker Real Estate group (MDF-1311)', () => {
   });
 });
 
+/**
+ * A badge inside a collapsed group is invisible, so a group heading shows the SUM of its items' badges while
+ * the group is collapsed (one rule, itemBadge). This matters most to a terminal member, whose customer items
+ * (Messages) are collapsed under "Marketplace".
+ */
+describe('DashboardNavList — collapsed group badge roll-up', () => {
+  const customer = [{ roleCode: 'CUSTOMER' as const, label: 'Customer', status: 'APPROVED', isSelectable: true }];
+  const member = (path: string) =>
+    path === '/terminal/me'
+      ? Promise.resolve({ companyId: 'co_1', companyName: 'Tropic Air', memberRole: 'OPERATOR', locations: [] })
+      : Promise.resolve([]);
+
+  async function mountWithUnread(me: MeView, unread: number) {
+    pathname.mockReturnValue('/dashboard/terminal'); // inside Terminal, so Marketplace starts collapsed
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(<DashboardNavList me={me} unread={unread} />);
+    });
+    await act(async () => {
+      for (let i = 0; i < 25; i++) await Promise.resolve();
+    });
+    return container;
+  }
+  const headingBadge = (c: HTMLElement, heading: string) => {
+    const btn = Array.from(c.querySelectorAll('button')).find((b) => b.textContent?.startsWith(heading));
+    return btn?.querySelector('[data-testid="group-badge"]') ?? null;
+  };
+
+  it('a terminal member with unread messages sees the total on the collapsed Marketplace heading', async () => {
+    apiGet.mockImplementation(member);
+    const c = await mountWithUnread(meWith(customer), 7);
+    const b = headingBadge(c, 'Marketplace');
+    expect(b?.textContent).toBe('7');
+    expect(b?.getAttribute('aria-label')).toBe('7 unread');
+  });
+
+  it('opening the group moves the count to the item and does not double-count on the heading', async () => {
+    apiGet.mockImplementation(member);
+    const c = await mountWithUnread(meWith(customer), 7);
+    const btn = Array.from(c.querySelectorAll('button')).find((b) => b.textContent?.startsWith('Marketplace'))!;
+    await act(async () => {
+      btn.click();
+    });
+    expect(headingBadge(c, 'Marketplace')).toBeNull();
+    expect(c.querySelectorAll('[aria-label="7 unread"]')).toHaveLength(1);
+  });
+
+  it('no unread: no number on any heading', async () => {
+    apiGet.mockImplementation(member);
+    const c = await mountWithUnread(meWith(customer), 0);
+    expect(c.querySelector('[data-testid="group-badge"]')).toBeNull();
+  });
+
+  it('a collapsed group with no badge-carrying item shows no number even when there are unread messages', async () => {
+    apiGet.mockImplementation(member);
+    const c = await mountWithUnread(meWith(customer), 7);
+    expect(headingBadge(c, 'Terminal')).toBeNull();
+  });
+});

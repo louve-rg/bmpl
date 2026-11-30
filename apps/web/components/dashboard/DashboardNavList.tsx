@@ -52,6 +52,15 @@ function groupHasActiveItem(items: NavItem[], pathname: string, hrefs: string[])
  * e.g. Vendor) is completely unaffected -- this only touches BASE_NAV's
  * own collapsibility and position, and only when `terminalForcedVisible`.
  */
+/**
+ * The badge count an item carries. ONE rule for both the item row and its group heading: a group's
+ * heading shows the sum of its items' counts while the group is collapsed, so a badge can never be
+ * hidden by a collapse. Add any future per-item badge here, not in the row markup.
+ */
+function itemBadge(item: NavItem, unread: number): number {
+  return item.href === '/dashboard/messages' ? unread : 0;
+}
+
 export function DashboardNavList({
   me,
   unread,
@@ -138,6 +147,11 @@ export function DashboardNavList({
     return groupHasActiveItem(group.items, pathname, hrefs);
   }
 
+  // Sum of the item badges in a group; the heading shows it only while the group is collapsed.
+  function groupTotal(group: { items: NavItem[] }): number {
+    return group.items.reduce((n, item) => n + itemBadge(item, unread), 0);
+  }
+
   function toggle(group: { heading?: string; items: NavItem[] }) {
     if (!group.heading) return;
     const current = isOpen(group);
@@ -170,6 +184,15 @@ export function DashboardNavList({
                     </span>
                   )}
                 </span>
+                {!open && groupTotal(group) > 0 && (
+                  <span
+                    data-testid="group-badge"
+                    aria-label={unreadLabel(groupTotal(group))}
+                    className="ml-auto inline-flex min-w-[18px] shrink-0 items-center justify-center rounded-full bg-belize-accent px-1.5 text-[10px] font-bold leading-[18px] text-belize-navy"
+                  >
+                    {badgeCount(groupTotal(group))}
+                  </span>
+                )}
                 <svg
                   viewBox="0 0 24 24"
                   fill="none"
@@ -217,12 +240,12 @@ export function DashboardNavList({
                     {/* Long labels ("Application & Documents") wrap rather than
                         pushing the drawer wider than the viewport. */}
                     <span className="min-w-0 flex-1 break-words">{item.label}</span>
-                    {item.href === '/dashboard/messages' && unread > 0 && (
+                    {itemBadge(item, unread) > 0 && (
                       <span
-                        aria-label={unreadLabel(unread)}
+                        aria-label={unreadLabel(itemBadge(item, unread))}
                         className="inline-flex min-w-[18px] shrink-0 items-center justify-center rounded-full bg-belize-accent px-1.5 text-[10px] font-bold leading-[18px] text-belize-navy"
                       >
-                        {badgeCount(unread)}
+                        {badgeCount(itemBadge(item, unread))}
                       </span>
                     )}
                   </Link>
