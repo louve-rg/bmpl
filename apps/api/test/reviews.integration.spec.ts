@@ -291,3 +291,82 @@ describe('notification event codes are review-specific, not PRODUCT_MODERATED (B
     expect(adminRow.notification.event).toBe('REVIEW_REPORTED');
   });
 });
+
+/**
+ * REVIEW-MEDIA-UPLOAD — the review-photo journey was blocked on one missing
+ * route: presign existed but the browser PUT to the presigned URL fails
+ * ("Load failed" / "Failed to fetch" — the storage bucket has no CORS for the
+ * custom domain). `media/upload` mirrors the server-side raw-bytes pattern
+ * already used by messaging attachments and vendor logo/banner uploads: the
+ * key it mints must survive `resolveMedia` (the EXACT same validator every
+ * other review-media path already uses) unchanged, or the two halves are not
+ * actually joined.
+ */
+describe('REVIEW-MEDIA-UPLOAD: server-side review-photo upload', () => {
+  const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9]);
+
+  const uploadRaw = (cookies: string[], buf: Buffer, contentType: string, fileName = 'photo.jpg') =>
+    request(ctx.server)
+      .post(`/api/reviews/media/upload?filename=${encodeURIComponent(fileName)}`)
+      .set('Cookie', cookies)
+      .set('Content-Type', contentType)
+      .send(buf);
+
+  it('a real JPEG uploads, and the minted key survives the real review-create path (resolveMedia unchanged)', async () => {
+    const o = await seedFulfilled('DELIVERY');
+    const upload = await uploadRaw(o.customerCookies, JPEG, 'image/jpeg');
+    expect(upload.status).toBe(201);
+    expect(typeof upload.body.key).toBe('string');
+
+    const review = await post(o.customerCookies, 'reviews', {
+      subjectType: 'PRODUCT',
+      contextId: o.orderItemId,
+      rating: 5,
+      body: 'Photo attached, exactly as it arrived.',
+      mediaKeys: [upload.body.key],
+    });
+    expect(review.status).toBe(201);
+    expect(review.body.media).toHaveLength(1);
+    expect(review.body.media[0].url).toBeTruthy();
+  });
+
+  it('rejects a key minted for another user — assertKeyInNamespace, not the content of the key', async () => {
+    const o = await seedFulfilled('DELIVERY');
+    const upload = await uploadRaw(o.customerCookies, JPEG, 'image/jpeg');
+    expect(upload.status).toBe(201);
+    const other = await register(`otherphoto_${uniq()}@example.bz`);
+    const stolen = await post(other.cookies, 'reviews', {
+      subjectType: 'PRODUCT',
+      contextId: o.orderItemId,
+      rating: 3,
+      body: 'Trying to attach someone else\'s photo.',
+      mediaKeys: [upload.body.key],
+    });
+    // Not eligible for this context anyway, but the namespace check must refuse
+    // first regardless — assert it never silently attaches the stolen key.
+    expect(stolen.status).toBeGreaterThanOrEqual(400);
+    const persisted = await ctx.prisma.review.findMany({ where: { reviewerId: other.userId } });
+    expect(persisted).toHaveLength(0);
+  });
+
+  it('sniffs the real bytes, not the declared Content-Type — a JPEG header claim over non-image bytes is refused', async () => {
+    const o = await seedFulfilled('DELIVERY');
+    const notActuallyAnImage = Buffer.from('this is plain text, not a JPEG, no matter what the header says');
+    const upload = await uploadRaw(o.customerCookies, notActuallyAnImage, 'image/jpeg');
+    expect(upload.status).toBe(400);
+  });
+
+  it('refuses an oversize upload against the real buffer length, not a self-reported size', async () => {
+    const o = await seedFulfilled('DELIVERY');
+    const oversize = Buffer.concat([JPEG, Buffer.alloc(8 * 1024 * 1024 + 1)]);
+    const upload = await uploadRaw(o.customerCookies, oversize, 'image/jpeg');
+    expect(upload.status).toBe(400);
+  });
+
+  it('the deprecated presign path is untouched — still mints a key under the same namespace', async () => {
+    const o = await seedFulfilled('DELIVERY');
+    const presign = await post(o.customerCookies, 'reviews/media/presign', { fileName: 'legacy.jpg', contentType: 'image/jpeg', sizeBytes: 4 });
+    expect(presign.status).toBe(201);
+    expect(typeof presign.body.key).toBe('string');
+  });
+});

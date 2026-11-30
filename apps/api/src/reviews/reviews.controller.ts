@@ -1,4 +1,5 @@
-import { BadRequestException, Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, Patch, Post, Query, Req } from '@nestjs/common';
+import type { Request } from 'express';
 import {
   createReviewSchema,
   editReviewSchema,
@@ -17,6 +18,7 @@ import {
 } from '@bmpl/validation';
 import { REVIEW_SUBJECT_TYPES, type ReviewSubjectType } from '@bmpl/shared';
 import { ZodBody } from '../common/zod-validation.pipe';
+import { rawBody, uploadFileName } from '../common/raw-upload';
 import { CurrentUser, Public, RequirePermission, Roles } from '../common/decorators';
 import { StrictThrottle } from '../throttling/throttle.decorators';
 import type { AuthContext } from '../common/auth-context';
@@ -65,6 +67,14 @@ export class ReviewsController {
     return this.reviews.ownReviews(u.userId);
   }
 
+  /** Server-side review-photo upload: raw bytes in, storage key out. */
+  @StrictThrottle()
+  @Post('media/upload')
+  uploadMedia(@CurrentUser() u: AuthContext, @Req() req: Request) {
+    return this.reviews.uploadMedia(u.userId, rawBody(req), uploadFileName(req));
+  }
+
+  /** @deprecated Prefer {@link uploadMedia} — the browser PUT is cross-origin and fails as "Load failed". */
   @StrictThrottle()
   @Post('media/presign')
   presign(@CurrentUser() u: AuthContext, @Body(ZodBody(imagePresignSchema)) b: ImagePresignInput) {
