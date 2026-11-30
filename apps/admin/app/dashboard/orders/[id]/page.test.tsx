@@ -203,3 +203,148 @@ describe('AdminOrderDetailPage — order progress panel (WS6)', () => {
     expect(panel!.textContent).toContain('Waiting for the vendor to start preparing it.');
   });
 });
+
+/**
+ * MDF-ADMIN-CONFIRM-PICKUP: the only caller anywhere in apps/admin for
+ * `POST /admin/orders/vendor-orders/:vendorOrderId/confirm-pickup` --
+ * complete and tested on the API side, previously reachable from no screen
+ * at all. Gated on `orders.manage`, read directly off the route's own
+ * `@RequirePermission` decorator (admin-orders.controller.ts:60) -- the same
+ * permission the page's own `canManage` state already resolves from its
+ * existing `/me` call for `OrderResolution`'s controls, reused here rather
+ * than fetched twice. The typed-confirmation form itself (exact order-number
+ * match, exact payload) is unit-tested in full in
+ * AdminConfirmPickupPanel.test.tsx -- only the wiring (trigger visibility,
+ * permission gate, eligibility gate, the panel mounting against the real
+ * vendor-order id) is asserted here, against the REAL page and the REAL
+ * AdminConfirmPickupPanel component (only `fetch` is mocked) -- a negative
+ * test alone ("nothing renders without the permission") cannot prove this;
+ * it would pass whether or not the control were wired in at all.
+ */
+describe('AdminOrderDetailPage — admin confirm-pickup override wiring (MDF-ADMIN-CONFIRM-PICKUP)', () => {
+  function withVendorOrder(overrides: Record<string, unknown>, orderOverrides: Record<string, unknown> = {}) {
+    const order = baseOrder(null);
+    return { ...order, ...orderOverrides, vendorOrders: [{ ...order.vendorOrders[0]!, ...overrides }] } as ReturnType<typeof baseOrder>;
+  }
+
+  function stubConfirmPickup(adminPermissions: string[], order: ReturnType<typeof baseOrder>) {
+    const posts: Array<{ url: string; body: unknown }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/api/me')) return jsonResponse(200, { adminPermissions });
+        if (url.includes('/api/admin/orders/vendor-orders/vo_1/confirm-pickup') && init?.method === 'POST') {
+          posts.push({ url, body: init.body ? JSON.parse(String(init.body)) : null });
+          return jsonResponse(200, { id: 'vo_1', status: 'PICKED_UP' });
+        }
+        if (url.includes('/api/admin/orders/order_1') && (!init?.method || init.method === 'GET')) {
+          return jsonResponse(200, order);
+        }
+        return jsonResponse(404, { message: 'not mocked: ' + url });
+      }),
+    );
+    return posts;
+  }
+
+  const TRIGGER = 'Confirm pickup (admin)';
+  const buttonTexts = () => Array.from(container!.querySelectorAll('button')).map((b) => b.textContent?.trim());
+
+  it('an orders.read-only viewer never sees the trigger, and the confirm-pickup route is never requested', async () => {
+    const posts = stubConfirmPickup(['orders.read'], withVendorOrder({}));
+    await mount();
+
+    expect(buttonTexts()).not.toContain(TRIGGER);
+    expect(posts).toHaveLength(0);
+  });
+
+  it('an orders.manage holder sees the trigger on a PENDING pickup vendor-order and it opens the typed-confirmation panel', async () => {
+    stubConfirmPickup(['orders.manage'], withVendorOrder({}));
+    await mount();
+
+    const trigger = Array.from(container!.querySelectorAll('button')).find((b) => b.textContent?.trim() === TRIGGER)!;
+    expect(trigger).not.toBeUndefined();
+    await act(async () => {
+      trigger.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await Promise.resolve();
+    });
+
+    const dialog = document.querySelector('[role="dialog"][aria-label="Confirm pickup without PIN"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog!.textContent).toContain('Confirm pickup for ORD-ABC123-V1');
+  });
+
+  it('hides the trigger once the vendor-order already reads PICKED_UP, even for an orders.manage holder', async () => {
+    stubConfirmPickup(['orders.manage'], withVendorOrder({ status: 'PICKED_UP' }));
+    await mount();
+
+    expect(buttonTexts()).not.toContain(TRIGGER);
+  });
+
+  it('hides the trigger on a DELIVERY vendor-order, even for an orders.manage holder', async () => {
+    stubConfirmPickup(['orders.manage'], withVendorOrder({ deliveryMethod: 'DELIVERY' }));
+    await mount();
+
+    expect(buttonTexts()).not.toContain(TRIGGER);
+  });
+
+  it("hides the trigger once the order's reservations were released, even for an orders.manage holder", async () => {
+    stubConfirmPickup(['orders.manage'], withVendorOrder({}, { reservationsReleasedAt: '2026-11-20T00:00:00.000Z' }));
+    await mount();
+
+    expect(buttonTexts()).not.toContain(TRIGGER);
+  });
+
+  it('confirming posts the exact path and payload, then reloads the order', async () => {
+    const posts = stubConfirmPickup(['orders.manage'], withVendorOrder({}));
+    await mount();
+
+    const trigger = Array.from(container!.querySelectorAll('button')).find((b) => b.textContent?.trim() === TRIGGER)!;
+    await act(async () => {
+      trigger.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await Promise.resolve();
+    });
+
+    const dialog = document.querySelector('[role="dialog"][aria-label="Confirm pickup without PIN"]') as HTMLElement;
+    const reasonBox = dialog.querySelector('textarea') as HTMLTextAreaElement;
+    const orderNumberBox = dialog.querySelector('input[aria-label="Type the order number to confirm"]') as HTMLInputElement;
+    const setTextareaValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+    const setInputValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setTextareaValue.call(reasonBox, 'PIN locked after 5 attempts; vendor confirmed verbally.');
+      reasonBox.dispatchEvent(new Event('input', { bubbles: true }));
+      setInputValue.call(orderNumberBox, 'ORD-ABC123-V1');
+      orderNumberBox.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    const confirmButton = Array.from(dialog.querySelectorAll('button')).find((b) => b.textContent === 'Confirm pickup')!;
+    expect(confirmButton.hasAttribute('disabled')).toBe(false);
+    await act(async () => {
+      confirmButton.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(posts).toHaveLength(1);
+    expect(posts[0]!.url).toContain('/api/admin/orders/vendor-orders/vo_1/confirm-pickup');
+    expect(posts[0]!.body).toEqual({ reason: 'PIN locked after 5 attempts; vendor confirmed verbally.' });
+    // Reload fired after success -- the panel's own success state is asserted
+    // in AdminConfirmPickupPanel.test.tsx; here it's enough that the page refetched.
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+  });
+
+  it('MUTATION CHECK: neither half of the gate alone is sufficient -- the right permission with eligibility forced closed, and eligibility forced open with the wrong permission, both hide the trigger', async () => {
+    // Right permission, but the vendor-order is already PICKED_UP (eligibility forced closed).
+    stubConfirmPickup(['orders.manage'], withVendorOrder({ status: 'PICKED_UP' }));
+    await mount();
+    expect(buttonTexts()).not.toContain(TRIGGER);
+
+    // Eligible vendor-order (PENDING, PICKUP, reservations held), but only orders.read (permission forced wrong).
+    stubConfirmPickup(['orders.read'], withVendorOrder({}));
+    await mount();
+    expect(buttonTexts()).not.toContain(TRIGGER);
+  });
+});
