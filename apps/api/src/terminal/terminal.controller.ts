@@ -249,8 +249,9 @@ export class TerminalController {
    */
   @Get('history')
   async history(@CurrentUser() u: AuthContext, @Query('cursor') cursor?: string, @Query('limit') limit?: string) {
-    await this.terminal.assertActiveMemberRole(u.userId, ['MANAGER']);
-    const hubIds = await this.terminal.myActiveHubIds(u.userId);
+    const manager = await this.terminal.assertActiveMemberRole(u.userId, ['MANAGER']);
+    // MANAGER-only history covers only the company where the caller IS a manager.
+    const hubIds = await this.terminal.myActiveHubIds(u.userId, manager.terminalCompanyId);
     return this.shipments.terminalHistory(hubIds, { cursor, limit: limit ? Number(limit) : undefined });
   }
 
