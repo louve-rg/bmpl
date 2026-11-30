@@ -3,9 +3,8 @@ import type { PropertyCard } from './realestate';
 /**
  * Paging for the public agent and agency profile pages.
  *
- * These two pages call `serverGetSafe` directly with a literal path, they do NOT go through
- * `realEstateApi.agent/agency`. This is the one place the path is built, and both the pages
- * and the wrappers use it, so a paging change cannot reach one and miss the other.
+ * These are server components, so they fetch with `serverGetSafe`; `realEstateApi` is the
+ * browser client and has no profile wrapper. This is the one place the path is built.
  */
 export type ProfileKind = 'agents' | 'agencies';
 
@@ -29,8 +28,7 @@ export function profileHref(kind: ProfileKind, slug: string, page = 1): string {
 }
 
 interface PagedResponse {
-  items?: PropertyCard[];
-  listings: PropertyCard[];
+  items: PropertyCard[];
   total?: number;
   page?: number;
   pageSize?: number;
@@ -46,9 +44,9 @@ export interface ProfileListingsView {
   counted: boolean;
 }
 
-/** Reads `items` (the paged array); `listings` is a legacy duplicate that is not trusted for counts. */
+/** Reads `items`, the paged array. */
 export function listingsView(data: PagedResponse): ProfileListingsView {
-  const rows = data.items ?? data.listings;
+  const rows = data.items;
   const counted = typeof data.total === 'number';
   const total = counted ? (data.total as number) : rows.length;
   const pageSize = data.pageSize && data.pageSize > 0 ? data.pageSize : Math.max(rows.length, 1);
