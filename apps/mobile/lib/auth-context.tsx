@@ -23,6 +23,8 @@ interface AuthState {
   signIn: (email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
   refreshMe: () => Promise<void>;
+  /** Change the active role. The API decides whether it is allowed (APPROVED only); this only asks. */
+  switchRole: (roleCode: RoleCode) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -74,8 +76,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setOffline(false);
   }
 
+  async function switchRole(roleCode: RoleCode) {
+    await mobileApi.post('/roles/switch', { roleCode });
+    await refreshMe();
+  }
+
   return (
-    <AuthContext.Provider value={{ loading, me, offline, signIn, signOut, refreshMe }}>
+    <AuthContext.Provider value={{ loading, me, offline, signIn, signOut, refreshMe, switchRole }}>
       {children}
     </AuthContext.Provider>
   );

@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import { errorMessage, isNetworkError } from '../lib/http';
+import type { ResolvedView } from '../lib/resource-state';
 
 export const colors = {
   brand: '#1e40af',
@@ -88,4 +90,133 @@ export function SectionLabel({ children }: { children: ReactNode }) {
 
 export function Card({ children }: { children: ReactNode }) {
   return <View style={{ backgroundColor: '#fff', borderRadius: 12, padding: 14, marginBottom: 12 }}>{children}</View>;
+}
+
+/** Centered spinner for a first load. */
+export function LoadingState({ label = 'Loading…' }: { label?: string }) {
+  return (
+    <View style={{ alignItems: 'center', padding: 32 }} accessibilityLiveRegion="polite">
+      <ActivityIndicator color={colors.brand} />
+      <Text style={{ color: colors.muted, marginTop: 8 }}>{label}</Text>
+    </View>
+  );
+}
+
+/** Nothing to show. Say what, and — when there is one — offer the next step. */
+export function EmptyState({
+  title,
+  body,
+  actionLabel,
+  onAction,
+}: {
+  title: string;
+  body?: string;
+  actionLabel?: string;
+  onAction?: () => void;
+}) {
+  return (
+    <View style={{ alignItems: 'center', padding: 32 }}>
+      <Text style={{ color: colors.text, fontWeight: '700', fontSize: 16, textAlign: 'center' }}>{title}</Text>
+      {body ? <Text style={{ color: colors.muted, textAlign: 'center', marginTop: 6 }}>{body}</Text> : null}
+      {actionLabel && onAction ? (
+        <View style={{ marginTop: 16, alignSelf: 'stretch' }}>
+          <Button label={actionLabel} onPress={onAction} variant="secondary" />
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+/** A failed load. A lost signal and a server refusal read differently, and both offer a retry. */
+export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+  const offline = isNetworkError(error);
+  return (
+    <View style={{ padding: 16 }}>
+      <Banner tone={offline ? 'warn' : 'error'} actionLabel={onRetry ? 'Try again' : undefined} onAction={onRetry}>
+        {offline
+          ? 'No connection. Check your signal and try again.'
+          : errorMessage(error, 'Could not load this. Please try again.')}
+      </Banner>
+    </View>
+  );
+}
+
+/** One tappable row in a list: title, optional second line, optional right-hand text, chevron when tappable. */
+export function ListRow({
+  title,
+  subtitle,
+  right,
+  onPress,
+}: {
+  title: string;
+  subtitle?: string;
+  right?: string;
+  onPress?: () => void;
+}) {
+  const body = (
+    <View
+      style={{
+        backgroundColor: '#fff',
+        minHeight: 56,
+        paddingHorizontal: 14,
+        paddingVertical: 10,
+        flexDirection: 'row',
+        alignItems: 'center',
+        borderBottomWidth: 1,
+        borderBottomColor: colors.bg,
+      }}
+    >
+      <View style={{ flex: 1 }}>
+        <Text style={{ color: colors.text, fontWeight: '600', fontSize: 16 }}>{title}</Text>
+        {subtitle ? <Text style={{ color: colors.muted, marginTop: 2 }}>{subtitle}</Text> : null}
+      </View>
+      {right ? <Text style={{ color: colors.muted, marginLeft: 8 }}>{right}</Text> : null}
+      {onPress ? <Text style={{ color: colors.muted, marginLeft: 8, fontSize: 18 }}>›</Text> : null}
+    </View>
+  );
+  return onPress ? (
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={title}>
+      {body}
+    </Pressable>
+  ) : (
+    body
+  );
+}
+
+/**
+ * Chooses between loading / error / empty / content from a resolved view (see
+ * lib/use-resource). Content renders with a stale-failure banner above it when
+ * a refresh failed but earlier data is still on screen.
+ */
+export function AsyncView({
+  resolved,
+  onRetry,
+  empty,
+  children,
+}: {
+  resolved: ResolvedView & { error: unknown };
+  onRetry?: () => void;
+  empty: { title: string; body?: string };
+  children: ReactNode;
+}) {
+  switch (resolved.view) {
+    case 'loading':
+      return <LoadingState />;
+    case 'error':
+      return <ErrorState error={resolved.error} onRetry={onRetry} />;
+    case 'empty':
+      return <EmptyState title={empty.title} body={empty.body} actionLabel={onRetry ? 'Refresh' : undefined} onAction={onRetry} />;
+    case 'ready':
+      return (
+        <>
+          {resolved.staleError ? (
+            <Banner tone="warn" actionLabel={onRetry ? 'Try again' : undefined} onAction={onRetry}>
+              {isNetworkError(resolved.staleError) ? 'No connection.' : errorMessage(resolved.staleError, 'Could not refresh.')}{' '}
+              Showing what was loaded earlier; it may be out of date.
+            </Banner>
+          ) : null}
+          {children}
+        </>
+      );
+  }
 }

@@ -20,12 +20,20 @@ export interface TokenStore {
 export class ApiError extends Error {
   readonly kind: 'network' | 'server';
   readonly status: number | null;
-  constructor(kind: 'network' | 'server', message: string, status: number | null = null) {
+  /** The parsed JSON error body, when the server sent one — the API's own error shape, untouched. */
+  readonly body: unknown;
+  constructor(kind: 'network' | 'server', message: string, status: number | null = null, body: unknown = null) {
     super(message);
     this.name = 'ApiError';
     this.kind = kind;
     this.status = status;
+    this.body = body;
   }
+}
+
+/** Plain-language text for any thrown value; safe to show a user. */
+export function errorMessage(e: unknown, fallback = 'Something went wrong.'): string {
+  return e instanceof Error && e.message ? e.message : fallback;
 }
 
 export const isNetworkError = (e: unknown): boolean => e instanceof ApiError && e.kind === 'network';
@@ -116,7 +124,7 @@ export function createApiClient(opts: ApiClientOptions) {
     }
     const data = await readJson(res);
     if (!res.ok) {
-      throw new ApiError('server', messageFrom(data, `Request failed (${res.status}).`), res.status);
+      throw new ApiError('server', messageFrom(data, `Request failed (${res.status}).`), res.status, data);
     }
     return data as T;
   }
@@ -128,6 +136,9 @@ export function createApiClient(opts: ApiClientOptions) {
       request<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) }),
     put: <T>(path: string, body?: unknown) =>
       request<T>(path, { method: 'PUT', body: body === undefined ? undefined : JSON.stringify(body) }),
+    patch: <T>(path: string, body?: unknown) =>
+      request<T>(path, { method: 'PATCH', body: body === undefined ? undefined : JSON.stringify(body) }),
+    delete: <T>(path: string) => request<T>(path, { method: 'DELETE' }),
     async login(email: string, password: string): Promise<void> {
       const res = await send(
         '/auth/login',
@@ -135,7 +146,7 @@ export function createApiClient(opts: ApiClientOptions) {
         null,
       );
       const data = await readJson(res);
-      if (!res.ok) throw new ApiError('server', messageFrom(data, 'Unable to sign in.'), res.status);
+      if (!res.ok) throw new ApiError('server', messageFrom(data, 'Unable to sign in.'), res.status, data);
       await opts.store.save(data.accessToken, data.refreshToken);
     },
     async logout(): Promise<void> {
