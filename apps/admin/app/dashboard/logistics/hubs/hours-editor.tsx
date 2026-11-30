@@ -61,6 +61,33 @@ function timeRange(openTime: string | null, closeTime: string | null): string {
   return openTime && closeTime ? `${openTime}–${closeTime}` : '';
 }
 
+/** GET .../hours/status: the server's own answer to "open right now?" (logistics.read). */
+interface HubHoursStatus {
+  hubId: string;
+  at: string;
+  configured: boolean;
+  isOpen: boolean;
+  openTime: string | null;
+  closeTime: string | null;
+  isException: boolean;
+  reason: string | null;
+  nextOpen: { date: string; openTime: string | null; closeTime: string | null } | null;
+}
+
+/** One plain sentence from the server's computed status - no open/closed arithmetic here. */
+function statusSentence(s: HubHoursStatus): string {
+  if (!s.configured) return 'No hours configured: nothing limits this terminal, so it is treated as open.';
+  const window = timeRange(s.openTime, s.closeTime);
+  if (s.isOpen) {
+    return `Open now${window ? ` (today ${window})` : ''}${s.reason ? `: ${s.reason}` : ''}.`;
+  }
+  const nextWindow = s.nextOpen ? timeRange(s.nextOpen.openTime, s.nextOpen.closeTime) : '';
+  const next = s.nextOpen
+    ? ` Next opens ${s.nextOpen.date}${nextWindow ? ` (${nextWindow})` : ''}.`
+    : ' No opening found in the coming days.';
+  return `Closed now${s.reason ? `: ${s.reason}` : ''}.${next}`;
+}
+
 const blankException = { date: '', status: 'CLOSED' as HubHoursExceptionStatus, openTime: '', closeTime: '', reason: '' };
 
 export function HubHoursEditor({ hubId, canManage }: { hubId: string; canManage: boolean }) {
@@ -69,6 +96,8 @@ export function HubHoursEditor({ hubId, canManage }: { hubId: string; canManage:
   const [loading, setLoading] = useState(true);
   const [savingWeek, setSavingWeek] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  // null = not known (loading, or the route refused): show nothing rather than guess.
+  const [status, setStatus] = useState<HubHoursStatus | null>(null);
   const [newException, setNewException] = useState({ ...blankException });
   const [addingException, setAddingException] = useState(false);
 
@@ -78,6 +107,11 @@ export function HubHoursEditor({ hubId, canManage }: { hubId: string; canManage:
       setDays(h.days.map((d) => ({ dayOfWeek: d.dayOfWeek, isClosed: d.isClosed, openTime: d.openTime ?? '', closeTime: d.closeTime ?? '' })));
       setExceptions(h.exceptions);
       setErr(null);
+      // Additive: the computed answer is re-read after every save so it never lags the pattern.
+      api
+        .get<HubHoursStatus>(`/admin/logistics/hubs/${hubId}/hours/status`)
+        .then((s) => setStatus(s))
+        .catch(() => setStatus(null));
     } catch (e) {
       setErr((e as ApiError).message ?? "Could not load this terminal's hours.");
     } finally {
@@ -177,6 +211,12 @@ export function HubHoursEditor({ hubId, canManage }: { hubId: string; canManage:
   return (
     <div className="mt-3 border-t border-slate-100 pt-3">
       {err && <Alert tone="warning" className="mb-3">{err}</Alert>}
+
+      {status && (
+        <p className="mb-3 rounded-md bg-slate-50 px-2 py-1.5 text-sm text-slate-700" data-testid="hub-hours-status">
+          <span className="font-semibold">Right now:</span> {statusSentence(status)}
+        </p>
+      )}
 
       <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Weekly pattern</h3>
       <p className="mt-1 text-xs text-slate-500">

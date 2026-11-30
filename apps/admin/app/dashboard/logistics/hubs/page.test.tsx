@@ -52,12 +52,18 @@ function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 }
 
+let hoursStatus: { status: number; body: unknown } = { status: 200, body: { hubId: 'hub_1', at: '2026-12-01T15:00:00.000Z', configured: true, isOpen: false, openTime: null, closeTime: null, isException: false, reason: null, nextOpen: { date: '2026-12-02', openTime: '08:00', closeTime: '17:00' } } };
+const requestedUrls: string[] = [];
+
 function stubFetch(adminPermissions: string[]) {
+  requestedUrls.length = 0;
   const posts: Array<{ url: string; body: unknown }> = [];
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      requestedUrls.push(url);
+      if (url.endsWith('/api/admin/logistics/hubs/hub_1/hours/status')) return jsonResponse(hoursStatus.status, hoursStatus.body);
       if (url.includes('/api/admin/logistics/hubs/hub_1/hours')) return jsonResponse(200, HUB_HOURS);
       if (url.includes('/api/admin/logistics/hubs') && init?.method === 'POST') {
         posts.push({ url, body: init.body ? JSON.parse(String(init.body)) : null });
@@ -261,5 +267,44 @@ describe('HubsPage — create form isTest checkbox (MDF-715)', () => {
     await mount();
 
     expect(document.body.textContent).toContain('Simulation hub (isTest)');
+  });
+});
+
+describe('HubHoursEditor - the computed open/closed answer (logistics.read)', () => {
+  it('requests /hours/status and shows the server-computed answer, with the next opening', async () => {
+    stubFetch(['logistics.read']);
+    await mount();
+    await openHoursPanel();
+    expect(requestedUrls.some((u) => u.endsWith('/api/admin/logistics/hubs/hub_1/hours/status'))).toBe(true);
+    const el = document.body.querySelector('[data-testid="hub-hours-status"]');
+    expect(el?.textContent).toContain('Closed now');
+    expect(el?.textContent).toContain('Next opens 2026-12-02 (08:00–17:00)');
+  });
+
+  it('says open, with the window, when the server says open', async () => {
+    hoursStatus = { status: 200, body: { hubId: 'hub_1', at: 'x', configured: true, isOpen: true, openTime: '08:00', closeTime: '17:00', isException: false, reason: null, nextOpen: null } };
+    stubFetch(['logistics.read']);
+    await mount();
+    await openHoursPanel();
+    expect(document.body.querySelector('[data-testid="hub-hours-status"]')?.textContent).toContain('Open now (today 08:00–17:00)');
+  });
+
+  it('an unconfigured hub is reported as unconstrained, not closed', async () => {
+    hoursStatus = { status: 200, body: { hubId: 'hub_1', at: 'x', configured: false, isOpen: true, openTime: null, closeTime: null, isException: false, reason: null, nextOpen: null } };
+    stubFetch(['logistics.read']);
+    await mount();
+    await openHoursPanel();
+    const t = document.body.querySelector('[data-testid="hub-hours-status"]')?.textContent ?? '';
+    expect(t).toContain('No hours configured');
+    expect(t).not.toContain('Closed now');
+  });
+
+  it('when the route refuses (no logistics.read), the status line is absent and the raw pattern still renders', async () => {
+    hoursStatus = { status: 403, body: { message: 'Forbidden' } };
+    stubFetch([]);
+    await mount();
+    await openHoursPanel();
+    expect(document.body.querySelector('[data-testid="hub-hours-status"]')).toBeNull();
+    expect(document.body.textContent).toMatch(/08:00–17:00/);
   });
 });

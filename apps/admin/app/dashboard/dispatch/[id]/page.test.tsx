@@ -63,12 +63,19 @@ function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 }
 
-function stubFetch(adminPermissions: string[]) {
+const requested: string[] = [];
+
+function stubFetch(adminPermissions: string[], extra: Record<string, unknown> = {}) {
+  requested.length = 0;
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
+      requested.push(url);
       if (url.includes('/api/me')) return jsonResponse(200, { adminPermissions });
+      for (const [suffix, body] of Object.entries(extra)) {
+        if (url.endsWith(suffix)) return jsonResponse(200, body);
+      }
       if (url.includes('/api/admin/deliveries/delivery_1')) return jsonResponse(200, DELIVERY);
       return jsonResponse(404, { message: 'not mocked: ' + url });
     }),
@@ -159,5 +166,69 @@ describe('DispatchDetailPage — three independent permissions (BMPL-280)', () =
     expect(texts).toContain('Reassign');
     expect(texts).toContain('Cancel delivery');
     expect(texts.some((t) => t.includes('Reveal'))).toBe(true);
+  });
+});
+
+const tick = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+
+describe('DispatchDetailPage - the drivers delivery note (proof_of_delivery.read)', () => {
+  const PROOF = { recipientName: 'Jordan Reyes', deliveredAt: null, podPhotoUrls: null, deliveryNotes: 'Left with neighbour, gate code 4471' };
+
+  it('requests /proof and shows the driver note when proof_of_delivery.read is held', async () => {
+    stubFetch(['deliveries.read', 'proof_of_delivery.read'], { '/proof': PROOF });
+    await mount();
+    expect(requested.some((u) => u.endsWith('/api/admin/deliveries/delivery_1/proof'))).toBe(true);
+    expect(document.body.textContent).toContain("Driver's note");
+    expect(document.body.textContent).toContain('Left with neighbour, gate code 4471');
+  });
+
+  it('without proof_of_delivery.read the route is never requested and the note is absent', async () => {
+    stubFetch(['deliveries.read'], { '/proof': PROOF });
+    await mount();
+    expect(requested.some((u) => u.endsWith('/proof'))).toBe(false);
+    expect(document.body.textContent).not.toContain('gate code 4471');
+    expect(document.body.textContent).not.toContain("Driver's note");
+  });
+
+  it('a delivery with no note shows no note row', async () => {
+    stubFetch(['proof_of_delivery.read'], { '/proof': { ...PROOF, deliveryNotes: null } });
+    await mount();
+    expect(document.body.textContent).not.toContain("Driver's note");
+  });
+});
+
+describe('DispatchDetailPage - excluded drivers beside the assign flow (deliveries.assign)', () => {
+  const EXCLUDED = [{ driverProfileId: 'dp_9', name: 'Sam Cho', displayName: null, reasonCode: 'NOT_IN_DISTRICT', reason: 'Does not cover Corozal Town.' }];
+  const ELIGIBLE = [{ driverProfileId: 'dp_1', displayName: 'Ana Pop', name: 'Ana Pop', homeDistrict: 'COROZAL', availability: 'ONLINE', completedDeliveries: 3, activeJobs: 0, ratingAverage: null, vehicles: [] }];
+
+  async function openReassign() {
+    const btn = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Reassign');
+    await act(async () => { btn!.click(); });
+    await tick();
+  }
+
+  it('requests excluded-drivers and shows each driver with the server reason, even when the eligible list is empty', async () => {
+    stubFetch(['deliveries.assign'], { '/eligible-drivers': [], '/excluded-drivers': EXCLUDED });
+    await mount();
+    await openReassign();
+    expect(requested.some((u) => u.endsWith('/api/admin/deliveries/delivery_1/excluded-drivers'))).toBe(true);
+    expect(document.body.textContent).toContain('Sam Cho');
+    expect(document.body.textContent).toContain('Does not cover Corozal Town.');
+  });
+
+  it('with eligible drivers present, the excluded ones are listed under a disclosure', async () => {
+    stubFetch(['deliveries.assign'], { '/eligible-drivers': ELIGIBLE, '/excluded-drivers': EXCLUDED });
+    await mount();
+    await openReassign();
+    expect(document.body.textContent).toContain('1 driver not listed, and why');
+    expect(document.body.textContent).toContain('Does not cover Corozal Town.');
+  });
+
+  it('without deliveries.assign there is no way in and excluded-drivers is never requested', async () => {
+    stubFetch(['deliveries.read'], { '/eligible-drivers': ELIGIBLE, '/excluded-drivers': EXCLUDED });
+    await mount();
+    expect(buttonTexts()).not.toContain('Reassign');
+    expect(requested.some((u) => u.includes('excluded-drivers'))).toBe(false);
+    expect(document.body.textContent).not.toContain('Sam Cho');
   });
 });
