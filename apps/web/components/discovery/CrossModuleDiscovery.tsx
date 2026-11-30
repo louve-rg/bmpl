@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { serverGetSafe } from '../../lib/server-api';
+import { currentViewerDevice, placementPath } from '../../lib/viewer-device';
 import type { ServeCard } from '../../lib/marketing';
 import type { JobCard as JobCardType } from '../../lib/jobs';
 import type { PropertyCard as PropertyCardType } from '../../lib/realestate';
@@ -77,7 +78,7 @@ function CardRow({
  */
 export async function CrossModuleDiscovery() {
   const [sponsoredRes, productsRes, jobsRes, propertiesRes] = await Promise.all([
-    serverGetSafe<ServeCard[]>('/marketing/placements/MARKETPLACE'),
+    serverGetSafe<ServeCard[]>(placementPath('MARKETPLACE', { device: currentViewerDevice() })),
     serverGetSafe<DiscoveryResponse>('/marketplace/discovery'),
     serverGetSafe<JobListResponse>('/jobs'),
     serverGetSafe<PropertyListResponse>('/properties'),
