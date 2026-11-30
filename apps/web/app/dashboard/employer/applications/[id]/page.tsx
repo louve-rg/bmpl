@@ -66,7 +66,7 @@ export default function EmployerApplicantPage() {
   if (forbidden) return <EmployerGate />;
   if (loading) {
     return (
-      <div className="flex items-center gap-2 text-sm text-slate-500">
+      <div className="flex items-center gap-2 text-sm text-[color:var(--bmpl-text-muted-strong)]">
         <Spinner className="h-4 w-4" /> Loading…
       </div>
     );
@@ -75,7 +75,7 @@ export default function EmployerApplicantPage() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
-      <Link href="/dashboard/employer/applications" className="text-sm font-medium text-belize-blue hover:underline">
+      <Link href="/dashboard/employer/applications" className="text-sm font-medium text-[color:var(--bmpl-link)] hover:underline">
         ← Applicants
       </Link>
       <PageHeader
@@ -96,18 +96,18 @@ export default function EmployerApplicantPage() {
 
       {app.interviews.length > 0 && (
         <Card className="space-y-3 p-5">
-          <h2 className="text-base font-bold text-belize-navy">Interviews</h2>
+          <h2 className="text-base font-bold">Interviews</h2>
           {app.interviews.map((iv) => (
             <div key={iv.id} className="rounded-bmpl-md border border-slate-200 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-sm font-semibold text-belize-navy">{fmtDateTime(iv.scheduledAt)}</p>
+                <p className="text-sm font-semibold">{fmtDateTime(iv.scheduledAt)}</p>
                 <Badge tone={iv.status === 'CANCELLED' ? 'error' : 'info'}>{INTERVIEW_STATUS_LABELS[iv.status]}</Badge>
               </div>
-              <p className="mt-1 text-xs text-slate-500">
+              <p className="mt-1 text-xs text-[color:var(--bmpl-text-muted-strong)]">
                 {INTERVIEW_MODE_LABELS[iv.mode]}
                 {iv.location ? ` · ${iv.location}` : ''}
               </p>
-              {iv.notes && <p className="mt-1 text-sm text-slate-600">{iv.notes}</p>}
+              {iv.notes && <p className="mt-1 text-sm text-[color:var(--bmpl-text-secondary)]">{iv.notes}</p>}
               <InterviewControls interview={iv} onChanged={load} />
             </div>
           ))}
@@ -116,34 +116,34 @@ export default function EmployerApplicantPage() {
 
       {app.coverLetter && (
         <Card className="p-5">
-          <h2 className="text-base font-bold text-belize-navy">Cover letter</h2>
-          <p className="mt-2 whitespace-pre-line text-sm text-slate-600">{app.coverLetter}</p>
+          <h2 className="text-base font-bold">Cover letter</h2>
+          <p className="mt-2 whitespace-pre-line text-sm text-[color:var(--bmpl-text-secondary)]">{app.coverLetter}</p>
         </Card>
       )}
 
       {app.answers.length > 0 && (
         <Card className="space-y-3 p-5">
-          <h2 className="text-base font-bold text-belize-navy">Screening answers</h2>
+          <h2 className="text-base font-bold">Screening answers</h2>
           {app.answers.map((a, i) => (
             <div key={i}>
-              <p className="text-sm font-medium text-belize-navy">{a.prompt}</p>
-              <p className="text-sm text-slate-600">{a.choices?.length ? a.choices.join(', ') : a.text || '—'}</p>
+              <p className="text-sm font-medium">{a.prompt}</p>
+              <p className="text-sm text-[color:var(--bmpl-text-secondary)]">{a.choices?.length ? a.choices.join(', ') : a.text || '—'}</p>
             </div>
           ))}
         </Card>
       )}
 
       <Card className="space-y-3 p-5">
-        <h2 className="text-base font-bold text-belize-navy">Status history</h2>
+        <h2 className="text-base font-bold">Status history</h2>
         <ol className="space-y-3">
           {app.timeline.length === 0 && <p className="text-sm text-[color:var(--bmpl-text-muted-strong)]">No updates yet.</p>}
           {app.timeline.map((t, i) => (
             <li key={i} className="flex gap-3">
               <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-belize-blue" aria-hidden />
               <div>
-                <p className="text-sm font-medium text-belize-navy">{JOB_APPLICATION_STATUS_LABELS[t.to]}</p>
-                <p className="text-xs text-slate-500">{fmtDateTime(t.at)}</p>
-                {t.note && <p className="mt-0.5 text-sm text-slate-600">{t.note}</p>}
+                <p className="text-sm font-medium">{JOB_APPLICATION_STATUS_LABELS[t.to]}</p>
+                <p className="text-xs text-[color:var(--bmpl-text-muted-strong)]">{fmtDateTime(t.at)}</p>
+                {t.note && <p className="mt-0.5 text-sm text-[color:var(--bmpl-text-secondary)]">{t.note}</p>}
               </div>
             </li>
           ))}
@@ -191,8 +191,9 @@ function MessageButton({
       variant="outline"
       onClick={async () => {
         try {
-          await jobsApi.employer.openConversation(id);
-          router.push('/dashboard/messages');
+          // Land ON the thread: the list alone leaves nothing selected.
+          const conversation = await jobsApi.employer.openConversation(id);
+          router.push(`/dashboard/messages?c=${conversation.id}`);
         } catch (e) {
           onError((e as ApiError).message ?? 'Could not open the conversation.');
         }
@@ -232,10 +233,10 @@ function StatusControls({ app, onChanged }: { app: EmployerApplicationDetail; on
 
   return (
     <Card className="space-y-3 p-5">
-      <h2 className="text-base font-bold text-belize-navy">Update status</h2>
+      <h2 className="text-base font-bold">Update status</h2>
       {error && <Alert tone="error">{error}</Alert>}
       {options.length === 0 ? (
-        <p className="text-sm text-slate-500">This application is in a final state — no further changes.</p>
+        <p className="text-sm text-[color:var(--bmpl-text-muted-strong)]">This application is in a final state — no further changes.</p>
       ) : (
         <form onSubmit={submit} className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-2">
@@ -286,24 +287,20 @@ function NotesEditor({ app, onChanged }: { app: EmployerApplicationDetail; onCha
   return (
     <Card className="space-y-3 p-5">
       <div>
-        <h2 className="text-base font-bold text-belize-navy">Private notes</h2>
-        <p className="text-xs text-slate-500">Only your team sees these — never shared with the candidate.</p>
+        <h2 className="text-base font-bold">Private notes</h2>
+        <p className="text-xs text-[color:var(--bmpl-text-muted-strong)]">Only your team sees these — never shared with the candidate.</p>
       </div>
       {error && <Alert tone="error">{error}</Alert>}
       <div className="space-y-2">
-        {app.employerNotes.length === 0 && <p className="text-sm text-[color:var(--bmpl-text-muted-strong)]">No notes yet.</p>}
-        {app.employerNotes.map((n, i) => (
+        {!app.employerNotes?.trim() ? (
+          <p className="text-sm text-[color:var(--bmpl-text-muted-strong)]">No notes yet.</p>
+        ) : (
           // data-theme="light" resets the adaptive-token scope for this note
-          // box. The Card it sits inside is itself adaptive (correct under
-          // glass), but this box repaints its own opaque bg-slate-50 -- the
-          // Card's adaptiveness doesn't survive a child repainting its own
-          // background. The timestamp below (--bmpl-text-muted-strong) was
-          // resolving the glass value against this light surface -- 1.05:1.
-          <div key={i} data-theme="light" className="rounded-bmpl-md border border-slate-200 bg-slate-50 p-3">
-            <p className="text-sm text-slate-700">{n.note}</p>
-            <p className="mt-1 text-xs text-[color:var(--bmpl-text-muted-strong)]">{fmtDateTime(n.at)}</p>
+          // box: it repaints its own opaque bg-slate-50 inside an adaptive Card.
+          <div data-theme="light" className="rounded-bmpl-md border border-slate-200 bg-slate-50 p-3">
+            <p className="whitespace-pre-line text-sm text-slate-700">{app.employerNotes}</p>
           </div>
-        ))}
+        )}
       </div>
       <form onSubmit={submit} className="space-y-2 border-t border-slate-100 pt-3">
         <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Add a private note…" />
@@ -356,7 +353,7 @@ function ScheduleInterview({ id, onChanged }: { id: string; onChanged: () => voi
   return (
     <Card className="space-y-3 p-5">
       <div className="flex items-center justify-between">
-        <h2 className="text-base font-bold text-belize-navy">Schedule an interview</h2>
+        <h2 className="text-base font-bold">Schedule an interview</h2>
         {!open && (
           <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
             Schedule

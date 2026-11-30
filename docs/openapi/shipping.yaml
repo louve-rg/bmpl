@@ -1650,6 +1650,27 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /admin/logistics/legs/{id}/excluded-drivers:
+    get:
+      tags: [AdminLogistics]
+      summary: Every otherwise-plausible driver missing from the eligible pool, and why (logistics.operate)
+      description: >-
+        A sibling read alongside eligible-drivers (which this does not
+        change). Covers every rule assignmentEligibility already enforces,
+        plus SENDER_IS_DRIVER for the shipment's own sender, who the eligible
+        pool silently drops rather than lists (WS-A-EDWARD-DISPATCH).
+      parameters: [ { $ref: "#/components/parameters/legId" } ]
+      responses:
+        "200":
+          description: Plausible-but-excluded candidates, each with a reasonCode and a human sentence
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ExcludedDriver" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /admin/logistics/legs/{id}/assign:
     post:
       tags: [AdminLogistics]
@@ -3957,6 +3978,33 @@ components:
               model: { type: [string, "null"] }
               licencePlate: { type: [string, "null"] }
               isPrimary: { type: boolean }
+    ExcludedDriver:
+      type: object
+      description: >-
+        An otherwise-plausible driver (approved, has declared this leg's
+        district) who is NOT in the eligible-drivers pool, and why — the same
+        reason assignManual's 400 would give if an admin tried to assign them
+        anyway (WS-A-EDWARD-DISPATCH).
+      properties:
+        driverProfileId: { type: string }
+        name: { type: string }
+        displayName: { type: [string, "null"] }
+        reasonCode:
+          type: string
+          enum:
+            - SIMULATION_BOUNDARY
+            - ROLE_SUSPENDED
+            - ROLE_REVOKED
+            - ROLE_NOT_APPROVED
+            - ACCOUNT_INACTIVE
+            - OFFLINE
+            - LICENCE_EXPIRED
+            - DISTRICT_NOT_SERVED
+            - CITY_NOT_SERVED
+            - NO_APPROVED_VEHICLE
+            - VEHICLE_INVALID
+            - SENDER_IS_DRIVER
+        reason: { type: string, description: "The full sentence an admin reads, written by the server." }
     AssignLegRequest:
       type: object
       required: [driverProfileId, vehicleId]

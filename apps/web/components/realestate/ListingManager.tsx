@@ -200,7 +200,7 @@ export function ListingManager({
           {l.assignments.map((a) => (
             <div key={a.id} className="flex items-center justify-between rounded-bmpl-md border border-slate-200 p-3 text-sm">
               <div>
-                <p className="font-medium text-belize-navy">{a.agent?.displayName ?? 'Agent'}</p>
+                <p className="font-medium">{a.agent?.displayName ?? 'Agent'}</p>
                 <p className="text-xs text-slate-500">Assigned {fmtDateTime(a.assignedAt)}</p>
               </div>
               <Badge tone="neutral">{LISTING_ASSIGNMENT_STATUS_LABELS[a.status]}</Badge>
@@ -217,7 +217,7 @@ export function ListingManager({
             <li key={i} className="flex gap-3">
               <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-belize-blue" aria-hidden />
               <div>
-                <p className="text-sm font-medium text-belize-navy">{PROPERTY_STATUS_LABELS[h.to]}</p>
+                <p className="text-sm font-medium">{PROPERTY_STATUS_LABELS[h.to]}</p>
                 <p className="text-xs text-slate-500">{fmtDateTime(h.at)}</p>
                 {h.note && <p className="mt-0.5 text-sm text-slate-600">{h.note}</p>}
               </div>
@@ -275,11 +275,14 @@ function AssignAgent({
       {ok && <Alert tone="success">Invitation sent — awaiting the agent&apos;s acceptance.</Alert>}
       {listing.agent ? (
         <p className="text-sm text-slate-600">
-          Currently managed by <span className="font-medium text-belize-navy">{listing.agent.displayName}</span>.
+          Currently managed by <span className="font-medium">{listing.agent.displayName}</span>.
         </p>
       ) : null}
       <form onSubmit={submit} className="space-y-3">
-        <Field label="Agent profile ID">
+        <Field
+          label="Agent profile ID"
+          hint="Ask the agent for this. They can copy it from Dashboard → Real-Estate Agent → Agent Profile."
+        >
           <Input value={agentProfileId} onChange={(e) => setAgentProfileId(e.target.value)} placeholder="Agent profile ID" />
         </Field>
         <Button type="submit" size="sm" variant="outline" disabled={busy}>

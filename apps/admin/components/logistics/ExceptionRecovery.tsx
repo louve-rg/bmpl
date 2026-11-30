@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { resolveLegExceptionSchema, type ResolveLegExceptionInput } from '@bmpl/validation';
+import { recoverStrandedLegSchema, resolveLegExceptionSchema, type ResolveLegExceptionInput } from '@bmpl/validation';
 import { api, type ApiError } from '../../lib/api';
 import { Alert, Button, Textarea } from '../ui';
 
@@ -21,44 +21,72 @@ import { Alert, Button, Textarea } from '../ui';
  * a collected parcel, a line-haul leg with no driver to release, …) is the
  * server's own sentence, surfaced verbatim — this panel does not pre-empt any
  * of them with a guess, it just lets the operator try and reads back why not.
+ *
+ * WORKER-HUB-LEG-ADMIN-GAPS: a THIRD action, `POST legs/:id/recover-stranded`
+ * (MDF-1074), had zero UI callers at all — a leg left in EXCEPTION after its
+ * OWN shipment was already resolved another way (returned/rerouted) had no
+ * button anywhere that could move it off "stranded," because `resolve-exception`
+ * above correctly refuses both of ITS resolutions for exactly this leg (the
+ * original attempt is over). `stranded` tells this panel it is mounted on one
+ * of those dead-end legs: it then offers ONLY `Recover`, never RESUME/RELEASE
+ * DRIVER, because the server's own guard (`isStrandedDeadEnd`) would refuse
+ * both of those here every time — same "do not offer a button guaranteed to
+ * be refused" discipline the parent page already applies to depart/arrive/handoff.
  */
 
 type Resolution = ResolveLegExceptionInput['resolution'];
+type Action = Resolution | 'RECOVER_STRANDED';
 
 export function ExceptionRecovery({
   legId,
   legKind,
+  stranded,
   onResolved,
 }: {
   legId: string;
   /** A transport leg is worked by a carrier, not a driver — the server refuses RELEASE_DRIVER for one by name; hiding the trigger here is the cleaner UI, not a second copy of that rule. */
-  legKind: 'FIRST_MILE' | 'LINE_HAUL' | 'LAST_MILE';
+  legKind: 'FIRST_MILE' | 'LINE_HAUL' | 'LAST_MILE' | 'DIRECT';
+  /**
+   * True when this leg's shipment has already been resolved another way
+   * (returned/rerouted) while the leg itself still reads EXCEPTION —
+   * `AdminLogisticsController.recoverStranded`'s own precondition, computed
+   * by the parent from the shipment status it already has. Never guessed
+   * here: the parent is the one place that already reads both the leg and
+   * the shipment this panel cannot see on its own.
+   */
+  stranded: boolean;
   onResolved: () => Promise<void>;
 }) {
-  const [resolution, setResolution] = useState<Resolution | null>(null);
+  const [action, setAction] = useState<Action | null>(null);
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [done, setDone] = useState<Resolution | null>(null);
+  const [done, setDone] = useState<Action | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
   function reset() {
-    setResolution(null);
+    setAction(null);
     setNote('');
     setErr(null);
   }
 
-  const check = resolution ? resolveLegExceptionSchema.safeParse({ resolution, note: note.trim() }) : null;
+  const check =
+    action === 'RECOVER_STRANDED'
+      ? recoverStrandedLegSchema.safeParse({ note: note.trim() })
+      : action
+        ? resolveLegExceptionSchema.safeParse({ resolution: action, note: note.trim() })
+        : null;
 
   async function submit() {
-    if (!resolution || !check?.success) {
+    if (!action || !check?.success) {
       setErr(check && !check.success ? check.error.issues[0]?.message ?? 'Say how it was resolved.' : null);
       return;
     }
     setSubmitting(true);
     setErr(null);
     try {
-      await api.post(`/admin/logistics/legs/${legId}/resolve-exception`, check.data);
-      setDone(resolution);
+      const path = action === 'RECOVER_STRANDED' ? 'recover-stranded' : 'resolve-exception';
+      await api.post(`/admin/logistics/legs/${legId}/${path}`, check.data);
+      setDone(action);
       await onResolved();
     } catch (e) {
       setErr((e as ApiError).message ?? 'That action was refused.');
@@ -69,22 +97,41 @@ export function ExceptionRecovery({
 
   if (done) {
     return (
-      <Alert tone="success" title={done === 'RESUME' ? 'Leg resumed' : 'Driver released'}>
+      <Alert
+        tone="success"
+        title={done === 'RESUME' ? 'Leg resumed' : done === 'RELEASE_DRIVER' ? 'Driver released' : 'Leg recovered'}
+      >
         {done === 'RESUME'
           ? 'The leg continues where it stood.'
-          : 'The driver was released and the leg is back in the dispatch pool.'}
+          : done === 'RELEASE_DRIVER'
+            ? 'The driver was released and the leg is back in the dispatch pool.'
+            : 'This leg is no longer stranded. Any driver assignment on it was released, and it is now closed out administratively — nothing was charged.'}
       </Alert>
     );
   }
 
-  if (resolution === null) {
+  if (action === null) {
+    if (stranded) {
+      return (
+        <div className="mt-2">
+          <p className="text-xs text-[color:var(--bmpl-text-muted)]">
+            This shipment was already resolved another way (returned or rerouted) while this leg was still in exception — it has
+            no way forward of its own anymore. Recovering it releases any driver still assigned and closes it out; nothing is
+            charged.
+          </p>
+          <Button variant="outline" size="sm" className="mt-2" onClick={() => setAction('RECOVER_STRANDED')}>
+            Recover this leg
+          </Button>
+        </div>
+      );
+    }
     return (
       <div className="mt-2 flex flex-wrap gap-2">
-        <Button variant="outline" size="sm" onClick={() => setResolution('RESUME')}>
+        <Button variant="outline" size="sm" onClick={() => setAction('RESUME')}>
           Resume
         </Button>
         {legKind !== 'LINE_HAUL' && (
-          <Button variant="outline" size="sm" onClick={() => setResolution('RELEASE_DRIVER')}>
+          <Button variant="outline" size="sm" onClick={() => setAction('RELEASE_DRIVER')}>
             Release driver
           </Button>
         )}
@@ -92,22 +139,25 @@ export function ExceptionRecovery({
     );
   }
 
+  const title = action === 'RESUME' ? 'Resume this leg' : action === 'RELEASE_DRIVER' ? 'Release the assigned driver' : 'Recover this leg';
+  const explanation =
+    action === 'RESUME'
+      ? 'One more step: add a note below, then confirm. The leg continues from where it stood; if the exception was a PIN lockout, the attempt counter is cleared.'
+      : action === 'RELEASE_DRIVER'
+        ? 'One more step: add a note below, then confirm. Only possible while the parcel has not yet been collected — the leg goes back to the dispatch pool.'
+        : 'One more step: say why below, then confirm. This releases any driver still assigned to this leg and marks it closed — nothing is charged and nothing else about this shipment changes.';
+  const submitLabel = action === 'RESUME' ? 'Resume leg' : action === 'RELEASE_DRIVER' ? 'Release driver' : 'Recover leg';
+
   return (
     <div className="bmpl-panel mt-3 p-3">
       <div className="flex items-center justify-between">
-        <h3 className="text-sm font-semibold text-[color:var(--bmpl-text)]">
-          {resolution === 'RESUME' ? 'Resume this leg' : 'Release the assigned driver'}
-        </h3>
+        <h3 className="text-sm font-semibold text-[color:var(--bmpl-text)]">{title}</h3>
         <button type="button" onClick={reset} className="text-xs font-medium text-[color:var(--bmpl-text-muted)] hover:underline">
           Cancel
         </button>
       </div>
 
-      <p className="mt-1 text-xs text-[color:var(--bmpl-text-muted)]">
-        {resolution === 'RESUME'
-          ? 'One more step: add a note below, then confirm. The leg continues from where it stood; if the exception was a PIN lockout, the attempt counter is cleared.'
-          : 'One more step: add a note below, then confirm. Only possible while the parcel has not yet been collected — the leg goes back to the dispatch pool.'}
-      </p>
+      <p className="mt-1 text-xs text-[color:var(--bmpl-text-muted)]">{explanation}</p>
 
       <label className="mt-3 block text-xs font-semibold uppercase tracking-wide text-[color:var(--bmpl-text-muted)]" htmlFor={`recovery-note-${legId}`}>
         Note
@@ -145,7 +195,7 @@ export function ExceptionRecovery({
       {err && <p className="mt-2 text-sm font-medium text-red-600">{err}</p>}
 
       <Button size="sm" className="mt-3" onClick={() => void submit()} disabled={submitting || !check?.success}>
-        {submitting ? 'Submitting…' : resolution === 'RESUME' ? 'Resume leg' : 'Release driver'}
+        {submitting ? 'Submitting…' : submitLabel}
       </Button>
     </div>
   );

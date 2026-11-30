@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { api, type ApiError } from '../../../../lib/api';
 import { jobsApi, type SavedJob } from '../../../../lib/jobs';
 import { JobCard } from '../../../../components/jobs/JobCard';
+import { SavedSearches } from '../../../../components/jobs/SavedSearches';
 import { Alert, Badge, EmptyState, PageHeader, Spinner, ButtonLink } from '../../../../components/ui';
 
 export default function SavedJobsPage() {
@@ -24,6 +25,8 @@ export default function SavedJobsPage() {
   return (
     <div className="mx-auto max-w-5xl space-y-6">
       <PageHeader eyebrow="Belize Connect" title="Saved jobs" description="Jobs you've bookmarked to review or apply to later." />
+
+      <SavedSearches />
 
       {error && <Alert tone="error">{error}</Alert>}
 

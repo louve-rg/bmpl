@@ -65,6 +65,13 @@ export const upsertAgencyProfileSchema = z.object({
 });
 export type UpsertAgencyProfileInput = z.infer<typeof upsertAgencyProfileSchema>;
 
+/** An agency manager invites an agent by profile id OR slug (exactly one). */
+export const inviteAgencyAgentSchema = z
+  .object({ agentProfileId: z.string().trim().min(1).max(64).optional(), agentSlug: z.string().trim().min(1).max(160).optional() })
+  .strict()
+  .refine((v) => Number(!!v.agentProfileId) + Number(!!v.agentSlug) === 1, 'Give exactly one of agentProfileId or agentSlug.');
+export type InviteAgencyAgentInput = z.infer<typeof inviteAgencyAgentSchema>;
+
 // ===========================================================================
 // Listings
 // ===========================================================================
@@ -181,3 +188,7 @@ export type PropertyReportInput = z.infer<typeof propertyReportSchema>;
 
 export const resolvePropertyReportSchema = z.object({ status: z.enum(['ACTIONED', 'DISMISSED']), note: optText(1000) });
 export type ResolvePropertyReportInput = z.infer<typeof resolvePropertyReportSchema>;
+
+/** Admin suspends or restores an agency; the reason is optional and recorded in the audit row. */
+export const adminAgencyModerateSchema = z.object({ reason: optText(500) });
+export type AdminAgencyModerateInput = z.infer<typeof adminAgencyModerateSchema>;

@@ -1,3 +1,4 @@
+import { MAX_PRODUCT_IMAGE_BYTES, PRODUCT_IMAGE_MIME_ALLOWLIST } from '@bmpl/shared';
 import { api, type ApiError } from '../../lib/api';
 import type { ProductImage } from './types';
 
@@ -22,7 +23,7 @@ export function readDims(file: Blob): Promise<{ width?: number; height?: number 
 // typical serverless request-body limits. Larger images are downscaled first so a
 // big phone photo still uploads instead of failing.
 const SOFT_LIMIT_BYTES = 3.5 * 1024 * 1024;
-const HARD_LIMIT_BYTES = 4 * 1024 * 1024;
+export const HARD_LIMIT_BYTES = 4 * 1024 * 1024;
 const MAX_EDGE = 2000; // px — plenty for storefront galleries
 
 interface Prepared {
@@ -76,6 +77,36 @@ function query(params: Record<string, string | number | undefined>): string {
   return s ? `?${s}` : '';
 }
 
+/** "4 MB", "3.5 MB" — a size a person can read, never a byte count. */
+export function formatMegabytes(bytes: number): string {
+  const mb = bytes / (1024 * 1024);
+  return `${Number.isInteger(mb) ? mb : mb.toFixed(1)} MB`;
+}
+
+/**
+ * The one sentence for "too big". The number is this client's own send limit
+ * (HARD_LIMIT_BYTES, what the web proxy will carry; bigger photos are shrunk first
+ * and only refused if they are still over it) — read from that constant so the
+ * words cannot drift from the limit. It is deliberately NOT the server's own cap
+ * (MAX_PRODUCT_IMAGE_BYTES), which is larger and unreachable through the proxy;
+ * a test keeps the client limit at or under the server's.
+ */
+export const IMAGE_TOO_LARGE_MESSAGE = `The image is too large. Please choose an image under ${formatMegabytes(HARD_LIMIT_BYTES)}.`;
+
+const TYPE_NAMES: Record<(typeof PRODUCT_IMAGE_MIME_ALLOWLIST)[number], string> = {
+  'image/jpeg': 'JPEG',
+  'image/png': 'PNG',
+  'image/webp': 'WebP',
+};
+
+/** "JPEG, PNG, or WebP", from the allow-list the server enforces. */
+export const ALLOWED_IMAGE_TYPES_LABEL = (() => {
+  const names = PRODUCT_IMAGE_MIME_ALLOWLIST.map((m) => TYPE_NAMES[m]);
+  return `${names.slice(0, -1).join(', ')}, or ${names[names.length - 1]}`;
+})();
+
+export const IMAGE_TYPE_UNSUPPORTED_MESSAGE = `This file type is not supported. Use a ${ALLOWED_IMAGE_TYPES_LABEL} image.`;
+
 /**
  * Translate an upload failure into an accurate, actionable message for the vendor
  * (technical detail stays in the ApiError.detail / server logs).
@@ -86,10 +117,10 @@ export function uploadErrorMessage(e: unknown): string {
   const raw = (err?.detail ?? err?.message ?? '').toLowerCase();
   if (status === 401) return 'Your session expired. Please sign in again.';
   if (status === 413 || raw.includes('too large') || raw.includes('maximum allowed size')) {
-    return 'The image is too large. Please choose an image under 4 MB.';
+    return IMAGE_TOO_LARGE_MESSAGE;
   }
   if (raw.includes('unsupported image type') || status === 415) {
-    return 'This file type is not supported. Use a JPEG, PNG, or WebP image.';
+    return IMAGE_TYPE_UNSUPPORTED_MESSAGE;
   }
   if (status === 503 || raw.includes('storage is not configured')) {
     return 'Image uploads are temporarily unavailable. Please try again shortly.';
@@ -110,7 +141,7 @@ export async function uploadProductImage(
 ): Promise<ProductImage[]> {
   const { blob, width, height } = await prepareForUpload(file);
   if (blob.size > HARD_LIMIT_BYTES) {
-    throw { status: 413, message: 'The image is too large. Please choose an image under 4 MB.' } as ApiError;
+    throw { status: 413, message: IMAGE_TOO_LARGE_MESSAGE } as ApiError;
   }
   const qs = query({ variantId: opts.variantId, width, height });
   return api.upload<ProductImage[]>(`/vendor/products/${productId}/images/upload${qs}`, blob);
@@ -124,7 +155,7 @@ export async function replaceProductImageFile(
 ): Promise<ProductImage[]> {
   const { blob, width, height } = await prepareForUpload(file);
   if (blob.size > HARD_LIMIT_BYTES) {
-    throw { status: 413, message: 'The image is too large. Please choose an image under 4 MB.' } as ApiError;
+    throw { status: 413, message: IMAGE_TOO_LARGE_MESSAGE } as ApiError;
   }
   const qs = query({ width, height });
   return api.upload<ProductImage[]>(`/vendor/products/${productId}/images/${imageId}/replace-file${qs}`, blob);

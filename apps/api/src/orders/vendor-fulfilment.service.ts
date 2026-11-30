@@ -8,6 +8,7 @@ import { PickupService } from './pickup.service';
 import { DispatchEngineService } from '../dispatch/dispatch-engine.service';
 import { DispatchService } from '../dispatch/dispatch.service';
 import { assertReservationsNotReleased } from './order-release-guard';
+import { OrdersService } from './orders.service';
 
 /**
  * Vendor fulfilment (M26.3 · Part 6).
@@ -44,6 +45,7 @@ export class VendorFulfilmentService {
     private readonly pickup: PickupService,
     private readonly engine: DispatchEngineService,
     private readonly dispatch: DispatchService,
+    private readonly orders: OrdersService,
   ) {}
 
   /** Vendor: acknowledge the order and start assembling it. */
@@ -181,11 +183,14 @@ export class VendorFulfilmentService {
    * every other vendor-order on the same Order, and the Order itself, are
    * left untouched and still fulfillable.
    *
-   * Money: NONE, deliberately. The declined vendor-order's share of the
+   * Money: NONE for a PARTIAL decline, deliberately. The declined vendor-order's share of the
    * order's one pooled escrow and one delivery fee is left exactly as it
    * was — apportioning either is a fee-policy decision the owner has not
-   * made (raised on the board as its own card). Do not add a partial
-   * release, a fee adjustment or a refund here.
+   * made. Do not add a partial release, a fee adjustment or a refund here.
+   * The one exception is the LAST live vendor-order: when every vendor-order is declined the
+   * order is cancelled and its payment released via the existing cancellation release
+   * (OrdersService.finalizeFullyDeclinedOrderInTx) — no apportioning is involved, the whole
+   * payment simply unwinds exactly as a customer cancellation does.
    *
    * Idempotent: a second decline on an already-CANCELLED vendor-order is a
    * no-op, same shape as startPreparing's idempotent PREPARING check above.
@@ -215,6 +220,12 @@ export class VendorFulfilmentService {
     }
 
     const outcome = await this.prisma.$transaction(async (tx) => {
+      // Serialise declines (and the all-declined check below) per order: two vendors declining
+      // the last two vendor-orders at once would each see the other still live and neither would
+      // finalise the order. Row lock, held to the end of this transaction.
+      await tx.$queryRaw`SELECT id FROM orders WHERE id = ${vo.orderId} FOR UPDATE`;
+      const fresh = await tx.order.findUniqueOrThrow({ where: { id: vo.orderId }, select: { reservationsReleasedAt: true } });
+      assertReservationsNotReleased(fresh.reservationsReleasedAt);
       // Conditional write, guarded in the WHERE (same race pattern as
       // startPreparing/markReady above): a concurrent collection cannot
       // commit underneath this and then be silently overwritten to CANCELLED.
@@ -231,7 +242,12 @@ export class VendorFulfilmentService {
       await this.dispatch.cancelForDeclinedVendorOrder(tx, vendorOrderId, userId);
       const items = await tx.orderItem.findMany({ where: { vendorOrderId }, select: { productId: true, variantId: true, quantity: true } });
       const itemsReleased = await this.inventory.releaseItemsInTx(tx, items, vo.originLocationId);
-      return { applied: true as const, itemsReleased };
+      // Last live vendor-order declined: the whole order is now unfulfillable, so finish it the
+      // way a customer cancellation does (order CANCELLED, payment hold released) rather than
+      // leaving it PENDING with money held. Orders with any live vendor-order are left untouched.
+      const live = await tx.vendorOrder.count({ where: { orderId: vo.orderId, status: { not: 'CANCELLED' } } });
+      const orderFinalized = live === 0 ? (await this.orders.finalizeFullyDeclinedOrderInTx(tx, vo.orderId, userId)).finalized : false;
+      return { applied: true as const, itemsReleased, orderFinalized };
     });
     if (!outcome.applied) {
       const current = await this.prisma.vendorOrder.findUniqueOrThrow({ where: { id: vendorOrderId }, select: { status: true } });
@@ -241,16 +257,18 @@ export class VendorFulfilmentService {
     await this.audit.record({
       action: 'VENDOR_ORDER_CANCELLED',
       actorId: userId,
-      newValue: { vendorOrderId, orderId: vo.orderId, orderNumber: vo.order.orderNumber, actorRole: 'VENDOR', reason: reason ?? null, itemsReleased: outcome.itemsReleased },
+      newValue: { vendorOrderId, orderId: vo.orderId, orderNumber: vo.order.orderNumber, actorRole: 'VENDOR', reason: reason ?? null, itemsReleased: outcome.itemsReleased, orderCancelled: outcome.orderFinalized },
     });
     await this.notifications.createInApp({
       userId: vo.order.userId,
       type: 'MARKETPLACE',
       category: 'ORDER',
       event: 'ORDER_CANCELLED',
-      title: 'Part of your order was declined',
-      body: `${vo.vendorProfile.businessName} could not fulfil order ${vo.order.orderNumber}${reason ? `: ${reason}` : '.'} The rest of your order is unaffected.`,
-      data: { vendorOrderId },
+      title: outcome.orderFinalized ? 'Your order was cancelled' : 'Part of your order was declined',
+      body: outcome.orderFinalized
+        ? `${vo.vendorProfile.businessName} could not fulfil order ${vo.order.orderNumber}${reason ? `: ${reason}` : '.'} Your order has been cancelled and your payment hold released.`
+        : `${vo.vendorProfile.businessName} could not fulfil order ${vo.order.orderNumber}${reason ? `: ${reason}` : '.'} The rest of your order is unaffected.`,
+      data: { vendorOrderId, orderId: vo.orderId, orderCancelled: outcome.orderFinalized },
     });
 
     return this.view(vendorOrderId);

@@ -126,7 +126,7 @@ export default function CouponsPage() {
       <PageHeader
         eyebrow="Marketing"
         title="Coupons"
-        description="Discount codes for your store. Validation is enforced at checkout."
+        description="Discount codes for your store. Codes are not yet accepted at checkout, so customers cannot apply them to an order."
         actions={
           <Button variant={creating ? 'ghost' : 'primary'} onClick={() => { setCreating((v) => !v); setEditingId(null); }}>
             {creating ? 'Cancel' : 'New coupon'}

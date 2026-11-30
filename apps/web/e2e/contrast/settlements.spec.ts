@@ -61,6 +61,24 @@ test.describe('contrast: vendor settlements', () => {
       await settleForSnapshot(page);
       await page.waitForTimeout(500);
 
+      // CONTENT PRECONDITION (god/Dwight, OVERNIGHT-MERGE-QUEUE, 2026-11-29):
+      // Dwight's audit found this route's real subject matter (settlements)
+      // is 100% empty-state text ("No settlements yet", page.tsx:124) at
+      // every width this fixture ran against. Declaring it loud: if this
+      // ever starts measuring a real settlement row instead, this throws --
+      // the correct outcome, meaning update the spec rather than silence it.
+      const settlementsEmpty = await page
+        .getByText('No settlements yet', { exact: true })
+        .first()
+        .waitFor({ state: 'visible', timeout: 10_000 })
+        .then(() => true)
+        .catch(() => false);
+      if (!settlementsEmpty) {
+        throw new Error(
+          `${ROUTE} at ${viewport}px: expected the real "No settlements yet" empty-state text (this route's fixture has no seeded settlement as of 2026-11-29) but it never appeared -- either real settlement data now exists (update this spec to measure it) or the page failed to render. Either way, do not treat this silently.`,
+        );
+      }
+
       const result = await sweepContrast(page);
       console.log(formatSweepReport(`web ${ROUTE} VENDOR @ ${viewport}px`, result));
       recordPassNames(result);

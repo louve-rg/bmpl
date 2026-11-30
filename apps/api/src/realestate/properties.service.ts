@@ -98,12 +98,9 @@ export class PropertiesService {
     });
     if (!listing) throw new NotFoundException('Listing not found.');
     if (listing.ownerProfile.userId === actor.userId) return { listing, role: 'OWNER' as const };
-    if (listing.agentProfile && listing.agentProfile.userId === actor.userId) return { listing, role: 'AGENT' as const };
-    const asn = await this.prisma.propertyListingAssignment.findFirst({
-      where: { listingId, status: 'ACCEPTED', agentProfile: { userId: actor.userId } },
-      include: { agentProfile: true },
-    });
-    if (asn?.agentProfile) return { listing: { ...listing, agentProfile: asn.agentProfile }, role: 'AGENT' as const };
+    // A suspended / deactivated agent keeps no manage rights over the listings they were assigned.
+    if (listing.agentProfile && listing.agentProfile.userId === actor.userId && listing.agentProfile.approvalStatus === 'APPROVED' && listing.agentProfile.isActive) return { listing, role: 'AGENT' as const };
+    // An ACCEPTED assignment alone is not access: only the listing's CURRENT agent manages it (a replaced agent loses access).
     throw new NotFoundException('Listing not found.');
   }
 
@@ -509,6 +506,8 @@ export class PropertiesService {
     if (!asn) throw new NotFoundException('Assignment not found.');
     if (asn.status !== 'PENDING') throw new BadRequestException('This assignment can no longer be accepted.');
     await this.prisma.$transaction([
+      // The previous agent's accepted assignment ends when a new agent takes the listing.
+      this.prisma.propertyListingAssignment.updateMany({ where: { listingId: asn.listingId, status: 'ACCEPTED', id: { not: assignmentId } }, data: { status: 'ENDED', endedAt: new Date() } }),
       this.prisma.propertyListingAssignment.update({ where: { id: assignmentId }, data: { status: 'ACCEPTED', acceptedAt: new Date() } }),
       this.prisma.propertyListing.update({ where: { id: asn.listingId }, data: { agentProfileId: agent.id, agencyId: agent.agencyId ?? undefined } }),
     ]);

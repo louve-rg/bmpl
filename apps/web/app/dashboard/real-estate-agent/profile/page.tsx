@@ -81,6 +81,19 @@ export default function AgentProfilePage() {
           </ButtonLink>
         </div>
       )}
+      {profile && (
+        <div className="text-sm text-[color:var(--bmpl-text-muted)]">
+          <p>
+            Your agent profile ID (give this to a property owner so they can invite you to manage a listing):
+          </p>
+          <code
+            data-testid="agent-profile-id"
+            className="mt-1 inline-block select-all rounded bg-slate-100 px-2 py-1 text-slate-800"
+          >
+            {profile.id}
+          </code>
+        </div>
+      )}
       {profile && <PhotoManager profile={profile} onChanged={load} />}
       <ProfileForm profile={profile} onSaved={load} />
     </div>

@@ -24,13 +24,14 @@ function readingAt(n: number): SweepReading<SweepTextElement> {
 }
 
 /** `count` elements, all dropped into the ambiguous bucket -- checkDiscoveryDrop
- * sums pass+fail+ambiguous+excludedDisabled, so which bucket they're in doesn't
- * matter for this guard; only the total does. */
+ * sums pass+fail+ambiguous+selfMeasured+excludedDisabled (MDF-1253 added the
+ * fourth), so which bucket they're in doesn't matter for this guard; only
+ * the total does. */
 function resultWith(count: number): SweepResult {
   const ambiguous = Array.from({ length: count }, (_, i) => readingAt(i));
   return {
-    text: { pass: [], fail: [], ambiguous, excludedDisabledCount: 0, measuredCount: count },
-    icon: { pass: [], fail: [], ambiguous: [], measuredCount: 0, compositeGraphics: [] },
+    text: { pass: [], fail: [], ambiguous, selfMeasured: [], excludedDisabledCount: 0, measuredCount: count },
+    icon: { pass: [], fail: [], ambiguous: [], selfMeasured: [], measuredCount: 0, compositeGraphics: [] },
     borderOnlyNotMeasured: true,
   };
 }

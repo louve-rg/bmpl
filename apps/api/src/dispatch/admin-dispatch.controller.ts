@@ -75,6 +75,13 @@ export class AdminDispatchController {
     return this.dispatch.eligibleDrivers(id);
   }
 
+  /** MDF-1259: names every plausible driver NOT in the eligible pool above, and why. */
+  @Get(':id/excluded-drivers')
+  @RequirePermission('deliveries.assign')
+  excludedDrivers(@Param('id') id: string) {
+    return this.dispatch.excludedDriversForDelivery(id);
+  }
+
   @Get(':id/auto-assign-preview')
   @RequirePermission('deliveries.assign')
   autoAssignPreview(@Param('id') id: string) {

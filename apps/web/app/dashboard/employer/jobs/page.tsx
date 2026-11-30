@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { JOB_STATUSES, JOB_STATUS_LABELS, type JobStatus } from '@bmpl/shared';
 import { type ApiError } from '../../../../lib/api';
-import { jobsApi, fmtDate, type EmployerJobRow } from '../../../../lib/jobs';
+import { jobsApi, fmtDateOnly, type EmployerJobRow } from '../../../../lib/jobs';
 import { JOB_STATUS_TONE } from '../../../../components/jobs/status';
 import { EmployerGate } from '../../../../components/jobs/EmployerGate';
 import { Alert, Badge, ButtonLink, EmptyState, PageHeader, Spinner } from '../../../../components/ui';
@@ -109,7 +109,7 @@ export default function EmployerJobsPage() {
                       {j.applications}
                     </Link>
                   </td>
-                  <td className="px-4 py-3 text-xs text-slate-500">{j.applicationDeadline ? fmtDate(j.applicationDeadline) : '—'}</td>
+                  <td className="px-4 py-3 text-xs text-slate-500">{j.applicationDeadline ? fmtDateOnly(j.applicationDeadline) : '—'}</td>
                   <td className="px-4 py-3">
                     <div className="flex flex-wrap justify-end gap-2 text-xs font-semibold">
                       {EDITABLE.includes(j.status) && (

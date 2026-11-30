@@ -2,8 +2,6 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Header } from '../../components/landing/Header';
-import { Footer } from '../../components/landing/Footer';
 import {
   Alert,
   Badge,
@@ -129,8 +127,7 @@ export default function WishlistPage() {
 
   return (
     <>
-      <Header />
-      <main className="container-bmpl py-10">
+      <div className="container-bmpl py-10">
         <PageHeader title="Wishlist" description="Items you've saved to buy later." />
 
         {toast && (
@@ -213,11 +210,11 @@ export default function WishlistPage() {
         {state === 'ready' && viewedLoaded && viewed.length > 0 && (
           <section className="mt-14">
             <div className="mb-4 flex items-center justify-between">
-              <h2 className="text-lg font-bold text-belize-navy">Recently viewed</h2>
+              <h2 className="text-lg font-bold text-[color:var(--bmpl-text)]">Recently viewed</h2>
               <button
                 type="button"
                 onClick={clearRecentlyViewed}
-                className="text-sm font-medium text-slate-500 transition hover:text-red-600"
+                className="text-sm font-medium text-[color:var(--bmpl-text-muted)] transition hover:text-red-600"
               >
                 Clear
               </button>
@@ -229,8 +226,7 @@ export default function WishlistPage() {
             </div>
           </section>
         )}
-      </main>
-      <Footer />
+      </div>
     </>
   );
 }

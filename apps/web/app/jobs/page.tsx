@@ -5,6 +5,7 @@ import { serverGetSafe } from '../../lib/server-api';
 import { Alert, Breadcrumbs } from '../../components/ui';
 import { JobList } from '../../components/jobs/JobCard';
 import { SearchFilters } from '../../components/jobs/SearchFilters';
+import { SaveSearchButton } from '../../components/jobs/SaveSearchButton';
 import { activeFilters, jobsHref, pickFilters, withoutFilter } from '../../lib/job-search';
 import type { JobCategory, JobList as JobListType } from '../../lib/jobs';
 
@@ -60,6 +61,9 @@ export default async function JobsPage({
 
         <div className="container-bmpl -mt-8 pb-14">
           <SearchFilters categories={cats} initial={initial} />
+          <div className="mt-3">
+            <SaveSearchButton filters={initial} categories={cats} />
+          </div>
 
           {chips.length > 0 && (
             <ul className="mt-4 flex flex-wrap gap-2" aria-label="Applied filters">

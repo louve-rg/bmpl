@@ -198,7 +198,7 @@ export function EnquiryThread({
           {action && <Alert tone="error">{action}</Alert>}
 
           <Card className="space-y-2 p-5">
-            <h2 className="text-base font-bold text-belize-navy">Message</h2>
+            <h2 className="text-base font-bold">Message</h2>
             <p className="whitespace-pre-line text-sm text-slate-600">{enquiry.message}</p>
             <p className="text-xs text-[color:var(--bmpl-text-muted-strong)]">
               {enquiry.enquirer.email}
@@ -208,7 +208,7 @@ export function EnquiryThread({
 
           {enquiry.status !== 'CLOSED' && (
             <Card className="space-y-3 p-5">
-              <h2 className="text-base font-bold text-belize-navy">Reply</h2>
+              <h2 className="text-base font-bold">Reply</h2>
               <form onSubmit={sendReply} className="space-y-3">
                 <Field label="Your reply">
                   <Textarea rows={3} value={reply} onChange={(e) => setReply(e.target.value)} placeholder="Write a reply…" />

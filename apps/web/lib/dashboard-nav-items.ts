@@ -75,10 +75,17 @@ export const BASE_NAV: NavItem[] = [
  *
  * Operational items come first, management below: a driver opens this to work,
  * not to edit their licence expiry.
+ *
+ * Unclaimed Jobs sits right after My Deliveries: it is the only entry point
+ * for a job this driver explicitly passed on, which never appears in the
+ * Available tab again (`claim.inAvailableJobs` is false for exactly that
+ * case) and so cannot rely on the in-page link the Available tab shows for
+ * everything else.
  */
 export const DRIVER_NAV: NavItem[] = [
   { label: 'Driver Dashboard', href: '/dashboard/driver', icon: HOME_ICON },
   { label: 'My Deliveries', href: '/dashboard/driver/jobs', icon: TRUCK_ICON },
+  { label: 'Unclaimed Jobs', href: '/dashboard/driver/claimable', icon: 'M5 3v18M5 4h12l-2 4 2 4H5' },
   { label: 'My Earnings', href: '/dashboard/driver/earnings', icon: 'M12 3v18 M6 8h9a3 3 0 0 1 0 6H8' },
   { label: 'Driver Profile', href: '/dashboard/driver/profile', icon: PERSON_ICON },
   { label: 'Vehicle Profile', href: '/dashboard/driver/vehicles', icon: 'M5 16h14M5 16a2 2 0 1 0 4 0M15 16a2 2 0 1 0 4 0M4 16v-4l2-5h9l3 5h2v4' },
@@ -156,6 +163,8 @@ const JOBS_NAV: NavItem[] = [
   { label: 'Job Profile', href: '/dashboard/jobs/profile', icon: PERSON_ICON },
   { label: 'Saved Jobs', href: '/dashboard/jobs/saved', icon: HEART_ICON },
   { label: 'My Applications', href: '/dashboard/jobs/applications', icon: DOC_ICON },
+  // The public employer directory (a public page; this entry sits in the Belize Connect group, which is shown to JOB_SEEKER, so no other role's menu changes).
+  { label: 'Employers', href: '/companies', icon: BUILDING_ICON },
 ];
 
 const EMPLOYER_NAV: NavItem[] = [

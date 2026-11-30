@@ -61,6 +61,7 @@ describe('driver navigation', () => {
     expect(DRIVER_NAV.map((i) => i.label)).toEqual([
       'Driver Dashboard',
       'My Deliveries',
+      'Unclaimed Jobs',
       'My Earnings',
       'Driver Profile',
       'Vehicle Profile',
@@ -73,6 +74,7 @@ describe('driver navigation', () => {
     expect(DRIVER_NAV.map((i) => i.href)).toEqual([
       '/dashboard/driver',
       '/dashboard/driver/jobs',
+      '/dashboard/driver/claimable',
       '/dashboard/driver/earnings',
       '/dashboard/driver/profile',
       '/dashboard/driver/vehicles',

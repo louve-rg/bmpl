@@ -3,8 +3,6 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Header } from '../../components/landing/Header';
-import { Footer } from '../../components/landing/Footer';
 import { paymentsApi, money, type PaymentCard } from '../../lib/payments';
 import { PaymentStatusBadge } from '../../components/payments/PaymentStatusBadge';
 import type { ApiError } from '../../lib/api';
@@ -30,8 +28,7 @@ export default function PaymentsPage() {
 
   return (
     <>
-      <Header />
-      <main className="container-bmpl py-10">
+      <div className="container-bmpl py-10">
         <PageHeader
           title="Payments"
           description="Every payment on your account, and what happened to the money."
@@ -58,12 +55,12 @@ export default function PaymentsPage() {
                 <Link href={`/payments/${p.id}`} className="block transition hover:-translate-y-0.5">
                   <Card className="flex flex-wrap items-center justify-between gap-3 p-4 transition hover:border-belize-accent hover:shadow-bmpl-md">
                     <div>
-                      <p className="font-semibold text-belize-navy">{p.paymentNumber}</p>
-                      <p className="text-xs text-slate-500">Order {p.orderNumber} · {new Date(p.createdAt).toLocaleDateString()} · {p.methodType === 'WALLET' ? 'Wallet' : p.methodType}</p>
+                      <p className="font-semibold text-[color:var(--bmpl-text)]">{p.paymentNumber}</p>
+                      <p className="text-xs text-[color:var(--bmpl-text-muted)]">Order {p.orderNumber} · {new Date(p.createdAt).toLocaleDateString()} · {p.methodType === 'WALLET' ? 'Wallet' : p.methodType}</p>
                     </div>
                     <div className="flex items-center gap-3">
                       <PaymentStatusBadge status={p.status} />
-                      <span className="font-semibold text-belize-navy">{money(p.amountMinor)}</span>
+                      <span className="font-semibold text-[color:var(--bmpl-text)]">{money(p.amountMinor)}</span>
                     </div>
                   </Card>
                 </Link>
@@ -71,8 +68,7 @@ export default function PaymentsPage() {
             ))}
           </ul>
         )}
-      </main>
-      <Footer />
+      </div>
     </>
   );
 }

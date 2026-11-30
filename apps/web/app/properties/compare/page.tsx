@@ -13,7 +13,7 @@ import {
   tenureLabel,
   areaUnitLabel,
   propertyTypeLabel,
-  fmtDate,
+  fmtDateOnly,
 } from '../../../lib/realestate';
 import { parseCompareSlugs } from '../../../lib/property-compare';
 
@@ -44,7 +44,7 @@ const ROWS: { label: string; get: (p: PropertyDetail) => string }[] = [
   { label: 'Furnishing', get: (p) => (p.furnishing ? furnishingLabel(p.furnishing) : dash) },
   { label: 'Tenure', get: (p) => tenureLabel(p.tenure) || dash },
   { label: 'Year built', get: (p) => String(p.yearBuilt ?? dash) },
-  { label: 'Available from', get: (p) => (p.availabilityDate ? fmtDate(p.availabilityDate) : 'Now / not specified') },
+  { label: 'Available from', get: (p) => (p.availabilityDate ? fmtDateOnly(p.availabilityDate) : 'Now / not specified') },
   { label: 'Reference', get: (p) => p.reference },
 ];
 
@@ -133,7 +133,8 @@ export default async function ComparePage({ searchParams }: { searchParams: { sl
                           </th>
                           {found.map((p) => (
                             <td key={p.id} className="p-3">
-                              <span className={p.amenities.includes(a) ? 'text-emerald-700' : 'text-slate-400'}>
+                              <span className={p.amenities.includes(a) ? 'text-emerald-700' : 'text-slate-600'}>
+                                <span className="sr-only">{p.amenities.includes(a) ? 'Has: ' : 'Does not list: '}</span>
                                 {p.amenities.includes(a) ? '✓' : '✕'} {a}
                               </span>
                             </td>

@@ -4,6 +4,7 @@ import { MessagingModule } from '../messaging/messaging.module';
 import { PropertyOwnerService } from './property-owner.service';
 import { AgentService } from './agent.service';
 import { AgencyService } from './agency.service';
+import { AgencyMembersService } from './agency-members.service';
 import { PropertiesService } from './properties.service';
 import { PropertyDiscoveryService } from './property-discovery.service';
 import { PropertyEnquiriesService } from './property-enquiries.service';
@@ -31,6 +32,7 @@ import { AdminPropertiesController } from './admin-properties.controller';
     PropertyOwnerService,
     AgentService,
     AgencyService,
+    AgencyMembersService,
     PropertiesService,
     PropertyDiscoveryService,
     PropertyEnquiriesService,
@@ -38,6 +40,6 @@ import { AdminPropertiesController } from './admin-properties.controller';
     PropertyAnalyticsService,
     RealEstateAdminService,
   ],
-  exports: [PropertiesService, PropertyReportsService, PropertyAnalyticsService],
+  exports: [PropertiesService, PropertyDiscoveryService, PropertyReportsService, PropertyAnalyticsService],
 })
 export class RealEstateModule {}

@@ -4,6 +4,8 @@ import { Footer } from '../../components/landing/Footer';
 import { serverGetSafe } from '../../lib/server-api';
 import { Alert, Breadcrumbs } from '../../components/ui';
 import { CompareBar } from '../../components/realestate/CompareBar';
+import { SaveSearchButton } from '../../components/realestate/SaveSearchButton';
+import { normalizeSearch } from '../../lib/property-search';
 import { PropertyGrid } from '../../components/realestate/PropertyCard';
 import { SearchFilters, type PropertyFilterValues } from '../../components/realestate/SearchFilters';
 import type { PropertyList as PropertyListType } from '../../lib/realestate';
@@ -17,6 +19,12 @@ const FILTER_KEYS = [
   'propertyType',
   'district',
   'locality',
+  'currency',
+  'reference',
+  'parking',
+  'areaUnit',
+  'minPropertySize',
+  'minLandSize',
   'amenities',
   'availableNow',
   'priceMin',
@@ -32,11 +40,9 @@ export default async function PropertiesPage({
 }: {
   searchParams: Record<string, string | undefined>;
 }) {
-  const apiParams = new URLSearchParams();
-  for (const key of FILTER_KEYS) {
-    const val = searchParams[key];
-    if (val) apiParams.set(key, val);
-  }
+  const picked: Record<string, string | undefined> = {};
+  for (const key of FILTER_KEYS) picked[key] = searchParams[key];
+  const apiParams = new URLSearchParams(normalizeSearch(picked));
   apiParams.set('page', searchParams.page ?? '1');
 
   const listRes = await serverGetSafe<PropertyListType>(`/properties?${apiParams.toString()}`);
@@ -60,7 +66,7 @@ export default async function PropertiesPage({
   return (
     <>
       <Header />
-      <main className="bg-slate-50">
+      <main className="bg-slate-50 pb-20">
         <div className="container-bmpl pt-6">
           <Breadcrumbs
             items={[
@@ -78,11 +84,18 @@ export default async function PropertiesPage({
               Browse homes, land, and commercial property for sale or rent across all six districts. Save
               listings, enquire, and book viewings in minutes.
             </p>
+            <p className="mt-4 flex flex-wrap gap-4 text-sm font-semibold">
+              <Link href="/properties/agents" className="text-white underline underline-offset-4">Find an agent</Link>
+              <Link href="/properties/agencies" className="text-white underline underline-offset-4">Find an agency</Link>
+            </p>
           </div>
         </section>
 
         <div className="container-bmpl -mt-8 pb-14">
           <SearchFilters initial={initial} />
+          <div className="mt-3">
+            <SaveSearchButton filters={initial as Record<string, string | undefined>} />
+          </div>
 
           <div className="mt-6 flex items-center justify-between">
             <p className="text-sm text-slate-500">

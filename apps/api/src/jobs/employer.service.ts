@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { isAllowedProductImageMime, slugify, slugWithSuffix, STORAGE_PREFIX } from '@bmpl/shared';
+import { applicationDeadlineOpenCutoff, isAllowedProductImageMime, slugify, slugWithSuffix, STORAGE_PREFIX } from '@bmpl/shared';
 import type { UpsertEmployerProfileInput } from '@bmpl/validation';
+import type { Prisma } from '@bmpl/database';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { UploadIngestService } from '../storage/upload-ingest.service';
@@ -112,7 +113,7 @@ export class EmployerService {
 
   /** Public company summary for a job/company page (no private docs/contact leakage). */
   async publicCompany(slug: string) {
-    const p = await this.prisma.employerProfile.findFirst({ where: { slug, approvalStatus: 'APPROVED' } });
+    const p = await this.prisma.employerProfile.findFirst({ where: { slug, approvalStatus: 'APPROVED', isTest: false } });
     if (!p) throw new NotFoundException('Company not found.');
     const openJobs = await this.prisma.jobListing.count({ where: { employerProfileId: p.id, status: 'PUBLISHED' } });
     return {
@@ -128,6 +129,45 @@ export class EmployerService {
       bannerUrl: await this.urlOrNull(p.bannerKey),
       openJobs,
     };
+  }
+
+  /**
+   * Public company directory: APPROVED employers only (a draft, pending, rejected or
+   * suspended employer never appears), optional name search and district filter, paginated.
+   * openJobCount is computed per request from live listings (PUBLISHED and not past their
+   * deadline) and is never stored.
+   */
+  async publicCompanyList(query: { q?: string; district?: string; page?: number }) {
+    const page = Math.max(1, query.page ?? 1);
+    const pageSize = 24;
+    const where: Prisma.EmployerProfileWhereInput = {
+      approvalStatus: 'APPROVED',
+      isTest: false,
+      ...(query.q ? { companyName: { contains: query.q, mode: 'insensitive' } } : {}),
+      ...(query.district ? { district: query.district as never } : {}),
+    };
+    const [rows, total] = await Promise.all([
+      this.prisma.employerProfile.findMany({ where, orderBy: { companyName: 'asc' }, skip: (page - 1) * pageSize, take: pageSize }),
+      this.prisma.employerProfile.count({ where }),
+    ]);
+    const counts = await this.prisma.jobListing.groupBy({
+      by: ['employerProfileId'],
+      where: { employerProfileId: { in: rows.map((r) => r.id) }, status: 'PUBLISHED', OR: [{ applicationDeadline: null }, { applicationDeadline: { gte: applicationDeadlineOpenCutoff() } }] },
+      _count: { _all: true },
+    });
+    const open = new Map(counts.map((c) => [c.employerProfileId, c._count._all]));
+    const items = await Promise.all(
+      rows.map(async (p) => ({
+        name: p.companyName,
+        slug: p.slug,
+        logoUrl: await this.urlOrNull(p.logoKey),
+        district: p.district,
+        city: p.city,
+        industry: p.industry,
+        openJobCount: open.get(p.id) ?? 0,
+      })),
+    );
+    return { total, page, pageSize, items };
   }
 
   private async urlOrNull(key: string | null) {

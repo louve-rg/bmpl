@@ -28,6 +28,7 @@ export * from './dispatch-ranking';
 export * from './driver-queue';
 export * from './service-coverage';
 export * from './driver-job';
+export * from './driver-leg-actions';
 export * from './route-optimizer';
 export * from './delivery-progress';
 export * from './messaging';
@@ -55,3 +56,4 @@ export const BRAND = {
     navy: '#0f172a',
   },
 } as const;
+export * from './area-units';

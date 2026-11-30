@@ -1,3 +1,4 @@
+import http from 'node:http';
 import { test, expect, type Page } from '@playwright/test';
 
 /**
@@ -25,9 +26,16 @@ import { test, expect, type Page } from '@playwright/test';
  * cookie PRESENCE only, not validity -- real authorization is the API's
  * job on every request). A fake access_token cookie satisfies the
  * middleware; the actual order data is supplied by intercepting
- * GET /api/orders/:id, so no live API call, login flow or seeded database
- * is needed -- this can run in CI exactly like the public-page cases in
- * long-title-grid-item-overflow.spec.ts.
+ * GET /api/orders/:id.
+ *
+ * `/orders/[id]` moved inside app/dashboard/*'s shell (#936, WS-D D1) to
+ * keep the sidebar, which means it now also picks up that layout's
+ * server-side `serverGet('/me')` call -- a real Node `fetch()` to
+ * `NEXT_PUBLIC_API_URL` that `page.route()` cannot touch (it never crosses
+ * the browser). A tiny local HTTP server answers that one SSR call (same
+ * pattern as driver-job-detail-free-text-overflow.spec.ts); every other
+ * data call here is still a browser fetch and stays route-mocked exactly
+ * as before -- no live API call, login flow or seeded database is needed.
  *
  * MEASURED ON THE HEADER ELEMENT ITSELF, NOT document.documentElement --
  * caught live while writing this spec, not a precaution copied from
@@ -72,6 +80,53 @@ function mockOrder(businessName: string) {
     ],
   };
 }
+
+function fixtureMe() {
+  return {
+    id: 'customer-1',
+    email: 'customer@example.bz',
+    firstName: 'E2E',
+    lastName: 'Customer',
+    phone: null,
+    district: null,
+    addressLine1: null,
+    addressLine2: null,
+    city: null,
+    avatarUrl: null,
+    avatarStatus: 'NONE',
+    avatarPendingUrl: null,
+    avatarRejectedReason: null,
+    avatarRequired: false,
+    status: 'ACTIVE',
+    emailVerified: true,
+    activeRole: 'CUSTOMER',
+    roles: [{ roleCode: 'CUSTOMER', label: 'Customer', status: 'APPROVED', isSelectable: true }],
+  };
+}
+
+let server: http.Server;
+let serverPort: number;
+
+test.beforeAll(async () => {
+  serverPort = Number(new URL(process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:4000').port || 4000);
+  server = http.createServer((req, res) => {
+    if (req.url === '/api/me' && req.method === 'GET') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(fixtureMe()));
+      return;
+    }
+    res.writeHead(404, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ message: 'not found' }));
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(serverPort, '127.0.0.1', () => resolve());
+  });
+});
+
+test.afterAll(async () => {
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+});
 
 async function gotoOrderAsFakeSession(page: Page, businessName: string) {
   await page.context().addCookies([

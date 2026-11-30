@@ -137,6 +137,46 @@ describe('promotion lifecycle + moderation + public serving', () => {
   });
 });
 
+describe('device targeting: a placement pinned to one device is not served to the other', () => {
+  it('MOBILE-only is served to a mobile viewer and not a desktop one, DESKTOP-only the reverse, BOTH to either', async () => {
+    const vendor = await makeApprovedVendor();
+    const mobileOnly = await publishPromotion(vendor, await makeProduct(vendor));
+    const desktopOnly = await publishPromotion(vendor, await makeProduct(vendor));
+    const both = await publishPromotion(vendor, await makeProduct(vendor));
+
+    // The device is set by an admin on the placement row (owners cannot set it).
+    const rows = await get(admin, 'admin/marketing/placements?placement=HOMEPAGE_FEATURED_PRODUCTS');
+    expect(rows.status).toBe(200);
+    const placementIdOf = (promotionId: string) => {
+      const row = (rows.body as Array<{ id: string; promotionId: string }>).find((r) => r.promotionId === promotionId);
+      expect(row).toBeTruthy();
+      return row!.id;
+    };
+    expect((await patch(admin, `admin/marketing/placements/${placementIdOf(mobileOnly)}`, { device: 'MOBILE' })).status).toBe(200);
+    expect((await patch(admin, `admin/marketing/placements/${placementIdOf(desktopOnly)}`, { device: 'DESKTOP' })).status).toBe(200);
+
+    const idsFor = async (device?: string) => {
+      const r = await guest(`marketing/placements/HOMEPAGE_FEATURED_PRODUCTS${device ? `?device=${device}` : ''}`);
+      expect(r.status).toBe(200);
+      return (r.body as Array<{ id: string }>).map((p) => p.id);
+    };
+
+    const mobile = await idsFor('MOBILE');
+    expect(mobile).toContain(mobileOnly);
+    expect(mobile).not.toContain(desktopOnly);
+    expect(mobile).toContain(both);
+
+    const desktop = await idsFor('DESKTOP');
+    expect(desktop).toContain(desktopOnly);
+    expect(desktop).not.toContain(mobileOnly);
+    expect(desktop).toContain(both);
+
+    // No device given: no filter (what a caller that cannot tell the device gets).
+    const unknown = await idsFor();
+    expect(unknown).toEqual(expect.arrayContaining([mobileOnly, desktopOnly, both]));
+  });
+});
+
 describe('security: target ownership + cross-owner isolation', () => {
   it('forbids targeting another business’s product and hides others’ promotions', async () => {
     const a = await makeApprovedVendor();
@@ -428,5 +468,100 @@ describe('admin alert categories are not silently overridden (BMPL-212)', () => 
     });
     expect(row.notification.event).toBe('PROMOTION_SUBMITTED');
     expect(row.notification.category).toBe('ADMIN_ALERT');
+  });
+});
+
+/**
+ * HOMEPAGE-DEVICE-PARAM: /marketing/homepage took no device, so a MOBILE-only
+ * placement served to every viewer (device targeting was entirely inert on the
+ * homepage bundle) and the web had to abandon the single homepage call for 5
+ * individual placement calls just to get filtering. Same optional `device`
+ * query param `placements/:placement` already has, threaded through to
+ * `discovery.homepage()` — absent means no filter, so every existing caller
+ * (no device) behaves exactly as before.
+ */
+describe('HOMEPAGE-DEVICE-PARAM: /marketing/homepage respects an optional device filter', () => {
+  it('a MOBILE-only placement is absent from DESKTOP, present on MOBILE, and present when no device is given', async () => {
+    const vendor = await makeApprovedVendor();
+    const productId = await makeProduct(vendor);
+    const id = await publishPromotion(vendor, productId);
+    const assign = await post(admin, `admin/marketing/promotions/${id}/placements`, { placement: 'HOMEPAGE_FEATURED_PRODUCTS', device: 'MOBILE' });
+    expect(assign.status).toBe(201);
+
+    const onProducts = (body: { featuredProducts: Array<{ id: string }> }) => body.featuredProducts.some((p) => p.id === id);
+
+    expect(onProducts((await guest('marketing/homepage?device=DESKTOP')).body)).toBe(false);
+    expect(onProducts((await guest('marketing/homepage?device=MOBILE')).body)).toBe(true);
+    expect(onProducts((await guest('marketing/homepage')).body)).toBe(true);
+  });
+
+  it('an unrecognized device value is treated as no filter (same as the sibling placements route)', async () => {
+    const vendor = await makeApprovedVendor();
+    const productId = await makeProduct(vendor);
+    const id = await publishPromotion(vendor, productId);
+    await post(admin, `admin/marketing/promotions/${id}/placements`, { placement: 'HOMEPAGE_FEATURED_PRODUCTS', device: 'MOBILE' });
+    const home = await guest('marketing/homepage?device=not-a-real-device');
+    expect(home.body.featuredProducts.some((p: { id: string }) => p.id === id)).toBe(true);
+  });
+});
+
+describe('ROLE-AUTHZ-VERDICT: an owner cannot undo an admin decision or rank above other owners', () => {
+  it('an admin pause of a promotion can only be lifted by an admin; owner priority is ignored', async () => {
+    const vendor = await makeApprovedVendor();
+    const productId = await makeProduct(vendor);
+    const id = await publishPromotion(vendor, productId, 'HOMEPAGE_FEATURED_PRODUCTS', { priority: 900 });
+    expect((await ctx.prisma.promotion.findUniqueOrThrow({ where: { id } })).priority).toBe(0); // ranking is admin-controlled
+    await patch(vendor.cookies, `business/marketing/promotions/${id}`, { priority: 800 });
+    expect((await ctx.prisma.promotion.findUniqueOrThrow({ where: { id } })).priority).toBe(0);
+
+    expect((await post(admin, `admin/marketing/promotions/${id}/moderate`, { action: 'PAUSE', reason: 'policy' })).status).toBe(201);
+    expect((await post(vendor.cookies, `business/marketing/promotions/${id}/status`, { action: 'RESUME' })).status).toBe(403);
+    expect((await ctx.prisma.promotion.findUniqueOrThrow({ where: { id } })).status).toBe('PAUSED');
+    // the admin lifts it; the owner's own pause stays the owner's to lift
+    expect((await post(admin, `admin/marketing/promotions/${id}/moderate`, { action: 'RESTORE' })).body.status).toBe('APPROVED');
+    expect((await post(vendor.cookies, `business/marketing/promotions/${id}/status`, { action: 'PAUSE' })).status).toBe(201);
+    expect((await post(vendor.cookies, `business/marketing/promotions/${id}/status`, { action: 'RESUME' })).status).toBe(201);
+  });
+
+  it('an admin pause of a campaign can only be lifted by an admin', async () => {
+    const vendor = await makeApprovedVendor();
+    const c = await post(vendor.cookies, 'business/marketing/campaigns', { name: `Camp ${uniq()}`, type: 'FEATURED' });
+    expect(c.status).toBe(201);
+    const id = c.body.id as string;
+    const setOwner = (status: string) => post(vendor.cookies, `business/marketing/campaigns/${id}/status`, { status });
+    const setAdmin = (status: string) => post(admin, `admin/marketing/campaigns/${id}/status`, { status });
+    expect((await setOwner('SCHEDULED')).status).toBe(201);
+    expect((await setAdmin('PAUSED')).status).toBe(201);
+    expect((await setOwner('RUNNING')).status).toBe(403);
+    expect((await setOwner('SCHEDULED')).status).toBe(403);
+    expect((await setAdmin('SCHEDULED')).status).toBe(201);
+    // an owner's own pause is theirs to lift
+    expect((await setOwner('PAUSED')).status).toBe(201);
+    expect((await setOwner('RUNNING')).status).toBe(201);
+  });
+
+  it('a coupon an admin disabled cannot be re-enabled by the vendor; the vendor may still disable and re-enable their own', async () => {
+    const vendor = await makeApprovedVendor();
+    const c = await post(vendor.cookies, 'business/marketing/coupons', { code: couponCode('ADM'), discountType: 'PERCENTAGE', percentOff: 10 });
+    expect(c.status).toBe(201);
+    const setV = (status: string) => post(vendor.cookies, `business/marketing/coupons/${c.body.id}/status`, { status });
+    expect((await setV('ACTIVE')).status).toBe(201);
+    expect((await post(admin, `admin/marketing/coupons/${c.body.id}/status`, { status: 'DISABLED' })).status).toBe(201);
+    expect((await setV('ACTIVE')).status).toBe(403);
+    expect((await ctx.prisma.coupon.findUniqueOrThrow({ where: { id: c.body.id } })).status).toBe('DISABLED');
+    expect((await post(admin, `admin/marketing/coupons/${c.body.id}/status`, { status: 'ACTIVE' })).status).toBe(201);
+    expect((await setV('DISABLED')).status).toBe(201); // the vendor's own disable ...
+    expect((await setV('ACTIVE')).status).toBe(201); // ... is theirs to undo
+  });
+
+  it('only a served promotion accepts tracking events', async () => {
+    const vendor = await makeApprovedVendor();
+    const productId = await makeProduct(vendor);
+    const draft = await post(vendor.cookies, 'business/marketing/promotions', { type: 'FEATURED_PRODUCT', title: 'Draft', placements: [{ placement: 'HOMEPAGE_FEATURED_PRODUCTS' }], targets: [{ targetType: 'PRODUCT', productId }] });
+    await request(ctx.server).post(`/api/marketing/promotions/${draft.body.id}/track`).send({ event: 'click', placement: 'HOMEPAGE_FEATURED_PRODUCTS' });
+    expect(await ctx.prisma.promotionMetricDaily.count({ where: { promotionId: draft.body.id } })).toBe(0);
+    const live = await publishPromotion(vendor, productId);
+    await request(ctx.server).post(`/api/marketing/promotions/${live}/track`).send({ event: 'click', placement: 'HOMEPAGE_FEATURED_PRODUCTS' });
+    expect(await ctx.prisma.promotionMetricDaily.count({ where: { promotionId: live } })).toBe(1);
   });
 });

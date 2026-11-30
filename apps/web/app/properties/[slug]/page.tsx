@@ -7,6 +7,10 @@ import { Badge, Breadcrumbs, Card } from '../../../components/ui';
 import { PropertyBadges, PropertyGrid } from '../../../components/realestate/PropertyCard';
 import { PropertyGallery } from '../../../components/realestate/PropertyGallery';
 import { SaveButton } from '../../../components/realestate/SaveButton';
+import { ShareListingButton } from '../../../components/realestate/ShareListingButton';
+import { PaymentEstimate } from '../../../components/realestate/PaymentEstimate';
+import { MapPreview } from '../../../components/maps/MapPreview';
+import { approximateMapPoint, videoEmbedUrl } from '../../../lib/property-map';
 import { CompareButton } from '../../../components/realestate/CompareButton';
 import { CompareBar } from '../../../components/realestate/CompareBar';
 import { PropertyContactPanel } from '../../../components/realestate/PropertyContactPanel';
@@ -20,7 +24,7 @@ import {
   tenureLabel,
   areaUnitLabel,
   propertyTypeLabel,
-  fmtDate,
+  fmtDateOnly,
 } from '../../../lib/realestate';
 
 export const dynamic = 'force-dynamic';
@@ -45,13 +49,15 @@ export default async function PropertyDetailPage({ params }: { params: { slug: s
   }
 
   const p = res.data;
+  const mapPoint = approximateMapPoint(p.location);
+  const embedUrl = videoEmbedUrl(p.videoUrl);
   const price = formatPrice(p.priceMinor, { purpose: p.purpose, rentalPeriod: p.rentalPeriod, currency: p.currency });
 
   return (
     <>
       <Header />
       <RecentlyViewedTracker listingId={p.id} />
-      <main className="bg-slate-50 pb-16">
+      <main className="bg-slate-50 pb-28">
         <div className="container-bmpl py-8">
           <Breadcrumbs
             items={[
@@ -103,9 +109,11 @@ export default async function PropertyDetailPage({ params }: { params: { slug: s
                   <Fact label="Tenure" value={p.tenure ? tenureLabel(p.tenure) : null} />
                   <Fact label="Year built" value={p.yearBuilt != null ? String(p.yearBuilt) : null} />
                   <Fact label="Condition" value={p.condition} />
-                  <Fact label="Available" value={p.availabilityDate ? fmtDate(p.availabilityDate) : null} />
+                  <Fact label="Available" value={p.availabilityDate ? fmtDateOnly(p.availabilityDate) : null} />
                 </div>
               </Card>
+
+              {p.purpose === 'FOR_SALE' && p.priceMinor ? <PaymentEstimate priceMinor={p.priceMinor} currency={p.currency} /> : null}
 
               <Card className="p-5">
                 <h2 className="text-lg font-bold text-belize-navy">Description</h2>
@@ -141,6 +149,14 @@ export default async function PropertyDetailPage({ params }: { params: { slug: s
               <Card className="p-5">
                 <h2 className="text-lg font-bold text-belize-navy">Location</h2>
                 <p className="mt-2 text-sm text-slate-600">{locationLabel(p.location)}</p>
+                {mapPoint && (
+                  <div className="mt-3">
+                    <MapPreview points={[mapPoint]} heightClassName="h-64" />
+                    <p className="mt-1 text-xs text-slate-500">
+                      Approximate area only — not the exact address.
+                    </p>
+                  </div>
+                )}
                 {p.leaseTerm && <p className="mt-1 text-sm text-slate-500">Lease term: {p.leaseTerm}</p>}
                 {p.petPolicy && <p className="mt-1 text-sm text-slate-500">Pet policy: {p.petPolicy}</p>}
               </Card>
@@ -148,6 +164,17 @@ export default async function PropertyDetailPage({ params }: { params: { slug: s
               {p.videoUrl && (
                 <Card className="p-5">
                   <h2 className="text-lg font-bold text-belize-navy">Video tour</h2>
+                  {embedUrl && (
+                    <iframe
+                      src={embedUrl}
+                      title={`Video tour: ${p.title}`}
+                      className="mt-2 aspect-video w-full rounded-bmpl-md"
+                      allow="fullscreen; picture-in-picture"
+                      referrerPolicy="strict-origin-when-cross-origin"
+                      sandbox="allow-scripts allow-same-origin allow-presentation"
+                      loading="lazy"
+                    />
+                  )}
                   <a
                     href={p.videoUrl}
                     target="_blank"
@@ -170,6 +197,7 @@ export default async function PropertyDetailPage({ params }: { params: { slug: s
                 </div>
                 <SaveButton listingId={p.id} slug={p.slug} withLabel className="w-full justify-center" />
                 <CompareButton slug={p.slug} className="mt-2" />
+                <ShareListingButton title={p.title} price={price} className="border-t border-slate-100 pt-3" />
                 <div className="border-t border-slate-100 pt-3">
                   <ReportDialog listingId={p.id} slug={p.slug} />
                 </div>

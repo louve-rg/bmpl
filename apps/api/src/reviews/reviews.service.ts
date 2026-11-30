@@ -13,6 +13,7 @@ import type { CreateReviewInput, EditReviewInput, ResolveReportInput, ReviewMode
 import { Prisma } from '@bmpl/database';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
+import { UploadIngestService } from '../storage/upload-ingest.service';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { OwnershipService } from '../products/ownership.service';
@@ -55,6 +56,7 @@ export class ReviewsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
+    private readonly ingest: UploadIngestService,
     private readonly audit: AuditService,
     private readonly notifications: NotificationsService,
     private readonly ownership: OwnershipService,
@@ -166,6 +168,15 @@ export class ReviewsService {
     return out;
   }
 
+  /** Server-side review-photo upload (browser → API → private storage). */
+  async uploadMedia(userId: string, buffer: Buffer | undefined, fileName?: string) {
+    return this.ingest.image(buffer, STORAGE_PREFIX.reviewMedia(userId), 'private', {
+      fileName,
+      fallbackName: 'photo',
+    });
+  }
+
+  /** @deprecated Prefer {@link uploadMedia} — the browser PUT is cross-origin and fails as "Load failed". */
   async presignMedia(userId: string, fileName: string, contentType: string) {
     if (!isAllowedProductImageMime(contentType)) throw new BadRequestException('Use a JPEG, PNG, or WebP image.');
     const key = this.storage.buildKey(STORAGE_PREFIX.reviewMedia(userId), fileName);
@@ -281,6 +292,7 @@ export class ReviewsService {
     const r = await this.prisma.review.findUnique({ where: { id: reviewId } });
     if (!r) throw new NotFoundException('Review not found.');
     await this.assertVendorOwnsSubject(actor.userId, r);
+    if (r.status !== 'PUBLISHED') throw new BadRequestException('Only a published review can be responded to.');
     const existing = await this.prisma.reviewResponse.findUnique({ where: { reviewId } });
     if (existing) {
       await this.prisma.reviewResponse.update({ where: { reviewId }, data: { body: dto.body, editedAt: new Date() } });
@@ -323,6 +335,9 @@ export class ReviewsService {
   }
 
   async toggleHelpful(actor: Actor, reviewId: string) {
+    const review = await this.prisma.review.findUnique({ where: { id: reviewId }, select: { status: true, reviewerId: true } });
+    if (!review || review.status !== 'PUBLISHED') throw new NotFoundException('Review not found.');
+    if (review.reviewerId === actor.userId) throw new BadRequestException('You cannot mark your own review helpful.');
     const existing = await this.prisma.reviewHelpfulVote.findUnique({ where: { reviewId_userId: { reviewId, userId: actor.userId } } });
     if (existing) {
       await this.prisma.$transaction([

@@ -3,8 +3,6 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Header } from '../../components/landing/Header';
-import { Footer } from '../../components/landing/Footer';
 import { ordersApi, money, type OrderListItem } from '../../lib/orders';
 import { OrderStatusBadge } from '../../components/orders/OrderStatusBadge';
 import type { ApiError } from '../../lib/api';
@@ -30,8 +28,7 @@ export default function OrdersPage() {
 
   return (
     <>
-      <Header />
-      <main className="container-bmpl py-10">
+      <div className="container-bmpl py-10">
         <PageHeader title="Your orders" />
 
         {state === 'loading' && (
@@ -61,14 +58,14 @@ export default function OrdersPage() {
                 <Link href={`/orders/${o.id}`} className="block transition hover:-translate-y-0.5">
                   <Card className="flex flex-wrap items-center justify-between gap-3 p-4 transition hover:border-belize-accent hover:shadow-bmpl-md">
                     <div className="min-w-0">
-                      <p className="font-semibold text-belize-navy">{o.orderNumber}</p>
-                      <p className="break-words text-xs text-slate-500">
+                      <p className="font-semibold text-[color:var(--bmpl-text)]">{o.orderNumber}</p>
+                      <p className="break-words text-xs text-[color:var(--bmpl-text-muted)]">
                         {new Date(o.placedAt).toLocaleDateString()} · {o.itemCount} item{o.itemCount === 1 ? '' : 's'} · {o.vendorCount} store{o.vendorCount === 1 ? '' : 's'} · {o.vendors.join(', ')}
                       </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-3">
                       <OrderStatusBadge status={o.status} />
-                      <span className="font-semibold text-belize-navy">{money(o.totalMinor)}</span>
+                      <span className="font-semibold text-[color:var(--bmpl-text)]">{money(o.totalMinor)}</span>
                     </div>
                   </Card>
                 </Link>
@@ -76,8 +73,7 @@ export default function OrdersPage() {
             ))}
           </ul>
         )}
-      </main>
-      <Footer />
+      </div>
     </>
   );
 }

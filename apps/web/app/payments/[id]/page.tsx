@@ -3,8 +3,6 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { Header } from '../../../components/landing/Header';
-import { Footer } from '../../../components/landing/Footer';
 import { paymentsApi, money, type PaymentDetail } from '../../../lib/payments';
 import { PaymentStatusBadge, HoldStatusBadge } from '../../../components/payments/PaymentStatusBadge';
 import type { ApiError } from '../../../lib/api';
@@ -52,9 +50,8 @@ export default function PaymentDetailPage() {
 
   return (
     <>
-      <Header />
-      <main className="container-bmpl py-10">
-        <Link href="/payments" className="text-sm text-belize-blue hover:underline">← Payments</Link>
+      <div className="container-bmpl py-10">
+        <Link href="/payments" className="text-sm text-[color:var(--bmpl-link)] hover:underline">← Payments</Link>
 
         {state === 'loading' && (
           <div className="mt-8 flex flex-col items-center gap-3 rounded-bmpl-xl border border-slate-200 bg-white p-14 text-center">
@@ -75,7 +72,7 @@ export default function PaymentDetailPage() {
                 description={new Date(p.createdAt).toLocaleString()}
                 actions={
                   <div className="flex items-center gap-3">
-                    <Link href={`/orders/${p.order.id}`} className="text-sm text-belize-blue hover:underline">
+                    <Link href={`/orders/${p.order.id}`} className="text-sm text-[color:var(--bmpl-link)] hover:underline">
                       Order {p.order.orderNumber}
                     </Link>
                     <PaymentStatusBadge status={p.status} />
@@ -113,45 +110,44 @@ export default function PaymentDetailPage() {
               <Card className="p-4">
                 <h2 className="bmpl-label">Payment</h2>
                 <dl className="mt-2 space-y-1.5 text-sm">
-                  <div className="flex justify-between"><dt className="text-slate-500">Method</dt><dd className="font-medium">{p.methodType === 'WALLET' ? 'Platform wallet' : p.methodType}</dd></div>
-                  <div className="flex justify-between"><dt className="text-slate-500">Amount</dt><dd className="font-semibold text-belize-navy">{money(p.amountMinor)} {p.currency}</dd></div>
-                  <div className="flex justify-between"><dt className="text-slate-500">Status</dt><dd><PaymentStatusBadge status={p.status} /></dd></div>
+                  <div className="flex justify-between"><dt className="text-[color:var(--bmpl-text-muted)]">Method</dt><dd className="font-medium">{p.methodType === 'WALLET' ? 'Platform wallet' : p.methodType}</dd></div>
+                  <div className="flex justify-between"><dt className="text-[color:var(--bmpl-text-muted)]">Amount</dt><dd className="font-semibold text-[color:var(--bmpl-text)]">{money(p.amountMinor)} {p.currency}</dd></div>
+                  <div className="flex justify-between"><dt className="text-[color:var(--bmpl-text-muted)]">Status</dt><dd><PaymentStatusBadge status={p.status} /></dd></div>
                 </dl>
               </Card>
 
               <Card className="p-4">
                 <h2 className="bmpl-label">Wallet hold</h2>
                 {p.holds.length === 0 ? (
-                  <p className="mt-2 text-sm text-slate-600">No hold.</p>
+                  <p className="mt-2 text-sm text-[color:var(--bmpl-text-muted-strong)]">No hold.</p>
                 ) : (
                   p.holds.map((h) => (
                     <div key={h.id} className="mt-2 flex items-center justify-between text-sm">
-                      <span className="text-slate-600">{money(h.amountMinor)} {h.currency}</span>
+                      <span className="text-[color:var(--bmpl-text-muted-strong)]">{money(h.amountMinor)} {h.currency}</span>
                       <HoldStatusBadge status={h.status} />
                     </div>
                   ))
                 )}
-                <p className="mt-2 text-xs text-slate-600">A hold reserves your intent to pay. It does not move money.</p>
+                <p className="mt-2 text-xs text-[color:var(--bmpl-text-muted-strong)]">A hold reserves your intent to pay. It does not move money.</p>
               </Card>
             </div>
 
             <Card className="mt-6 overflow-hidden">
-              <header className="border-b border-slate-100 px-4 py-3 text-sm font-semibold text-belize-navy">Activity</header>
+              <header className="border-b border-slate-100 px-4 py-3 text-sm font-semibold text-[color:var(--bmpl-text)]">Activity</header>
               <ul className="divide-y divide-slate-100 text-sm">
                 {p.events.map((e, i) => (
                   <li key={i} className="flex items-center justify-between px-4 py-2.5">
-                    <span className="text-slate-600">
+                    <span className="text-[color:var(--bmpl-text-muted-strong)]">
                       {e.type === 'STATE_CHANGED' ? `Status: ${e.fromStatus} → ${e.toStatus}` : e.type.replace(/_/g, ' ').toLowerCase()}
                     </span>
-                    <span className="text-xs text-slate-600">{new Date(e.createdAt).toLocaleString()}</span>
+                    <span className="text-xs text-[color:var(--bmpl-text-muted-strong)]">{new Date(e.createdAt).toLocaleString()}</span>
                   </li>
                 ))}
               </ul>
             </Card>
           </>
         )}
-      </main>
-      <Footer />
+      </div>
     </>
   );
 }

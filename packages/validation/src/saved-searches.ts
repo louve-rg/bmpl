@@ -22,7 +22,7 @@ export const jobSearchFiltersSchema = z
 export const propertySearchFiltersSchema = z
   .object({
     q: f, purpose: f, propertyType: f, district: f, locality: f, priceMin: f, priceMax: f,
-    bedrooms: f, bathrooms: f, minPropertySize: f, minLandSize: f, furnishing: f, amenities: f,
+    bedrooms: f, bathrooms: f, minPropertySize: f, minLandSize: f, areaUnit: f, furnishing: f, amenities: f,
     availableNow: f, reference: f, parking: f, currency: f, sort: f,
   })
   .strict();

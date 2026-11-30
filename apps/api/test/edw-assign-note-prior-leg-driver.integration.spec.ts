@@ -207,4 +207,16 @@ describe("WS-A-EDWARD-DISPATCH: manual assignment names the driver's OWN prior l
     expect(r.status).toBe(201);
     expect((await legRow(lastMile.id)).assignedDriverProfileId).toBe(driver.driverProfileId);
   });
+
+  it('MDF-1259: a driverProfileId that does not exist is refused 404, distinct from an ineligible driver\'s 400', async () => {
+    const net = await makeNetwork();
+    const driver = await makeDriver({ cities: [net.originCity] });
+    const { lastMile } = await releaseLastMileWithDriverOnFirstLeg(net, driver);
+
+    // A real cuid from an unrelated table (the leg itself) — valid shape, so
+    // it clears Zod's format check and actually exercises the service's own
+    // existence check, never an id guaranteed to exist as a DriverProfile.
+    const r = await post(admin, `admin/logistics/legs/${lastMile.id}/assign`, { driverProfileId: lastMile.id, vehicleId: lastMile.id });
+    expect(r.status).toBe(404);
+  });
 });

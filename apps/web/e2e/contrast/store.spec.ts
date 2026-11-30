@@ -63,6 +63,27 @@ test.describe('contrast: vendor store management', () => {
       await settleForSnapshot(page);
       await page.waitForTimeout(500);
 
+      // CONTENT PRECONDITION, SCOPED TO ONE SUB-SECTION (god/Dwight,
+      // OVERNIGHT-MERGE-QUEUE, 2026-11-29): this route's primary content
+      // (the "Store: CLOSED" status word this file's own header is about)
+      // IS real -- Dwight's audit flagged only the locations list, which is
+      // 100% empty ("No locations yet.", page.tsx:469) at every width this
+      // fixture ran against. A targeted assertion, not a claim about the
+      // whole page: if a real location shows up instead, this throws so the
+      // gap (no dedicated coverage of a real location row) is visible
+      // rather than silently going unmeasured.
+      const locationsEmpty = await page
+        .getByText('No locations yet.', { exact: true })
+        .first()
+        .waitFor({ state: 'visible', timeout: 10_000 })
+        .then(() => true)
+        .catch(() => false);
+      if (!locationsEmpty) {
+        throw new Error(
+          `${ROUTE} at ${viewport}px: expected the real "No locations yet." empty-state text in the locations list (this route's fixture has no seeded location as of 2026-11-29) but it never appeared -- either a real location now exists (this spec has never measured a real location row and needs one added) or the section failed to render. Either way, do not treat this silently.`,
+        );
+      }
+
       const result = await sweepContrast(page);
       console.log(formatSweepReport(`web ${ROUTE} VENDOR @ ${viewport}px`, result));
       recordPassNames(result);

@@ -104,7 +104,16 @@ export class PassengerDriverService {
   // ---- vehicles -----------------------------------------------------------
 
   async listVehicles(userId: string) {
-    const p = await this.ownProfileOrThrow(userId);
+    // No profile means no vehicles -- [] is the honest answer, not a 404.
+    // Unlike createVehicle/updateVehicle below, a read has nothing to refuse:
+    // the applicant-builds-all-three-before-approval page
+    // (apps/web/components/passenger-driver/data.tsx's usePassengerDriver)
+    // fetches this alongside getProfile/eligibility, which already return a
+    // graceful empty/false state pre-profile instead of throwing -- this was
+    // the one of the three that didn't, and it broke the profile-creation
+    // page itself (Promise.all rejects whole) for every brand-new applicant.
+    const p = await this.prisma.passengerDriverProfile.findUnique({ where: { userId } });
+    if (!p) return [];
     const rows = await this.prisma.passengerVehicle.findMany({
       where: { ownerDriverProfileId: p.id },
       orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],

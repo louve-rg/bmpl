@@ -62,17 +62,20 @@ function assertDevelopmentEnvironment(): void {
   if (dbName === 'bmpl_test') {
     fail('DATABASE_URL points at bmpl_test — that database belongs to the integration suite.');
   }
-  // FLOOR-UAT-SEED-DB-GUARD-TOO-NARROW: see seed-uat-logistics.ts's copy of
-  // this guard for the full rationale (duplicated, not imported, for the
-  // reason given at the top of this file) — an explicit allowlist of the
-  // known per-agent databases, not a bmpl_* prefix, so a name nobody
-  // actually allocated still gets refused. Widen by one literal per new
-  // agent; the roster lives outside this repo and can't be derived.
-  const KNOWN_AGENT_DATABASES = ['bmpl_stanley', 'bmpl_jim', 'bmpl_dwight', 'bmpl_pam', 'bmpl_oscar'];
-  if (dbName !== 'bmpl' && !KNOWN_AGENT_DATABASES.includes(dbName)) {
+  // MDF-1253 (supersedes FLOOR-UAT-SEED-DB-GUARD-TOO-NARROW): see
+  // seed-uat-logistics.ts's copy of this guard for the full rationale
+  // (duplicated, not imported, for the reason given at the top of this
+  // file) — the literal per-agent allowlist still refused every
+  // agent/worktree not already on it, the exact false-refusal the original
+  // fix existed to remove, one name later. A `bmpl`/`bmpl_*` name pattern
+  // is the actual local-scratch-database convention this repo's own
+  // tooling already follows; the hostname check above, not this one, is
+  // what makes a real remote (production) database unreachable here.
+  if (dbName !== 'bmpl' && !/^bmpl_[a-z0-9_]+$/.test(dbName)) {
     fail(
-      `database "${dbName}" is not the local development database "bmpl" or a known per-agent database ` +
-        `(${KNOWN_AGENT_DATABASES.join(', ')}). If this is a newly provisioned agent, add its database name here.`,
+      `database "${dbName}" does not look like a local BML scratch database — expected "bmpl" or a ` +
+        `"bmpl_..." per-agent/per-worktree name. If this genuinely is a local scratch database for this ` +
+        `repo, name it that way; this guard cannot verify a remote host is not production by name alone.`,
     );
   }
   // FLOOR-SEEDTARGET: deliberately NO default here — see seed-uat-logistics.ts's
@@ -93,6 +96,13 @@ function assertDevelopmentEnvironment(): void {
 /* ------------------------------------------------------------- http client */
 
 const API_BASE = process.env.UAT_SEED_API_URL;
+// MDF-1258: lets this script log in dozens of fixture accounts in quick
+// succession without tripping the auth throttle's per-IP bucket — see
+// BmplThrottlerGuard.shouldSkip. Absent (the normal case) means every call
+// here is throttled exactly like a real client; this only activates when
+// THROTTLE_SEED_BYPASS_TOKEN is deliberately set in the target API's own
+// environment, never in production.
+const SEED_BYPASS_TOKEN = process.env.THROTTLE_SEED_BYPASS_TOKEN;
 
 interface ApiFailure {
   status: number;
@@ -124,6 +134,7 @@ class Client {
       headers: {
         'content-type': 'application/json',
         ...(this.cookies.size > 0 ? { cookie: this.cookieHeader() } : {}),
+        ...(SEED_BYPASS_TOKEN ? { 'x-bmpl-seed-bypass': SEED_BYPASS_TOKEN } : {}),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
@@ -151,6 +162,7 @@ class Client {
       headers: {
         'content-type': contentType,
         ...(this.cookies.size > 0 ? { cookie: this.cookieHeader() } : {}),
+        ...(SEED_BYPASS_TOKEN ? { 'x-bmpl-seed-bypass': SEED_BYPASS_TOKEN } : {}),
       },
       body: bytes,
     });
@@ -574,7 +586,187 @@ async function main(): Promise<void> {
   await superAdmin.patch(`/admin/passengers/providers/${paxProviderRow.id}/test-mode`, { isTest: true, reason: 'UAT role-coverage seed' });
   console.info('  ✓ passenger-provider flagged isTest via PATCH admin/passengers/providers/:id/test-mode (idempotent)');
 
-  console.info('\nUAT role-coverage seed complete (VENDOR, JOB_SEEKER, PASSENGER_DRIVER, PASSENGER_PROVIDER).');
+  await seedRealEstate(superAdmin);
+
+  console.info('\nUAT role-coverage seed complete (VENDOR, JOB_SEEKER, PASSENGER_DRIVER, PASSENGER_PROVIDER, PROPERTY_OWNER, REAL_ESTATE_AGENT + real-estate listing fixtures).');
+}
+
+/* ------------------------------------------------------------ real estate */
+
+const RE_USERS = {
+  owner: { email: 'uat-property-owner@bzemarketplace.com', firstName: 'Uat', lastName: 'PropertyOwner' },
+  agent: { email: 'uat-real-estate-agent@bzemarketplace.com', firstName: 'Uat', lastName: 'RealEstateAgent' },
+};
+
+/** Invented, obviously-synthetic listings (CLAUDE.md §5: no real Belize data). */
+const RE_LISTINGS = [
+  {
+    title: 'UAT Walkthrough House (sale)',
+    body: {
+      purpose: 'FOR_SALE',
+      propertyType: 'HOUSE',
+      title: 'UAT Walkthrough House (sale)',
+      description: 'A synthetic listing used only by the visual and contrast test suites. Not a real property.',
+      priceMinor: 18500000,
+      negotiable: true,
+      district: 'BELIZE',
+      locality: 'Uat Test Village',
+      generalAddress: 'Uat Test Village, Belize District',
+      latitude: 17.4957,
+      longitude: -88.1877,
+      locationVisibility: 'APPROXIMATE_MAP',
+      bedrooms: 3,
+      bathrooms: 2,
+      parkingSpaces: 2,
+      propertySize: 1800,
+      landSize: 0.5,
+      areaUnit: 'SQ_FT',
+      yearBuilt: 2015,
+      furnishing: 'UNFURNISHED',
+      videoUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      amenities: ['Swimming pool', 'Wheelchair accessible', 'Sea view'],
+      utilities: ['Electricity', 'Water'],
+    },
+    assignAgent: 'accepted' as const,
+  },
+  {
+    title: 'UAT Walkthrough Flat (rent)',
+    body: {
+      purpose: 'FOR_RENT',
+      propertyType: 'APARTMENT',
+      title: 'UAT Walkthrough Flat (rent)',
+      description: 'A second synthetic listing used only by the visual and contrast test suites. Not a real property.',
+      priceMinor: 120000,
+      rentalPeriod: 'MONTH',
+      district: 'CAYO',
+      locality: 'Uat Test Town',
+      locationVisibility: 'LOCALITY_ONLY',
+      bedrooms: 2,
+      bathrooms: 1,
+      propertySize: 90,
+      areaUnit: 'SQ_M',
+      furnishing: 'FURNISHED',
+      amenities: ['Parking', 'Air conditioning'],
+    },
+    assignAgent: 'none' as const,
+  },
+];
+
+/**
+ * PROPERTY_OWNER + REAL_ESTATE_AGENT fixtures and a small published listing
+ * set, all through the real API (role application + admin approval, profile
+ * PUTs, listing create/submit, admin moderate APPROVE, assign-agent/accept,
+ * and a customer enquiry / viewing request / saved listing). Idempotent: every
+ * step looks before it writes. Nothing here moves money or touches
+ * production (assertDevelopmentEnvironment above).
+ */
+async function seedRealEstate(superAdmin: Client): Promise<void> {
+  type MyApplication = { id: string; roleCode: string; status: string };
+  const pdf = new TextEncoder().encode(
+    '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n' +
+      '3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\nxref\n0 4\ntrailer<</Size 4/Root 1 0 R>>\n%%EOF\n',
+  );
+  const items = <T>(r: T[] | { items: T[] }): T[] => (Array.isArray(r) ? r : r.items);
+
+  async function ensureRole(who: keyof typeof RE_USERS, roleCode: 'PROPERTY_OWNER' | 'REAL_ESTATE_AGENT'): Promise<Client> {
+    const userId = await ensureUser(superAdmin, RE_USERS[who]);
+    await superAdmin.post('/admin/users/test-flag', { userId, isTest: true, reason: 'UAT role-coverage seed' });
+    const c = new Client(`${who}`);
+    await c.login(RE_USERS[who].email, PASSWORD);
+    const apps = await c.get<MyApplication[]>('/roles/applications');
+    let app = apps.find((a) => a.roleCode === roleCode);
+    if (!app) {
+      await ensureEmailVerified(c, RE_USERS[who].email);
+      const keys: string[] = [];
+      for (const label of ['id', 'supporting']) {
+        const up = await c.upload<{ key?: string; storageKey?: string }>(
+          `/roles/applications/${roleCode}/documents/upload?filename=uat-${who}-${label}.pdf`,
+          pdf,
+          'application/pdf',
+        );
+        const key = up.key ?? up.storageKey;
+        if (!key) throw new Error(`Document upload returned no key: ${JSON.stringify(up)}`);
+        keys.push(key);
+      }
+      await c.post('/roles/applications', { roleCode, message: 'UAT role-coverage seed', documentKeys: keys });
+      console.info(`  ✓ ${roleCode} application submitted`);
+      app = (await c.get<MyApplication[]>('/roles/applications')).find((a) => a.roleCode === roleCode);
+      if (!app) throw new Error(`The ${roleCode} application did not appear in /roles/applications.`);
+    }
+    if (app.status !== 'APPROVED') {
+      await superAdmin.post('/admin/applications/approve', { applicationId: app.id, note: 'UAT role-coverage seed' });
+      console.info(`  ✓ ${roleCode} role approved via POST admin/applications/approve`);
+    } else {
+      console.info(`  • ${roleCode} role already approved`);
+    }
+    return c;
+  }
+
+  console.info('• Property owner + real-estate agent');
+  const owner = await ensureRole('owner', 'PROPERTY_OWNER');
+  const agent = await ensureRole('agent', 'REAL_ESTATE_AGENT');
+
+  await owner.call('PUT', '/property-owner/profile', {
+    legalName: 'Uat Walkthrough Owner',
+    displayName: 'UAT Owner',
+    email: RE_USERS.owner.email,
+    district: 'BELIZE',
+    contactPreference: 'EMAIL',
+  });
+  console.info('  ✓ owner profile upserted via PUT property-owner/profile');
+
+  const agentProfile = await agent.call<{ id: string }>('PUT', '/real-estate-agent/profile', {
+    displayName: 'UAT Walkthrough Agent',
+    legalName: 'Uat Walkthrough Agent',
+    bio: 'A synthetic agent profile used only by the visual and contrast test suites.',
+    email: RE_USERS.agent.email,
+    serviceDistricts: ['BELIZE', 'CAYO'],
+    yearsExperience: 5,
+  });
+  console.info('  ✓ agent profile upserted via PUT real-estate-agent/profile');
+  await agent.call('PUT', '/real-estate-agent/agency', {
+    name: 'UAT Walkthrough Realty',
+    description: 'A synthetic agency used only by the visual and contrast test suites.',
+    contactEmail: RE_USERS.agent.email,
+    district: 'BELIZE',
+    city: 'Uat Test Town',
+  });
+  console.info('  ✓ agency profile upserted via PUT real-estate-agent/agency');
+
+  type Listing = { id: string; title: string; status: string; slug?: string };
+  const ids: string[] = [];
+  for (const fx of RE_LISTINGS) {
+    let existing = items(await owner.get<Listing[] | { items: Listing[] }>('/property-owner/listings')).find((l) => l.title === fx.title);
+    if (!existing) {
+      existing = await owner.post<Listing>('/property-owner/listings', fx.body);
+      console.info(`  ✓ listing created: ${fx.title}`);
+    }
+    if (existing.status === 'DRAFT') {
+      await owner.post(`/property-owner/listings/${existing.id}/submit`);
+      existing = { ...existing, status: 'PENDING_REVIEW' };
+      console.info(`  ✓ listing submitted: ${fx.title}`);
+    }
+    const current = await owner.get<Listing>(`/property-owner/listings/${existing.id}`);
+    if (current.status !== 'PUBLISHED') {
+      await superAdmin.post(`/admin/properties/${existing.id}/moderate`, { action: 'APPROVE', reason: 'UAT role-coverage seed' });
+      console.info(`  ✓ listing approved + published: ${fx.title}`);
+    }
+    ids.push(existing.id);
+
+    if (fx.assignAgent === 'none') continue;
+    type Assignment = { id: string; status: string; listing: { id: string } };
+    const mine = items(await agent.get<Assignment[] | { items: Assignment[] }>('/real-estate-agent/assignments'));
+    let assignment = mine.find((a) => a.listing.id === existing!.id);
+    if (!assignment) {
+      await owner.post(`/property-owner/listings/${existing.id}/assign-agent`, { agentProfileId: agentProfile.id });
+      assignment = items(await agent.get<Assignment[] | { items: Assignment[] }>('/real-estate-agent/assignments')).find((a) => a.listing.id === existing!.id);
+      console.info(`  ✓ agent invited on: ${fx.title}`);
+    }
+    if (fx.assignAgent === 'accepted' && assignment && assignment.status === 'PENDING') {
+      await agent.post(`/real-estate-agent/assignments/${assignment.id}/accept`);
+      console.info(`  ✓ agent accepted: ${fx.title}`);
+    }
+  }
 }
 
 main().catch((e) => {

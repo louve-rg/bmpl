@@ -10,6 +10,7 @@ import { Card, Alert, EmptyState, Spinner } from '../../../../components/ui';
 import { VendorDeliveryPanel } from '../../../../components/VendorDeliveryPanel';
 import { VendorPickupPanel } from '../../../../components/VendorPickupPanel';
 import { VendorFulfilmentPanel } from '../../../../components/VendorFulfilmentPanel';
+import { MessageButton } from '../../../../components/messaging/MessageButton';
 import { addressLines } from '@bmpl/shared';
 import { ExpandableRouteMap } from '../../../../components/maps/ExpandableRouteMap';
 import type { MapPoint } from '../../../../lib/trip-map';
@@ -81,6 +82,17 @@ export default function VendorOrderDetailPage() {
               <p className="bmpl-label">Customer</p>
               <p className="mt-1 break-words text-[color:var(--bmpl-text-muted)]">{vo.customerName}</p>
               {vo.customerNotes && <p className="mt-2 break-words text-[color:var(--bmpl-text-muted)]">Notes: {vo.customerNotes}</p>}
+              {/*
+               * WS-E piece 2: the order-thread API already worked both ways
+               * (a vendor opening POST /conversations/vendor-order/:id gets
+               * the same 201 a customer does -- MessagingService.openVendorOrder
+               * has no vendor/customer asymmetry) but only the customer's own
+               * order page (apps/web/app/orders/[id]/page.tsx) ever rendered
+               * this button. A vendor who could not fulfil an order also had
+               * no way to tell the customer why before WS-E piece 1 -- and no
+               * way to tell them anything at all, before or after, until now.
+               */}
+              <MessageButton kind="vendor-order" id={vo.id} label="Message customer" className="mt-3" />
             </Card>
             {vo.deliveryMethod === 'DELIVERY' && vo.deliveryAddress && (
               <Card className="p-4 text-sm">

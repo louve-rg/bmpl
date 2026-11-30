@@ -3,8 +3,6 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
-import { Header } from '../../../components/landing/Header';
-import { Footer } from '../../../components/landing/Footer';
 import { Alert, Badge, Card, PageHeader, Spinner, StatusBadge } from '../../../components/ui';
 import { bzd, describeTransaction, walletApi, type WalletTransactionDetail } from '../../../lib/wallet';
 import type { ApiError } from '../../../lib/api';
@@ -37,9 +35,8 @@ export default function WalletTransactionDetailPage() {
 
   return (
     <>
-      <Header />
-      <main className="container-bmpl py-10">
-        <Link href="/wallet" className="text-sm text-belize-blue hover:underline">← Wallet</Link>
+      <div className="container-bmpl py-10">
+        <Link href="/wallet" className="text-sm text-[color:var(--bmpl-link)] hover:underline">← Wallet</Link>
 
         {state === 'loading' && (
           <div className="mt-8 flex flex-col items-center gap-3 rounded-bmpl-xl border border-slate-200 bg-white p-14 text-center">
@@ -83,24 +80,24 @@ export default function WalletTransactionDetailPage() {
               <h2 className="bmpl-label">Transaction</h2>
               <dl className="mt-2 space-y-1.5 text-sm">
                 <div className="flex justify-between gap-3">
-                  <dt className="text-slate-500">Type</dt>
+                  <dt className="text-[color:var(--bmpl-text-muted)]">Type</dt>
                   <dd className="font-medium text-right">{t.type.replace(/_/g, ' ')}</dd>
                 </div>
                 <div className="flex justify-between gap-3">
-                  <dt className="text-slate-500">Currency</dt>
+                  <dt className="text-[color:var(--bmpl-text-muted)]">Currency</dt>
                   <dd className="font-medium">{t.currency}</dd>
                 </div>
                 {t.reference && (
                   <div className="flex justify-between gap-3">
-                    <dt className="text-slate-500">Reference</dt>
-                    <dd className="break-all text-right font-mono text-xs text-slate-600">{t.reference}</dd>
+                    <dt className="text-[color:var(--bmpl-text-muted)]">Reference</dt>
+                    <dd className="break-all text-right font-mono text-xs text-[color:var(--bmpl-text-muted-strong)]">{t.reference}</dd>
                   </div>
                 )}
               </dl>
             </Card>
 
             <Card className="mt-6 overflow-hidden">
-              <header className="border-b border-slate-100 px-4 py-3 text-sm font-semibold text-belize-navy">
+              <header className="border-b border-slate-100 px-4 py-3 text-sm font-semibold text-[color:var(--bmpl-text)]">
                 Ledger entries
               </header>
               {/* Every amount below is exactly what the server posted for this entry —
@@ -109,12 +106,12 @@ export default function WalletTransactionDetailPage() {
                 {t.entries.map((e, i) => (
                   <li key={i} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
                     <div className="min-w-0">
-                      <p className="font-medium text-slate-900">{e.isCustomer ? 'Your wallet' : e.accountType.replace(/_/g, ' ')}</p>
-                      <p className="text-xs text-slate-500">{e.direction === 'CREDIT' ? 'Credit' : 'Debit'}</p>
+                      <p className="font-medium text-[color:var(--bmpl-text)]">{e.isCustomer ? 'Your wallet' : e.accountType.replace(/_/g, ' ')}</p>
+                      <p className="text-xs text-[color:var(--bmpl-text-muted)]">{e.direction === 'CREDIT' ? 'Credit' : 'Debit'}</p>
                     </div>
                     <p
                       className={`shrink-0 font-semibold tabular-nums ${
-                        e.direction === 'CREDIT' ? 'text-emerald-700' : 'text-slate-900'
+                        e.direction === 'CREDIT' ? 'text-emerald-700' : 'text-[color:var(--bmpl-text)]'
                       }`}
                     >
                       {e.direction === 'CREDIT' ? '+' : '−'}
@@ -131,8 +128,7 @@ export default function WalletTransactionDetailPage() {
             </Card>
           </>
         )}
-      </main>
-      <Footer />
+      </div>
     </>
   );
 }

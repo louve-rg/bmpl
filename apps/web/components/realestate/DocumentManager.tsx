@@ -81,7 +81,7 @@ export function DocumentManager({
         {docs.map((d) => (
           <div key={d.id} className="flex flex-wrap items-center justify-between gap-2 rounded-bmpl-md border border-slate-200 p-3">
             <div>
-              <p className="text-sm font-medium text-belize-navy">
+              <p className="text-sm font-medium">
                 {d.label || PROPERTY_DOCUMENT_KIND_LABELS[d.kind]}
               </p>
               <p className="text-xs text-slate-500">

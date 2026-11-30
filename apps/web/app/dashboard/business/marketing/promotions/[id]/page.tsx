@@ -92,7 +92,6 @@ export default function PromotionManagePage() {
         subtitle: values.subtitle,
         description: values.description,
         campaignId: values.campaignId,
-        priority: values.priority,
         startAt: values.startAt,
         endAt: values.endAt,
       }),

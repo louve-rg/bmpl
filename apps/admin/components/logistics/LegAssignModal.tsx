@@ -41,6 +41,19 @@ interface EligibleDriver {
   vehicles: EligibleVehicle[];
 }
 
+/**
+ * A driver the server deliberately left OFF the list above, with the reason it
+ * names (WS-A-EDWARD-DISPATCH). The reason is the server's own sentence and is
+ * shown verbatim: this screen does not work out why anyone was excluded.
+ */
+export interface ExcludedDriver {
+  driverProfileId: string;
+  name: string;
+  displayName: string | null;
+  reasonCode: string;
+  reason: string;
+}
+
 /** A load figure the API does not know is shown as unknown, never as zero. */
 const loadLabel = (n: number | null) =>
   n == null ? 'load unknown' : `${n} live job${n === 1 ? '' : 's'}`;
@@ -60,6 +73,8 @@ export function LegAssignModal({
   onDone: () => void;
 }) {
   const [drivers, setDrivers] = useState<EligibleDriver[] | null>(null);
+  // null = not known (endpoint absent, still loading or failed): say nothing rather than guess.
+  const [excluded, setExcluded] = useState<ExcludedDriver[] | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [driverId, setDriverId] = useState('');
   const [vehicleId, setVehicleId] = useState('');
@@ -73,6 +88,13 @@ export function LegAssignModal({
       try {
         const list = await api.get<EligibleDriver[]>(`/admin/logistics/legs/${legId}/eligible-drivers`);
         if (active) setDrivers(list);
+        // The explanation is additive: if it cannot be read, the assignment still works.
+        api
+          .get<ExcludedDriver[]>(`/admin/logistics/legs/${legId}/excluded-drivers`)
+          .then((ex) => {
+            if (active && Array.isArray(ex)) setExcluded(ex);
+          })
+          .catch(() => {});
       } catch (e) {
         const ex = e as ApiError;
         if (active) {
@@ -142,9 +164,19 @@ export function LegAssignModal({
             <Spinner className="h-4 w-4" /> Loading eligible drivers…
           </div>
         ) : drivers.length === 0 ? (
-          <p className="text-sm text-slate-500">
-            No eligible driver is available for this leg right now — nobody online in this district can take it.
-          </p>
+          excluded && excluded.length > 0 ? (
+            <div className="space-y-2">
+              <p className="text-sm text-slate-700">
+                No driver can take this leg right now, but {excluded.length === 1 ? 'one driver exists' : `${excluded.length} drivers exist`} and
+                {excluded.length === 1 ? ' is' : ' are'} left out for the reason{excluded.length === 1 ? '' : 's'} below. Fixing the cause may be all that is needed.
+              </p>
+              <ExcludedList excluded={excluded} />
+            </div>
+          ) : (
+            <p className="text-sm text-slate-500">
+              No eligible driver is available for this leg right now — nobody online in this district can take it.
+            </p>
+          )
         ) : (
           <div className="space-y-4">
             <Field label="Driver">
@@ -171,6 +203,17 @@ export function LegAssignModal({
               Only drivers who are online, approved, in this district and holding an approved vehicle with
               valid registration and insurance are listed.
             </p>
+
+            {excluded && excluded.length > 0 && (
+              <details className="rounded-bmpl-lg border border-slate-200 px-3 py-2 text-sm">
+                <summary className="cursor-pointer font-medium text-slate-700">
+                  {excluded.length} driver{excluded.length === 1 ? '' : 's'} not listed, and why
+                </summary>
+                <div className="mt-2">
+                  <ExcludedList excluded={excluded} />
+                </div>
+              </details>
+            )}
 
             {selectedDriver && (
               <Field label="Vehicle">
@@ -212,5 +255,18 @@ export function LegAssignModal({
         )}
       </div>
     </div>
+  );
+}
+
+function ExcludedList({ excluded }: { excluded: ExcludedDriver[] }) {
+  return (
+    <ul className="space-y-2" aria-label="Drivers not listed">
+      {excluded.map((d) => (
+        <li key={d.driverProfileId} className="rounded-bmpl-md bg-slate-50 px-3 py-2 text-sm">
+          <span className="font-medium text-slate-800">{d.displayName || d.name}</span>
+          <span className="block text-slate-600">{d.reason}</span>
+        </li>
+      ))}
+    </ul>
   );
 }

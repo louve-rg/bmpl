@@ -416,6 +416,16 @@ export interface AgentProfile {
   photoUrl: string | null;
   agency: AgencyRef | null;
 }
+export interface AgencyMembers {
+  members: { id: string; slug: string; displayName: string; photoKey: string | null; approvalStatus: string; isActive: boolean }[];
+  invites: { id: string; status: 'PENDING'; createdAt: string; agent: { id: string; slug: string; displayName: string } }[];
+}
+export interface AgencyInviteForAgent {
+  id: string;
+  status: string;
+  createdAt: string;
+  agency: { id: string; slug: string; name: string; logoKey: string | null };
+}
 export interface AgentProfileInput {
   displayName: string;
   legalName?: string | null;
@@ -718,6 +728,19 @@ export function fmtDate(iso: string | null | undefined): string {
     : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
+/**
+ * Calendar date for DATE-ONLY values the API stores as UTC midnight (viewing
+ * dates, availability dates). Formatted in UTC so the day never shifts for a
+ * viewer west of UTC (Belize is UTC-6). Use fmtDate for real timestamps.
+ */
+export function fmtDateOnly(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime())
+    ? '—'
+    : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
+}
+
 export function fmtDateTime(iso: string | null | undefined): string {
   if (!iso) return '—';
   const d = new Date(iso);
@@ -848,7 +871,27 @@ function listerListingApi(base: ListerBase) {
   };
 }
 
+export interface SavedPropertySearch {
+  id: string;
+  kind: 'PROPERTIES';
+  name: string;
+  filters: Record<string, string>;
+  alertsEnabled: boolean;
+  lastAlertedAt: string | null;
+  createdAt: string;
+}
+
 export const realEstateApi = {
+  /* ---- saved searches (shared /saved-searches API, kind PROPERTIES) ---- */
+  savedSearches: {
+    list: () => api.get<SavedPropertySearch[]>('/saved-searches?kind=PROPERTIES'),
+    create: (name: string, filters: Record<string, string>, alertsEnabled: boolean) =>
+      api.post<SavedPropertySearch>('/saved-searches', { kind: 'PROPERTIES', name, filters, alertsEnabled }),
+    setAlerts: (id: string, alertsEnabled: boolean) =>
+      api.patch<SavedPropertySearch>(`/saved-searches/${id}`, { alertsEnabled }),
+    remove: (id: string) => api.del(`/saved-searches/${id}`),
+  },
+
   /* ---- public ---- */
   list: (query: string) => api.get<PropertyList>(`/properties${query}`),
   detail: (slug: string) => api.get<PropertyDetail>(`/properties/${encodeURIComponent(slug)}`),
@@ -910,6 +953,17 @@ export const realEstateApi = {
     updateAgency: (body: AgencyProfileInput) =>
       api.put<AgencyProfile>('/real-estate-agent/agency', body),
     uploadAgencyAsset,
+    agencyMembers: () => api.get<AgencyMembers>('/real-estate-agent/agency/members'),
+    inviteAgent: (who: { agentProfileId: string } | { agentSlug: string }) =>
+      api.post<{ id?: string; status?: 'PENDING'; alreadyMember?: boolean }>('/real-estate-agent/agency/members', who),
+    cancelAgencyInvite: (inviteId: string) => api.del(`/real-estate-agent/agency/invites/${inviteId}`),
+    removeAgencyMember: (agentProfileId: string) =>
+      api.del<{ removed: boolean }>(`/real-estate-agent/agency/members/${agentProfileId}`),
+    agencyInvites: () => api.get<AgencyInviteForAgent[]>('/real-estate-agent/agency-invites'),
+    acceptAgencyInvite: (id: string) =>
+      api.post<{ agencyId: string; joined: true }>(`/real-estate-agent/agency-invites/${id}/accept`),
+    declineAgencyInvite: (id: string) =>
+      api.post<{ status: 'DECLINED' }>(`/real-estate-agent/agency-invites/${id}/decline`),
     assignments: (status?: string) =>
       api.get<AgentAssignment[]>(`/real-estate-agent/assignments${toQuery({ status })}`),
     acceptAssignment: (id: string) =>
@@ -919,3 +973,33 @@ export const realEstateApi = {
     analytics: () => api.get<AgentAnalytics>('/real-estate-agent/analytics'),
   },
 };
+
+/* --- public directories (GET /properties/agents, /properties/agencies) --- */
+
+export interface AgentDirectoryItem {
+  displayName: string;
+  slug: string;
+  serviceDistricts: District[];
+  specialties: AgentSpecialty[];
+  yearsExperience: number | null;
+  agency: { name: string; slug: string } | null;
+  photoUrl: string | null;
+  initials: string;
+  activeListings: number;
+}
+export interface AgencyDirectoryItem {
+  name: string;
+  slug: string;
+  description: string | null;
+  district: District | null;
+  city: string | null;
+  logoUrl: string | null;
+  activeListings: number;
+  agentCount: number;
+}
+export interface DirectoryPage<T> {
+  total: number;
+  page: number;
+  pageSize: number;
+  items: T[];
+}

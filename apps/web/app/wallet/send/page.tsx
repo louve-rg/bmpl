@@ -2,8 +2,6 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { Header } from '../../../components/landing/Header';
-import { Footer } from '../../../components/landing/Footer';
 import { Alert, Button, Card, Field, Input, PageHeader, Spinner, StatusBadge, Textarea } from '../../../components/ui';
 import { bzd, walletApi, type RecipientLookup, type TransferReceipt, type WalletSummary } from '../../../lib/wallet';
 import type { ApiError } from '../../../lib/api';
@@ -198,9 +196,8 @@ export default function SendMoneyPage() {
 
   return (
     <>
-      <Header />
-      <main className="container-bmpl max-w-xl py-10">
-        <Link href="/wallet" className="text-sm text-belize-blue hover:underline">
+      <div className="container-bmpl max-w-xl py-10">
+        <Link href="/wallet" className="text-sm text-[color:var(--bmpl-link)] hover:underline">
           ← Wallet
         </Link>
 
@@ -218,35 +215,35 @@ export default function SendMoneyPage() {
           <Card className="mt-6 p-5 sm:p-6" data-testid="send-money-receipt">
             <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">Sent</p>
             <p
-              className="mt-1 break-words text-3xl font-bold tabular-nums text-belize-navy"
+              className="mt-1 break-words text-3xl font-bold tabular-nums text-[color:var(--bmpl-text)]"
               data-testid="send-money-receipt-amount"
             >
               {bzd(receipt.amountMinor)}
             </p>
-            <p className="mt-1 text-sm text-slate-600">to {receipt.counterpartyName}</p>
+            <p className="mt-1 text-sm text-[color:var(--bmpl-text-muted-strong)]">to {receipt.counterpartyName}</p>
 
             <dl className="mt-5 space-y-1.5 border-t border-slate-100 pt-4 text-sm">
               <div className="flex justify-between gap-3">
-                <dt className="text-slate-500">Reference</dt>
-                <dd className="break-all text-right font-mono text-xs text-slate-600" data-testid="send-money-receipt-reference">
+                <dt className="text-[color:var(--bmpl-text-muted)]">Reference</dt>
+                <dd className="break-all text-right font-mono text-xs text-[color:var(--bmpl-text-muted-strong)]" data-testid="send-money-receipt-reference">
                   {receipt.reference}
                 </dd>
               </div>
               <div className="flex justify-between gap-3">
-                <dt className="text-slate-500">Status</dt>
+                <dt className="text-[color:var(--bmpl-text-muted)]">Status</dt>
                 <dd>
                   <StatusBadge status={receipt.status} />
                 </dd>
               </div>
               <div className="flex justify-between gap-3">
-                <dt className="text-slate-500">Date</dt>
+                <dt className="text-[color:var(--bmpl-text-muted)]">Date</dt>
                 <dd className="font-medium">
                   {new Date(receipt.postedAt).toLocaleString('en-BZ', { dateStyle: 'medium', timeStyle: 'short' })}
                 </dd>
               </div>
               {receipt.note && (
                 <div className="flex justify-between gap-3">
-                  <dt className="text-slate-500">Note</dt>
+                  <dt className="text-[color:var(--bmpl-text-muted)]">Note</dt>
                   <dd className="break-words text-right font-medium">{receipt.note}</dd>
                 </div>
               )}
@@ -261,7 +258,7 @@ export default function SendMoneyPage() {
             <div className="mt-5 flex flex-wrap gap-2">
               <Link
                 href="/wallet"
-                className="min-h-[44px] inline-flex items-center rounded-lg border border-slate-300 px-4 text-sm font-semibold text-slate-700"
+                className="min-h-[44px] inline-flex items-center rounded-lg border border-slate-300 px-4 text-sm font-semibold text-[color:var(--bmpl-text-secondary)]"
                 data-testid="send-money-back-to-wallet"
               >
                 Back to wallet
@@ -269,7 +266,7 @@ export default function SendMoneyPage() {
               <button
                 type="button"
                 onClick={startNewAttempt}
-                className="min-h-[44px] inline-flex items-center rounded-lg border border-slate-300 px-4 text-sm font-semibold text-slate-700"
+                className="min-h-[44px] inline-flex items-center rounded-lg border border-slate-300 px-4 text-sm font-semibold text-[color:var(--bmpl-text-secondary)]"
                 data-testid="send-money-send-another"
               >
                 Send another
@@ -278,10 +275,10 @@ export default function SendMoneyPage() {
           </Card>
         ) : stillConfirming ? (
           <Card className="mt-6 p-5 sm:p-6">
-            <div className="flex items-center gap-2 text-sm font-semibold text-belize-navy">
+            <div className="flex items-center gap-2 text-sm font-semibold text-[color:var(--bmpl-text)]">
               <Spinner className="h-4 w-4" /> We are confirming this transfer…
             </div>
-            <p className="mt-2 text-sm text-slate-600">
+            <p className="mt-2 text-sm text-[color:var(--bmpl-text-muted-strong)]">
               We lost the connection before we could tell whether this went through. It may already have been sent —
               we are not showing this as a failure because the money may have moved. Tap below to check again; it is
               safe to do more than once.
@@ -301,7 +298,7 @@ export default function SendMoneyPage() {
           <>
             {/* 1. Recipient */}
             <Card className="mt-6 p-5 sm:p-6" data-testid="send-money-recipient-card">
-              <h2 className="text-sm font-semibold text-belize-navy">Who are you sending to?</h2>
+              <h2 className="text-sm font-semibold text-[color:var(--bmpl-text)]">Who are you sending to?</h2>
               {recipient ? (
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-bmpl-md border border-slate-200 bg-slate-50 p-3">
                   <p className="text-sm font-medium text-slate-900" data-testid="send-money-recipient-name">
@@ -349,9 +346,9 @@ export default function SendMoneyPage() {
             {/* 2. Amount */}
             {recipient && (
               <Card className="mt-4 p-5 sm:p-6" data-testid="send-money-amount-card">
-                <h2 className="text-sm font-semibold text-belize-navy">How much?</h2>
+                <h2 className="text-sm font-semibold text-[color:var(--bmpl-text)]">How much?</h2>
                 {availableMinor != null && (
-                  <p className="mt-1 text-sm text-slate-600">Available to send: {bzd(availableMinor)}</p>
+                  <p className="mt-1 text-sm text-[color:var(--bmpl-text-muted-strong)]">Available to send: {bzd(availableMinor)}</p>
                 )}
                 <div className="mt-3">
                   <Field
@@ -387,27 +384,27 @@ export default function SendMoneyPage() {
             {/* 3. Review */}
             {canReview && (
               <Card className="mt-4 p-5 sm:p-6" data-testid="send-money-review-card">
-                <h2 className="text-sm font-semibold text-belize-navy">Review</h2>
+                <h2 className="text-sm font-semibold text-[color:var(--bmpl-text)]">Review</h2>
                 <dl className="mt-3 space-y-1.5 text-sm">
                   <div className="flex justify-between gap-3">
-                    <dt className="text-slate-500">To</dt>
+                    <dt className="text-[color:var(--bmpl-text-muted)]">To</dt>
                     <dd className="break-words text-right font-medium" data-testid="send-money-review-recipient">
                       {recipient.displayName}
                     </dd>
                   </div>
                   <div className="flex justify-between gap-3">
-                    <dt className="text-slate-500">Amount</dt>
+                    <dt className="text-[color:var(--bmpl-text-muted)]">Amount</dt>
                     <dd className="font-medium tabular-nums" data-testid="send-money-review-amount">
                       {bzd(amountMinor)}
                     </dd>
                   </div>
                   <div className="flex justify-between gap-3">
-                    <dt className="text-slate-500">Transfer fee</dt>
+                    <dt className="text-[color:var(--bmpl-text-muted)]">Transfer fee</dt>
                     <dd className="font-medium">No transfer fee</dd>
                   </div>
                   <div className="flex justify-between gap-3 border-t border-slate-100 pt-1.5">
-                    <dt className="font-semibold text-belize-navy">Total debit</dt>
-                    <dd className="font-bold tabular-nums text-belize-navy" data-testid="send-money-review-total">
+                    <dt className="font-semibold text-[color:var(--bmpl-text)]">Total debit</dt>
+                    <dd className="font-bold tabular-nums text-[color:var(--bmpl-text)]" data-testid="send-money-review-total">
                       {bzd(amountMinor)}
                     </dd>
                   </div>
@@ -431,8 +428,7 @@ export default function SendMoneyPage() {
             )}
           </>
         )}
-      </main>
-      <Footer />
+      </div>
     </>
   );
 }

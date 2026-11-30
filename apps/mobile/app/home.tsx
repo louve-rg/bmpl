@@ -1,13 +1,16 @@
 import { useState } from 'react';
-import { Redirect } from 'expo-router';
+import { Redirect, useRouter } from 'expo-router';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import type { RoleCode } from '@bmpl/shared';
 import { useAuth } from '../lib/auth-context';
 import { mobileApi } from '../lib/api';
+import { Banner } from '../components/ui';
 
 /** Foundation home: shows the account, an approved-role switcher, and roles. */
 export default function Home() {
-  const { me, signOut, refreshMe } = useAuth();
+  const { me, offline, signOut, refreshMe } = useAuth();
+  const router = useRouter();
+  const [switchError, setSwitchError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   if (!me) return <Redirect href="/login" />;
@@ -17,9 +20,12 @@ export default function Home() {
   async function switchRole(roleCode: RoleCode) {
     if (busy || roleCode === me!.activeRole) return;
     setBusy(true);
+    setSwitchError(null);
     try {
       await mobileApi.post('/roles/switch', { roleCode });
       await refreshMe();
+    } catch (e) {
+      setSwitchError((e as Error).message ?? 'Could not switch role.');
     } finally {
       setBusy(false);
     }
@@ -29,6 +35,25 @@ export default function Home() {
     <ScrollView style={{ flex: 1, backgroundColor: '#f1f5f9' }} contentContainerStyle={{ padding: 20 }}>
       <Text style={{ fontSize: 22, fontWeight: '700', color: '#0f172a' }}>Hi, {me.firstName} 👋</Text>
       <Text style={{ color: '#64748b', marginBottom: 20 }}>{me.email}</Text>
+
+      {offline ? (
+        <Banner tone="warn" actionLabel="Try again" onAction={() => void refreshMe()}>
+          No connection. Showing what was last saved on this phone.
+        </Banner>
+      ) : null}
+      {switchError ? <Banner tone="error">{switchError}</Banner> : null}
+
+      {me.activeRole === 'DELIVERY_DRIVER' ? (
+        <Pressable
+          onPress={() => router.push('/jobs')}
+          accessibilityRole="button"
+          style={{ backgroundColor: '#1e40af', borderRadius: 12, minHeight: 56, alignItems: 'center', justifyContent: 'center', marginBottom: 20 }}
+        >
+          <Text style={{ color: '#fff', fontWeight: '700', fontSize: 17 }}>My deliveries</Text>
+        </Pressable>
+      ) : me.roles.some((r) => r.roleCode === 'DELIVERY_DRIVER' && r.isSelectable) ? (
+        <Text style={{ color: '#64748b', marginBottom: 20 }}>Switch to Delivery driver below to see your deliveries.</Text>
+      ) : null}
 
       <Text style={{ fontSize: 12, fontWeight: '700', color: '#64748b', textTransform: 'uppercase', marginBottom: 8 }}>
         Active role

@@ -1,0 +1,178 @@
+import { useCallback, useRef, useState } from 'react';
+import { Redirect, useFocusEffect, useRouter } from 'expo-router';
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { useAuth } from '../../lib/auth-context';
+import { mobileApi } from '../../lib/api';
+import { isNetworkError } from '../../lib/http';
+import { driverApi } from '../../lib/driver-api';
+import {
+  JOB_VIEWS,
+  VIEW_LABELS,
+  formatFee,
+  formatWindow,
+  isLegSummary,
+  type JobSummary,
+  type JobView,
+} from '../../lib/driver-legs';
+import { Banner, Card, colors } from '../../components/ui';
+
+const api = driverApi(mobileApi);
+
+const timeOf = (d: Date) => d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+
+function Place({ label, p }: { label: string; p: JobSummary['pickup'] }) {
+  return (
+    <Text style={{ color: colors.text, marginTop: 2 }}>
+      <Text style={{ color: colors.muted }}>{label} </Text>
+      {p.name ?? p.area ?? '—'}
+      {p.name && p.area ? `, ${p.area}` : ''}
+    </Text>
+  );
+}
+
+export default function Jobs() {
+  const { me } = useAuth();
+  const router = useRouter();
+  const [view, setView] = useState<JobView>('assigned');
+  const [jobs, setJobs] = useState<JobSummary[] | null>(null);
+  const [counts, setCounts] = useState<Record<JobView, number> | null>(null);
+  const [error, setError] = useState<{ offline: boolean; message: string } | null>(null);
+  const [loadedAt, setLoadedAt] = useState<Date | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const seq = useRef(0);
+  // Until the driver picks a tab, open the first one that has work in it.
+  const chosen = useRef(false);
+
+  const load = useCallback(async (v: JobView) => {
+    const mine = ++seq.current;
+    setRefreshing(true);
+    try {
+      const [list, c] = await Promise.all([api.list(v), api.counts().catch(() => null)]);
+      if (mine !== seq.current) return;
+      setJobs(list);
+      if (c) {
+        setCounts(c);
+        if (!chosen.current && c[v] === 0) {
+          const next = (['active', 'assigned', 'available'] as JobView[]).find((x) => c[x] > 0);
+          if (next) {
+            chosen.current = true;
+            setView(next);
+            return;
+          }
+        }
+      }
+      setLoadedAt(new Date());
+      setError(null);
+    } catch (e) {
+      if (mine !== seq.current) return;
+      // Keep the last list on screen; say plainly that it is stale and why.
+      setError({
+        offline: isNetworkError(e),
+        message: isNetworkError(e) ? 'No connection.' : ((e as Error).message ?? 'Could not load your jobs.'),
+      });
+    } finally {
+      if (mine === seq.current) setRefreshing(false);
+    }
+  }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      void load(view);
+    }, [load, view]),
+  );
+
+  if (!me) return <Redirect href="/login" />;
+
+  function pick(v: JobView) {
+    chosen.current = true;
+    setView(v);
+    setJobs(null);
+    setError(null);
+  }
+
+  const legs = (jobs ?? []).filter(isLegSummary);
+  const hidden = (jobs ?? []).length - legs.length;
+
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <View style={{ flexDirection: 'row', backgroundColor: '#fff', paddingHorizontal: 8 }}>
+        {JOB_VIEWS.map((v) => {
+          const on = v === view;
+          return (
+            <Pressable
+              key={v}
+              onPress={() => pick(v)}
+              accessibilityRole="tab"
+              style={{
+                flex: 1,
+                minHeight: 48,
+                alignItems: 'center',
+                justifyContent: 'center',
+                borderBottomWidth: 3,
+                borderBottomColor: on ? colors.brand : 'transparent',
+              }}
+            >
+              <Text style={{ fontWeight: '700', color: on ? colors.brand : colors.muted, fontSize: 13 }}>
+                {VIEW_LABELS[v]}
+                {counts ? ` (${counts[v]})` : ''}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      <ScrollView
+        contentContainerStyle={{ padding: 16 }}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(view)} />}
+      >
+        {error ? (
+          <Banner
+            tone={error.offline ? 'warn' : 'error'}
+            actionLabel="Try again"
+            onAction={() => load(view)}
+          >
+            {error.message}
+            {jobs && loadedAt ? ` Showing the list as of ${timeOf(loadedAt)}; it may be out of date.` : ''}
+          </Banner>
+        ) : null}
+
+        {jobs === null && !error ? <ActivityIndicator style={{ marginTop: 32 }} /> : null}
+
+        {jobs !== null && legs.length === 0 ? (
+          <Text style={{ color: colors.muted, textAlign: 'center', marginTop: 32 }}>
+            Nothing {VIEW_LABELS[view].toLowerCase()} right now.
+          </Text>
+        ) : null}
+
+        {legs.map((j) => (
+          <Pressable key={j.id} onPress={() => router.push(`/jobs/${j.id}`)} accessibilityRole="button">
+            <Card>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                <Text style={{ fontWeight: '700', color: colors.text }}>{j.reference}</Text>
+                <Text style={{ fontWeight: '600', color: colors.text }}>{formatFee(j.feeMinor)}</Text>
+              </View>
+              <Text style={{ color: colors.brand, fontWeight: '600', marginTop: 2 }}>
+                {j.kindLabel} · {j.statusLabel}
+              </Text>
+              <Place label="From" p={j.pickup} />
+              <Place label="To" p={j.dropoff} />
+              {j.load ? <Text style={{ color: colors.muted, marginTop: 4 }}>{j.load}</Text> : null}
+              {(j.availabilityWindows ?? []).map((w, i) => (
+                <Text key={i} style={{ color: colors.muted, marginTop: 2 }}>
+                  {w.role === 'SENDER' ? 'Pickup window' : 'Delivery window'}: {formatWindow(w)}
+                </Text>
+              ))}
+            </Card>
+          </Pressable>
+        ))}
+
+        {hidden > 0 ? (
+          <Text style={{ color: colors.muted, marginTop: 8 }}>
+            {hidden} more {hidden === 1 ? 'job is' : 'jobs are'} marketplace deliveries or unclaimed work, which
+            you handle on the website. They are not shown here.
+          </Text>
+        ) : null}
+      </ScrollView>
+    </View>
+  );
+}

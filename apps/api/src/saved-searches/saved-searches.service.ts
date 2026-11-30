@@ -31,7 +31,7 @@ export class SavedSearchesService {
     const count = await this.prisma.savedSearch.count({ where: { userId, kind: dto.kind } });
     if (count >= MAX_SAVED_SEARCHES_PER_KIND) throw new BadRequestException(`You can keep up to ${MAX_SAVED_SEARCHES_PER_KIND} saved searches. Delete one to save another.`);
     const row = await this.prisma.savedSearch.create({
-      data: { userId, kind: dto.kind, name: dto.name, filters: dto.filters as object, alertsEnabled: dto.alertsEnabled ?? false },
+      data: { userId, kind: dto.kind, name: dto.name, filters: dto.filters as object, alertsEnabled: dto.alertsEnabled ?? false, lastAlertedAt: dto.alertsEnabled ? new Date() : null },
     });
     return this.shape(row);
   }
@@ -48,7 +48,9 @@ export class SavedSearchesService {
     }
     const row = await this.prisma.savedSearch.update({
       where: { id },
-      data: { ...(dto.name !== undefined ? { name: dto.name } : {}), ...(filters ? { filters } : {}), ...(dto.alertsEnabled !== undefined ? { alertsEnabled: dto.alertsEnabled } : {}) },
+      data: { ...(dto.name !== undefined ? { name: dto.name } : {}), ...(filters ? { filters } : {}), ...(dto.alertsEnabled !== undefined ? { alertsEnabled: dto.alertsEnabled } : {}),
+        // Switching alerts on starts the clock now: it never replays listings published while they were off.
+        ...(dto.alertsEnabled === true && !existing.alertsEnabled ? { lastAlertedAt: new Date() } : {}) },
     });
     return this.shape(row);
   }

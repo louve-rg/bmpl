@@ -70,7 +70,7 @@ export default function EditJobPage() {
 
   if (loading) {
     return (
-      <div className="flex items-center gap-2 text-sm text-slate-500">
+      <div className="flex items-center gap-2 text-sm text-[color:var(--bmpl-text-muted-strong)]">
         <Spinner className="h-4 w-4" /> Loading…
       </div>
     );
@@ -90,7 +90,7 @@ export default function EditJobPage() {
         actions={
           <div className="flex flex-wrap gap-2">
             {job.status === 'PUBLISHED' && (
-              <Link href={`/jobs/${job.slug}`} className="text-sm font-medium text-belize-blue hover:underline">
+              <Link href={`/jobs/${job.slug}`} className="text-sm font-medium text-[color:var(--bmpl-link)] hover:underline">
                 View public
               </Link>
             )}
@@ -129,7 +129,7 @@ export default function EditJobPage() {
             This job can only be edited while it is a draft, rejected, or when more information is requested.
           </Alert>
           <div>
-            <p className="text-sm text-slate-600">
+            <p className="text-sm text-[color:var(--bmpl-text-secondary)]">
               {locationLabel(job)} · {EMPLOYMENT_TYPE_LABELS[job.employmentType]}
               {job.workArrangement ? ` · ${WORK_ARRANGEMENT_LABELS[job.workArrangement]}` : ''}
             </p>
@@ -139,7 +139,7 @@ export default function EditJobPage() {
               period: job.salaryPeriod,
               visibility: job.salaryVisibility,
             }) && (
-              <p className="mt-1 text-sm font-semibold text-belize-navy">
+              <p className="mt-1 text-sm font-semibold">
                 {formatSalary({
                   minMinor: job.salaryMinMinor,
                   maxMinor: job.salaryMaxMinor,
@@ -148,7 +148,7 @@ export default function EditJobPage() {
                 })}
               </p>
             )}
-            <p className="mt-3 whitespace-pre-line text-sm text-slate-600">{job.description}</p>
+            <p className="mt-3 whitespace-pre-line text-sm text-[color:var(--bmpl-text-secondary)]">{job.description}</p>
           </div>
         </Card>
       )}

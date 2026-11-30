@@ -132,7 +132,7 @@ export class PromotionsService {
         subtitle: dto.subtitle ?? null,
         description: dto.description ?? null,
         status: 'DRAFT',
-        priority: dto.priority ?? 0,
+        priority: 0, // ranking across owners is admin-controlled (POST admin/marketing/promotions/:id/priority)
         isActive: false,
         startAt: dto.startAt ?? null,
         endAt: dto.endAt ?? null,
@@ -156,7 +156,6 @@ export class PromotionsService {
         subtitle: dto.subtitle === undefined ? undefined : dto.subtitle,
         description: dto.description === undefined ? undefined : dto.description,
         campaignId: dto.campaignId === undefined ? undefined : dto.campaignId,
-        priority: dto.priority ?? undefined,
         startAt: dto.startAt === undefined ? undefined : dto.startAt,
         endAt: dto.endAt === undefined ? undefined : dto.endAt,
         timezone: dto.timezone === undefined ? undefined : (dto.timezone ?? DEFAULT_MARKETING_TIMEZONE),
@@ -193,9 +192,11 @@ export class PromotionsService {
         if (s !== 'APPROVED') throw new BadRequestException('Only an approved promotion can be paused.');
         to = 'PAUSED';
         extra.isActive = false;
+        extra.pausedByAdmin = false;
         break;
       case 'RESUME':
         if (s !== 'PAUSED') throw new BadRequestException('Only a paused promotion can be resumed.');
+        if (promo.pausedByAdmin) throw new ForbiddenException('An administrator paused this promotion; only an administrator can resume it.');
         to = 'APPROVED';
         extra.isActive = true;
         break;
@@ -266,6 +267,7 @@ export class PromotionsService {
         if (!promo.publishedAt) extra.publishedAt = new Date();
         break;
     }
+    extra.pausedByAdmin = dto.action === 'PAUSE'; // only an admin pause locks the owner out
     await this.prisma.promotion.update({
       where: { id: promotionId },
       data: { status: to, moderationReason: dto.reason ?? null, moderatedById: actor.userId, ...extra },

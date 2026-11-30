@@ -9,7 +9,7 @@ import { type ApiError } from '../../lib/api';
 import {
   type ViewingCard,
   type ViewingTransitionInput,
-  fmtDate,
+  fmtDateOnly,
   fmtDateTime,
   viewingStatusLabel,
 } from '../../lib/realestate';
@@ -67,14 +67,14 @@ export function ViewingsInbox({
             <Card key={v.id} className="space-y-3 p-5">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
-                  <p className="font-semibold text-belize-navy">{v.listing.title}</p>
+                  <p className="font-semibold">{v.listing.title}</p>
                   <p className="text-xs text-slate-500">
-                    {v.requester ? `${v.requester} · ` : ''}requested {fmtDate(v.requestedDate)}
+                    {v.requester ? `${v.requester} · ` : ''}requested {fmtDateOnly(v.requestedDate)}
                     {v.requestedTime ? ` · ${v.requestedTime}` : ''}
                   </p>
                   {v.confirmedDate && (
                     <p className="text-xs text-emerald-600">
-                      Confirmed {fmtDate(v.confirmedDate)}
+                      Confirmed {fmtDateOnly(v.confirmedDate)}
                       {v.confirmedTime ? ` · ${v.confirmedTime}` : ''}
                     </p>
                   )}

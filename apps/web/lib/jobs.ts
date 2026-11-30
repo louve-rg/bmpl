@@ -5,6 +5,7 @@
  * by all job surfaces so nothing drifts. Money is always in MINOR units.
  */
 import {
+  applicationDeadlineClosesAt,
   DISTRICT_LABELS,
   SALARY_PERIOD_LABELS,
   type District,
@@ -26,6 +27,7 @@ import {
 } from '@bmpl/shared';
 import { api } from './api';
 import { uploadFile } from './uploads';
+import type { JobFilterValues } from './job-search';
 
 /* ------------------------------------------------------------------ types */
 
@@ -418,7 +420,12 @@ export interface EmployerApplicationDetail {
   coverLetter: string | null;
   resume: SeekerResume | null;
   answers: ApplicationAnswer[];
-  employerNotes: Array<{ note: string; at: string }>;
+  /**
+   * The API stores employer notes as ONE appended text blob (blank-line
+   * separated) in a nullable column: null until the first note. There is no
+   * per-note author or timestamp, so none is shown.
+   */
+  employerNotes: string | null;
   timeline: ApplicationTimelineEntry[];
   interviews: Interview[];
 }
@@ -497,10 +504,17 @@ export function deadlineInfo(deadline: string | null | undefined): DeadlineInfo 
   const end = new Date(deadline);
   if (Number.isNaN(end.getTime())) return null;
   const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const endDay = new Date(end.getFullYear(), end.getMonth(), end.getDate());
-  const days = Math.round((endDay.getTime() - startOfToday.getTime()) / 86_400_000);
-  if (days < 0) return { label: 'Closed', closed: true, soon: false };
+  // WHETHER it is closed is the shared rule (the same helper the API uses for the
+  // apply refusal, search and availability): a date-only deadline is accepted until
+  // the end of that day in Belize.
+  if (now.getTime() > applicationDeadlineClosesAt(end).getTime()) {
+    return { label: 'Closed', closed: true, soon: false };
+  }
+  // The COUNTDOWN reads the entered calendar day (UTC, not the viewer's zone, which
+  // shows the day before west of UTC) against the viewer's own calendar "today".
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const endDay = Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate());
+  const days = Math.max(0, Math.round((endDay - today) / 86_400_000));
   if (days === 0) return { label: 'Closes today', closed: false, soon: true };
   if (days === 1) return { label: 'Closes tomorrow', closed: false, soon: true };
   return { label: `Closes in ${days} days`, closed: false, soon: days <= 7 };
@@ -526,6 +540,19 @@ export function fmtDate(iso: string | null | undefined): string {
     : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
+/**
+ * For DATE-ONLY values (application deadline, start date) stored at UTC
+ * midnight: shows the calendar day that was entered. fmtDate renders in the
+ * viewer's zone and shows the PREVIOUS day anywhere west of UTC (Belize, UTC-6).
+ * Do not merge the two: real timestamps want fmtDate, date-only values want this.
+ */
+export function fmtDateOnly(iso: string | null | undefined): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime())
+    ? '—'
+    : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
+}
 export function fmtDateTime(iso: string | null | undefined): string {
   if (!iso) return '—';
   const d = new Date(iso);
@@ -554,6 +581,16 @@ export async function uploadEmployerImage(
 
 export type SeekerChildKind = 'skills' | 'education' | 'experience' | 'certifications' | 'languages';
 
+export interface SavedJobSearch {
+  id: string;
+  kind: 'JOBS';
+  name: string;
+  filters: JobFilterValues;
+  alertsEnabled: boolean;
+  lastAlertedAt: string | null;
+  createdAt: string;
+}
+
 function toQuery(params: Record<string, string | number | boolean | undefined | null>): string {
   const p = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) {
@@ -564,6 +601,16 @@ function toQuery(params: Record<string, string | number | boolean | undefined | 
 }
 
 export const jobsApi = {
+  /* ---- saved searches (shared /saved-searches API, kind JOBS) ---- */
+  savedSearches: {
+    list: () => api.get<SavedJobSearch[]>('/saved-searches?kind=JOBS'),
+    create: (name: string, filters: JobFilterValues, alertsEnabled: boolean) =>
+      api.post<SavedJobSearch>('/saved-searches', { kind: 'JOBS', name, filters, alertsEnabled }),
+    setAlerts: (id: string, alertsEnabled: boolean) =>
+      api.patch<SavedJobSearch>(`/saved-searches/${id}`, { alertsEnabled }),
+    remove: (id: string) => api.del(`/saved-searches/${id}`),
+  },
+
   /* ---- public ---- */
   list: (query: string) => api.get<JobList>(`/jobs${query}`),
   categories: () => api.get<JobCategory[]>('/jobs/categories'),
@@ -639,3 +686,21 @@ export const jobsApi = {
     analytics: () => api.get<EmployerAnalytics>('/employer/analytics'),
   },
 };
+
+/** GET /jobs/companies: the public employer directory (approved employers only). */
+export interface CompanyDirectoryItem {
+  name: string;
+  slug: string;
+  logoUrl: string | null;
+  district: District | null;
+  city: string | null;
+  industry: string | null;
+  /** Computed live by the API: currently open, non-expired listings. */
+  openJobCount: number;
+}
+export interface CompanyDirectoryPage {
+  total: number;
+  page: number;
+  pageSize: number;
+  items: CompanyDirectoryItem[];
+}

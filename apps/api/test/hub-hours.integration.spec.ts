@@ -1,14 +1,18 @@
 /**
  * Terminal operating-hours CONFIGURATION (BMPL-260/262/263), against real
- * Postgres. Read/write/replace/delete only — nothing in this suite, or in
- * the code it exercises, consumes these rows to gate or warn about
- * anything. That is a separate, not-yet-decided consumer.
+ * Postgres. Read/write/replace/delete, PLUS (HUB-HOURS-NO-CONSUMER) the one
+ * display/report consumer these rows now have: the public hub picker
+ * (`GET /shipping/hubs`) and the shipment/leg payload surface the same
+ * resolved open/closed state a dispatcher or customer actually sees when
+ * choosing or tracking — nothing here blocks anything; hub hours remain
+ * display/report only, same as before this card.
  *
  * No real hub hours appear anywhere in this file — every day/time/date/
  * reason below is a synthetic fixture, never a real BML terminal's hours.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
+import { belizeCalendarDateKey } from '@bmpl/shared';
 import { bootApp, cookiesOf, resetDb, seedLimitedAdmin, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
 
 let ctx: TestContext;
@@ -20,6 +24,7 @@ const post = (c: string[], p: string, b: object = {}) => request(ctx.server).pos
 const put = (c: string[], p: string, b: object = {}) => request(ctx.server).put(`/api/${p}`).set('Cookie', c).send(b);
 const del = (c: string[], p: string) => request(ctx.server).delete(`/api/${p}`).set('Cookie', c);
 const get = (c: string[], p: string) => request(ctx.server).get(`/api/${p}`).set('Cookie', c);
+const guest = (p: string) => request(ctx.server).get(`/api/${p}`);
 
 async function loginAs(email: string, password: string) {
   const res = await request(ctx.server).post('/api/auth/login').send({ email, password });
@@ -314,6 +319,55 @@ describe('admin hub hours', () => {
       const reader = await seedLimitedAdmin(ctx.prisma, `hstatusreader_${uniq()}@example.bz`, ['logistics.read']);
       const readerCookies = await loginAs(reader.email, reader.password);
       expect((await get(readerCookies, `admin/logistics/hubs/${hubId}/hours/status`)).status).toBe(200);
+    });
+  });
+
+  // HUB-HOURS-NO-CONSUMER: an independent audit found these rows writable and
+  // resolvable but surfaced to nobody choosing a hub — display/report only,
+  // reusing the exact resolveHoursStatus/nextOpenWindow composition the admin
+  // diagnostic above already uses (hubHoursStatusBatch), never a second one.
+  describe('hub hours reach the public hub picker (HUB-HOURS-NO-CONSUMER)', () => {
+    it('an unconfigured hub reports unconstrained + open on the public picker', async () => {
+      const hubId = await makeHub();
+      const list = await guest('shipping/hubs');
+      expect(list.status).toBe(200);
+      const hub = list.body.find((h: { id: string }) => h.id === hubId);
+      expect(hub).toBeTruthy();
+      expect(hub.hours).toMatchObject({ configured: false, isOpen: true });
+    });
+
+    it('a hub with a CLOSED exception for today reports closed through the public read, with nothing blocked', async () => {
+      const hubId = await makeHub();
+      const today = belizeCalendarDateKey(new Date());
+      const exc = await post(admin, `admin/logistics/hubs/${hubId}/hours/exceptions`, {
+        date: today,
+        status: 'CLOSED',
+        reason: 'Synthetic: closed today for this test only',
+      });
+      expect(exc.status).toBe(201);
+
+      const list = await guest('shipping/hubs');
+      const hub = list.body.find((h: { id: string }) => h.id === hubId);
+      expect(hub).toBeTruthy();
+      expect(hub.hours).toMatchObject({ configured: true, isOpen: false, isException: true });
+      // Display/report only: the hub is still IN the public list, not removed
+      // or hidden — hub hours inform the picker, they do not gate it.
+      expect(list.body.map((h: { id: string }) => h.id)).toContain(hubId);
+    });
+
+    it('the account-scoped picker (GET /shipping/hubs/mine) carries the identical hours shape', async () => {
+      const hubId = await makeHub();
+      const today = belizeCalendarDateKey(new Date());
+      await post(admin, `admin/logistics/hubs/${hubId}/hours/exceptions`, { date: today, status: 'CLOSED', reason: 'Synthetic: closed today' });
+      const email = `hubpicker_${uniq()}@example.bz`;
+      const reg = await request(ctx.server).post('/api/auth/register').send({ email, password: 'CustomerPass123', firstName: 'H', lastName: 'P', acceptedTerms: true });
+      expect(reg.status).toBe(201);
+      const customerCookies = cookiesOf(reg);
+      const list = await get(customerCookies, 'shipping/hubs/mine');
+      expect(list.status).toBe(200);
+      const hub = list.body.find((h: { id: string }) => h.id === hubId);
+      expect(hub).toBeTruthy();
+      expect(hub.hours).toMatchObject({ configured: true, isOpen: false, isException: true });
     });
   });
 });

@@ -1,6 +1,6 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import type { RoleCode } from '@bmpl/shared';
-import { clearTokens, getAccessToken, mobileApi } from './api';
+import { getAccessToken, isNetworkError, mobileApi, onSessionExpired } from './api';
 
 export interface MeView {
   id: string;
@@ -14,6 +14,12 @@ export interface MeView {
 interface AuthState {
   loading: boolean;
   me: MeView | null;
+  /**
+   * True when tokens are saved on the device but the server could not be
+   * reached to confirm them. The driver is NOT signed out in that case — a lost
+   * signal is not a logout. The UI offers a retry (refreshMe).
+   */
+  offline: boolean;
   signIn: (email: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
   refreshMe: () => Promise<void>;
@@ -24,26 +30,38 @@ const AuthContext = createContext<AuthState | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [me, setMe] = useState<MeView | null>(null);
+  const [offline, setOffline] = useState(false);
 
-  async function refreshMe() {
+  const refreshMe = useCallback(async () => {
     try {
       const token = await getAccessToken();
       if (!token) {
         setMe(null);
+        setOffline(false);
         return;
       }
       setMe(await mobileApi.get<MeView>('/me'));
-    } catch {
+      setOffline(false);
+    } catch (e) {
+      if (isNetworkError(e)) {
+        // Keep whatever we already knew; just say we are offline.
+        setOffline(true);
+        return;
+      }
+      setOffline(false);
       setMe(null);
     }
-  }
+  }, []);
 
   useEffect(() => {
+    // The server ending the session (refresh token rejected) drops to sign-in.
+    onSessionExpired(() => setMe(null));
     void (async () => {
       await refreshMe();
       setLoading(false);
     })();
-  }, []);
+    return () => onSessionExpired(null);
+  }, [refreshMe]);
 
   async function signIn(email: string, password: string) {
     await mobileApi.login(email, password);
@@ -51,17 +69,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   async function signOut() {
-    try {
-      await mobileApi.post('/auth/logout');
-    } catch {
-      // ignore network errors on logout
-    }
-    await clearTokens();
+    await mobileApi.logout();
     setMe(null);
+    setOffline(false);
   }
 
   return (
-    <AuthContext.Provider value={{ loading, me, signIn, signOut, refreshMe }}>
+    <AuthContext.Provider value={{ loading, me, offline, signIn, signOut, refreshMe }}>
       {children}
     </AuthContext.Provider>
   );

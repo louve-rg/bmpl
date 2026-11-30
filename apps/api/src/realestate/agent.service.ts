@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { isAllowedProductImageMime, slugify, slugWithSuffix, STORAGE_PREFIX, userInitials } from '@bmpl/shared';
+import type { AgentSpecialty, District, Prisma } from '@bmpl/database';
+import { PROPERTIES_PAGE_SIZE, isAllowedProductImageMime, slugify, slugWithSuffix, STORAGE_PREFIX, userInitials } from '@bmpl/shared';
 import type { UpsertAgentProfileInput } from '@bmpl/validation';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
@@ -106,6 +107,44 @@ export class AgentService {
     if (!meta) throw new BadRequestException('The uploaded image could not be found.');
     await this.prisma.realEstateAgentProfile.update({ where: { id: p.id }, data: { photoKey: storageKey } });
     return this.getOwn(userId);
+  }
+
+  /**
+   * Public agent directory. Same visibility rule as the per-slug page (APPROVED), plus active.
+   * Filters run in the database; the payload carries only fields the agent page already shows.
+   */
+  async publicDirectory(q: { q?: string; district?: District; specialty?: AgentSpecialty; page: number }) {
+    const pageSize = PROPERTIES_PAGE_SIZE;
+    const and: Prisma.RealEstateAgentProfileWhereInput[] = [{ approvalStatus: 'APPROVED', isActive: true }];
+    if (q.district) and.push({ serviceDistricts: { has: q.district } });
+    if (q.specialty) and.push({ specialties: { has: q.specialty } });
+    const term = q.q?.trim();
+    if (term) and.push({ displayName: { contains: term, mode: 'insensitive' } });
+    const where: Prisma.RealEstateAgentProfileWhereInput = { AND: and };
+    const [rows, total] = await Promise.all([
+      this.prisma.realEstateAgentProfile.findMany({
+        where, orderBy: [{ displayName: 'asc' }, { id: 'asc' }], skip: (q.page - 1) * pageSize, take: pageSize,
+        include: { agency: { select: { name: true, slug: true } }, user: { select: { firstName: true, lastName: true, ...AVATAR_SELECT } } },
+      }),
+      this.prisma.realEstateAgentProfile.count({ where }),
+    ]);
+    const counts = await this.prisma.propertyListing.groupBy({
+      by: ['agentProfileId'], _count: { _all: true },
+      where: { agentProfileId: { in: rows.map((r) => r.id) }, status: { in: ['PUBLISHED', 'UNDER_OFFER'] } },
+    });
+    const byAgent = new Map(counts.map((c) => [c.agentProfileId, c._count._all]));
+    const items = await Promise.all(rows.map(async (p) => ({
+      displayName: p.displayName,
+      slug: p.slug,
+      serviceDistricts: p.serviceDistricts,
+      specialties: p.specialties,
+      yearsExperience: p.yearsExperience,
+      agency: p.agency,
+      photoUrl: (await this.urlOrNull(p.photoKey)) ?? publicAvatarUrl(p.user),
+      initials: userInitials(p.user.firstName, p.user.lastName),
+      activeListings: byAgent.get(p.id) ?? 0,
+    })));
+    return { total, page: q.page, pageSize, items };
   }
 
   /** Public agent page (no private metadata). */

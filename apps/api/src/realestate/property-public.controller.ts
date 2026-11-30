@@ -1,4 +1,6 @@
-import { Controller, Get, Param, Query } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Param, Query } from '@nestjs/common';
+import { AREA_UNITS, asDistrict, type AreaUnit } from '@bmpl/shared';
+import { AgentSpecialty } from '@bmpl/database';
 import { Public } from '../common/decorators';
 import { PropertyDiscoveryService } from './property-discovery.service';
 import { AgentService } from './agent.service';
@@ -27,6 +29,7 @@ export class PropertyPublicController {
     @Query('bathrooms') bathrooms?: string,
     @Query('minPropertySize') minPropertySize?: string,
     @Query('minLandSize') minLandSize?: string,
+    @Query('areaUnit') areaUnit?: string,
     @Query('furnishing') furnishing?: string,
     @Query('amenities') amenities?: string,
     @Query('availableNow') availableNow?: string,
@@ -39,6 +42,8 @@ export class PropertyPublicController {
     @Query('sort') sort?: string,
     @Query('page') page?: string,
   ) {
+    if (areaUnit && !(AREA_UNITS as readonly string[]).includes(areaUnit)) throw new BadRequestException('areaUnit must be one of SQ_FT, SQ_M, ACRE, HECTARE.');
+    if ((minPropertySize || minLandSize) && !areaUnit) throw new BadRequestException('areaUnit is required when filtering by minPropertySize or minLandSize.');
     return this.discovery.publicSearch({
       q,
       purpose,
@@ -51,6 +56,7 @@ export class PropertyPublicController {
       bathrooms: bathrooms ? Number(bathrooms) : undefined,
       minPropertySize: minPropertySize ? Number(minPropertySize) : undefined,
       minLandSize: minLandSize ? Number(minLandSize) : undefined,
+      areaUnit: areaUnit as AreaUnit | undefined,
       furnishing,
       amenities: amenities ? amenities.split(',').map((a) => a.trim()).filter(Boolean) : undefined,
       availableNow: availableNow === 'true',
@@ -63,6 +69,20 @@ export class PropertyPublicController {
       sort,
       page: page ? Number(page) : 1,
     });
+  }
+
+  // ---- directories: static routes before :slug ----
+  @Get('agents')
+  agentDirectory(@Query('q') q?: string, @Query('district') district?: string, @Query('specialty') specialty?: string, @Query('page') page?: string) {
+    if (district && !asDistrict(district)) throw new BadRequestException('Unknown district.');
+    if (specialty && !(Object.values(AgentSpecialty) as string[]).includes(specialty)) throw new BadRequestException('Unknown specialty.');
+    return this.agents.publicDirectory({ q, district: asDistrict(district) ?? undefined, specialty: specialty as AgentSpecialty | undefined, page: Math.max(1, Math.floor(Number(page)) || 1) });
+  }
+
+  @Get('agencies')
+  agencyDirectory(@Query('q') q?: string, @Query('district') district?: string, @Query('page') page?: string) {
+    if (district && !asDistrict(district)) throw new BadRequestException('Unknown district.');
+    return this.agencies.publicDirectory({ q, district: asDistrict(district) ?? undefined, page: Math.max(1, Math.floor(Number(page)) || 1) });
   }
 
   // ---- static routes before :slug ----

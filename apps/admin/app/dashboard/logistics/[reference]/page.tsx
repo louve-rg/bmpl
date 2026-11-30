@@ -29,7 +29,12 @@ import { legState } from '../../../../lib/leg-state';
 interface Leg {
   id: string;
   sequence: number;
-  kind: 'FIRST_MILE' | 'LINE_HAUL' | 'LAST_MILE';
+  // WORKER-HUB-LEG-ADMIN-GAPS: 'DIRECT' was missing from this union even
+  // though it is a real LegKind value (schema.prisma) this same endpoint can
+  // send — every check on this page already compares against 'LINE_HAUL'
+  // alone, so a DIRECT leg was always handled correctly at runtime, this
+  // only widens the type to match what the API can actually return.
+  kind: 'FIRST_MILE' | 'LINE_HAUL' | 'LAST_MILE' | 'DIRECT';
   mode: string;
   modeLabel: string;
   status: string;
@@ -94,11 +99,25 @@ interface Leg {
   dispatchUnavailableAt?: string | null;
 }
 
-interface Provider {
-  id: string;
+/**
+ * WORKER-HUB-LEG-ADMIN-GAPS: `GET legs/:id/eligible-operators`
+ * (`ShippingProviderService.eligibleOperatorsForLeg`) replaces the full,
+ * unfiltered `/admin/logistics/providers` list this picker used to read —
+ * every ACTIVE org on the leg's own isTest side, each with its own
+ * `reasons` (empty = eligible), including the SHIPPING_PROVIDER role-approval
+ * gate the old client-side check could not see at all (its own comment said
+ * so). There is no `excluded-operators` sibling the way `excluded-drivers`
+ * exists for the driver flow — this one endpoint already carries both the
+ * eligible and the ineligible rows in one list — so the eligible/excluded
+ * split `LegAssignModal.tsx` renders (picker vs. a "not listed, and why"
+ * disclosure) is done client-side from this single response, never a second
+ * fetch invented to match that shape.
+ */
+interface EligibleOperator {
+  providerProfileId: string;
   businessName: string;
-  isActive: boolean;
-  isTest: boolean;
+  eligible: boolean;
+  reasons: string[];
 }
 
 interface Custody {
@@ -147,11 +166,27 @@ const when = (iso: string | null) =>
  * A line-haul is operated by hand because no BML driver is on it. A courier leg
  * is worked in the driver app, so an operator only sees it — with the exception
  * of flagging a problem, which anyone in operations may need to do at any time.
+ *
+ * WORKER-HUB-LEG-ADMIN-GAPS: `POST legs/:id/start` had zero UI callers — the
+ * admin desk's own way to start a FIRST_MILE/LAST_MILE/DIRECT leg without
+ * going through the driver app (`ShipmentService.startLeg`, distinct from
+ * `departLeg`: each refuses the other's leg kind outright, so the two are
+ * never redundant). Shown only while the leg has no driver assigned yet
+ * (`leg.courier == null`) — `startLeg`'s own guard requires the calling
+ * account to BE the assigned driver once one exists, which an ops account
+ * normally is not, so offering the button on an already-assigned leg would
+ * be a control guaranteed to be refused, the same discipline `handoff`
+ * above already applies to arrivedAt.
  */
-function controlsFor(leg: Leg): { depart: boolean; arrive: boolean; handoff: boolean } {
-  const live = leg.status === 'READY' || leg.status === 'IN_PROGRESS';
-  if (leg.kind !== 'LINE_HAUL' || !live) return { depart: false, arrive: false, handoff: false };
+function controlsFor(leg: Leg): { start: boolean; depart: boolean; arrive: boolean; handoff: boolean } {
+  const ready = leg.status === 'READY';
+  const live = ready || leg.status === 'IN_PROGRESS';
+  if (leg.kind !== 'LINE_HAUL') {
+    return { start: ready && leg.courier == null, depart: false, arrive: false, handoff: false };
+  }
+  if (!live) return { start: false, depart: false, arrive: false, handoff: false };
   return {
+    start: false,
     depart: leg.departedAt == null,
     arrive: leg.departedAt != null && leg.arrivedAt == null,
     // SHIP-CROSS-ROLE-S4: shipment.service.ts refuses completeLeg (the
@@ -174,27 +209,6 @@ function controlsFor(leg: Leg): { depart: boolean; arrive: boolean; handoff: boo
 const SCHEDULABLE_LEG_STATUSES = new Set(['PENDING', 'READY', 'IN_PROGRESS', 'EXCEPTION']);
 const canScheduleLeg = (leg: Leg) => leg.kind === 'LINE_HAUL' && SCHEDULABLE_LEG_STATUSES.has(leg.status);
 
-/**
- * D4 (owner): "when a provider or lane cannot take a line-haul the screen
- * must say WHY, gate by gate" — a flat omission from the dropdown fails that
- * bar as badly as a flat "not eligible" would, because the admin has no way
- * to tell a deactivated carrier from one that was never onboarded. Mirrors
- * the first two gates `assertOperableProvider` (apps/api) enforces, in the
- * same order, so the reason shown here can never describe a different rule
- * than the one that will actually refuse the POST.
- *
- * Deliberately NOT a third gate: whether the carrier's own SHIPPING_PROVIDER
- * role is still APPROVED is not part of the `GET /admin/logistics/providers`
- * response, so it cannot be checked here — that one case still only
- * surfaces reactively, via the POST's own error message below the picker.
- */
-function operatorIneligibilityReason(p: Provider, shipmentIsTest: boolean): string | null {
-  if (!p.isActive) return 'deactivated';
-  if (shipmentIsTest && !p.isTest) return 'not a simulation carrier';
-  if (!shipmentIsTest && p.isTest) return 'a simulation-only carrier';
-  return null;
-}
-
 export default function ShipmentOpsPage() {
   const params = useParams<{ reference: string }>();
   const reference = decodeURIComponent(String(params.reference ?? ''));
@@ -212,7 +226,9 @@ export default function ShipmentOpsPage() {
   const [departForm, setDepartForm] = useState<Record<string, { carrierName: string; carrierBookingRef: string }>>({});
   const [canOperate, setCanOperate] = useState(false);
   const [canManage, setCanManage] = useState(false);
-  const [providers, setProviders] = useState<Provider[]>([]);
+  // undefined = not fetched yet, null = fetch failed (fail closed: the
+  // picker shows nothing selectable rather than a guess), array = loaded.
+  const [operatorEligibility, setOperatorEligibility] = useState<Record<string, EligibleOperator[] | null | undefined>>({});
   const [operatorPick, setOperatorPick] = useState<Record<string, string>>({});
   const [assigning, setAssigning] = useState<{ legId: string; currentOperator: string | null } | null>(null);
 
@@ -251,16 +267,34 @@ export default function ShipmentOpsPage() {
     }
   }, [reference]);
 
-  // The carrier directory, for the operator picker below. logistics.read,
-  // same tier this whole page already needs to load at all — a reader with
-  // no logistics.operate still sees who runs each leg, just not the control
-  // to change it (canOperate gates the picker, not this fetch).
+  // WORKER-HUB-LEG-ADMIN-GAPS: per-leg eligibility for the operator picker
+  // below. Unlike the old `/admin/logistics/providers` fetch, this endpoint
+  // is itself gated `logistics.operate` (it previews the exact write it
+  // precedes), so it is only ever requested once canOperate is known true —
+  // a read-only viewer still sees who operates each leg from leg.operatorName
+  // (part of the shipment load), just never this preview. Re-fetched on
+  // every reload of `s`, deliberately, since what makes a carrier eligible
+  // (active, approved, simulation side) can change between one admin action
+  // and the next.
   useEffect(() => {
-    api
-      .get<Provider[]>('/admin/logistics/providers')
-      .then(setProviders)
-      .catch(() => setProviders([]));
-  }, []);
+    if (!canOperate || !s) return;
+    let active = true;
+    s.legs
+      .filter((l) => l.kind === 'LINE_HAUL' && l.status !== 'COMPLETED' && l.status !== 'CANCELLED')
+      .forEach((leg) => {
+        api
+          .get<EligibleOperator[]>(`/admin/logistics/legs/${leg.id}/eligible-operators`)
+          .then((list) => {
+            if (active) setOperatorEligibility((prev) => ({ ...prev, [leg.id]: list }));
+          })
+          .catch(() => {
+            if (active) setOperatorEligibility((prev) => ({ ...prev, [leg.id]: null }));
+          });
+      });
+    return () => {
+      active = false;
+    };
+  }, [canOperate, s]);
 
   useEffect(() => {
     void load();
@@ -301,17 +335,18 @@ export default function ShipmentOpsPage() {
 
   /**
    * MDF-500/MDF-520 (D4): which carrier organization operates this
-   * LINE_HAUL leg. The picker now shows every carrier with the two
-   * client-checkable ineligibility gates (deactivated, wrong simulation
-   * side) disabled and named inline, rather than silently omitting them —
-   * see `operatorIneligibilityReason` above. The one gate that cannot be
-   * checked here (whether the carrier's SHIPPING_PROVIDER role is still
-   * APPROVED) still surfaces only reactively, via the POST's own error
-   * below, because that field is not part of the providers list response.
-   * Closing that one needs `apps/api` work, outside this change. An empty
-   * pick clears the assignment (the server accepts `providerProfileId:
-   * null`) rather than being disabled — taking a carrier off a leg is a
-   * real, named action, not an error state.
+   * LINE_HAUL leg. WORKER-HUB-LEG-ADMIN-GAPS wired this picker to
+   * `eligible-operators` instead of the old unfiltered
+   * `/admin/logistics/providers` list — the picker now only ever offers a
+   * carrier that `eligibleOperatorsForLeg` reports eligible (or the one
+   * already operating the leg), with every other carrier moved to a
+   * disclosure naming why, the same split `LegAssignModal.tsx` already uses
+   * for drivers. This is also how the SHIPPING_PROVIDER role-approval gate
+   * (previously uncheckable here) is shown up front now, not only
+   * reactively via the POST's own error. An empty pick clears the
+   * assignment (the server accepts `providerProfileId: null`) rather than
+   * being disabled — taking a carrier off a leg is a real, named action,
+   * not an error state.
    */
   async function assignOperator(legId: string) {
     const picked = operatorPick[legId] ?? '';
@@ -634,8 +669,15 @@ export default function ShipmentOpsPage() {
                       </div>
                     )}
 
-                    {canOperate && (c.depart || c.arrive || c.handoff) && (
+                    {canOperate && (c.start || c.depart || c.arrive || c.handoff) && (
                       <div className="mt-3 border-t border-[color:var(--bmpl-border-soft)] pt-3">
+                        {c.start && (
+                          <div className="flex flex-wrap gap-2">
+                            <Button variant="outline" disabled={busy != null} onClick={() => void act(leg.id, 'start')}>
+                              {busy === `${leg.id}:start` ? 'Starting…' : 'Mark picked up'}
+                            </Button>
+                          </div>
+                        )}
                         {c.depart && (
                           <div className="mb-2 flex flex-wrap items-end gap-2">
                             <Field label="Carrier name" htmlFor={`${leg.id}-depart-carrier`} hint="Optional — only needed if none is on record already.">
@@ -747,35 +789,80 @@ export default function ShipmentOpsPage() {
                         <p className="mt-1 text-sm text-[color:var(--bmpl-text)]">
                           {leg.operatorName ?? <span className="font-medium text-[color:var(--bmpl-warning)]">Not assigned</span>}
                         </p>
-                        {canOperate && (
-                          <div className="mt-2 flex flex-wrap items-end gap-2">
-                            <Field label="Assign carrier" htmlFor={`op-${leg.id}`}>
-                              <Select
-                                id={`op-${leg.id}`}
-                                value={operatorPick[leg.id] ?? leg.operatedByProviderId ?? ''}
-                                onChange={(e) => setOperatorPick({ ...operatorPick, [leg.id]: e.target.value })}
-                                className="w-56"
-                              >
-                                <option value="">— none —</option>
-                                {providers.map((p) => {
-                                  const reason = operatorIneligibilityReason(p, s.isTest);
-                                  return (
-                                    <option key={p.id} value={p.id} disabled={!!reason}>
-                                      {reason ? `${p.businessName} — ${reason}` : p.businessName}
-                                    </option>
-                                  );
-                                })}
-                              </Select>
-                            </Field>
-                            <Button
-                              variant="outline"
-                              disabled={busy != null || (operatorPick[leg.id] ?? leg.operatedByProviderId ?? '') === (leg.operatedByProviderId ?? '')}
-                              onClick={() => void assignOperator(leg.id)}
-                            >
-                              {busy === `${leg.id}:operator` ? 'Saving…' : 'Assign'}
-                            </Button>
-                          </div>
-                        )}
+                        {canOperate &&
+                          (() => {
+                            const eligibility = operatorEligibility[leg.id];
+                            // Mirrors LegAssignModal's own split exactly (eligible
+                            // -drivers/excluded-drivers): one list the carrier can
+                            // actually be picked from, one disclosure of who is
+                            // left out and why — never a disabled option sitting
+                            // inside the pickable list. The carrier already
+                            // operating this leg stays selectable even if it has
+                            // since become ineligible (e.g. deactivated after
+                            // assignment) — otherwise the picker would quietly stop
+                            // representing the leg's own real, current state.
+                            const selectable = eligibility
+                              ? eligibility.filter((p) => p.eligible || p.providerProfileId === leg.operatedByProviderId)
+                              : [];
+                            const excluded = eligibility
+                              ? eligibility.filter((p) => !p.eligible && p.providerProfileId !== leg.operatedByProviderId)
+                              : [];
+                            return (
+                              <div className="mt-2 space-y-2">
+                                <div className="flex flex-wrap items-end gap-2">
+                                  <Field label="Assign carrier" htmlFor={`op-${leg.id}`}>
+                                    {eligibility === undefined ? (
+                                      <div className="flex items-center gap-2 text-sm text-[color:var(--bmpl-text-muted)]">
+                                        <Spinner className="h-4 w-4" /> Loading eligible carriers…
+                                      </div>
+                                    ) : eligibility === null ? (
+                                      <p className="text-sm text-[color:var(--bmpl-text-muted)]">Could not load carrier eligibility — reload to try again.</p>
+                                    ) : (
+                                      <Select
+                                        id={`op-${leg.id}`}
+                                        value={operatorPick[leg.id] ?? leg.operatedByProviderId ?? ''}
+                                        onChange={(e) => setOperatorPick({ ...operatorPick, [leg.id]: e.target.value })}
+                                        className="w-56"
+                                      >
+                                        <option value="">— none —</option>
+                                        {selectable.map((p) => (
+                                          <option key={p.providerProfileId} value={p.providerProfileId}>
+                                            {p.businessName}
+                                          </option>
+                                        ))}
+                                      </Select>
+                                    )}
+                                  </Field>
+                                  <Button
+                                    variant="outline"
+                                    disabled={
+                                      busy != null ||
+                                      !eligibility ||
+                                      (operatorPick[leg.id] ?? leg.operatedByProviderId ?? '') === (leg.operatedByProviderId ?? '')
+                                    }
+                                    onClick={() => void assignOperator(leg.id)}
+                                  >
+                                    {busy === `${leg.id}:operator` ? 'Saving…' : 'Assign'}
+                                  </Button>
+                                </div>
+                                {excluded.length > 0 && (
+                                  <details className="rounded-bmpl-lg border border-[color:var(--bmpl-border)] px-3 py-2 text-sm">
+                                    <summary className="cursor-pointer font-medium text-[color:var(--bmpl-text)]">
+                                      {excluded.length} carrier{excluded.length === 1 ? '' : 's'} not listed, and why
+                                    </summary>
+                                    <ul className="mt-2 space-y-2" aria-label="Carriers not listed">
+                                      {excluded.map((p) => (
+                                        <li key={p.providerProfileId} className="rounded-bmpl-md bg-[color:var(--bmpl-surface-muted)] px-3 py-2">
+                                          <span className="font-medium text-[color:var(--bmpl-text)]">{p.businessName}</span>
+                                          <span className="block text-[color:var(--bmpl-text-muted)]">{p.reasons.join(', ')}</span>
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  </details>
+                                )}
+                              </div>
+                            );
+                          })()}
                       </div>
                     )}
 
@@ -822,12 +909,12 @@ export default function ShipmentOpsPage() {
                         this shipment, s.status flips to RETURNED (BMPL-356) —
                         that is read here, not re-derived, same "client
                         restates nothing the server owns" rule as everywhere
-                        else on this page. A reroute leaves status at
-                        EXCEPTION (a known, named gap — see the branch's own
-                        comment), so a second reroute attempt is instead
-                        caught honestly by the confirm endpoint's own guard
-                        and surfaced through this panel's existing error
-                        state, not pre-empted here. */}
+                        else on this page. A reroute now flips status to
+                        REROUTED the same way (BMPL-367 fixed the gap this
+                        comment used to describe — see `recompute()`'s own
+                        comment in shipment.service.ts), so both terminal
+                        states are checked the same way below, through
+                        `stranded`. */}
                     {/*
                      * Requirement 10's gap, distinct from the return/reroute
                      * panel above: resuming the SAME leg, or releasing an
@@ -837,13 +924,29 @@ export default function ShipmentOpsPage() {
                      * fate actually applies; resolveException's own guards
                      * (settled return/reroute, already resolved, etc.) are
                      * the real gate, this is only where the trigger shows.
+                     *
+                     * WORKER-HUB-LEG-ADMIN-GAPS: `stranded` mirrors the
+                     * server's own `isStrandedDeadEnd` (shipment.service.ts)
+                     * — EXCEPTION on a shipment already resolved another way.
+                     * resolveException refuses BOTH its resolutions here, and
+                     * a second return/reroute makes no sense once one is
+                     * already booked, so ExceptionResolution is not offered
+                     * at all; ExceptionRecovery renders its own, different
+                     * trigger for this exact case (recover-stranded) instead
+                     * of RESUME/RELEASE_DRIVER. This is the state that used
+                     * to leave a leg with no button anywhere — previously
+                     * `s.status !== 'RETURNED'` hid BOTH panels for it and
+                     * left nothing in their place.
                      */}
-                    {canOperate && leg.status === 'EXCEPTION' && s.status !== 'RETURNED' && (
-                      <>
-                        <ExceptionResolution legId={leg.id} canManage={canManage} onResolved={load} />
-                        <ExceptionRecovery legId={leg.id} legKind={leg.kind} onResolved={load} />
-                      </>
-                    )}
+                    {canOperate && leg.status === 'EXCEPTION' && (() => {
+                      const stranded = s.status === 'RETURNED' || s.status === 'REROUTED';
+                      return (
+                        <>
+                          {!stranded && <ExceptionResolution legId={leg.id} canManage={canManage} onResolved={load} />}
+                          <ExceptionRecovery legId={leg.id} legKind={leg.kind} stranded={stranded} onResolved={load} />
+                        </>
+                      );
+                    })()}
                   </li>
                 );
               })}

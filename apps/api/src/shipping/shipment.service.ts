@@ -62,7 +62,7 @@ import type { CustodyHolder, LegStatus, ShipmentStatus } from '@bmpl/database';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { LogisticsNetworkService } from './logistics-network.service';
+import { LogisticsNetworkService, type HubHoursStatusOut } from './logistics-network.service';
 import { PaymentsService } from '../payments/payments.service';
 import { SettlementService } from '../settlement/settlement.service';
 import { ShipmentDispatchService } from './shipment-dispatch.service';
@@ -1593,7 +1593,11 @@ export class ShipmentService {
     // the whole page (zero if nothing on it is both cancelled and reasoned),
     // never one per shipment. See `cancellationAuthorshipFor()`'s own doc.
     const cancellationAuthorship = await this.cancellationAuthorshipFor(rows);
-    return Promise.all(rows.map((s) => this.serialize(s, { audience: 'CUSTOMER', conversationIds, cancellationAuthorship })));
+    // Same batching for hub hours — one lookup for every hub across the whole
+    // page, not one per shipment.
+    const hubIds = [...new Set(rows.flatMap((s) => s.legs.flatMap((l) => [l.originHub?.id, l.destinationHub?.id])).filter((id): id is string => !!id))];
+    const hubHours = await this.network.hubHoursStatusBatch(hubIds);
+    return Promise.all(rows.map((s) => this.serialize(s, { audience: 'CUSTOMER', conversationIds, cancellationAuthorship, hubHours })));
   }
 
   /**
@@ -5323,7 +5327,12 @@ export class ShipmentService {
    */
   private async serialize(
     s: ShipmentWithGraph,
-    opts: { audience: 'CUSTOMER' | 'STAFF'; conversationIds?: Map<string, string>; cancellationAuthorship?: Map<string, boolean> },
+    opts: {
+      audience: 'CUSTOMER' | 'STAFF';
+      conversationIds?: Map<string, string>;
+      cancellationAuthorship?: Map<string, boolean>;
+      hubHours?: Map<string, HubHoursStatusOut>;
+    },
   ) {
     const endsAtHub = !needsLastMile(s.service);
     const startsAtHub = !needsFirstMile(s.service);
@@ -5337,6 +5346,12 @@ export class ShipmentService {
     // caller resolves this bounded to just this one row (0 or 1 candidate),
     // listMine resolves it once for the whole page and passes it in.
     const cancellationAuthorship = opts.cancellationAuthorship ?? (await this.cancellationAuthorshipFor([s]));
+    // HUB-HOURS-NO-CONSUMER: the same "single-shipment caller resolves its own
+    // small batch, listMine resolves once for the whole page" discipline as
+    // conversationIds/cancellationAuthorship above — display/report only,
+    // never a gate, and composed from the SAME resolution hubHoursStatus uses.
+    const hubIds = [...new Set(s.legs.flatMap((l) => [l.originHub?.id, l.destinationHub?.id]).filter((id): id is string => !!id))];
+    const hubHours = opts.hubHours ?? (await this.network.hubHoursStatusBatch(hubIds));
     const eta = await this.etaFor(
       this.toEtaLegInputs(s.legs),
       s.availabilityWindows.map((w) => ({ role: w.role, startTime: w.startTime, endTime: w.endTime })),
@@ -5380,8 +5395,8 @@ export class ShipmentService {
         priceMinor: money(l.priceMinor),
         durationMinutes: l.durationMinutes,
         isCurrent: current?.id === l.id,
-        originHub: l.originHub,
-        destinationHub: l.destinationHub,
+        originHub: l.originHub ? { ...l.originHub, hours: hubHours.get(l.originHub.id) ?? null } : null,
+        destinationHub: l.destinationHub ? { ...l.destinationHub, hours: hubHours.get(l.destinationHub.id) ?? null } : null,
         carrier: l.carrierName ?? l.route?.carrierName ?? null,
         carrierBookingRef: opts.audience === 'STAFF' ? l.carrierBookingRef : null,
         // Ops must be able to see whether a courier leg already has a driver
