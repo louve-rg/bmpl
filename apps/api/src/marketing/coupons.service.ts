@@ -103,7 +103,8 @@ export class CouponsService {
   }
 
   async vendorSetStatus(actor: Actor, couponId: string, dto: CouponStatusInput) {
-    await this.requireOwnedVendorCoupon(actor, couponId);
+    const existing = await this.requireOwnedVendorCoupon(actor, couponId);
+    if (existing.disabledByAdmin) throw new ForbiddenException('An administrator disabled this coupon; only an administrator can change its status.');
     const coupon = await this.prisma.coupon.update({ where: { id: couponId }, data: { status: dto.status } });
     await this.audit.record({ action: 'COUPON_STATUS_CHANGED', actorId: actor.userId, newValue: { couponId, status: dto.status } });
     return this.serialize(coupon);
@@ -244,7 +245,7 @@ export class CouponsService {
 
   async adminSetStatus(actor: Actor, couponId: string, dto: CouponStatusInput) {
     await this.requireCoupon(couponId);
-    const coupon = await this.prisma.coupon.update({ where: { id: couponId }, data: { status: dto.status } });
+    const coupon = await this.prisma.coupon.update({ where: { id: couponId }, data: { status: dto.status, disabledByAdmin: dto.status === 'DISABLED' } });
     await this.audit.record({ action: 'COUPON_STATUS_CHANGED', actorId: actor.userId, newValue: { couponId, status: dto.status } });
     return this.serialize(coupon);
   }

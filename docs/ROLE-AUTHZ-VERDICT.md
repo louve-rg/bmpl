@@ -41,3 +41,28 @@ Status: **FIXED** = changed here with a test that fails without the change; **DE
 ## Not changed, by design
 
 Terminal staff are authorized on a scoped membership axis (not roles or permissions) and every terminal route is checked in the service by `assertActiveMemberRole` / `assertStaffLocationAccess`; the audit found no hub bypass. Real-money activation was not examined or touched.
+
+## Round 2 (owner decisions applied)
+
+| # | Row | Outcome |
+|---|---|---|
+| 12a | Suspended or deactivated agent kept manage access to assigned listings | **FIXED** `properties.service.ts requireManageable`: the agent branch needs APPROVED and active. Owner unaffected. |
+| 6 | Owner lifts an admin pause of a promotion | **FIXED**. New `promotions.pausedByAdmin` (set only by an admin PAUSE, cleared by every other moderation action and by an owner pause); owner RESUME is 403 while it is set. Additive migration `20261130010000_admin_pause_markers`. |
+| 6 | Owner lifts an admin pause of a campaign | **FIXED** with no schema change: an owner may leave PAUSED (to RUNNING or SCHEDULED) only if the latest PAUSED history row was their own. |
+| 6 | Vendor re-enables an admin-disabled coupon | **FIXED**. New `coupons.disabledByAdmin` (set by admin DISABLED); the vendor gets 403 while it is set. A vendor's own disable stays theirs to undo. |
+| 7 | Owner-set promotion priority | **FIXED**. Serving sorts by `priority desc` across ALL owners, so it is a fairness lever: owner create/update now ignore `priority` (always 0); admin `POST admin/marketing/promotions/:id/priority` is the only writer. The priority field in the owner form is now inert; remove it in a follow-up. |
+| 8 | Unauthenticated promotion tracking | **FIXED** (`promotion-discovery.service.ts track`): only an APPROVED and active promotion accepts events. Not throttled (impressions are a high-volume beacon). The tracking spec fixture was set to a served promotion. |
+| 16 | Helpful votes and responses on reviews | **FIXED**: only PUBLISHED reviews accept a helpful vote or a vendor response; you cannot vote on your own review. |
+
+### Deliberately not done in this PR
+
+| Row | Why | Recommendation |
+|---|---|---|
+| 17 | Agencies self-approve: closing it backend-only would strand new agencies, because the admin Agencies tab (#999) offers Restore only on SUSPENDED agencies, not Approve on PENDING | Same fix plus an "Approve" button for a PENDING agency in `apps/admin/.../properties/page.tsx` (the `restore` endpoint already sets APPROVED). Needs the admin tab change in the same PR; carded as the next step. |
+| 9 | Carrier `revealCode` skips the acceptance check | Swap `assertMyLeg` for `assertMyAcceptedLeg`; needs a multi-org shipping fixture for a red-first test. |
+| 11 | Deactivated passenger driver can start/complete trips | Check `driverProfileOf().isActive`; needs a passenger trip fixture. |
+| 10 | Re-review of edited licence / vehicle identity fields | Product ruling on what triggers re-review. |
+| 13, 14, 15 | Hidden-locality filter probe; saved lists showing withdrawn listings; `applicationEmail`/interview notes/résumé after withdrawal | Each removes something a user sees today; product ruling. |
+| legacy | Archive + unarchive republishes legacy REJECTED/PENDING_REVIEW products | Dead data on current code (new products are created PUBLISHED); no change. |
+| 12b | Owner cannot revoke an agent assignment | Missing capability, carded separately by the lead. |
+| 5 | A reassigned driver keeps read of the delivery/leg thread | Tried and reverted: M17 section 4 deliberately retains read ("a driver who accepted keeps read but loses send"), pinned by `dispatch-engine` and `messaging` specs. Read-retained, send-refused is the documented model, so it stays. Revoking read is a product decision for the owner. |

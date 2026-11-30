@@ -430,3 +430,64 @@ describe('admin alert categories are not silently overridden (BMPL-212)', () => 
     expect(row.notification.category).toBe('ADMIN_ALERT');
   });
 });
+
+describe('ROLE-AUTHZ-VERDICT: an owner cannot undo an admin decision or rank above other owners', () => {
+  it('an admin pause of a promotion can only be lifted by an admin; owner priority is ignored', async () => {
+    const vendor = await makeApprovedVendor();
+    const productId = await makeProduct(vendor);
+    const id = await publishPromotion(vendor, productId, 'HOMEPAGE_FEATURED_PRODUCTS', { priority: 900 });
+    expect((await ctx.prisma.promotion.findUniqueOrThrow({ where: { id } })).priority).toBe(0); // ranking is admin-controlled
+    await patch(vendor.cookies, `business/marketing/promotions/${id}`, { priority: 800 });
+    expect((await ctx.prisma.promotion.findUniqueOrThrow({ where: { id } })).priority).toBe(0);
+
+    expect((await post(admin, `admin/marketing/promotions/${id}/moderate`, { action: 'PAUSE', reason: 'policy' })).status).toBe(201);
+    expect((await post(vendor.cookies, `business/marketing/promotions/${id}/status`, { action: 'RESUME' })).status).toBe(403);
+    expect((await ctx.prisma.promotion.findUniqueOrThrow({ where: { id } })).status).toBe('PAUSED');
+    // the admin lifts it; the owner's own pause stays the owner's to lift
+    expect((await post(admin, `admin/marketing/promotions/${id}/moderate`, { action: 'RESTORE' })).body.status).toBe('APPROVED');
+    expect((await post(vendor.cookies, `business/marketing/promotions/${id}/status`, { action: 'PAUSE' })).status).toBe(201);
+    expect((await post(vendor.cookies, `business/marketing/promotions/${id}/status`, { action: 'RESUME' })).status).toBe(201);
+  });
+
+  it('an admin pause of a campaign can only be lifted by an admin', async () => {
+    const vendor = await makeApprovedVendor();
+    const c = await post(vendor.cookies, 'business/marketing/campaigns', { name: `Camp ${uniq()}`, type: 'FEATURED' });
+    expect(c.status).toBe(201);
+    const id = c.body.id as string;
+    const setOwner = (status: string) => post(vendor.cookies, `business/marketing/campaigns/${id}/status`, { status });
+    const setAdmin = (status: string) => post(admin, `admin/marketing/campaigns/${id}/status`, { status });
+    expect((await setOwner('SCHEDULED')).status).toBe(201);
+    expect((await setAdmin('PAUSED')).status).toBe(201);
+    expect((await setOwner('RUNNING')).status).toBe(403);
+    expect((await setOwner('SCHEDULED')).status).toBe(403);
+    expect((await setAdmin('SCHEDULED')).status).toBe(201);
+    // an owner's own pause is theirs to lift
+    expect((await setOwner('PAUSED')).status).toBe(201);
+    expect((await setOwner('RUNNING')).status).toBe(201);
+  });
+
+  it('a coupon an admin disabled cannot be re-enabled by the vendor; the vendor may still disable and re-enable their own', async () => {
+    const vendor = await makeApprovedVendor();
+    const c = await post(vendor.cookies, 'business/marketing/coupons', { code: couponCode('ADM'), discountType: 'PERCENTAGE', percentOff: 10 });
+    expect(c.status).toBe(201);
+    const setV = (status: string) => post(vendor.cookies, `business/marketing/coupons/${c.body.id}/status`, { status });
+    expect((await setV('ACTIVE')).status).toBe(201);
+    expect((await post(admin, `admin/marketing/coupons/${c.body.id}/status`, { status: 'DISABLED' })).status).toBe(201);
+    expect((await setV('ACTIVE')).status).toBe(403);
+    expect((await ctx.prisma.coupon.findUniqueOrThrow({ where: { id: c.body.id } })).status).toBe('DISABLED');
+    expect((await post(admin, `admin/marketing/coupons/${c.body.id}/status`, { status: 'ACTIVE' })).status).toBe(201);
+    expect((await setV('DISABLED')).status).toBe(201); // the vendor's own disable ...
+    expect((await setV('ACTIVE')).status).toBe(201); // ... is theirs to undo
+  });
+
+  it('only a served promotion accepts tracking events', async () => {
+    const vendor = await makeApprovedVendor();
+    const productId = await makeProduct(vendor);
+    const draft = await post(vendor.cookies, 'business/marketing/promotions', { type: 'FEATURED_PRODUCT', title: 'Draft', placements: [{ placement: 'HOMEPAGE_FEATURED_PRODUCTS' }], targets: [{ targetType: 'PRODUCT', productId }] });
+    await request(ctx.server).post(`/api/marketing/promotions/${draft.body.id}/track`).send({ event: 'click', placement: 'HOMEPAGE_FEATURED_PRODUCTS' });
+    expect(await ctx.prisma.promotionMetricDaily.count({ where: { promotionId: draft.body.id } })).toBe(0);
+    const live = await publishPromotion(vendor, productId);
+    await request(ctx.server).post(`/api/marketing/promotions/${live}/track`).send({ event: 'click', placement: 'HOMEPAGE_FEATURED_PRODUCTS' });
+    expect(await ctx.prisma.promotionMetricDaily.count({ where: { promotionId: live } })).toBe(1);
+  });
+});

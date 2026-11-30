@@ -4541,6 +4541,8 @@ model Promotion {
   status           PromotionStatus @default(DRAFT)
   priority         Int             @default(0)
   isActive         Boolean         @default(false)
+  /// True while an ADMIN pause is in force: the owner cannot resume it, only an admin can.
+  pausedByAdmin    Boolean         @default(false)
   startAt          DateTime?
   endAt            DateTime?
   timezone         String          @default("America/Belize")
@@ -4785,6 +4787,8 @@ model Coupon {
   usedCount        Int                @default(0)
   stackable        Boolean            @default(false)
   status           CouponStatus       @default(INACTIVE)
+  /// True while an ADMIN disable is in force: the owning vendor cannot re-enable it.
+  disabledByAdmin  Boolean            @default(false)
   startAt          DateTime?
   endAt            DateTime?
   createdAt        DateTime           @default(now())

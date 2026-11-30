@@ -292,6 +292,22 @@ describe('notification event codes are review-specific, not PRODUCT_MODERATED (B
   });
 });
 
+describe('ROLE-AUTHZ-VERDICT: review interactions only on published reviews', () => {
+  it('no response or helpful vote on a hidden review; no helpful vote on your own review', async () => {
+    const o = await seedFulfilled('DELIVERY');
+    const other = await seedFulfilled('DELIVERY');
+    const rev = await post(o.customerCookies, 'reviews', { subjectType: 'PRODUCT', contextId: o.orderItemId, rating: 4, body: 'nice' });
+    const reviewId = rev.body.id;
+    expect((await post(o.customerCookies, `reviews/${reviewId}/helpful`)).status).toBe(400); // own review
+    expect((await post(adminCookies, `admin/reviews/${reviewId}/moderate`, { action: 'HIDE', reason: 'test' })).status).toBe(201);
+    expect((await post(o.vendorCookies, `vendor/reviews/${reviewId}/response`, { body: 'reply to hidden' })).status).toBe(400);
+    expect((await post(other.customerCookies, `reviews/${reviewId}/helpful`)).status).toBe(404);
+    expect((await post(adminCookies, `admin/reviews/${reviewId}/moderate`, { action: 'UNHIDE' })).status).toBe(201);
+    expect((await post(o.vendorCookies, `vendor/reviews/${reviewId}/response`, { body: 'thanks' })).status).toBe(201);
+    expect((await post(other.customerCookies, `reviews/${reviewId}/helpful`)).body.helpful).toBe(true);
+  });
+});
+
 /**
  * REVIEW-MEDIA-UPLOAD — the review-photo journey was blocked on one missing
  * route: presign existed but the browser PUT to the presigned URL fails
