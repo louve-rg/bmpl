@@ -71,7 +71,7 @@ export function AssetManager({
 
       {!disabled && (
         <div className="space-y-3 rounded-bmpl-md border border-slate-200 bg-slate-50 p-3">
-          <Field label="Asset kind">
+          <Field label="Asset kind" hint="Customers see one image per promotion, picked by kind and not by device: Desktop banner first, then Hero, Square, Mobile banner, Logo. A Mobile banner is shown only when none of the others exist.">
             <Select value={kind} onChange={(e) => setKind(e.target.value as PromotionAssetKind)}>
               {IMAGE_ASSET_KINDS.map((k) => (
                 <option key={k} value={k}>
@@ -96,7 +96,7 @@ export function AssetManager({
           </div>
 
           <div className="border-t border-slate-200 pt-3">
-            <Field label="Video placeholder URL (optional)" hint="Adds a VIDEO_PLACEHOLDER asset referencing a hosted video.">
+            <Field label="Video placeholder URL (optional)" hint="Saved with the promotion, but customers do not see videos yet. A promotion with no image shows &quot;No image&quot;.">
               <div className="flex gap-2">
                 <Input
                   value={videoUrl}
