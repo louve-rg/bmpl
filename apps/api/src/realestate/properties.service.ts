@@ -466,7 +466,15 @@ export class PropertiesService {
     if (!listing) throw new NotFoundException('Listing not found.');
     const docs = await this.prisma.propertyDocument.findMany({ where: { listingId }, orderBy: { createdAt: 'desc' } });
     return Promise.all(
-      docs.map(async (d) => ({ ...this.docMeta(d), url: await this.urlOrNull(d.storageKey) })),
+      // MDF-1064: PropertyDocuments live in the PRIVATE bucket (see
+      // uploadDocument/confirmDocument above and documentUrl's own
+      // presignDownload call) — urlOrNull's default visibility is 'public'
+      // for the image case at primaryImageUrl, and that default silently
+      // carried over here, signing a URL against the wrong bucket. The
+      // signature itself is always valid (presignDownload never checks the
+      // object exists before signing), so this failed silently as a dead
+      // URL on fetch, not as a thrown error an admin could act on.
+      docs.map(async (d) => ({ ...this.docMeta(d), url: await this.urlOrNull(d.storageKey, 'private') })),
     );
   }
 

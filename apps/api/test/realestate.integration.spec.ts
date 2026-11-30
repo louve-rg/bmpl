@@ -123,6 +123,17 @@ describe('images + private documents', () => {
     // another owner cannot reach this listing's documents
     const other = await makeOwner();
     expect((await get(other.cookies, `property-owner/listings/${id}/documents/${docId}/url`)).status).toBe(404);
+    // MDF-1064: admin review returns a URL that actually works, not a signed
+    // URL for the wrong (public) bucket — it has to be fetched, not just
+    // pattern-matched, since a dead URL for the wrong bucket is still a
+    // syntactically valid, "http"-containing signed URL.
+    const adminDocs = await get(admin, `admin/properties/${id}/documents`);
+    expect(adminDocs.status).toBe(200);
+    const adminDocUrl = adminDocs.body.find((d: { id: string }) => d.id === docId)?.url;
+    expect(adminDocUrl).toContain('http');
+    const viaAdminUrl = await fetch(adminDocUrl);
+    expect(viaAdminUrl.status).toBe(200);
+    expect(Buffer.from(await viaAdminUrl.arrayBuffer()).equals(PDF)).toBe(true);
     // publish + confirm the public detail exposes neither the document nor the storage key
     await post(owner.cookies, `property-owner/listings/${id}/submit`);
     await post(admin, `admin/properties/${id}/moderate`, { action: 'APPROVE' });
