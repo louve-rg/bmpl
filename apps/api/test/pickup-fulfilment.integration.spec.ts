@@ -133,6 +133,13 @@ describe('pickup fulfilment', () => {
     const locked = await post(vendor.cookies, `vendor/orders/${o.vendorOrderId}/confirm-pickup`, { pin: '0001' });
     expect(locked.status).toBe(400);
     expect(locked.body.message).toMatch(/locked|too many/i);
+    // VENDOR-ORDER-PICKUP-CONTEXT: the admin order read exposes the attempt
+    // count and the ready-at timestamp, so the override panel can tell this
+    // exact lockout apart from a routine bypass.
+    const adminRead = await get(adminCookies, `admin/orders/${o.orderId}`);
+    const adminVo = adminRead.body.vendorOrders.find((v: { id: string }) => v.id === o.vendorOrderId);
+    expect(adminVo.pickupPinAttempts).toBe(5);
+    expect(adminVo.readyForPickupAt).not.toBeNull();
     // admin override (orders.manage) confirms without the PIN, reason required
     expect((await post(adminCookies, `admin/orders/vendor-orders/${o.vendorOrderId}/confirm-pickup`, {})).status).toBe(400); // no reason
     const override = await post(adminCookies, `admin/orders/vendor-orders/${o.vendorOrderId}/confirm-pickup`, { reason: 'customer collected in person' });
