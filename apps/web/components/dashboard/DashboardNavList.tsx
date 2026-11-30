@@ -9,6 +9,7 @@ import { BASE_NAV, ROLE_GROUPS, allNavHrefs, isNavItemActive, type NavItem } fro
 import { badgeCount, unreadLabel } from '../../lib/badge';
 import { useCarrierApplicationStatus } from '../../lib/use-carrier-application-status';
 import { useSharedTerminalMembership } from '../../lib/terminal-membership-context';
+import { usePropertySeekerActivity } from '../../lib/use-property-seeker-activity';
 import { navApplicationBadge } from '../../lib/shipping-provider';
 
 function groupHasActiveItem(items: NavItem[], pathname: string, hrefs: string[]): boolean {
@@ -88,12 +89,18 @@ export function DashboardNavList({
   const { status: terminalStatus, retry: retryTerminalMembership } = useSharedTerminalMembership();
   const terminalForcedVisible = terminalStatus === 'member';
 
+  // MDF-1311: the seeker Real Estate group is for people who use it, and "seeker"
+  // is not a role (everyone is CUSTOMER), so it is shown on activity: any saved
+  // property. Starts false and never blocks the nav; see the hook.
+  const seekerForcedVisible = usePropertySeekerActivity();
+
   const forceVisible = useMemo(() => {
     const s = new Set<string>();
     if (carrierForcedVisible) s.add('Carrier');
     if (terminalForcedVisible) s.add('Terminal');
+    if (seekerForcedVisible) s.add('Real Estate');
     return s;
-  }, [carrierForcedVisible, terminalForcedVisible]);
+  }, [carrierForcedVisible, terminalForcedVisible, seekerForcedVisible]);
 
   const groups: Array<{ heading?: string; items: NavItem[] }> = useMemo(() => {
     const roleGroups = visibleRoleGroupsWithOverrides(ROLE_GROUPS, me.roles, forceVisible);

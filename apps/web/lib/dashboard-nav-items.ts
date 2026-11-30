@@ -213,9 +213,11 @@ const MARKETING_NAV: NavItem[] = [
  * The seeker groups are gated too, even though their APIs accept any CUSTOMER:
  * - Belize Connect → JOB_SEEKER, an opt-in role that needs no approval, so a user
  *   self-grants it from My Roles the moment they want the job tools.
- * - Real Estate → the seller-side real-estate roles. There is no seeker role, and
- *   the tools stay reachable by URL; this only keeps the nav to roles the user
- *   actually holds.
+ * - Real Estate → the seller-side real-estate roles, plus anyone with a saved
+ *   property (MDF-1311). There is no seeker role — every account is CUSTOMER — so
+ *   the seeker items are forced visible by activity in DashboardNavList
+ *   (usePropertySeekerActivity), never by adding CUSTOMER to `requires`, which would
+ *   show them to every driver and vendor.
  *
  * Terminal is the one exception to "requires is never empty": terminal
  * company staff hold no account role code at all (TERM-6's own membership
