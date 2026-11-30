@@ -550,8 +550,8 @@ export class PropertiesService {
    * what notifyOthers keys on) and one neutral SYSTEM line. Best effort; never throws, and in-app only.
  */
   private async handOverEnquiryThreads(listingId: string, newListerUserId: string, text: string) {
-    const enquiries = await this.prisma.propertyEnquiry.findMany({ where: { listingId, status: { not: 'CLOSED' } }, select: { id: true, enquirerId: true } });
-    for (const e of enquiries) await this.messaging.postPropertyEnquirySystem(e.id, newListerUserId, e.enquirerId, text);
+    const threads = await this.prisma.propertyEnquiry.findMany({ where: { listingId, status: { not: 'CLOSED' } }, select: { id: true, enquirerId: true } });
+    for (const t of threads) await this.messaging.postPropertyEnquirySystem(t.id, newListerUserId, t.enquirerId, text);
   }
 
   /** Agent accepts a pending assignment → ACCEPTED + listing.agentProfileId set. */
