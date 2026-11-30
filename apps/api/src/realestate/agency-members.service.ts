@@ -7,7 +7,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { AgencyService } from './agency.service';
 import { AgentService } from './agent.service';
 
-type LinkKind = 'AGENCY_AGENT_INVITE' | 'AGENCY_AGENT_JOINED' | 'AGENCY_AGENT_DECLINED' | 'AGENCY_AGENT_LEFT';
+type LinkKind = 'AGENCY_AGENT_INVITE' | 'AGENCY_AGENT_JOINED' | 'AGENCY_AGENT_DECLINED' | 'AGENCY_AGENT_LEFT' | 'LISTING_AGENCY_ASSIGNED' | 'LISTING_AGENCY_UNASSIGNED';
 
 /**
  * The agent <-> agency link (RE-AGENCY-LINK). Nothing used to write RealEstateAgentProfile.agencyId,
@@ -186,5 +186,46 @@ export class AgencyMembersService {
       await this.notify(agent.userId, 'AGENCY_AGENT_LEFT', 'Removed from agency', `${agency.name} removed you from their agency. Your listings stay with you.`, { agencyId, agentProfileId: agent.id });
     }
     return { removed: true as const };
+  }
+
+  // ---- the agent's deliberate, per-listing act ----
+  /**
+   * An agent puts ONE of their own listings under the agency they belong to. Joining an agency moves nothing;
+   * this is the explicit act. The agent's act alone (the agency neither accepts nor refuses), but the property
+   * OWNER is told, because the listing is theirs and it must not change hands invisibly; and the agent can
+   * undo it (unassignListing), which is what makes telling the owner sufficient. Only a listing the agent
+   * actually represents (listing.agentProfileId = this agent) can be assigned: no bulk path, no one else's listing.
+   */
+  async assignListing(agentUserId: string, listingId: string) {
+    const agent = await this.agents.requirePublishableAgent(agentUserId);
+    if (!agent.agencyId) throw new ConflictException('You do not belong to an agency.');
+    const agency = await this.prisma.agencyProfile.findUniqueOrThrow({ where: { id: agent.agencyId }, select: { id: true, name: true, approvalStatus: true } });
+    if (agency.approvalStatus !== 'APPROVED') throw new ConflictException('Your agency is not currently approved.');
+    const listing = await this.prisma.propertyListing.findFirst({ where: { id: listingId, agentProfileId: agent.id }, select: { id: true, title: true, agencyId: true, ownerProfile: { select: { userId: true } } } });
+    if (!listing) throw new NotFoundException('Listing not found.');
+    if (listing.agencyId === agency.id) return { listingId, agencyId: agency.id, assigned: true as const }; // idempotent
+    const { count } = await this.prisma.propertyListing.updateMany({
+      where: { id: listingId, agentProfileId: agent.id, OR: [{ agencyId: null }, { agencyId: { not: agency.id } }] },
+      data: { agencyId: agency.id },
+    });
+    if (count > 0) {
+      await this.record(agentUserId, { agencyId: agency.id, agentProfileId: agent.id, listingId, status: 'LISTING_ASSIGNED' });
+      await this.notify(listing.ownerProfile.userId, 'LISTING_AGENCY_ASSIGNED', 'Your listing is now handled by an agency', `${agent.displayName} has put your listing "${listing.title}" under ${agency.name}.`, { listingId, agencyId: agency.id, agentProfileId: agent.id });
+    }
+    return { listingId, agencyId: agency.id, assigned: true as const };
+  }
+
+  /** The agent takes the listing back out of the agency (the owner is told). */
+  async unassignListing(agentUserId: string, listingId: string) {
+    const agent = await this.agents.requireAgentProfile(agentUserId);
+    const listing = await this.prisma.propertyListing.findFirst({ where: { id: listingId, agentProfileId: agent.id }, select: { id: true, title: true, agencyId: true, agency: { select: { name: true } }, ownerProfile: { select: { userId: true } } } });
+    if (!listing) throw new NotFoundException('Listing not found.');
+    if (!listing.agencyId) return { listingId, assigned: false as const }; // idempotent
+    const { count } = await this.prisma.propertyListing.updateMany({ where: { id: listingId, agentProfileId: agent.id, agencyId: listing.agencyId }, data: { agencyId: null } });
+    if (count > 0) {
+      await this.record(agentUserId, { agencyId: listing.agencyId, agentProfileId: agent.id, listingId, status: 'LISTING_UNASSIGNED' });
+      await this.notify(listing.ownerProfile.userId, 'LISTING_AGENCY_UNASSIGNED', 'Your listing is no longer under an agency', `${agent.displayName} has taken your listing "${listing.title}" out of ${listing.agency?.name ?? 'the agency'}.`, { listingId, agentProfileId: agent.id });
+    }
+    return { listingId, assigned: false as const };
   }
 }

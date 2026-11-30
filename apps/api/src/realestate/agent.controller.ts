@@ -133,6 +133,16 @@ export class AgentController {
     return this.agencyMembers.decline(u.userId, id);
   }
 
+  // ---- put one of my listings under my agency, or take it back out (the owner is told either way) ----
+  @Post('listings/:id/agency')
+  assignListingToAgency(@CurrentUser() u: AuthContext, @Param('id') id: string) {
+    return this.agencyMembers.assignListing(u.userId, id);
+  }
+  @Delete('listings/:id/agency')
+  unassignListingFromAgency(@CurrentUser() u: AuthContext, @Param('id') id: string) {
+    return this.agencyMembers.unassignListing(u.userId, id);
+  }
+
   // ---- assignments ----
   @Get('assignments')
   assignments(@CurrentUser() u: AuthContext, @Query('status') status?: string) {
