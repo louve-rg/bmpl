@@ -1,0 +1,19 @@
+import type { ApiClient } from './http';
+import type { JobSummary, JobView, LegAction, LegJob } from './driver-legs';
+
+/** Thin typed wrappers over the existing driver routes. No new endpoints. */
+export function driverApi(api: Pick<ApiClient, 'get' | 'post'>) {
+  return {
+    list: (view: JobView) => api.get<JobSummary[]>(`/driver/jobs?scope=${view}`),
+    counts: () => api.get<Record<JobView, number>>('/driver/jobs/counts'),
+    leg: (id: string) => api.get<LegJob>(`/driver/shipping-jobs/${id}`),
+    ownCode: (id: string) =>
+      api.get<{ kind: string; code: string | null; attempts: number }>(`/driver/shipping-jobs/${id}/code`),
+    act: (id: string, action: LegAction['path'], body: Record<string, string> = {}) =>
+      api.post<unknown>(`/driver/shipping-jobs/${id}/${action}`, body),
+    decline: (id: string, reason: string) =>
+      api.post<unknown>(`/driver/shipping-jobs/${id}/decline`, { reason }),
+    reportIssue: (id: string, reason: string) =>
+      api.post<unknown>(`/driver/shipping-jobs/${id}/report-issue`, { reason }),
+  };
+}

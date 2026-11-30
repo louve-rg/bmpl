@@ -32,12 +32,12 @@ afterEach(() => {
   container = null;
 });
 
-function mount(legKind: 'FIRST_MILE' | 'LINE_HAUL' | 'LAST_MILE' = 'LAST_MILE') {
+function mount(legKind: 'FIRST_MILE' | 'LINE_HAUL' | 'LAST_MILE' | 'DIRECT' = 'LAST_MILE', stranded = false) {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
   act(() => {
-    root!.render(<ExceptionRecovery legId="leg_1" legKind={legKind} onResolved={onResolved} />);
+    root!.render(<ExceptionRecovery legId="leg_1" legKind={legKind} stranded={stranded} onResolved={onResolved} />);
   });
   return container;
 }
@@ -198,5 +198,74 @@ describe('ExceptionRecovery — both resolutions reachable', () => {
     expect(findButton(el, 'Resume')).toBeTruthy();
     expect(findButton(el, 'Release driver')).toBeTruthy();
     expect(apiPost).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * WORKER-HUB-LEG-ADMIN-GAPS: `POST legs/:id/recover-stranded` (MDF-1074) had
+ * zero UI callers — a leg left EXCEPTION after its own shipment was already
+ * returned/rerouted had no button anywhere. These tests prove the third
+ * action reaches the real endpoint, never RESUME/RELEASE_DRIVER (both of
+ * which the server refuses outright in this exact state), and surfaces a
+ * refusal verbatim exactly like the other two resolutions.
+ */
+describe('ExceptionRecovery — stranded leg offers only Recover', () => {
+  it('offers only Recover for a stranded leg, never Resume or Release driver', () => {
+    const el = mount('LAST_MILE', true);
+    expect(findButton(el, 'Recover this leg')).toBeTruthy();
+    expect(findButton(el, 'Resume')).toBeFalsy();
+    expect(findButton(el, 'Release driver')).toBeFalsy();
+  });
+
+  it('explains why before the operator commits to anything', () => {
+    const el = mount('LAST_MILE', true);
+    expect(el.textContent).toContain('already resolved another way');
+  });
+
+  it('RECOVER_STRANDED calls recover-stranded with the note, then reports success and reloads', async () => {
+    const el = mount('LAST_MILE', true);
+    await clickAndFlush(findButton(el, 'Recover this leg')!);
+
+    setValue(el.querySelector('textarea')!, 'Shipment was returned; releasing this leg.');
+
+    apiPost.mockResolvedValueOnce({ alreadyRecovered: false });
+    await clickAndFlush(findButton(el, 'Recover leg')!);
+
+    expect(apiPost).toHaveBeenCalledWith('/admin/logistics/legs/leg_1/recover-stranded', {
+      note: 'Shipment was returned; releasing this leg.',
+    });
+    expect(el.textContent).toContain('Leg recovered');
+    expect(onResolved).toHaveBeenCalledTimes(1);
+  });
+
+  it('the Recover submit button stays disabled until a note of at least 4 characters is entered', async () => {
+    const el = mount('LAST_MILE', true);
+    await clickAndFlush(findButton(el, 'Recover this leg')!);
+
+    const submit = findButton(el, 'Recover leg')!;
+    expect(submit.hasAttribute('disabled')).toBe(true);
+
+    setValue(el.querySelector('textarea')!, 'ok');
+    expect(findButton(el, 'Recover leg')!.hasAttribute('disabled')).toBe(true);
+
+    setValue(el.querySelector('textarea')!, 'Shipment already returned.');
+    expect(findButton(el, 'Recover leg')!.hasAttribute('disabled')).toBe(false);
+    expect(apiPost).not.toHaveBeenCalled();
+  });
+
+  it('surfaces the server refusal verbatim for a recover-stranded attempt', async () => {
+    const el = mount('LAST_MILE', true);
+    await clickAndFlush(findButton(el, 'Recover this leg')!);
+    setValue(el.querySelector('textarea')!, 'Trying to recover.');
+
+    apiPost.mockRejectedValueOnce({
+      status: 400,
+      message: 'This leg is not in exception, so there is nothing to recover.',
+    });
+    await clickAndFlush(findButton(el, 'Recover leg')!);
+
+    expect(el.textContent).toContain('This leg is not in exception, so there is nothing to recover.');
+    expect(el.textContent).not.toContain('Leg recovered');
+    expect(onResolved).not.toHaveBeenCalled();
   });
 });

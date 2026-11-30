@@ -92,6 +92,7 @@ export function reportIssueState(status: string, reportedThisSession: boolean): 
  * — it is one of the controls this rule exists to stop offering, not an
  * exception to it.
  */
+/** SUPERSEDED: the canonical copy is in @bmpl/shared (driver-leg-actions.ts). Switch to importing it; do not keep the two in step. */
 export function isExceptionBlocked(job: { legStatus?: string | null }): boolean {
   return job.legStatus === 'EXCEPTION';
 }
@@ -122,6 +123,7 @@ export function isExceptionBlocked(job: { legStatus?: string | null }): boolean 
  * it was: that is the final door delivery, where the RECIPIENT holds
  * their own delivery code and asking them for it is correct.
  */
+/** SUPERSEDED: the canonical copy is in @bmpl/shared (driver-leg-actions.ts). Switch to importing it; do not keep the two in step. */
 export function showsOwnHandoffCode(jobKind: string, status: string): boolean {
   return (jobKind === 'FIRST_MILE' && status === 'ARRIVING') || (jobKind === 'LAST_MILE' && status === 'DRIVER_ACCEPTED');
 }

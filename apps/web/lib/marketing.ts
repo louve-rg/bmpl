@@ -285,7 +285,6 @@ export interface CreatePromotionInput {
   subtitle?: string | null;
   description?: string | null;
   campaignId?: string | null;
-  priority?: number;
   startAt?: string | null;
   endAt?: string | null;
   timezone?: string | null;
@@ -298,7 +297,6 @@ export interface UpdatePromotionInput {
   subtitle?: string | null;
   description?: string | null;
   campaignId?: string | null;
-  priority?: number;
   startAt?: string | null;
   endAt?: string | null;
   timezone?: string | null;

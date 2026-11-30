@@ -703,23 +703,31 @@ describe('ShipmentOpsPage — per-leg carrier scheduling wiring (MDF-318, requir
  * read-only-inspection-plus-assignment slice, built against the existing
  * `POST legs/:id/operator` (its shape does not move under D1-D4, only the
  * internal eligibility guarantee does).
+ *
+ * WORKER-HUB-LEG-ADMIN-GAPS: the picker was rewired from the old unfiltered
+ * `/admin/logistics/providers` list to `GET legs/:id/eligible-operators` —
+ * mirroring `LegAssignModal.tsx`'s own eligible/excluded split exactly
+ * (god's own instruction, 2026-11-29): the dropdown offers only eligible
+ * carriers, every other one moves to a "not listed, and why" disclosure,
+ * never a disabled option sitting inside the pickable list.
  */
 describe('ShipmentOpsPage — carrier operator assignment (MDF-500)', () => {
-  const PROVIDERS = [
-    { id: 'prov_1', businessName: 'Tropic Air', isActive: true, isTest: false },
-    { id: 'prov_2', businessName: 'Maya Island Air', isActive: true, isTest: false },
-    { id: 'prov_3', businessName: 'Retired Carrier', isActive: false, isTest: false },
-    { id: 'prov_4', businessName: 'Sim Carrier', isActive: true, isTest: true },
+  const ELIGIBILITY = [
+    { providerProfileId: 'prov_1', businessName: 'Tropic Air', eligible: true, reasons: [] },
+    { providerProfileId: 'prov_2', businessName: 'Maya Island Air', eligible: true, reasons: [] },
+    { providerProfileId: 'prov_3', businessName: 'Retired Carrier', eligible: false, reasons: ['carrier deactivated'] },
+    { providerProfileId: 'prov_4', businessName: 'Sim Carrier', eligible: false, reasons: ['a test carrier cannot operate a real customer shipment'] },
+    { providerProfileId: 'prov_5', businessName: 'Unapproved Carrier', eligible: false, reasons: ['shipping provider role not approved'] },
   ];
 
-  function stubFetchWithProviders(adminPermissions: string[], shipment: unknown = SHIPMENT) {
+  function stubFetchWithEligibility(adminPermissions: string[], shipment: unknown = SHIPMENT, eligibility: unknown = ELIGIBILITY) {
     const posted: Array<{ url: string; body: unknown }> = [];
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
         if (url.includes('/api/me')) return jsonResponse(200, { adminPermissions });
-        if (url.includes('/api/admin/logistics/providers')) return jsonResponse(200, PROVIDERS);
+        if (url.includes('/api/admin/logistics/legs/leg_1/eligible-operators')) return jsonResponse(200, eligibility);
         if (url.includes('/api/admin/logistics/legs/leg_1/operator') && init?.method === 'POST') {
           posted.push({ url, body: init.body ? JSON.parse(String(init.body)) : null });
           return jsonResponse(200, { legId: 'leg_1', operatedByProviderId: JSON.parse(String(init.body)).providerProfileId });
@@ -733,8 +741,15 @@ describe('ShipmentOpsPage — carrier operator assignment (MDF-500)', () => {
     return posted;
   }
 
+  async function flushEligibilityFetch() {
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  }
+
   it('shows "Not assigned" for a line-haul leg with no operator yet', async () => {
-    stubFetchWithProviders(['logistics.read']);
+    stubFetchWithEligibility(['logistics.read']);
     await mount();
 
     expect(document.body.textContent).toContain('Not assigned');
@@ -743,7 +758,7 @@ describe('ShipmentOpsPage — carrier operator assignment (MDF-500)', () => {
   it('shows the resolved carrier name, not a bare id, once one is assigned', async () => {
     // A name distinct from the fixture's free-text leg.carrier ("Tropic Air")
     // so this assertion cannot pass on the pre-existing field by accident.
-    stubFetchWithProviders(['logistics.read'], {
+    stubFetchWithEligibility(['logistics.read'], {
       ...SHIPMENT,
       legs: [{ ...SHIPMENT.legs[0], operatedByProviderId: 'prov_1', operatorName: 'Really Reliable Air' }],
     });
@@ -753,39 +768,82 @@ describe('ShipmentOpsPage — carrier operator assignment (MDF-500)', () => {
     expect(document.body.textContent).not.toMatch(/Not assigned/);
   });
 
-  it('a logistics.read-only viewer sees the assignment but not the control to change it', async () => {
-    stubFetchWithProviders(['logistics.read']);
+  it('a logistics.read-only viewer sees the assignment but not the control to change it, and never requests eligible-operators (that route needs logistics.operate)', async () => {
+    const requested: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        requested.push(url);
+        if (url.includes('/api/me')) return jsonResponse(200, { adminPermissions: ['logistics.read'] });
+        if (url.includes('/api/admin/logistics/shipments/SHP-1001')) return jsonResponse(200, SHIPMENT);
+        return jsonResponse(404, { message: 'not mocked: ' + url });
+      }),
+    );
     await mount();
+    await flushEligibilityFetch();
 
     expect(document.body.textContent).toMatch(/Not assigned/);
     expect(buttonTexts()).not.toContain('Assign');
     expect(document.body.querySelector('select#op-leg_1')).toBeNull();
+    expect(requested.some((u) => u.includes('eligible-operators'))).toBe(false);
   });
 
-  it('a logistics.operate holder sees every carrier, with the eligible ones pickable and the ineligible ones disabled and named why (MDF-520, D4)', async () => {
-    stubFetchWithProviders(['logistics.operate']);
+  it('a logistics.operate holder sees only the eligible carriers in the picker, never a disabled one mixed in', async () => {
+    stubFetchWithEligibility(['logistics.operate']);
     await mount();
+    await flushEligibilityFetch();
 
     const select = document.body.querySelector('select#op-leg_1') as HTMLSelectElement;
-    const options = Array.from(select.options);
-    const byLabel = (text: string) => options.find((o) => o.textContent === text);
+    const labels = Array.from(select.options).map((o) => o.textContent);
 
-    expect(byLabel('Tropic Air')?.disabled).toBe(false);
-    expect(byLabel('Maya Island Air')?.disabled).toBe(false);
+    expect(labels).toEqual(['— none —', 'Tropic Air', 'Maya Island Air']);
+    expect(Array.from(select.options).every((o) => !o.disabled)).toBe(true);
+  });
 
-    // Ineligible carriers stay IN the list -- an admin who omits one from the
-    // dropdown cannot tell "deactivated" from "never existed" -- but each is
-    // disabled and labelled with the specific gate it fails, mirroring
-    // assertOperableProvider (apps/api) rather than a flat "not eligible".
-    const retired = byLabel('Retired Carrier — deactivated');
-    expect(retired?.disabled).toBe(true);
-    const sim = byLabel('Sim Carrier — a simulation-only carrier');
-    expect(sim?.disabled).toBe(true);
+  it('names every ineligible carrier and its own reason in a disclosure below the picker, including the role-approval gate the old client-side check could never see (MDF-520, D4)', async () => {
+    stubFetchWithEligibility(['logistics.operate']);
+    await mount();
+    await flushEligibilityFetch();
+
+    const disclosure = Array.from(document.body.querySelectorAll('details')).find((d) => d.textContent?.includes('not listed, and why'))!;
+    expect(disclosure).toBeTruthy();
+    expect(disclosure.textContent).toContain('3 carriers not listed, and why');
+    expect(disclosure.textContent).toContain('Retired Carrier');
+    expect(disclosure.textContent).toContain('carrier deactivated');
+    expect(disclosure.textContent).toContain('Sim Carrier');
+    expect(disclosure.textContent).toContain('a test carrier cannot operate a real customer shipment');
+    // The one gate the old `/admin/logistics/providers`-based picker could
+    // never check client-side at all (its own prior comment said so) —
+    // eligible-operators reports it, so this screen now surfaces it too.
+    expect(disclosure.textContent).toContain('Unapproved Carrier');
+    expect(disclosure.textContent).toContain('shipping provider role not approved');
+  });
+
+  it('keeps the carrier already operating this leg selectable even once it has become ineligible, instead of dropping it from the picker', async () => {
+    stubFetchWithEligibility(
+      ['logistics.operate'],
+      { ...SHIPMENT, legs: [{ ...SHIPMENT.legs[0], operatedByProviderId: 'prov_3', operatorName: 'Retired Carrier' }] },
+    );
+    await mount();
+    await flushEligibilityFetch();
+
+    const select = document.body.querySelector('select#op-leg_1') as HTMLSelectElement;
+    const labels = Array.from(select.options).map((o) => o.textContent);
+    expect(labels).toContain('Retired Carrier');
+    expect(select.value).toBe('prov_3');
+
+    // Still named in the disclosure too -- being the current operator does
+    // not erase the reason it is otherwise ineligible.
+    const disclosure = Array.from(document.body.querySelectorAll('details')).find((d) => d.textContent?.includes('not listed, and why'))!;
+    expect(disclosure.textContent).toContain('Sim Carrier');
+    expect(disclosure.textContent).not.toContain('Retired Carrier');
   });
 
   it('assigning posts the picked providerProfileId and reloads', async () => {
-    const posted = stubFetchWithProviders(['logistics.operate']);
+    const posted = stubFetchWithEligibility(['logistics.operate']);
     await mount();
+    await flushEligibilityFetch();
 
     const select = document.body.querySelector('select#op-leg_1') as HTMLSelectElement;
     await act(async () => {
@@ -806,11 +864,12 @@ describe('ShipmentOpsPage — carrier operator assignment (MDF-500)', () => {
   });
 
   it('picking "— none —" on an already-assigned leg clears the operator (providerProfileId: null)', async () => {
-    const posted = stubFetchWithProviders(['logistics.operate'], {
+    const posted = stubFetchWithEligibility(['logistics.operate'], {
       ...SHIPMENT,
       legs: [{ ...SHIPMENT.legs[0], operatedByProviderId: 'prov_1', operatorName: 'Tropic Air' }],
     });
     await mount();
+    await flushEligibilityFetch();
 
     const select = document.body.querySelector('select#op-leg_1') as HTMLSelectElement;
     await act(async () => {
@@ -835,7 +894,7 @@ describe('ShipmentOpsPage — carrier operator assignment (MDF-500)', () => {
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
         if (url.includes('/api/me')) return jsonResponse(200, { adminPermissions: ['logistics.operate'] });
-        if (url.includes('/api/admin/logistics/providers')) return jsonResponse(200, PROVIDERS);
+        if (url.includes('/api/admin/logistics/legs/leg_1/eligible-operators')) return jsonResponse(200, ELIGIBILITY);
         if (url.includes('/api/admin/logistics/legs/leg_1/operator') && init?.method === 'POST') {
           return jsonResponse(400, { message: 'That carrier is not an approved shipping provider.' });
         }
@@ -844,6 +903,7 @@ describe('ShipmentOpsPage — carrier operator assignment (MDF-500)', () => {
       }),
     );
     await mount();
+    await flushEligibilityFetch();
 
     const select = document.body.querySelector('select#op-leg_1') as HTMLSelectElement;
     await act(async () => {
@@ -862,7 +922,7 @@ describe('ShipmentOpsPage — carrier operator assignment (MDF-500)', () => {
   });
 
   it('does not show the carrier block for a non-line-haul leg', async () => {
-    stubFetchWithProviders(['logistics.operate'], {
+    stubFetchWithEligibility(['logistics.operate'], {
       ...SHIPMENT,
       legs: [{ ...SHIPMENT.legs[0], kind: 'LAST_MILE' as const }],
     });
@@ -873,7 +933,7 @@ describe('ShipmentOpsPage — carrier operator assignment (MDF-500)', () => {
   });
 
   it('does not show the carrier block once the leg is COMPLETED', async () => {
-    stubFetchWithProviders(['logistics.operate'], {
+    stubFetchWithEligibility(['logistics.operate'], {
       ...SHIPMENT,
       legs: [{ ...SHIPMENT.legs[0], status: 'COMPLETED', completedAt: '2026-10-01T10:00:00.000Z' }],
     });
@@ -1388,5 +1448,207 @@ describe('ShipmentOpsPage — leg badge reads through legState() (P2-SHIPMENT-PA
 
     expect(document.body.textContent).toContain('Moving');
     expect(document.body.textContent).not.toMatch(/no driver/i);
+  });
+});
+
+/**
+ * WORKER-HUB-LEG-ADMIN-GAPS: `POST legs/:id/start` had zero UI callers
+ * anywhere (confirmed in `docs/GAP-LEDGER-SHIPPING.md`, section 4) — the
+ * admin desk's own way to start a FIRST_MILE/LAST_MILE/DIRECT leg
+ * (`ShipmentService.startLeg`) without going through the driver app.
+ * Distinct from `depart`: each leg kind refuses the other's transition
+ * outright (`startLeg` throws on LINE_HAUL, `departLeg` throws on anything
+ * else), so this is a genuinely separate control, not a third mode of the
+ * existing depart/arrive/handoff block.
+ */
+describe('ShipmentOpsPage — starting a courier leg from the admin desk (WORKER-HUB-LEG-ADMIN-GAPS, item 3)', () => {
+  // `courier` isn't on the base SHIPMENT fixture's leg (it only carries
+  // fields every existing test needed), so this local helper's overrides
+  // stay loosely typed rather than widening the shared fixture's own shape.
+  function legOf(overrides: Record<string, unknown> = {}) {
+    return { ...SHIPMENT.legs[0], kind: 'FIRST_MILE' as const, ...overrides };
+  }
+
+  it('an operator sees "Mark picked up" on a READY courier leg with no driver assigned', async () => {
+    stubFetch(['logistics.operate']);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/me')) return jsonResponse(200, { adminPermissions: ['logistics.operate'] });
+        if (url.includes('/api/admin/logistics/shipments/SHP-1001')) {
+          return jsonResponse(200, { ...SHIPMENT, legs: [legOf({ status: 'READY' })] });
+        }
+        return jsonResponse(404, { message: 'not mocked: ' + url });
+      }),
+    );
+    await mount();
+
+    expect(buttonTexts()).toContain('Mark picked up');
+  });
+
+  it('a read-only viewer never sees "Mark picked up", even on the same leg', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/me')) return jsonResponse(200, { adminPermissions: ['logistics.read'] });
+        if (url.includes('/api/admin/logistics/shipments/SHP-1001')) {
+          return jsonResponse(200, { ...SHIPMENT, legs: [legOf({ status: 'READY' })] });
+        }
+        return jsonResponse(404, { message: 'not mocked: ' + url });
+      }),
+    );
+    await mount();
+
+    expect(buttonTexts()).not.toContain('Mark picked up');
+  });
+
+  it('hides "Mark picked up" once a driver is already assigned to the leg — startLeg refuses an ops account that is not that driver', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/me')) return jsonResponse(200, { adminPermissions: ['logistics.operate'] });
+        if (url.includes('/api/admin/logistics/shipments/SHP-1001')) {
+          return jsonResponse(200, { ...SHIPMENT, legs: [legOf({ status: 'READY', courier: { displayName: 'Jordan Reyes' } })] });
+        }
+        return jsonResponse(404, { message: 'not mocked: ' + url });
+      }),
+    );
+    await mount();
+
+    expect(buttonTexts()).not.toContain('Mark picked up');
+  });
+
+  it('never offers "Mark picked up" for a LINE_HAUL leg — that kind starts only through depart', async () => {
+    stubFetch(['logistics.operate']);
+    await mount();
+
+    expect(buttonTexts()).not.toContain('Mark picked up');
+    expect(buttonTexts()).toContain('Mark departed');
+  });
+
+  it('hides the control once the leg has left READY', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/me')) return jsonResponse(200, { adminPermissions: ['logistics.operate'] });
+        if (url.includes('/api/admin/logistics/shipments/SHP-1001')) {
+          return jsonResponse(200, { ...SHIPMENT, legs: [legOf({ status: 'IN_PROGRESS', startedAt: '2026-11-20T10:00:00Z' })] });
+        }
+        return jsonResponse(404, { message: 'not mocked: ' + url });
+      }),
+    );
+    await mount();
+
+    expect(buttonTexts()).not.toContain('Mark picked up');
+  });
+
+  it('clicking "Mark picked up" calls POST legs/:id/start and reloads, surfacing a refusal verbatim', async () => {
+    const posted: Array<{ url: string; body: unknown }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/api/me')) return jsonResponse(200, { adminPermissions: ['logistics.operate'] });
+        if (url.includes('/api/admin/logistics/legs/leg_1/start') && init?.method === 'POST') {
+          posted.push({ url, body: init.body ? JSON.parse(String(init.body)) : null });
+          return jsonResponse(400, { message: 'You are not the courier assigned to this leg.' });
+        }
+        if (url.includes('/api/admin/logistics/shipments/SHP-1001') && (!init?.method || init.method === 'GET')) {
+          return jsonResponse(200, { ...SHIPMENT, legs: [legOf({ status: 'READY' })] });
+        }
+        return jsonResponse(404, { message: 'not mocked: ' + url });
+      }),
+    );
+    await mount();
+
+    const btn = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Mark picked up')!;
+    await act(async () => {
+      btn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(posted).toHaveLength(1);
+    expect(document.body.textContent).toContain('You are not the courier assigned to this leg.');
+  });
+});
+
+/**
+ * WORKER-HUB-LEG-ADMIN-GAPS, item 1: `POST legs/:id/recover-stranded`
+ * (MDF-1074) had zero UI callers — a leg left EXCEPTION after its own
+ * shipment was already resolved another way (returned/rerouted) had no
+ * button anywhere, because `resolve-exception` correctly refuses BOTH its
+ * resolutions for exactly this leg. This asserts only the wiring on this
+ * page (which panel shows, and when) — the recovery action's own behaviour
+ * is covered in full by ExceptionRecovery.test.tsx's "stranded leg" suite.
+ */
+describe('ShipmentOpsPage — stranded-leg recovery wiring (WORKER-HUB-LEG-ADMIN-GAPS, item 1)', () => {
+  function strandedShipment(status: 'RETURNED' | 'REROUTED') {
+    return {
+      ...SHIPMENT,
+      status,
+      statusLabel: status === 'RETURNED' ? 'Returned to sender' : 'Rerouted',
+      exceptionReason: 'Recipient refused delivery.',
+      legs: [{ ...SHIPMENT.legs[0], status: 'EXCEPTION', exceptionReason: 'Recipient refused delivery.' }],
+    };
+  }
+
+  function stubShipment(shipment: unknown, adminPermissions = ['logistics.operate']) {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/me')) return jsonResponse(200, { adminPermissions });
+        if (url.includes('/api/admin/logistics/shipments/SHP-1001')) return jsonResponse(200, shipment);
+        return jsonResponse(404, { message: 'not mocked: ' + url });
+      }),
+    );
+  }
+
+  it('shows "Recover this leg" and hides Return to sender/Reroute once the shipment already reads RETURNED — previously this left NO button at all', async () => {
+    stubShipment(strandedShipment('RETURNED'));
+    await mount();
+
+    const texts = buttonTexts();
+    expect(texts).toContain('Recover this leg');
+    expect(texts).not.toContain('Return to sender');
+    expect(texts).not.toContain('Reroute to a new address');
+    expect(texts).not.toContain('Resume');
+    expect(texts).not.toContain('Release driver');
+  });
+
+  it('shows the same recovery trigger once the shipment reads REROUTED', async () => {
+    stubShipment(strandedShipment('REROUTED'));
+    await mount();
+
+    expect(buttonTexts()).toContain('Recover this leg');
+  });
+
+  it('a read-only viewer sees no recovery trigger on a stranded leg', async () => {
+    stubShipment(strandedShipment('RETURNED'), ['logistics.read']);
+    await mount();
+
+    expect(buttonTexts()).not.toContain('Recover this leg');
+  });
+
+  it('shows the ordinary Resume/Release-driver and Return/Reroute panels when the leg is EXCEPTION but the shipment is not stranded', async () => {
+    stubShipment({
+      ...SHIPMENT,
+      status: 'EXCEPTION',
+      statusLabel: 'Needs attention',
+      exceptionReason: 'Recipient refused delivery.',
+      legs: [{ ...SHIPMENT.legs[0], status: 'EXCEPTION', exceptionReason: 'Recipient refused delivery.' }],
+    });
+    await mount();
+
+    const texts = buttonTexts();
+    expect(texts).toContain('Resume');
+    expect(texts).toContain('Return to sender');
+    expect(texts).not.toContain('Recover this leg');
   });
 });
