@@ -497,13 +497,13 @@ export class PropertiesService {
     return this.managedDetail(actor, listingId);
   }
 
-  /**
+/**
    * Owner ends an assignment (MDF-1306): a PENDING invite is withdrawn, an ACCEPTED agent is removed and the
    * listing returns to the owner. Mirrors assignAgent's standing: owner-only, and no publishable check, so an
    * owner can always end the relationship, even when the owner or the agent is suspended (the stuck case).
    * Open viewings and enquiries are neither blocked on nor cancelled: they hang off the listing, not the agent,
    * and the owner always has manage access, so they fall to the owner.
-   */
+ */
   async revokeAssignment(actor: Actor, listingId: string, assignmentId: string, dto: RevokeAssignmentInput) {
     const ctx = await this.requireManageable(actor, listingId);
     if (ctx.role !== 'OWNER') throw new ForbiddenException('Only the listing owner can revoke an agent.');
