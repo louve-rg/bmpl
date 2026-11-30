@@ -5,12 +5,20 @@ import { Footer } from '../../../../components/landing/Footer';
 import { serverGetSafe } from '../../../../lib/server-api';
 import { Badge, Breadcrumbs, Card } from '../../../../components/ui';
 import { PropertyGrid } from '../../../../components/realestate/PropertyCard';
+import { ProfileListingsPager } from '../../../../components/realestate/ProfileListingsPager';
+import { listingsView, parsePageParam, profilePath } from '../../../../lib/profile-listings';
 import { type AgencyPage, districtLabel } from '../../../../lib/realestate';
 
 export const dynamic = 'force-dynamic';
 
-export default async function AgencyPublicPage({ params }: { params: { slug: string } }) {
-  const res = await serverGetSafe<AgencyPage>(`/properties/agencies/${encodeURIComponent(params.slug)}`);
+export default async function AgencyPublicPage({
+  params,
+  searchParams,
+}: {
+  params: { slug: string };
+  searchParams: { page?: string | string[] };
+}) {
+  const res = await serverGetSafe<AgencyPage>(profilePath('agencies', params.slug, parsePageParam(searchParams.page)));
   if (!res.ok) {
     if (res.notFound) notFound();
     return (
@@ -26,7 +34,8 @@ export default async function AgencyPublicPage({ params }: { params: { slug: str
     );
   }
 
-  const { agency, listings } = res.data;
+  const { agency } = res.data;
+  const view = listingsView(res.data);
 
   return (
     <>
@@ -120,10 +129,11 @@ export default async function AgencyPublicPage({ params }: { params: { slug: str
           <section className="mt-10">
             <h2 className="mb-4 text-lg font-bold text-belize-navy">Listings</h2>
             <PropertyGrid
-              properties={listings}
+              properties={view.rows}
               emptyTitle="No active listings"
               emptyDescription="This agency has no published listings right now."
             />
+            <ProfileListingsPager kind="agencies" slug={params.slug} view={view} />
             <div className="mt-6">
               <Link href="/properties" className="text-sm font-medium text-belize-blue hover:underline">
                 ← Back to Real Estate
