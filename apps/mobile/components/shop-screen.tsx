@@ -144,6 +144,13 @@ export function ShopScreen() {
           accessibilityLabel="Search products"
           style={{ borderWidth: 1, borderColor: colors.border, borderRadius: 10, padding: 10, fontSize: 16 }}
         />
+        <Pressable
+          onPress={() => router.push('/cart' as never)}
+          accessibilityRole="button"
+          style={{ minHeight: 44, justifyContent: 'center', alignSelf: 'flex-end' }}
+        >
+          <Text style={{ color: colors.brand, fontWeight: '700' }}>View cart</Text>
+        </Pressable>
         {categories.length > 0 ? (
           <FlatList
             horizontal
