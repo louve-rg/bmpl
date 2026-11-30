@@ -61,8 +61,9 @@ export function AgencyTeam() {
       <div>
         <h2 className="bmpl-eyebrow">Your team</h2>
         <p className="text-sm text-slate-600">
-          Agents on your team show on your public agency page together with their published listings. An agent
-          joins only after accepting your invitation, and can leave at any time.
+          Agents on your team show on your public agency page. A listing shows there only when it is under the agency:
+          an agent joining does not move their existing listings across, so a new agency can have agents and no listings.
+          An agent joins only after accepting your invitation, and can leave at any time.
         </p>
       </div>
       {error && <Alert tone="error">{error}</Alert>}
