@@ -496,7 +496,6 @@ function toQuery(params: Record<string, string | number | boolean | undefined | 
 
 export const marketingApi = {
   /* ---- public serving ---- */
-  homepage: () => api.get<HomepageBundle>('/marketing/homepage'),
   placement: (placement: PromotionPlacementType, categoryId?: string) =>
     api.get<ServeCard[]>(`/marketing/placements/${placement}${toQuery({ categoryId })}`),
   publicPromotion: (id: string) => api.get<PromotionDetail>(`/marketing/promotions/${id}`),
