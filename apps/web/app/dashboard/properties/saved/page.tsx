@@ -5,6 +5,7 @@ import { type ApiError } from '../../../../lib/api';
 import { realEstateApi, type SavedProperty } from '../../../../lib/realestate';
 import { SavedSearches } from '../../../../components/realestate/SavedSearches';
 import { PropertyCard } from '../../../../components/realestate/PropertyCard';
+import { RecentlyViewed } from '../../../../components/realestate/RecentlyViewed';
 import { Alert, Badge, EmptyState, PageHeader, Spinner, ButtonLink } from '../../../../components/ui';
 
 export default function SavedPropertiesPage() {
@@ -58,6 +59,8 @@ export default function SavedPropertiesPage() {
           ))}
         </div>
       )}
+
+      <RecentlyViewed />
     </div>
   );
 }

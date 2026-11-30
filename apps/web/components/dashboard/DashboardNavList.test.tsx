@@ -525,6 +525,58 @@ describe('DashboardNavList — Terminal group (TERM-11)', () => {
   });
 });
 
+/** Viewing is activity too: the recently-viewed list lives on Saved Properties, so a seeker who only viewed must reach it. */
+describe('DashboardNavList — seeker group on recently viewed', () => {
+  const customer = [{ roleCode: 'CUSTOMER' as const, label: 'Customer', status: 'APPROVED', isSelectable: true }];
+  const driver = [...customer, { roleCode: 'DELIVERY_DRIVER' as const, label: 'Driver', status: 'APPROVED', isSelectable: true }];
+  const activity = (saved: string[], viewed: unknown[]) => (path: string) =>
+    path === '/property-seeker/saved/ids'
+      ? Promise.resolve({ listingIds: saved })
+      : path === '/property-seeker/recently-viewed'
+        ? Promise.resolve({ items: viewed })
+        : Promise.resolve([]);
+
+  // NOTE: kept ABOVE the MDF-1311 block on purpose. Its last test leaves the hook's module-level
+  // in-flight request pending forever, which every later test in this file would then share.
+  // Two sequential calls need more microtask turns than the shared mount() waits for.
+  const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+
+  it('viewed but saved nothing -> group shown; viewed nothing and saved nothing -> hidden (same account)', async () => {
+    apiGet.mockImplementation(activity([], [{ id: 'l1' }]));
+    const viewedOnly = await mount(meWith(driver));
+    await settle();
+    expect(viewedOnly.textContent).toMatch(/Saved Properties/);
+    act(() => root!.unmount());
+    viewedOnly.remove();
+    root = null;
+    container = null;
+
+    apiGet.mockImplementation(activity([], []));
+    const neither = await mount(meWith(driver));
+    await settle();
+    expect(neither.textContent).not.toMatch(/Saved Properties/);
+    expect(neither.textContent).toMatch(/Driver/);
+  });
+
+  it('the recently-viewed call is skipped when a saved property already shows the group', async () => {
+    apiGet.mockClear();
+    apiGet.mockImplementation(activity(['l1'], []));
+    await mount(meWith(customer));
+    expect(apiGet.mock.calls.map((c) => c[0])).not.toContain('/property-seeker/recently-viewed');
+  });
+
+  it('a failed recently-viewed call leaves the nav as it was', async () => {
+    apiGet.mockImplementation((path: string) =>
+      path === '/property-seeker/recently-viewed' ? Promise.reject({ status: 500 }) : Promise.resolve(path === '/property-seeker/saved/ids' ? { listingIds: [] } : []),
+    );
+    const c = await mount(meWith(driver));
+    await settle();
+    expect(c.textContent).not.toMatch(/Saved Properties/);
+    expect(c.textContent).toMatch(/Overview/);
+  });
+});
+
+
 /**
  * MDF-1311: the seeker Real Estate group (Saved Properties / My Inquiries / My
  * Viewings) is shown on ACTIVITY, not identity: CUSTOMER is held by every account,
@@ -586,3 +638,4 @@ describe('DashboardNavList — seeker Real Estate group (MDF-1311)', () => {
     expect(c.textContent).not.toMatch(/Saved Properties/);
   });
 });
+
