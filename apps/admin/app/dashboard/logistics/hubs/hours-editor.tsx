@@ -8,12 +8,23 @@ import { Alert, Button, Input, Select, Spinner, Textarea } from '../../../../com
 /**
  * A terminal's structured opening hours and date exceptions (BMPL-177/263).
  *
- * NO CONSUMER READS THESE ROWS YET (packages/shared/src/hub-hours.ts is a
- * pure, unwired resolver) — this screen is configuration only, and that is
- * the whole reason the empty state below says what it says. A day or date
- * with no row here is UNCONSTRAINED, not closed: the resolver's own
- * documented default treats "nothing configured" as open with no window to
- * report, specifically so that entering nothing changes nothing and a
+ * THESE ROWS ARE READ, NOT JUST WRITTEN. `LogisticsNetworkService.hubHoursStatus`
+ * / `hubHoursStatusBatch` (apps/api/src/shipping/logistics-network.service.ts,
+ * both composed from the same `packages/shared/src/hub-hours.ts` resolver)
+ * feed three real consumers: `ShipmentDispatchService` DEFERS a FIRST_MILE
+ * leg whose destination hub is closed at the projected arrival instant
+ * (shipment-dispatch.service.ts, BMPL-287) — that is a gate, not a display;
+ * the customer-facing terminal picker and an active shipment's journey view
+ * both show the same open/closed status to a customer choosing or tracking a
+ * terminal (apps/web/components/shipping/EndpointPicker.tsx,
+ * ShipmentJourney.tsx); and this screen's own "Right now" line below reads
+ * it too. Configuring a terminal's hours here is no longer configuration
+ * only — it can change which leg a dispatcher sees move today.
+ *
+ * None of that changes how an UNCONFIGURED day or date behaves: a day or
+ * date with no row here is still UNCONSTRAINED, not closed. The resolver's
+ * own documented default treats "nothing configured" as open with no window
+ * to report, specifically so that entering nothing changes nothing and a
  * terminal that has never had its hours touched behaves exactly as it does
  * today. Saying "Closed" for an empty slot would assert the opposite of
  * what the system actually does.
@@ -220,9 +231,11 @@ export function HubHoursEditor({ hubId, canManage }: { hubId: string; canManage:
 
       <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Weekly pattern</h3>
       <p className="mt-1 text-xs text-slate-500">
-        A day left unconfigured is unconstrained, not closed — nothing yet reads these hours to gate or warn about
-        anything, so a terminal with nothing set here behaves exactly as it does today. Saving replaces the whole
-        week: a day left out of the set below becomes unconfigured again, not closed.
+        A day left unconfigured is unconstrained, not closed — a terminal with nothing set here behaves exactly as
+        it does today. But a day that IS set here is read: dispatch defers a first-mile leg arriving while its
+        destination terminal is closed, and customers see this terminal&apos;s open/closed status when choosing or
+        tracking it. Saving replaces the whole week: a day left out of the set below becomes unconfigured again,
+        not closed.
       </p>
       <div className="mt-2 grid gap-2 sm:grid-cols-7">
         {DAY_LABELS.map((label, dayOfWeek) => {
