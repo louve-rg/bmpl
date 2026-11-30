@@ -71,8 +71,31 @@ The prefix tells you the audience, and therefore the guard you should expect:
 | `driver-<domain>.controller.ts` | Approved driver | `@Roles('DELIVERY_DRIVER')` |
 | `admin-<domain>.controller.ts` | Admin console | `@RequirePermission(...)` |
 
-A self-scoped read must filter by `user.userId` in the query — never fetch then
-compare in application code, and never trust an id from the request body.
+A self-scoped read must filter by `user.userId` in the query. This is the
+first and preferred form, and the codebase already has a clean model of it:
+`findFirst({ where: { id, enquirerId: userId } })`
+(`apps/api/src/realestate/property-enquiries.service.ts:81`).
+
+**Fetch-then-compare in application code is the second, permitted form — but
+only when both hold: the comparison runs before any return, and it lives in
+one shared private helper reused by every sibling route, never re-derived per
+route.** `customerDeliveryOrThrow`
+(`apps/api/src/dispatch/delivery-access.service.ts:25-29`) is the model to
+copy: one function backs `GET /:id`, `GET /:id/pin` and `GET /:id/proof`, so
+the PIN route's check cannot drift away from its siblings'. The danger was
+never the shape — it's the duplication. A comparison re-typed per route is one
+missing line from an authorization hole; the same comparison as a single
+reused function is not.
+
+Never trust an id from the request body, in either form.
+
+**This matters more than it looks on a `@Roles('CUSTOMER')` controller:**
+`CUSTOMER` is auto-granted and `APPROVED` on every account at signup, in the
+same transaction that creates the account
+(`packages/shared/src/roles.ts:68-76`,
+`apps/api/src/auth/auth.service.ts:66-68`) — so the role guard restricts
+nobody there. The handler's own ownership check **is** the authorization on
+those routes. Treat it accordingly, not as a style preference.
 
 ## 4. Validation
 
