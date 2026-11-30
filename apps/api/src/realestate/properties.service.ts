@@ -486,7 +486,9 @@ export class PropertiesService {
   async assignAgent(actor: Actor, listingId: string, dto: AssignAgentInput) {
     const ctx = await this.requireManageable(actor, listingId);
     if (ctx.role !== 'OWNER') throw new ForbiddenException('Only the listing owner can assign an agent.');
-    const agent = await this.prisma.realEstateAgentProfile.findUnique({ where: { id: dto.agentProfileId } });
+    const agent = await this.prisma.realEstateAgentProfile.findFirst({
+      where: dto.agentProfileId ? { id: dto.agentProfileId } : { slug: dto.agentSlug },
+    });
     if (!agent || agent.approvalStatus !== 'APPROVED' || !agent.isActive) throw new BadRequestException('That agent is not available for assignment.');
     if (dto.authorizationDocId) {
       const doc = await this.prisma.propertyDocument.findFirst({ where: { id: dto.authorizationDocId, listingId } });

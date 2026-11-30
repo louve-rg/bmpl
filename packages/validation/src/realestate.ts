@@ -159,8 +159,17 @@ export const propertyDocumentConfirmSchema = z.object({
 });
 export type PropertyDocumentConfirmInput = z.infer<typeof propertyDocumentConfirmSchema>;
 
-/** Owner assigns an approved agent to manage a listing. */
-export const assignAgentSchema = z.object({ agentProfileId: cuid, authorizationDocId: cuid.nullable().optional() });
+/**
+ * Owner assigns an approved agent to manage a listing, by profile id OR slug
+ * (exactly one) — same shape as `inviteAgencyAgentSchema` above. The id is
+ * only ever visible on the agent's own profile page; the public agent
+ * directory exposes the slug, which is the identifier an owner can actually
+ * find without asking the agent for it first.
+ */
+export const assignAgentSchema = z
+  .object({ agentProfileId: cuid.optional(), agentSlug: z.string().trim().min(1).max(160).optional(), authorizationDocId: cuid.nullable().optional() })
+  .strict()
+  .refine((v) => Number(!!v.agentProfileId) + Number(!!v.agentSlug) === 1, 'Give exactly one of agentProfileId or agentSlug.');
 export type AssignAgentInput = z.infer<typeof assignAgentSchema>;
 
 /** Owner ends an agent assignment (a PENDING invite or the ACCEPTED agent). */

@@ -375,6 +375,59 @@ describe('agent assignment + admin gating', () => {
     expect((await get(agent.cookies, `real-estate-agent/listings/${id}`)).status).toBe(200);
   });
 
+  it('assigns an agent by SLUG — the identifier the public directory actually exposes — exactly as assigning by id does', async () => {
+    const owner = await makeOwner();
+    const agent = await makeAgent();
+    const slug = (await ctx.prisma.realEstateAgentProfile.findUniqueOrThrow({ where: { id: agent.agentProfileId } })).slug;
+    const c = await post(owner.cookies, 'property-owner/listings', { purpose: 'FOR_RENT', propertyType: 'CONDO', title: `Assign by slug ${uniq()}`, description: 'A condo the owner wants an agent to manage on their behalf.', priceMinor: 200000, rentalPeriod: 'MONTH', district: 'BELIZE' });
+    const id = c.body.id;
+    expect((await post(owner.cookies, `property-owner/listings/${id}/assign-agent`, { agentSlug: slug })).status).toBe(201);
+    const asg = await get(agent.cookies, 'real-estate-agent/assignments');
+    expect(asg.body.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('refuses both agentProfileId and agentSlug together, and neither at all', async () => {
+    const owner = await makeOwner();
+    const agent = await makeAgent();
+    const c = await post(owner.cookies, 'property-owner/listings', { purpose: 'FOR_RENT', propertyType: 'CONDO', title: `Assign both ${uniq()}`, description: 'A condo the owner wants an agent to manage on their behalf.', priceMinor: 200000, rentalPeriod: 'MONTH', district: 'BELIZE' });
+    const id = c.body.id;
+    expect((await post(owner.cookies, `property-owner/listings/${id}/assign-agent`, { agentProfileId: agent.agentProfileId, agentSlug: 'whatever' })).status).toBe(400);
+    expect((await post(owner.cookies, `property-owner/listings/${id}/assign-agent`, {})).status).toBe(400);
+  });
+
+  it('refuses a bad agentProfileId and an equally bad agentSlug with the SAME status and message — a slug that resolves to nothing, or to an unapproved or inactive agent, must not become a softer door', async () => {
+    const owner = await makeOwner();
+    const c = await post(owner.cookies, 'property-owner/listings', { purpose: 'FOR_RENT', propertyType: 'CONDO', title: `Assign refused ${uniq()}`, description: 'A condo the owner wants an agent to manage on their behalf.', priceMinor: 200000, rentalPeriod: 'MONTH', district: 'BELIZE' });
+    const id = c.body.id;
+
+    // Nonexistent identifier, either shape.
+    const byBadId = await post(owner.cookies, `property-owner/listings/${id}/assign-agent`, { agentProfileId: 'cl0000000000000000000000' });
+    const byBadSlug = await post(owner.cookies, `property-owner/listings/${id}/assign-agent`, { agentSlug: `no-such-agent-${uniq()}` });
+    expect(byBadId.status).toBe(400);
+    expect(byBadSlug.status).toBe(400);
+    expect(byBadSlug.body.message).toEqual(byBadId.body.message);
+
+    // A real agent, but not APPROVED yet.
+    const pendingAgent = await makeAgent();
+    await ctx.prisma.realEstateAgentProfile.update({ where: { id: pendingAgent.agentProfileId }, data: { approvalStatus: 'PENDING' } });
+    const pendingSlug = (await ctx.prisma.realEstateAgentProfile.findUniqueOrThrow({ where: { id: pendingAgent.agentProfileId } })).slug;
+    const byPendingId = await post(owner.cookies, `property-owner/listings/${id}/assign-agent`, { agentProfileId: pendingAgent.agentProfileId });
+    const byPendingSlug = await post(owner.cookies, `property-owner/listings/${id}/assign-agent`, { agentSlug: pendingSlug });
+    expect(byPendingId.status).toBe(400);
+    expect(byPendingSlug.status).toBe(400);
+    expect(byPendingSlug.body.message).toEqual(byPendingId.body.message);
+
+    // A real, APPROVED agent, but deactivated.
+    const inactiveAgent = await makeAgent();
+    await ctx.prisma.realEstateAgentProfile.update({ where: { id: inactiveAgent.agentProfileId }, data: { isActive: false } });
+    const inactiveSlug = (await ctx.prisma.realEstateAgentProfile.findUniqueOrThrow({ where: { id: inactiveAgent.agentProfileId } })).slug;
+    const byInactiveId = await post(owner.cookies, `property-owner/listings/${id}/assign-agent`, { agentProfileId: inactiveAgent.agentProfileId });
+    const byInactiveSlug = await post(owner.cookies, `property-owner/listings/${id}/assign-agent`, { agentSlug: inactiveSlug });
+    expect(byInactiveId.status).toBe(400);
+    expect(byInactiveSlug.status).toBe(400);
+    expect(byInactiveSlug.body.message).toEqual(byInactiveId.body.message);
+  });
+
   it('gates admin moderation + property documents behind permissions', async () => {
     const owner = await makeOwner();
     const { id } = await publishListing(owner);
