@@ -117,6 +117,7 @@ interface EmployerListItem {
   industry: string | null;
   district: string | null;
   approvalStatus: string;
+  isTest: boolean;
   jobCount: number;
   createdAt: string;
 }
@@ -1155,6 +1156,31 @@ function EmployerDetailPanel({ id, onChanged, canModerate }: { id: string; onCha
     }
   }
 
+  // Flag/unflag this employer as a SIMULATION account. Same shape as the
+  // passenger-driver / provider toggles: a recorded reason (min 4 chars, the
+  // same floor those pages use), the server's refusal shown verbatim (e.g.
+  // "already has N job application(s)"), then a refresh. The endpoint answers
+  // with a minimal { id, companyName, isTest }, so the detail is re-read.
+  async function toggleTestMode() {
+    if (!detail) return;
+    const reason = window
+      .prompt(`Why is this employer ${detail.isTest ? 'leaving' : 'entering'} simulation mode? (recorded in the audit log)`)
+      ?.trim();
+    if (!reason || reason.length < 4) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.patch(`/admin/jobs/employers/${id}/test-mode`, { isTest: !detail.isTest, reason });
+      const fresh = await api.get<EmployerDetail>(`/admin/jobs/employers/${id}`);
+      setDetail(fresh);
+      onChanged(fresh);
+    } catch (err) {
+      setError((err as ApiError).message ?? 'Could not change test mode.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (state === 'loading') {
     return (
       <div className="flex items-center gap-2 rounded-bmpl-xl border border-slate-200 bg-white p-6 text-sm text-slate-500">
@@ -1194,6 +1220,7 @@ function EmployerDetailPanel({ id, onChanged, canModerate }: { id: string; onCha
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-base font-semibold text-belize-navy">{detail.companyName}</h2>
           <StatusBadge status={detail.approvalStatus} />
+          {detail.isTest && <Badge tone="neutral">Simulation</Badge>}
         </div>
         <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[color:var(--bmpl-text-muted-strong)]">
           {detail.industry && <span>{detail.industry}</span>}
@@ -1302,6 +1329,9 @@ function EmployerDetailPanel({ id, onChanged, canModerate }: { id: string; onCha
                 Suspend
               </Button>
             )}
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => void toggleTestMode()}>
+              {detail.isTest ? 'Make real' : 'Make simulation'}
+            </Button>
           </div>
         )}
       </div>
