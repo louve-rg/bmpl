@@ -10,6 +10,7 @@ import { Alert, Badge, Button, Card, Field, Input, PageHeader, Select, Spinner }
 import { ExceptionResolution } from '../../../../components/logistics/ExceptionResolution';
 import { ExceptionRecovery } from '../../../../components/logistics/ExceptionRecovery';
 import { LegAssignModal } from '../../../../components/logistics/LegAssignModal';
+import { ShipmentCancelPanel } from '../../../../components/logistics/ShipmentCancelPanel';
 import { AddressMapPreview } from '../../../../components/maps/AddressMapPreview';
 import type { MapPoint } from '../../../../lib/trip-map';
 import { legState } from '../../../../lib/leg-state';
@@ -209,6 +210,22 @@ function controlsFor(leg: Leg): { start: boolean; depart: boolean; arrive: boole
 const SCHEDULABLE_LEG_STATUSES = new Set(['PENDING', 'READY', 'IN_PROGRESS', 'EXCEPTION']);
 const canScheduleLeg = (leg: Leg) => leg.kind === 'LINE_HAUL' && SCHEDULABLE_LEG_STATUSES.has(leg.status);
 
+/**
+ * Mirrors `cancel()`'s own up-front refusal (shipment.service.ts:4509-4531)
+ * as a positive check, not "not finished yet" — a shipment already cancelled,
+ * delivered or sitting at a hub awaiting collection is refused unconditionally,
+ * for staff too, so offering the trigger there is a button guaranteed to be
+ * refused. Every other status (including a shipment already moving, custody
+ * already transferred) IS offered — that gap is the entire reason this
+ * control exists; the server's own staff bypass of the "already moving"
+ * refusal is what this trigger relies on, not re-derived here. The server's
+ * own guard is what actually enforces this; a drift between this list and
+ * that one surfaces through the real refusal message, same discipline as
+ * every other eligibility check on this page.
+ */
+const canOfferCancel = (s: Pick<Shipment, 'cancelledAt' | 'status'>) =>
+  s.cancelledAt == null && s.status !== 'DELIVERED' && s.status !== 'AWAITING_COLLECTION';
+
 export default function ShipmentOpsPage() {
   const params = useParams<{ reference: string }>();
   const reference = decodeURIComponent(String(params.reference ?? ''));
@@ -231,6 +248,7 @@ export default function ShipmentOpsPage() {
   const [operatorEligibility, setOperatorEligibility] = useState<Record<string, EligibleOperator[] | null | undefined>>({});
   const [operatorPick, setOperatorPick] = useState<Record<string, string>>({});
   const [assigning, setAssigning] = useState<{ legId: string; currentOperator: string | null } | null>(null);
+  const [cancelling, setCancelling] = useState(false);
 
   // Every control on this screen — depart/arrive, confirm handover, flag a
   // problem, record a hub collection — is drawn only for logistics.operate.
@@ -495,6 +513,26 @@ export default function ShipmentOpsPage() {
               className="mt-4"
             />
           </Card>
+
+          {/*
+           * MDF-SHIP-CANCEL: the only caller anywhere in apps/admin for
+           * `POST /admin/logistics/shipments/:id/cancel` — complete and
+           * tested on the API side, previously reachable from no screen at
+           * all, while the customer-facing product tells a sender whose
+           * shipment is already moving "Contact support to stop it." Gated
+           * on logistics.manage specifically (read off the route's own
+           * `@RequirePermission` decorator, not assumed from logistics.operate)
+           * so a caller without it never sees this trigger and the panel
+           * never mounts for them — fail closed, same as every stronger-tier
+           * control already on this page (ExceptionResolution's confirm step).
+           */}
+          {canManage && canOfferCancel(s) && (
+            <div className="flex justify-end">
+              <Button variant="outline" size="sm" onClick={() => setCancelling(true)}>
+                Cancel shipment
+              </Button>
+            </div>
+          )}
 
           {/* Ready to collect: the one thing no leg transition can close out. */}
           {s.status === 'AWAITING_COLLECTION' && (
@@ -982,6 +1020,19 @@ export default function ShipmentOpsPage() {
           onDone={() => {
             setAssigning(null);
             void load();
+          }}
+        />
+      )}
+
+      {cancelling && s && (
+        <ShipmentCancelPanel
+          shipmentId={s.id}
+          reference={s.reference}
+          custodyTransferred={s.custody.some((c) => c.fromHolder != null)}
+          onClose={() => setCancelling(false)}
+          onCancelled={async () => {
+            setCancelling(false);
+            await load();
           }}
         />
       )}

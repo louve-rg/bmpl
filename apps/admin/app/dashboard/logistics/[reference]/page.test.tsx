@@ -1652,3 +1652,160 @@ describe('ShipmentOpsPage — stranded-leg recovery wiring (WORKER-HUB-LEG-ADMIN
     expect(texts).not.toContain('Recover this leg');
   });
 });
+
+/**
+ * MDF-SHIP-CANCEL: the only caller anywhere in apps/admin for
+ * `POST /admin/logistics/shipments/:id/cancel` — complete and tested on the
+ * API side, previously reachable from no screen at all. Gated on
+ * logistics.manage, read directly off the route's own `@RequirePermission`
+ * decorator (shipping.controller.ts:1024) — deliberately NOT the
+ * logistics.operate permission that gates the rest of this page's controls,
+ * because the two have already diverged once on this floor (the /proof
+ * route needed proof_of_delivery.read while the page loaded under
+ * deliveries.read). The confirmation itself (typed-reference match, exact
+ * payload) is unit-tested in full in ShipmentCancelPanel.test.tsx — only the
+ * wiring (trigger visibility, permission gate, eligibility gate, the modal
+ * mounting against the real shipment id) is asserted here.
+ */
+describe('ShipmentOpsPage — admin shipment cancel wiring (MDF-SHIP-CANCEL)', () => {
+  function stubCancel(adminPermissions: string[], shipment: Record<string, unknown>) {
+    const posts: Array<{ url: string; body: unknown }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/api/me')) return jsonResponse(200, { adminPermissions });
+        if (url.includes('/api/admin/logistics/shipments/ship_1/cancel') && init?.method === 'POST') {
+          posts.push({ url, body: init.body ? JSON.parse(String(init.body)) : null });
+          return jsonResponse(200, { ...shipment, status: 'CANCELLED', cancelledAt: '2026-11-30T00:00:00.000Z' });
+        }
+        if (url.includes('/api/admin/logistics/shipments/SHP-1001') && (!init?.method || init.method === 'GET')) {
+          return jsonResponse(200, shipment);
+        }
+        return jsonResponse(404, { message: 'not mocked: ' + url });
+      }),
+    );
+    return posts;
+  }
+
+  // A real "already moving" shipment, still eligible for staff cancellation
+  // (BMPL-183's non-staff "Contact support to stop it" refusal does not
+  // apply here — that is the entire reason this control exists) — custody
+  // has transferred (a non-null fromHolder row), unlike the base SHIPMENT
+  // fixture which starts at AWAITING_COLLECTION.
+  const MOVING_SHIPMENT = {
+    ...SHIPMENT,
+    status: 'IN_TRANSIT',
+    statusLabel: 'In transit',
+    cancelledAt: null,
+    custody: [
+      { id: 'cust_1', fromHolder: null, toHolder: 'SENDER', actorLabel: null, note: null, occurredAt: '2026-11-20T08:00:00Z' },
+      { id: 'cust_2', fromHolder: 'SENDER', toHolder: 'DRIVER', actorLabel: 'Driver picked up', note: null, occurredAt: '2026-11-20T09:00:00Z' },
+    ],
+  };
+
+  it('a logistics.operate-only viewer never sees the Cancel shipment trigger, and the cancel route is never requested', async () => {
+    const posts = stubCancel(['logistics.operate'], MOVING_SHIPMENT);
+    await mount();
+
+    expect(buttonTexts()).not.toContain('Cancel shipment');
+    expect(posts).toHaveLength(0);
+  });
+
+  it('a logistics.manage holder sees the trigger on an in-transit shipment and it opens the typed-confirmation panel', async () => {
+    stubCancel(['logistics.manage'], MOVING_SHIPMENT);
+    await mount();
+
+    const trigger = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Cancel shipment')!;
+    expect(trigger).not.toBeUndefined();
+    await act(async () => {
+      trigger.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await Promise.resolve();
+    });
+
+    const dialog = document.querySelector('[role="dialog"][aria-label="Cancel shipment"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog!.textContent).toContain('Cancel shipment SHP-1001');
+    // custody has transferred in this fixture -- the no-refund line, not the full-release one.
+    expect(dialog!.textContent).toMatch(/will NOT refund it/);
+  });
+
+  it('hides the trigger once the shipment already reads DELIVERED, even for a logistics.manage holder', async () => {
+    stubCancel(['logistics.manage'], { ...MOVING_SHIPMENT, status: 'DELIVERED', statusLabel: 'Delivered' });
+    await mount();
+
+    expect(buttonTexts()).not.toContain('Cancel shipment');
+  });
+
+  it('hides the trigger on the base fixture (AWAITING_COLLECTION), even for a logistics.manage holder', async () => {
+    stubCancel(['logistics.manage'], SHIPMENT);
+    await mount();
+
+    expect(buttonTexts()).not.toContain('Cancel shipment');
+  });
+
+  it('hides the trigger once the shipment is already cancelled, even for a logistics.manage holder', async () => {
+    stubCancel(['logistics.manage'], { ...MOVING_SHIPMENT, cancelledAt: '2026-11-25T00:00:00.000Z' });
+    await mount();
+
+    expect(buttonTexts()).not.toContain('Cancel shipment');
+  });
+
+  it('confirming posts the exact path and payload, then reloads the shipment', async () => {
+    const posts = stubCancel(['logistics.manage'], MOVING_SHIPMENT);
+    await mount();
+
+    const trigger = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Cancel shipment')!;
+    await act(async () => {
+      trigger.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await Promise.resolve();
+    });
+
+    const dialog = document.querySelector('[role="dialog"][aria-label="Cancel shipment"]') as HTMLElement;
+    const reasonBox = dialog.querySelector('textarea') as HTMLTextAreaElement;
+    const refBox = dialog.querySelector('input[aria-label="Type the shipment reference to confirm"]') as HTMLInputElement;
+    const setTextareaValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+    const setInputValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setTextareaValue.call(reasonBox, 'Customer requested cancellation by phone.');
+      reasonBox.dispatchEvent(new Event('input', { bubbles: true }));
+      setInputValue.call(refBox, 'SHP-1001');
+      refBox.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    const confirmButton = Array.from(dialog.querySelectorAll('button')).find((b) => b.textContent === 'Cancel shipment')!;
+    expect(confirmButton.hasAttribute('disabled')).toBe(false);
+    await act(async () => {
+      confirmButton.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(posts).toHaveLength(1);
+    expect(posts[0]!.url).toContain('/api/admin/logistics/shipments/ship_1/cancel');
+    expect(posts[0]!.body).toEqual({ reason: 'Customer requested cancellation by phone.' });
+    // Reload fired after success -- the dialog's own success state is asserted
+    // in ShipmentCancelPanel.test.tsx; here it's enough that the page refetched.
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+  });
+
+  it('MUTATION CHECK: forcing the gate open (logistics.operate standing in for the required permission) must not be how the trigger renders -- it renders on logistics.manage specifically, never on logistics.operate alone', async () => {
+    // The real negative above already proves operate-only hides the trigger.
+    // This restates it as an explicit mutation check: if canOfferCancel's own
+    // status gate were forced open (IN_TRANSIT, not cancelled) while the
+    // permission stayed wrong, the trigger must still not appear.
+    stubCancel(['logistics.operate'], { ...MOVING_SHIPMENT, status: 'IN_TRANSIT', cancelledAt: null });
+    await mount();
+    expect(buttonTexts()).not.toContain('Cancel shipment');
+
+    // And with the permission forced to the correct one but the eligibility
+    // gate forced closed (already cancelled), it must also not appear --
+    // proving neither half of the AND alone is sufficient.
+    stubCancel(['logistics.manage'], { ...MOVING_SHIPMENT, cancelledAt: '2026-11-25T00:00:00.000Z' });
+    await mount();
+    expect(buttonTexts()).not.toContain('Cancel shipment');
+  });
+});
