@@ -113,7 +113,7 @@ export class EmployerService {
 
   /** Public company summary for a job/company page (no private docs/contact leakage). */
   async publicCompany(slug: string) {
-    const p = await this.prisma.employerProfile.findFirst({ where: { slug, approvalStatus: 'APPROVED' } });
+    const p = await this.prisma.employerProfile.findFirst({ where: { slug, approvalStatus: 'APPROVED', isTest: false } });
     if (!p) throw new NotFoundException('Company not found.');
     const openJobs = await this.prisma.jobListing.count({ where: { employerProfileId: p.id, status: 'PUBLISHED' } });
     return {
@@ -142,6 +142,7 @@ export class EmployerService {
     const pageSize = 24;
     const where: Prisma.EmployerProfileWhereInput = {
       approvalStatus: 'APPROVED',
+      isTest: false,
       ...(query.q ? { companyName: { contains: query.q, mode: 'insensitive' } } : {}),
       ...(query.district ? { district: query.district as never } : {}),
     };

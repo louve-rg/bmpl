@@ -8,6 +8,7 @@ import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { MessagingService } from '../messaging/messaging.service';
 import { EmployerService } from './employer.service';
+import { visibleJobWhere } from './job-visibility';
 
 export interface Actor {
   userId: string;
@@ -39,9 +40,14 @@ export class ApplicationsService {
     if (actor.status && actor.status !== 'ACTIVE') throw new ForbiddenException('Your account cannot apply.');
     const job = await this.prisma.jobListing.findUnique({
       where: { id: dto.jobId },
-      include: { employerProfile: { select: { userId: true, companyName: true, approvalStatus: true } }, questions: true },
+      include: { employerProfile: { select: { userId: true, companyName: true } }, questions: true },
     });
-    if (!job || job.status !== 'PUBLISHED' || job.employerProfile.approvalStatus !== 'APPROVED') throw new NotFoundException('Job not found.');
+    if (!job) throw new NotFoundException('Job not found.');
+    // JOBS-VISIBILITY-PREDICATE: a job a seeker could never have discovered through the
+    // public UI reads exactly like a missing job here — same shared rule discovery itself
+    // uses, so a future condition added there reaches this path too.
+    const reachable = await this.prisma.jobListing.count({ where: { id: dto.jobId, ...visibleJobWhere() } });
+    if (reachable === 0) throw new NotFoundException('Job not found.');
     if (job.applicationMethod !== 'INTERNAL') throw new BadRequestException('This job is not accepting on-platform applications.');
     if (isApplicationDeadlinePassed(job.applicationDeadline)) throw new BadRequestException('The application deadline has passed.');
 

@@ -17,11 +17,13 @@ export const setAdminPermissionsSchema = z.object({
 });
 
 /**
- * Designate a storefront or driver profile as a SIMULATION account.
+ * Designate a storefront, driver profile, or employer/company profile as a
+ * SIMULATION account.
  *
  * Admin-only, and it is the root of the whole test-isolation design: orders
  * derive `isTest` from the storefront, and only a driver flagged here may ever
- * be offered one. Nothing customer-facing can set either flag.
+ * be offered one. Employer/company profiles reuse this same shape (BMPL-148).
+ * Nothing customer-facing can set any of these flags.
  */
 export const testModeSchema = z.object({
   isTest: z.boolean(),
