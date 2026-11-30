@@ -776,7 +776,7 @@ export class PropertiesService {
     return primary ? this.urlOrNull(primary.storageKey, 'public') : null;
   }
 
-  async urlOrNull(key: string | null, visibility: 'public' | 'private' = 'public') {
+  async urlOrNull(key: string | null, visibility: 'public' | 'private') {
     if (!key) return null;
     try {
       return (await this.storage.presignDownload(key, visibility)).url;
