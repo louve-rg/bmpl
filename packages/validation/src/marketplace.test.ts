@@ -142,6 +142,14 @@ describe('product schemas (M4)', () => {
     expect(q).toMatchObject({ priceMin: 1000, priceMax: 5000, inStock: true, featured: true });
     expect(productQuerySchema.safeParse({ pageSize: '999' }).success).toBe(false); // max 48
   });
+
+  it('productQuerySchema treats the WORD "false" as false for inStock and featured', () => {
+    // z.coerce.boolean() would say true here, because Boolean('false') is true.
+    expect(productQuerySchema.parse({ inStock: 'false' }).inStock).toBe(false);
+    expect(productQuerySchema.parse({ featured: 'false' }).featured).toBe(false);
+    expect(productQuerySchema.parse({ inStock: '0' }).inStock).toBe(false);
+    expect(productQuerySchema.parse({ featured: '0' }).featured).toBe(false);
+  });
 });
 
 describe('product image schemas (M5)', () => {
