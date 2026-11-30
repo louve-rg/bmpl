@@ -7,19 +7,19 @@ import PropertiesPage from './page';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 /**
- * BMPL-281: the properties console (BMPL-270 part B) gates THREE independent
- * permissions — properties.moderate (listing moderation + report resolution),
- * property_owners.moderate (owner suspend/restore) and
- * real_estate_agents.moderate (agent suspend/restore) — each asserted
- * independently, mirroring jobs.page.test.tsx's approach for its own three.
- * There is deliberately no fourth "agencies" permission to test: part B's
- * commit found no agencies moderation UI or endpoint on this page at all
- * (the agency shown on a property is a read-only badge), so nothing exists
- * there to gate.
+ * BMPL-281: the properties console (BMPL-270 part B) gates FOUR independent
+ * permissions — properties.moderate (listing moderation + report
+ * resolution), property_owners.moderate (owner suspend/restore),
+ * real_estate_agents.moderate (agent suspend/restore) and
+ * agencies.moderate (agency suspend/restore) — each asserted independently,
+ * mirroring jobs.page.test.tsx's approach for its own three. The agencies
+ * screen was added later: the admin/properties/agencies/:id/suspend and
+ * .../restore endpoints existed on the API since PR #931 with no admin UI
+ * calling them until this change.
  *
  * Fixtures: the listing is SUBMITTED (moderation actions status-eligible),
- * the owner and the agent are both APPROVED (Suspend is status-eligible, not
- * Restore, for each).
+ * the owner, the agent and the agency are all APPROVED (Suspend is
+ * status-eligible, not Restore, for each).
  */
 
 const LISTING_ITEM = {
@@ -159,6 +159,38 @@ const AGENT_DETAIL = {
   createdAt: new Date().toISOString(),
 };
 
+const AGENCY_ITEM = {
+  id: 'agency_1',
+  name: 'Reef Realty',
+  slug: 'reef-realty',
+  district: 'BELIZE',
+  city: 'Belize City',
+  contactEmail: 'hello@reefrealty.bz',
+  approvalStatus: 'APPROVED',
+  agentCount: 3,
+  listingCount: 4,
+  createdAt: new Date().toISOString(),
+};
+
+const AGENCY_DETAIL = {
+  id: 'agency_1',
+  name: 'Reef Realty',
+  legalName: 'Reef Realty Ltd.',
+  slug: 'reef-realty',
+  description: null,
+  contactEmail: 'hello@reefrealty.bz',
+  contactPhone: null,
+  website: null,
+  district: 'BELIZE',
+  addressLine1: null,
+  city: 'Belize City',
+  approvalStatus: 'APPROVED',
+  agentCount: 3,
+  listingCount: 4,
+  listingsByStatus: [{ status: 'PUBLISHED', count: 4 }],
+  createdAt: new Date().toISOString(),
+};
+
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
 
@@ -177,6 +209,8 @@ function stubFetch(adminPermissions: string[]) {
       if (url.includes('/api/admin/properties/owners')) return jsonResponse(200, [OWNER_ITEM]);
       if (url.includes('/api/admin/properties/agents/agent_1')) return jsonResponse(200, AGENT_DETAIL);
       if (url.includes('/api/admin/properties/agents')) return jsonResponse(200, [AGENT_ITEM]);
+      if (url.includes('/api/admin/properties/agencies/agency_1')) return jsonResponse(200, AGENCY_DETAIL);
+      if (url.includes('/api/admin/properties/agencies')) return jsonResponse(200, [AGENCY_ITEM]);
       if (url.includes('/api/admin/properties/prop_1/documents')) return jsonResponse(200, []);
       if (url.includes('/api/admin/properties/prop_1')) return jsonResponse(200, LISTING_DETAIL);
       if (url.includes('/api/admin/properties')) return jsonResponse(200, [LISTING_ITEM]);
@@ -227,8 +261,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('PropertiesPage — three independent permissions (BMPL-281)', () => {
-  it('a reader with none of the three permissions sees no write affordance on any tab, and the facts still render', async () => {
+describe('PropertiesPage — four independent permissions (BMPL-281)', () => {
+  it('a reader with none of the four permissions sees no write affordance on any tab, and the facts still render', async () => {
     stubFetch(['properties.read']);
     await mount();
 
@@ -248,9 +282,15 @@ describe('PropertiesPage — three independent permissions (BMPL-281)', () => {
     expect(texts.some((t) => t === 'Suspend')).toBe(false);
     expect(document.body.querySelectorAll('button[disabled]').length).toBe(0);
     expect(document.body.textContent).toMatch(/Casey Lee/);
+
+    await clickTab('Agencies');
+    texts = buttonTexts();
+    expect(texts.some((t) => t === 'Suspend')).toBe(false);
+    expect(document.body.querySelectorAll('button[disabled]').length).toBe(0);
+    expect(document.body.textContent).toMatch(/Reef Realty/);
   });
 
-  it('properties.moderate alone shows moderation actions but not owner or agent suspend', async () => {
+  it('properties.moderate alone shows moderation actions but not owner, agent or agency suspend', async () => {
     stubFetch(['properties.moderate']);
     await mount();
 
@@ -261,9 +301,12 @@ describe('PropertiesPage — three independent permissions (BMPL-281)', () => {
 
     await clickTab('Agents');
     expect(buttonTexts().some((t) => t === 'Suspend')).toBe(false);
+
+    await clickTab('Agencies');
+    expect(buttonTexts().some((t) => t === 'Suspend')).toBe(false);
   });
 
-  it('property_owners.moderate alone shows owner Suspend but not agent Suspend or moderation actions', async () => {
+  it('property_owners.moderate alone shows owner Suspend but not agent, agency suspend or moderation actions', async () => {
     stubFetch(['property_owners.moderate']);
     await mount();
 
@@ -274,9 +317,12 @@ describe('PropertiesPage — three independent permissions (BMPL-281)', () => {
 
     await clickTab('Agents');
     expect(buttonTexts().some((t) => t === 'Suspend')).toBe(false);
+
+    await clickTab('Agencies');
+    expect(buttonTexts().some((t) => t === 'Suspend')).toBe(false);
   });
 
-  it('real_estate_agents.moderate alone shows agent Suspend but not owner Suspend or moderation actions', async () => {
+  it('real_estate_agents.moderate alone shows agent Suspend but not owner, agency suspend or moderation actions', async () => {
     stubFetch(['real_estate_agents.moderate']);
     await mount();
 
@@ -287,10 +333,29 @@ describe('PropertiesPage — three independent permissions (BMPL-281)', () => {
 
     await clickTab('Agents');
     expect(buttonTexts()).toContain('Suspend');
+
+    await clickTab('Agencies');
+    expect(buttonTexts().some((t) => t === 'Suspend')).toBe(false);
   });
 
-  it('holding all three shows every write affordance on its own tab', async () => {
-    stubFetch(['properties.moderate', 'property_owners.moderate', 'real_estate_agents.moderate']);
+  it('agencies.moderate alone shows agency Suspend but not owner, agent suspend or moderation actions', async () => {
+    stubFetch(['agencies.moderate']);
+    await mount();
+
+    expect(buttonTexts().some((t) => t === 'Approve & publish')).toBe(false);
+
+    await clickTab('Owners');
+    expect(buttonTexts().some((t) => t === 'Suspend')).toBe(false);
+
+    await clickTab('Agents');
+    expect(buttonTexts().some((t) => t === 'Suspend')).toBe(false);
+
+    await clickTab('Agencies');
+    expect(buttonTexts()).toContain('Suspend');
+  });
+
+  it('holding all four shows every write affordance on its own tab', async () => {
+    stubFetch(['properties.moderate', 'property_owners.moderate', 'real_estate_agents.moderate', 'agencies.moderate']);
     await mount();
 
     expect(buttonTexts()).toContain('Approve & publish');
@@ -299,6 +364,9 @@ describe('PropertiesPage — three independent permissions (BMPL-281)', () => {
     expect(buttonTexts()).toContain('Suspend');
 
     await clickTab('Agents');
+    expect(buttonTexts()).toContain('Suspend');
+
+    await clickTab('Agencies');
     expect(buttonTexts()).toContain('Suspend');
   });
 });

@@ -72,11 +72,6 @@ export class JobSeekerController {
   addLanguage(@CurrentUser() u: AuthContext, @Body(ZodBody(jobSeekerLanguageSchema)) b: never) {
     return this.seeker.addLanguage(u.userId, b);
   }
-  @Delete(':kind/:id')
-  removeChild(@CurrentUser() u: AuthContext, @Param('kind') kind: string, @Param('id') id: string) {
-    const map: Record<string, 'skill' | 'education' | 'experience' | 'certification' | 'language'> = { skills: 'skill', education: 'education', experience: 'experience', certifications: 'certification', languages: 'language' };
-    return this.seeker.removeChild(u.userId, map[kind] ?? 'skill', id);
-  }
 
   // ---- résumés (private) ----
   /** Server-side résumé upload: raw bytes in, storage key out. */
@@ -161,5 +156,12 @@ export class JobSeekerController {
   @Post('report/:jobId')
   report(@CurrentUser() u: AuthContext, @Param('jobId') jobId: string, @Body(ZodBody(jobReportSchema)) b: JobReportInput) {
     return this.reports.report({ userId: u.userId }, jobId, b);
+  }
+  // Declared AFTER the literal-prefix deletes (resumes/:id, saved/:jobId): Express matches in declaration order and
+  // this catch-all would otherwise swallow them.
+  @Delete(':kind/:id')
+  removeChild(@CurrentUser() u: AuthContext, @Param('kind') kind: string, @Param('id') id: string) {
+    const map: Record<string, 'skill' | 'education' | 'experience' | 'certification' | 'language'> = { skills: 'skill', education: 'education', experience: 'experience', certifications: 'certification', languages: 'language' };
+    return this.seeker.removeChild(u.userId, map[kind] ?? 'skill', id);
   }
 }
