@@ -7,6 +7,7 @@ import { api } from '../lib/api';
 import { BrandLockup } from './Logo';
 import { NotificationBell } from './notifications/NotificationBell';
 import { AnnouncementBanner } from './AnnouncementBanner';
+import { isMenuEntryVisible } from '../lib/admin-menu';
 
 const NAV: Array<{ label: string; href: string; icon: string }> = [
   { label: 'Overview', href: '/dashboard', icon: 'M4 13h6V4H4v9Zm0 7h6v-5H4v5Zm10 0h6V11h-6v9Zm0-16v5h6V4h-6Z' },
@@ -48,10 +49,10 @@ function isActive(pathname: string, href: string): boolean {
  * mobile drawer so there is one nav, not two that drift apart. `onNavigate` lets
  * the drawer close itself on a tap.
  */
-function AdminNav({ pathname, onNavigate }: { pathname: string; onNavigate?: () => void }) {
+function AdminNav({ pathname, held, onNavigate }: { pathname: string; held: string[] | null; onNavigate?: () => void }) {
   return (
     <nav className="flex flex-col gap-0.5" aria-label="Admin">
-      {NAV.map((item) => {
+      {NAV.filter((item) => isMenuEntryVisible(item.href, held)).map((item) => {
         const active = isActive(pathname, item.href);
         return (
           <Link
@@ -88,10 +89,21 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState(false);
+  // The viewer's admin grants (/me adminPermissions); null until known, or if /me fails, in which case the whole menu shows.
+  const [held, setHeld] = useState<string[] | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
   const close = useCallback(() => setOpen(false), []);
+
+  useEffect(() => {
+    let live = true;
+    api
+      .get<{ adminPermissions?: string[] | null }>('/me')
+      .then((me) => { if (live && Array.isArray(me.adminPermissions)) setHeld(me.adminPermissions); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, []);
 
   async function logout() {
     try {
@@ -178,7 +190,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
           <BrandLockup />
         </Link>
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <AdminNav pathname={pathname} />
+          <AdminNav pathname={pathname} held={held} />
         </div>
         <div className="bmpl-nav-footer shrink-0 pt-4">
           <SignOutButton onClick={logout} />
@@ -256,7 +268,7 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             </div>
 
             <div className="min-h-0 flex-1 overflow-y-auto px-4">
-              <AdminNav pathname={pathname} onNavigate={close} />
+              <AdminNav pathname={pathname} held={held} onNavigate={close} />
             </div>
             <div className="bmpl-nav-footer shrink-0 p-4 pt-3">
               <SignOutButton onClick={logout} />
