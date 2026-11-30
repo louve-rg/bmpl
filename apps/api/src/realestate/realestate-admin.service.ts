@@ -112,7 +112,7 @@ export class RealEstateAdminService {
     if (a.approvalStatus !== status) {
       await this.prisma.agencyProfile.update({ where: { id }, data: { approvalStatus: status } });
       await this.audit.record({ action: 'AGENCY_PROFILE_UPSERTED', actorId: actor.userId, newValue: { agencyId: id, approvalStatus: status, previousStatus: a.approvalStatus, reason: reason ?? null } });
-      await this.notifications.createInApp({ userId: a.managerUserId, type: 'ACCOUNT', category: 'ACCOUNT', title: status === 'SUSPENDED' ? 'Agency suspended' : 'Agency restored', body: reason ? `${status}: ${reason}` : `Your agency was ${status.toLowerCase()}.`, data: { agencyId: id } });
+      await this.notifications.createInApp({ userId: a.managerUserId, type: 'ACCOUNT', category: 'ACCOUNT', title: status === 'SUSPENDED' ? 'Agency suspended' : a.approvalStatus === 'PENDING' ? 'Agency approved' : 'Agency restored', body: reason ? `${status}: ${reason}` : `Your agency was ${status === 'SUSPENDED' ? 'suspended' : a.approvalStatus === 'PENDING' ? 'approved' : 'restored'}.`, data: { agencyId: id } });
     }
     return this.agencyDetail(id);
   }

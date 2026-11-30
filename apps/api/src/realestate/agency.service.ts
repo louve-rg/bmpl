@@ -60,7 +60,7 @@ export class AgencyService {
     const agency = existing
       ? await this.prisma.agencyProfile.update({ where: { managerUserId: actor.userId }, data })
       : await this.prisma.agencyProfile.create({
-          data: { managerUserId: actor.userId, slug: await this.uniqueSlug(dto.name), approvalStatus: 'APPROVED', ...data },
+          data: { managerUserId: actor.userId, slug: await this.uniqueSlug(dto.name), approvalStatus: 'PENDING', ...data },
         });
     await this.audit.record({ action: 'AGENCY_PROFILE_UPSERTED', actorId: actor.userId, newValue: { agencyId: agency.id } });
     return this.getOwn(actor.userId);
