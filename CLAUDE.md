@@ -375,6 +375,7 @@ pnpm --filter @bmpl/api build && pnpm --filter @bmpl/web build && pnpm --filter 
 | `pnpm lint` | **No ESLint configuration exists anywhere in this repo.** Cannot pass. `continue-on-error` in CI. The 84 `eslint-disable` comments in the tree are inert. |
 | `pnpm test` (`turbo run test`) | Reports 3 failures — `@bmpl/authentication`, `@bmpl/notifications` and `@bmpl/database` declare a `test` script with no test files. Use `pnpm test:unit`. |
 | `-t "<name>"` against an integration spec whose tests share state | **A confident red-then-green proof run that means nothing.** `-t` *skips* every test it doesn't match, including an earlier test in the same file that sets state (`let` variables closed over by later `it`s) that the matched test reads. The run doesn't error in a way that points at the cause — it fails on state that's simply absent, or worse, **passes** — and reddening on the broken version first is exactly the outcome you were hoping for, so it's the one you don't examine. Different from the empty-match case below: the filter matches something real here. Run the **whole file** to verify a mutation. A file's own describe-block comment (e.g. `apps/api/test/wallet-authorization.integration.spec.ts`) may already name which of its tests chain this way — that comment is an example of the hazard, not the general rule. |
+| `pnpm db:migrate` (`prisma migrate dev`) on a **fresh scratch database** | **Hangs.** Confirmed 13+ minutes with zero CPU growth and nothing wrong with the database itself, standing up a `bmpl_scratch_*`-style database from nothing (MDF-1299). `prisma migrate deploy` — the same command CI and Railway's `preDeployCommand` use — applies all 143 migrations in seconds. Use `migrate deploy`, not `db:migrate`, whenever the database is new rather than an existing dev checkout catching up. |
 
 Do not "fix" any of these as a side effect of unrelated work. Each is tracked
 and each needs its own scoped change.
@@ -489,6 +490,56 @@ anything else and refuses loudly if it fails, so this specific entry point
 needs no one to remember the fix above. Every other command in this file
 still does.
 
+### A typecheck or test cache hit can predate a file that was just added
+
+Observed 2026-11-30 on PR #1010 (MDF-1323) — a different failure shape from
+FLOOR-STALEDIST/INFRA-TURBO-CACHE-FALSE-SUCCESS above, which are both a
+stale `dist`. This one is a cached **result**, for a dependency graph that
+never included the new file at all. An agent reported `pnpm turbo run
+typecheck` green for `apps/web`; CI then failed `Build/typecheck/unit` on a
+real `TS2322` in `apps/web/components/marketing/PromotionForm.test.tsx:23:60`
+— a file that agent had just added in the same branch. The likely mechanism:
+a cached typecheck result from before the file existed is replayed as green,
+because turbo never re-reads a file it has no reason to think changed the
+input set. Contrast: two runs made deliberately `--force` and unfiltered
+(#1005, #999) matched CI's own test/file counts exactly.
+
+**Any typecheck or test run that will be *reported* as verification, on a
+branch that has added a file since the last run, must use `--force`.** A
+cached green that was never actually measured against the current file set
+is worse than a red — it is the one result that makes the rest of an
+otherwise-honest report untrustworthy.
+
+### An every-file "Cannot find module" error across a whole worktree is the shared `node_modules` store being rebuilt, not a broken branch
+
+Every worktree on this host symlinks into one shared store at
+`C:/GSP/BMPL/node_modules` (MDF-1303). While another agent runs `pnpm
+install` there, every *other* worktree's `typecheck`/`test`/`build` fails on
+**every file** with `Cannot find module 'react'` (or any other dependency) —
+indistinguishable at a glance from a genuinely broken branch, and it invites
+exactly the wrong fix: editing imports, adding a dependency, or — worst —
+reinstalling the shared store yourself, which re-triggers the same outage
+for everyone else mid-rebuild.
+
+**The cheap test, before touching anything**: run the identical check
+against a file that is already merged and CI-green on `main` (a prior
+occurrence used `apps/web/components/realestate/SaveSearchButton.tsx` from
+#983 for this). If that fails the same way, the store is mid-rebuild —
+wait and retry. Confirmed the same night: `packages/validation` and
+`packages/ui` failed to build the same way minutes later, from the same
+install.
+
+### A `beforeAll` timeout in the integration suite can be another worktree's run, not your code
+
+The shared Postgres and Redis described below is shared *load*, not just
+shared data (MDF-1303). A 60-second `beforeAll` hook timeout in the
+integration suite can mean another worktree is running its own integration
+suite against the same containers at that exact moment — not a defect in
+the code under test. Confirm with the host's own process list
+(`Get-CimInstance Win32_Process` on Windows) for a second
+`test:integration`/`jest`/`vitest` process before concluding the failure is
+real, and retry once that run finishes.
+
 ### Running the integration suite locally
 
 Docker is available on this machine and the suite runs here — **roughly 15
@@ -524,6 +575,25 @@ tell is the skip count, so read it before believing the green.
 not verified until this suite has been run.** Unit tests do not cover the same
 ground. If you genuinely cannot run it, say so explicitly rather than omitting
 it.
+
+### A "this is in the past" fixture needs a margin bigger than the product's widest timezone offset
+
+`apps/api/test/jobs.integration.spec.ts` used `deadline: now - 24h` to mean
+"yesterday." Job-listing deadlines are enforced against the Belize-local day
+(since #965), and Belize is UTC-6 — so between 00:00Z and 06:00Z, a deadline
+set 24 hours in the past by UTC clock math is still *today* in Belize, and
+the job stayed open when the test expected it closed. The spec was red in
+that six-hour window, every night, on **any** tree, for as long as #965 was
+merged — invisible because almost nothing runs then. Fixed 2026-11-30
+(`now - 3 days`, the same margin CI and local runs both now use).
+
+**Any fixture asserting "this is unambiguously in the past" needs a margin
+larger than the widest timezone offset the product has to account for —
+never `now - 24h`.** Two corollaries this cost real time to learn: a fix
+merged to `main` does not reach an open PR branch by re-running its CI, only
+by merging or rebasing the fix into that branch; and the *same* test failing
+across several unrelated PRs at once is a signal to check whether `main`
+itself is red before assuming each branch has its own, separate bug.
 
 ### Running the API dev server across worktrees — the shared-lock trap (CLOSE-18)
 

@@ -200,6 +200,25 @@ mask a real failure either — read the output.
 
 **Never run `pnpm format:write`.**
 
+### Counting results — a compact JSON array is one line, and a harness notice is not a measurement
+
+**`grep -c` counts matching *lines*, not matches.** A CI job-results array
+fetched as compact JSON is a single line, so `grep -c success` returns `1`
+whether it holds one success or twenty — silent, confident, and wrong. Count
+tokens, not lines: `tr ',' '\n' | grep -cx success`, or parse the JSON
+properly. This one habit has produced more false confidence on this floor
+than any other single thing.
+
+**A harness notice's commit count is not a measurement, however precise it
+looks.** Two were wrong the same night: a worktree-reap notice claimed a
+branch was 50 commits ahead of `main` when the truth was 0 commits ahead
+with six uncommitted files; a temp-branch notice claimed `main` was missing
+103 commits a branch held, when `git rev-list --count origin/main..<branch>`
+returned `1`. **Always measure both directions yourself** —
+`git rev-list --count A..B` and `git rev-list --count B..A` — and read
+`git diff --name-only` before trusting either a stated count or a claim
+about what a branch contains.
+
 ---
 
 ## 5. Handing work back
