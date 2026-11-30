@@ -578,6 +578,62 @@ describe('DashboardNavList — seeker group on recently viewed', () => {
   });
 });
 
+/** Inquiring or requesting a viewing is activity too, even with nothing saved and nothing viewed. */
+describe('DashboardNavList — seeker group on inquiries and viewing requests', () => {
+  const customer = [{ roleCode: 'CUSTOMER' as const, label: 'Customer', status: 'APPROVED', isSelectable: true }];
+  const driver = [...customer, { roleCode: 'DELIVERY_DRIVER' as const, label: 'Driver', status: 'APPROVED', isSelectable: true }];
+  const world = (enquiries: unknown[] | 'fail', viewings: unknown[] | 'fail') => (path: string) =>
+    path === '/property-seeker/saved/ids'
+      ? Promise.resolve({ listingIds: [] })
+      : path === '/property-seeker/recently-viewed'
+        ? Promise.resolve({ items: [] })
+        : path === '/property-seeker/enquiries'
+          ? enquiries === 'fail' ? Promise.reject({ status: 500 }) : Promise.resolve(enquiries)
+          : path === '/property-seeker/viewing-requests'
+            ? viewings === 'fail' ? Promise.reject({ status: 500 }) : Promise.resolve(viewings)
+            : Promise.resolve([]);
+  const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+  const links = (c: HTMLElement) => Array.from(c.querySelectorAll('a')).map((a) => a.getAttribute('href'));
+
+  it('inquired only -> group shown, with My Inquiries and My Viewings still in place', async () => {
+    apiGet.mockImplementation(world([{ id: 'e1' }], []));
+    const c = await mount(meWith(customer));
+    await settle();
+    expect(links(c)).toEqual(expect.arrayContaining(['/dashboard/properties/saved', '/dashboard/properties/enquiries', '/dashboard/properties/viewings']));
+  });
+
+  it('viewing request only -> group shown', async () => {
+    apiGet.mockImplementation(world([], [{ id: 'v1' }]));
+    const c = await mount(meWith(customer));
+    await settle();
+    expect(c.textContent).toMatch(/My Viewings/);
+  });
+
+  it('no activity of any kind -> hidden (same account, so "shown for everyone" cannot pass)', async () => {
+    apiGet.mockImplementation(world([], []));
+    const c = await mount(meWith(driver));
+    await settle();
+    expect(c.textContent).not.toMatch(/Saved Properties/);
+    expect(c.textContent).toMatch(/Driver/);
+  });
+
+  it('failed inquiry and viewing calls leave the nav as it was', async () => {
+    apiGet.mockImplementation(world('fail', 'fail'));
+    const c = await mount(meWith(driver));
+    await settle();
+    expect(c.textContent).not.toMatch(/Saved Properties/);
+    expect(c.textContent).toMatch(/Overview/);
+  });
+
+  it('the inquiry calls are not made when a saved property already shows the group', async () => {
+    apiGet.mockClear();
+    apiGet.mockImplementation((p: string) => (p === '/property-seeker/saved/ids' ? Promise.resolve({ listingIds: ['l1'] }) : Promise.resolve([])));
+    await mount(meWith(customer));
+    const paths = apiGet.mock.calls.map((c) => c[0]);
+    expect(paths).not.toContain('/property-seeker/enquiries');
+    expect(paths).not.toContain('/property-seeker/viewing-requests');
+  });
+});
 
 /**
  * MDF-1311: the seeker Real Estate group (Saved Properties / My Inquiries / My
