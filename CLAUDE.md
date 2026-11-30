@@ -708,6 +708,26 @@ authorization, dispatch, routing or validation lands with a test that fails
 before the change and passes after. Follow the existing patterns in
 `apps/api/test/*.integration.spec.ts` and `packages/*/src/*.test.ts`.
 
+**A test that has never been observed to fail is a claim, not a check.**
+When the test guards a destructive or silent failure, don't stop at green:
+reintroduce the exact bug it guards, run the test, confirm it fails loudly
+for the right reason, then revert and reconfirm green. PR #1022 is the
+example worth repeating — a cleanup job that *deletes stored files* needed
+a test for its one untested path, because a mistake there deletes real
+customer photos while the rest of the suite stays green. The test's author
+reintroduced the real failure mode (accumulating owned keys replaced by
+reassigning the set each iteration), watched the attached photo get
+reported as deleted, reverted, and reconfirmed 20/20 — only then was the
+test trusted. The same blind spot shows up as a wildcard matcher that
+reports "covered," a cast that asserts a shape without checking it, or a
+cached typecheck that never read the new file (`CLAUDE.md` §10) — a result
+nobody has watched fail is no stronger than any of those. One concrete,
+non-obvious technique from that same test: to force a fixture item into a
+**middle** chunk rather than the first, its keys were named with `!` and
+`~` so they sort deterministically before and after real cuid-based keys —
+a naive fixture would have put the guarded item first and passed against
+the broken code regardless.
+
 **Stay in scope.** Do not refactor, rename, reformat or "tidy" code unrelated to
 your task. A scoped change that touches 6 files is reviewable; the same change
 buried in 200 files of drive-by cleanup is not. If you find unrelated problems,
