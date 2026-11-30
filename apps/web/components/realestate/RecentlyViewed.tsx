@@ -32,7 +32,7 @@ export function RecentlyViewed() {
         <h2 id="recently-viewed-heading" className="text-lg font-bold text-[color:var(--bmpl-text)]">
           Recently viewed
         </h2>
-        <p className="text-sm text-[color:var(--bmpl-text-muted)]">Properties you've looked at, most recent first.</p>
+        <p className="text-sm text-[color:var(--bmpl-text-muted)]">Properties you have looked at, most recent first.</p>
       </div>
       {error ? (
         <Alert tone="error">{error}</Alert>
