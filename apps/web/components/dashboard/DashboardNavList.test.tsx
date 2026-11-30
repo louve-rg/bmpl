@@ -524,3 +524,65 @@ describe('DashboardNavList — Terminal group (TERM-11)', () => {
     });
   });
 });
+
+/**
+ * MDF-1311: the seeker Real Estate group (Saved Properties / My Inquiries / My
+ * Viewings) is shown on ACTIVITY, not identity: CUSTOMER is held by every account,
+ * so a role gate would put it in front of every driver and vendor. These assert
+ * both directions on the SAME account, so "forced visible for everyone" cannot pass.
+ */
+describe('DashboardNavList — seeker Real Estate group (MDF-1311)', () => {
+  const customer = [{ roleCode: 'CUSTOMER' as const, label: 'Customer', status: 'APPROVED', isSelectable: true }];
+  const driver = [...customer, { roleCode: 'DELIVERY_DRIVER' as const, label: 'Driver', status: 'APPROVED', isSelectable: true }];
+  const savedIds = (listingIds: string[] | 'fail') => (path: string) =>
+    path === '/property-seeker/saved/ids'
+      ? listingIds === 'fail'
+        ? Promise.reject({ status: 500 })
+        : Promise.resolve({ listingIds })
+      : Promise.resolve([]);
+
+  it('a customer WITH a saved property sees the group; the same customer with none does not', async () => {
+    apiGet.mockImplementation(savedIds(['l1']));
+    const withSaved = await mount(meWith(customer));
+    expect(withSaved.textContent).toMatch(/Saved Properties/);
+    expect(withSaved.textContent).toMatch(/My Viewings/);
+    act(() => root!.unmount());
+    withSaved.remove();
+    root = null;
+    container = null;
+
+    apiGet.mockImplementation(savedIds([]));
+    const without = await mount(meWith(customer));
+    expect(without.textContent).not.toMatch(/Saved Properties/);
+    expect(without.textContent).not.toMatch(/My Viewings/);
+  });
+
+  it('a driver with no property activity still sees no Real Estate group', async () => {
+    apiGet.mockImplementation(savedIds([]));
+    const c = await mount(meWith(driver));
+    expect(c.textContent).not.toMatch(/Saved Properties/);
+    expect(c.textContent).toMatch(/Driver/);
+  });
+
+  it('a failed call leaves the nav as it was (group hidden, everything else intact)', async () => {
+    apiGet.mockImplementation(savedIds('fail'));
+    const c = await mount(meWith(driver));
+    expect(c.textContent).not.toMatch(/Saved Properties/);
+    expect(c.textContent).toMatch(/Overview/);
+    expect(c.textContent).toMatch(/Driver/);
+  });
+
+  it('a property owner keeps the group regardless of saved properties', async () => {
+    apiGet.mockImplementation(savedIds([]));
+    const c = await mount(meWith([...customer, { roleCode: 'PROPERTY_OWNER' as const, label: 'Owner', status: 'APPROVED', isSelectable: true }]));
+    expect(c.textContent).toMatch(/Saved Properties/);
+    expect(c.textContent).toMatch(/My Listings/);
+  });
+
+  it('renders the nav before the call resolves', async () => {
+    apiGet.mockImplementation(() => new Promise(() => {}));
+    const c = await mount(meWith(driver));
+    expect(c.textContent).toMatch(/Overview/);
+    expect(c.textContent).not.toMatch(/Saved Properties/);
+  });
+});
