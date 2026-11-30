@@ -25,8 +25,9 @@ export class MarketingPublicController {
   ) {}
 
   @Get('homepage')
-  homepage() {
-    return this.discovery.homepage();
+  homepage(@Query('device') device?: string) {
+    const dev = device === 'DESKTOP' || device === 'MOBILE' ? device : undefined;
+    return this.discovery.homepage(dev);
   }
 
   @Get('placements/:placement')
