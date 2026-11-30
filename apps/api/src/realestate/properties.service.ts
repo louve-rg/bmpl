@@ -28,6 +28,7 @@ import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PropertyOwnerService } from './property-owner.service';
 import { AgentService } from './agent.service';
+import { MessagingService } from '../messaging/messaging.service';
 
 export interface Actor {
   userId: string;
@@ -65,6 +66,7 @@ export class PropertiesService {
     private readonly notifications: NotificationsService,
     private readonly owners: PropertyOwnerService,
     private readonly agents: AgentService,
+    private readonly messaging: MessagingService,
   ) {}
 
   // ===========================================================================
@@ -526,7 +528,10 @@ export class PropertiesService {
         : []),
     ]);
     await this.audit.record({ action: 'PROPERTY_ASSIGNMENT_CHANGED', actorId: actor.userId, newValue: { listingId, assignmentId, agentProfileId: asn.agentProfileId, status: 'ENDED', by: 'OWNER', reason: dto.reason ?? null } });
-    if (asn.agentProfile && clearsListing) await this.stopEnquirySendFor(listingId, [asn.agentProfile.userId]);
+    if (asn.agentProfile && clearsListing) {
+      await this.stopEnquirySendFor(listingId, [asn.agentProfile.userId]);
+      await this.handOverEnquiryThreads(listingId, ctx.listing.ownerProfile.userId, 'This listing is now handled by the owner.');
+    }
     if (asn.agentProfile) await this.notifications.createInApp({ userId: asn.agentProfile.userId, type: 'MARKETPLACE', category: 'PROPERTY', event: 'PROPERTY_ASSIGNMENT_ENDED', title: 'Assignment ended', body: `The owner ended your assignment on "${ctx.listing.title}".`, data: { listingId, assignmentId } });
     return this.managedDetail(actor, listingId);
   }
@@ -547,6 +552,16 @@ export class PropertiesService {
     });
   }
 
+/**
+   * The thread handover: when the lister of a listing changes, every not-yet-closed enquiry thread gets the new
+   * lister as a participant (so they are notified of the enquirer's next message, which a participant row is
+   * what notifyOthers keys on) and one neutral SYSTEM line. Best effort; never throws, and in-app only.
+ */
+  private async handOverEnquiryThreads(listingId: string, newListerUserId: string, text: string) {
+    const threads = await this.prisma.propertyEnquiry.findMany({ where: { listingId, status: { not: 'CLOSED' } }, select: { id: true, enquirerId: true } });
+    for (const t of threads) await this.messaging.postPropertyEnquirySystem(t.id, newListerUserId, t.enquirerId, text);
+  }
+
   /** Agent accepts a pending assignment → ACCEPTED + listing.agentProfileId set. */
   async acceptAssignment(actor: Actor, assignmentId: string) {
     const agent = await this.agents.requirePublishableAgent(actor.userId);
@@ -563,7 +578,9 @@ export class PropertiesService {
       this.prisma.propertyListingAssignment.update({ where: { id: assignmentId }, data: { status: 'ACCEPTED', acceptedAt: new Date() } }),
       this.prisma.propertyListing.update({ where: { id: asn.listingId }, data: { agentProfileId: agent.id, agencyId: agent.agencyId ?? undefined } }),
     ]);
-    await this.stopEnquirySendFor(asn.listingId, replaced.map((r) => r.agentProfile?.userId).filter((u): u is string => !!u && u !== actor.userId));
+    const replacedUsers = replaced.map((r) => r.agentProfile?.userId).filter((u): u is string => !!u && u !== actor.userId);
+    await this.stopEnquirySendFor(asn.listingId, replacedUsers);
+    if (replaced.length) await this.handOverEnquiryThreads(asn.listingId, actor.userId, 'This listing is now handled by a new agent.');
     await this.audit.record({ action: 'PROPERTY_ASSIGNMENT_CHANGED', actorId: actor.userId, newValue: { listingId: asn.listingId, assignmentId, status: 'ACCEPTED' } });
     await this.notifications.createInApp({ userId: asn.listing.ownerProfile.userId, type: 'MARKETPLACE', category: 'PROPERTY', event: 'PROPERTY_ASSIGNMENT_ACCEPTED', title: 'Agent accepted assignment', body: `An agent accepted managing "${asn.listing.title}".`, data: { listingId: asn.listingId, assignmentId } });
     return this.managedDetail(actor, asn.listingId);
