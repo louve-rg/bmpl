@@ -50,6 +50,7 @@ let ctx: TestContext;
 let admin: string[];
 let seq = 0;
 const uniq = () => `${(seq += 1).toString(36)}${Date.now().toString(36)}`;
+const FUTURE = new Date(Date.now() + 365 * 24 * 3600 * 1000);
 
 const get = (c: string[], p: string) => request(ctx.server).get(`/api/${p}`).set('Cookie', c);
 const post = (c: string[], p: string, b: object = {}) => request(ctx.server).post(`/api/${p}`).set('Cookie', c).send(b);
@@ -112,6 +113,34 @@ async function legRow(legId: string) {
 
 async function startFirstMile(legId: string) {
   expect((await post(admin, `admin/logistics/legs/${legId}/start`, {})).status).toBe(201);
+}
+
+/** An ordinary, eligible, approved driver — no district/city narrowing, so
+ *  it matches either hub's district (both BELIZE) with no special casing. */
+async function makeDriver() {
+  const s = uniq();
+  const { cookies, userId } = await registerUser(`drv_${s}@example.com`);
+  await ctx.prisma.userRole.upsert({
+    where: { userId_roleCode: { userId, roleCode: 'DELIVERY_DRIVER' } },
+    create: { userId, roleCode: 'DELIVERY_DRIVER', status: 'APPROVED', approvedAt: new Date() },
+    update: { status: 'APPROVED', approvedAt: new Date() },
+  });
+  const profile = await ctx.prisma.driverProfile.create({
+    data: {
+      userId, legalName: 'D River', displayName: `Drv${s}`, phone: '+5016000000',
+      homeDistrict: 'BELIZE', licenceNumber: `DL-${s}`, licenceExpiry: FUTURE,
+      vehicleOwnership: 'OWNED', availability: 'ONLINE', isActive: true,
+    },
+  });
+  const vehicle = await ctx.prisma.driverVehicle.create({
+    data: {
+      driverProfileId: profile.id, type: 'CAR', make: 'Toyota', model: 'Corolla',
+      licencePlate: `BZ-${s}`.slice(0, 18), registrationExpiry: FUTURE, insuranceExpiry: FUTURE,
+      isActive: true, isPrimary: true, approvalStatus: 'APPROVED',
+    },
+  });
+  await ctx.prisma.driverServiceArea.create({ data: { driverProfileId: profile.id, district: 'BELIZE', isActive: true } });
+  return { cookies, userId, driverProfileId: profile.id, vehicleId: vehicle.id };
 }
 
 async function makeTerminalStaff(hubIds: string[]) {
@@ -226,5 +255,70 @@ describe('WS-A-EDWARD-DISPATCH: a shipment booked before EDW-P1/P2 (#902) is str
     // a real receiving terminal would have triggered, just invoked by an
     // authorized admin instead because this row predates #902.
     expect((await legRow(lastMile.id)).status).toBe('READY');
+  });
+
+  /**
+   * EDWARD-ROW10-ORDINARY-HANDLING: this is the empirical question, not a
+   * policy one — does a pre-#902-shaped shipment flow through TODAY's
+   * corrected code via ORDINARY handling alone, or does it halt? No recovery
+   * script, no admin-reveal, no manual override anywhere in this test — only
+   * the same endpoints a real terminal, driver and admin would reach for.
+   *
+   * It halts, at exactly the step the test above already shows (the
+   * receiving terminal's handoff), and this test confirms the other two
+   * surfaces this file's own header comment lists as part of Edward's report
+   * ("absent from Unclaimed, Available, and not assignable by admin either")
+   * are ALSO stuck, through their own real endpoints rather than inferred
+   * from the leg's raw `status` column:
+   *   - an eligible driver's own Available/Unclaimed lists never carry the
+   *     onward leg;
+   *   - an admin's ordinary (non-recovery) `legs/:id/assign` call is refused,
+   *     with the same message every other "parcel hasn't reached this leg
+   *     yet" refusal uses — not a special-cased error for this shape.
+   * Recovery (the test above) remains necessary; this is not a gap in the
+   * recovery path, it is confirmation that nothing SHORT of it moves this
+   * shipment at all.
+   */
+  it('ordinary handling only (no recovery, no override): the onward leg never appears in a driver\'s Available/Unclaimed lists, and admin\'s own ordinary assign call is refused the same way any not-yet-reached leg is', async () => {
+    const net = await makeNetwork();
+    const originStaff = await makeTerminalStaff([net.originHubId]);
+    const destStaff = await makeTerminalStaff([net.destinationHubId]);
+    const driver = await makeDriver();
+    const { firstMile, lineHaul, lastMile } = await bookStrandedPreFixShipment(await fundedSender(), net);
+    const theCodeOnThePackage = (await legRow(firstMile.id)).handoffPin!;
+
+    await startFirstMile(firstMile.id);
+    expect(
+      (await post(originStaff.cookies, `terminal/legs/${firstMile.id}/handoff`, { pin: theCodeOnThePackage, receivedByName: 'SP Counter' })).status,
+    ).toBe(201);
+    expect((await post(originStaff.cookies, `terminal/legs/${lineHaul.id}/depart`, { carrierName: 'UAT Water Taxi' })).status).toBe(201);
+    expect((await post(destStaff.cookies, `terminal/legs/${lineHaul.id}/arrive`)).status).toBe(201);
+
+    // The halt itself, via the one ordinary code the receiving terminal has.
+    const stuck = await post(destStaff.cookies, `terminal/legs/${lineHaul.id}/handoff`, { pin: theCodeOnThePackage, receivedByName: 'BZ Counter' });
+    expect(stuck.status).toBe(400);
+    expect((await legRow(lineHaul.id)).status).toBe('IN_PROGRESS');
+    expect((await legRow(lastMile.id)).status).toBe('PENDING');
+
+    // Symptom 2: absent from an eligible driver's own Available and Unclaimed
+    // lists, read from the real driver-facing endpoints — not inferred from
+    // the leg's PENDING status.
+    const available = await get(driver.cookies, 'driver/jobs?scope=available');
+    expect(available.status).toBe(200);
+    expect((available.body as Array<{ id: string }>).map((j) => j.id)).not.toContain(lastMile.id);
+    const claimable = await get(driver.cookies, 'driver/jobs/claimable');
+    expect(claimable.status).toBe(200);
+    expect((claimable.body as Array<{ id: string }>).map((j) => j.id)).not.toContain(lastMile.id);
+
+    // Symptom 3: an admin's ORDINARY assign call (not the reveal+override
+    // recovery path) is refused — the same invariant every leg whose turn
+    // has not come is refused with, not a special case for this shape.
+    const ordinaryAssign = await post(admin, `admin/logistics/legs/${lastMile.id}/assign`, {
+      driverProfileId: driver.driverProfileId,
+      vehicleId: driver.vehicleId,
+    });
+    expect(ordinaryAssign.status).toBe(400);
+    expect(ordinaryAssign.body.message).toMatch(/has not reached this leg yet/i);
+    expect((await legRow(lastMile.id)).assignedDriverProfileId).toBeNull();
   });
 });
