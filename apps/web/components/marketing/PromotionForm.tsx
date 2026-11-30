@@ -12,13 +12,14 @@ export interface PromotionDetailsValues {
   subtitle: string | null;
   description: string | null;
   campaignId: string | null;
-  priority: number;
   startAt: string | null;
   endAt: string | null;
 }
 
 /**
- * Promotion details form. On create the type is selectable; on edit it is read-only
+ * Promotion details form. There is deliberately no priority field: ranking across
+ * businesses is set by the platform, never by an owner, and the API ignores it.
+ * On create the type is selectable; on edit it is read-only
  * (the API does not accept a type change). Converts the datetime-local window fields to
  * ISO on submit. Emits the assembled details; the parent decides create vs. PATCH.
  */
@@ -44,7 +45,6 @@ export function PromotionForm({
   const [subtitle, setSubtitle] = useState(initial?.subtitle ?? '');
   const [description, setDescription] = useState(initial?.description ?? '');
   const [campaignId, setCampaignId] = useState(initial?.campaign?.id ?? '');
-  const [priority, setPriority] = useState(String(initial?.priority ?? 0));
   const [startAt, setStartAt] = useState(toLocalInput(initial?.startAt));
   const [endAt, setEndAt] = useState(toLocalInput(initial?.endAt));
 
@@ -56,7 +56,6 @@ export function PromotionForm({
       subtitle: subtitle.trim() || null,
       description: description.trim() || null,
       campaignId: campaignId || null,
-      priority: Number(priority) || 0,
       startAt: startAt ? new Date(startAt).toISOString() : null,
       endAt: endAt ? new Date(endAt).toISOString() : null,
     });
@@ -101,10 +100,7 @@ export function PromotionForm({
         </Select>
       </Field>
 
-      <div className="grid gap-4 sm:grid-cols-3">
-        <Field label="Priority" hint="0–1000, higher shows first.">
-          <Input type="number" min={0} max={1000} value={priority} onChange={(e) => setPriority(e.target.value)} />
-        </Field>
+      <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Starts (optional)">
           <Input type="datetime-local" value={startAt} onChange={(e) => setStartAt(e.target.value)} />
         </Field>
