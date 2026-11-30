@@ -105,9 +105,9 @@ export class PromotionDiscoveryService {
   }
 
   /** Homepage bundle: hero + featured-{businesses,products,jobs,properties}. */
-  async homepage() {
+  async homepage(device?: 'DESKTOP' | 'MOBILE') {
     const [hero, featuredBusinesses, featuredProducts, featuredJobs, featuredProperties] = await Promise.all(
-      HOMEPAGE_PLACEMENTS.map((p) => this.servePlacement(p)),
+      HOMEPAGE_PLACEMENTS.map((p) => this.servePlacement(p, undefined, { device })),
     );
     return { hero, featuredBusinesses, featuredProducts, featuredJobs, featuredProperties };
   }

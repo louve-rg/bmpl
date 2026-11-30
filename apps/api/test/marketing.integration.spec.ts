@@ -430,3 +430,37 @@ describe('admin alert categories are not silently overridden (BMPL-212)', () => 
     expect(row.notification.category).toBe('ADMIN_ALERT');
   });
 });
+
+/**
+ * HOMEPAGE-DEVICE-PARAM: /marketing/homepage took no device, so a MOBILE-only
+ * placement served to every viewer (device targeting was entirely inert on the
+ * homepage bundle) and the web had to abandon the single homepage call for 5
+ * individual placement calls just to get filtering. Same optional `device`
+ * query param `placements/:placement` already has, threaded through to
+ * `discovery.homepage()` — absent means no filter, so every existing caller
+ * (no device) behaves exactly as before.
+ */
+describe('HOMEPAGE-DEVICE-PARAM: /marketing/homepage respects an optional device filter', () => {
+  it('a MOBILE-only placement is absent from DESKTOP, present on MOBILE, and present when no device is given', async () => {
+    const vendor = await makeApprovedVendor();
+    const productId = await makeProduct(vendor);
+    const id = await publishPromotion(vendor, productId);
+    const assign = await post(admin, `admin/marketing/promotions/${id}/placements`, { placement: 'HOMEPAGE_FEATURED_PRODUCTS', device: 'MOBILE' });
+    expect(assign.status).toBe(201);
+
+    const onProducts = (body: { featuredProducts: Array<{ id: string }> }) => body.featuredProducts.some((p) => p.id === id);
+
+    expect(onProducts((await guest('marketing/homepage?device=DESKTOP')).body)).toBe(false);
+    expect(onProducts((await guest('marketing/homepage?device=MOBILE')).body)).toBe(true);
+    expect(onProducts((await guest('marketing/homepage')).body)).toBe(true);
+  });
+
+  it('an unrecognized device value is treated as no filter (same as the sibling placements route)', async () => {
+    const vendor = await makeApprovedVendor();
+    const productId = await makeProduct(vendor);
+    const id = await publishPromotion(vendor, productId);
+    await post(admin, `admin/marketing/promotions/${id}/placements`, { placement: 'HOMEPAGE_FEATURED_PRODUCTS', device: 'MOBILE' });
+    const home = await guest('marketing/homepage?device=not-a-real-device');
+    expect(home.body.featuredProducts.some((p: { id: string }) => p.id === id)).toBe(true);
+  });
+});
