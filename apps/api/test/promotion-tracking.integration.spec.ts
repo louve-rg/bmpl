@@ -27,7 +27,7 @@ afterEach(() => {
 async function makePromo() {
   const s = uniq();
   const owner = await ctx.prisma.user.create({ data: { email: `promo_${s}@example.bz`, passwordHash: 'x', firstName: 'P', lastName: 'O' } });
-  return ctx.prisma.promotion.create({ data: { ownerUserId: owner.id, type: 'HOMEPAGE_BANNER', title: `Promo ${s}` } });
+  return ctx.prisma.promotion.create({ data: { ownerUserId: owner.id, type: 'HOMEPAGE_BANNER', title: `Promo ${s}`, status: 'APPROVED', isActive: true } });
 }
 
 describe('promotion metric daily bucket', () => {

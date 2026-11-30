@@ -150,7 +150,7 @@ describe('messaging + read state + notifications', () => {
 });
 
 describe('delivery conversations + reassignment', () => {
-  it('customer↔driver works; reassigned driver loses send but keeps read; new driver sends', async () => {
+  it('customer↔driver works; reassigned driver loses the thread; new driver sends', async () => {
     const vendor = await makeVendor();
     const order = await makeDeliveryOrder(vendor);
     const driver1 = await makeDriver();
@@ -162,9 +162,10 @@ describe('delivery conversations + reassignment', () => {
     // reassign to driver2
     const driver2 = await makeDriver();
     expect((await post(adminCookies, `admin/deliveries/${order.deliveryId}/reassign`, { driverProfileId: driver2.driverProfileId, vehicleId: driver2.vehicleId, reason: 'swap' })).status).toBe(201);
-    // driver1 can still READ history but CANNOT send
-    expect((await get(driver1.cookies, `conversations/${conv.id}`)).status).toBe(200);
-    expect((await post(driver1.cookies, `conversations/${conv.id}/messages`, { body: 'still here?' })).status).toBe(403);
+    // ROLE-AUTHZ-VERDICT: a driver who is no longer assigned loses the thread (read and send) from removal onward
+    expect((await get(driver1.cookies, `conversations/${conv.id}`)).status).toBe(404);
+    expect((await get(driver1.cookies, 'conversations')).body.some((c: { id: string }) => c.id === conv.id)).toBe(false);
+    expect((await post(driver1.cookies, `conversations/${conv.id}/messages`, { body: 'still here?' })).status).toBe(404);
     // driver2 (current) can send
     expect((await post(driver2.cookies, `conversations/${conv.id}/messages`, { body: 'I took over' })).status).toBe(201);
   });
@@ -198,7 +199,7 @@ describe('delivery thread close/reopen after a driver is replaced', () => {
 
   it('a replaced driver who opened the delivery thread is refused CLOSE', async () => {
     const { conv, driver1 } = await replacedDriverOpenedThread();
-    expect((await post(driver1.cookies, `conversations/${conv.id}/close`, {})).status).toBe(403);
+    expect((await post(driver1.cookies, `conversations/${conv.id}/close`, {})).status).toBe(404); // no longer a participant at all
   });
 
   it('the current driver on a delivery CAN close a thread a replaced driver opened', async () => {
@@ -211,7 +212,7 @@ describe('delivery thread close/reopen after a driver is replaced', () => {
     // The 201 for the current driver is what makes the 403 for the replaced driver non-vacuous.
     const { conv, driver1, driver2 } = await replacedDriverOpenedThread();
     expect((await post(adminCookies, `conversations/${conv.id}/close`, {})).status).toBe(201);
-    expect((await post(driver1.cookies, `conversations/${conv.id}/reopen`, {})).status).toBe(403);
+    expect((await post(driver1.cookies, `conversations/${conv.id}/reopen`, {})).status).toBe(404); // no longer a participant at all
     expect((await post(driver2.cookies, `conversations/${conv.id}/reopen`, {})).status).toBe(201);
   });
 

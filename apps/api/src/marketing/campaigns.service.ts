@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { canTransitionCampaign, DEFAULT_MARKETING_TIMEZONE, type CampaignStatus } from '@bmpl/shared';
 import type {
   CampaignScheduleInput,
@@ -115,6 +115,11 @@ export class CampaignsService {
   // ===========================================================================
   async setStatus(actor: Actor, campaignId: string, dto: CampaignStatusInput) {
     const campaign = await this.requireOwned(actor, campaignId);
+    if (campaign.status === 'PAUSED' && (dto.status === 'RUNNING' || dto.status === 'SCHEDULED')) {
+      // An owner may lift only a pause they made themselves; an admin pause stays until an admin lifts it.
+      const lastPause = await this.prisma.campaignStatusHistory.findFirst({ where: { campaignId, toStatus: 'PAUSED' }, orderBy: { createdAt: 'desc' } });
+      if (lastPause && lastPause.actorId !== actor.userId) throw new ForbiddenException('An administrator paused this campaign; only an administrator can resume it.');
+    }
     return this.applyStatus(campaign.id, campaign.status, dto.status, actor.userId, dto.note ?? null, () => this.detail(actor, campaignId));
   }
 

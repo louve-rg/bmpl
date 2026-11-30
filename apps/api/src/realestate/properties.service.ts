@@ -98,7 +98,8 @@ export class PropertiesService {
     });
     if (!listing) throw new NotFoundException('Listing not found.');
     if (listing.ownerProfile.userId === actor.userId) return { listing, role: 'OWNER' as const };
-    if (listing.agentProfile && listing.agentProfile.userId === actor.userId) return { listing, role: 'AGENT' as const };
+    // A suspended / deactivated agent keeps no manage rights over the listings they were assigned.
+    if (listing.agentProfile && listing.agentProfile.userId === actor.userId && listing.agentProfile.approvalStatus === 'APPROVED' && listing.agentProfile.isActive) return { listing, role: 'AGENT' as const };
     // An ACCEPTED assignment alone is not access: only the listing's CURRENT agent manages it (a replaced agent loses access).
     throw new NotFoundException('Listing not found.');
   }
