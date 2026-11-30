@@ -262,3 +262,43 @@ describe('JOBS-ISTEST-BOUNDARY: the boundary holds on counts, related jobs, save
     expect(await served()).toBe(true);
   });
 });
+
+describe('ISTEST-STAFF-SURFACES: staff business metrics exclude simulation; the moderation queue keeps them', () => {
+  const setTest = (id: string, isTest: boolean) => patch(adminCookies, `admin/jobs/employers/${id}/test-mode`, { isTest });
+  const jobBody = (title: string) => ({ title, employmentType: 'FULL_TIME', description: 'Build things. '.repeat(5), workArrangement: 'ONSITE', district: 'BELIZE' });
+
+  it('admin analytics counts only real jobs and agrees with the public total', async () => {
+    const real = await makeEmployer(`MetricReal ${uniq()}`);
+    const sim = await makeEmployer(`MetricSim ${uniq()}`);
+    expect((await setTest(sim.employerProfileId, true)).status).toBe(200);
+    await publishJob(real, `MetricReal job ${uniq()}`);
+    await publishJob(sim, `MetricSim job ${uniq()}`);
+    // a simulation job awaiting review must not inflate the staff backlog metric either
+    const pending = await post(sim.cookies, 'employer/jobs', jobBody(`MetricSim pending ${uniq()}`));
+    expect((await post(sim.cookies, `employer/jobs/${pending.body.id}/submit`)).status).toBe(201);
+
+    const a = (await get(adminCookies, 'admin/jobs/analytics')).body;
+    const realPublished = await ctx.prisma.jobListing.count({ where: { status: 'PUBLISHED', employerProfile: { isTest: false } } });
+    const allPublished = await ctx.prisma.jobListing.count({ where: { status: 'PUBLISHED' } });
+    expect(allPublished).toBeGreaterThan(realPublished); // a simulation job exists, so a leaking metric would differ
+    expect(a.activeJobs).toBe(realPublished);
+    expect(a.activeJobs).toBe((await guest('jobs')).body.total);
+    expect(a.byDistrict.reduce((n: number, r: { count: number }) => n + r.count, 0)).toBe(realPublished);
+    expect(a.byCategory.reduce((n: number, r: { count: number }) => n + r.count, 0)).toBe(realPublished);
+    expect(a.moderationBacklog).toBe(
+      await ctx.prisma.jobListing.count({ where: { status: { in: ['SUBMITTED', 'UNDER_REVIEW'] }, employerProfile: { isTest: false } } }),
+    );
+  });
+
+  it('a simulation job still needs staff approval, so it must stay in the moderation queue', async () => {
+    const sim = await makeEmployer(`QueueSim ${uniq()}`);
+    expect((await setTest(sim.employerProfileId, true)).status).toBe(200);
+    const created = await post(sim.cookies, 'employer/jobs', jobBody(`QueueSim job ${uniq()}`));
+    expect((await post(sim.cookies, `employer/jobs/${created.body.id}/submit`)).status).toBe(201);
+    const row = await ctx.prisma.jobListing.findUniqueOrThrow({ where: { id: created.body.id } });
+    expect(row.status).toBe('SUBMITTED'); // no bypass: flagging does not publish
+    expect((await guest(`jobs/${created.body.slug}`)).status).toBe(404);
+    const queue = (await get(adminCookies, 'admin/jobs?status=SUBMITTED')).body as Array<{ id: string }>;
+    expect(queue.map((j) => j.id)).toContain(created.body.id); // staff can see it, so they can approve it
+  });
+});

@@ -15,16 +15,21 @@ export class JobAnalyticsService {
   ) {}
 
   async adminOverview() {
+    // Business metrics describe the real marketplace: a simulation employer's jobs and
+    // applications are excluded (isTest), the same boundary the public search applies.
+    // Every count below shares this one filter so the totals cannot drift from each other
+    // or from the public job total.
+    const real = { employerProfile: { isTest: false } } as const;
     const [activeJobs, submittedJobs, underReview, openReports, applications, hires, approvedEmployers, byCategoryRaw, byDistrictRaw] = await Promise.all([
-      this.prisma.jobListing.count({ where: { status: 'PUBLISHED' } }),
-      this.prisma.jobListing.count({ where: { status: 'SUBMITTED' } }),
-      this.prisma.jobListing.count({ where: { status: 'UNDER_REVIEW' } }),
+      this.prisma.jobListing.count({ where: { status: 'PUBLISHED', ...real } }),
+      this.prisma.jobListing.count({ where: { status: 'SUBMITTED', ...real } }),
+      this.prisma.jobListing.count({ where: { status: 'UNDER_REVIEW', ...real } }),
       this.prisma.jobReport.count({ where: { status: 'OPEN' } }),
-      this.prisma.jobApplication.count(),
-      this.prisma.jobApplication.count({ where: { status: 'HIRED' } }),
-      this.prisma.userRole.count({ where: { roleCode: 'EMPLOYER', status: 'APPROVED' } }),
-      this.prisma.jobListing.groupBy({ by: ['jobCategoryId'], where: { status: 'PUBLISHED' }, _count: { _all: true } }),
-      this.prisma.jobListing.groupBy({ by: ['district'], where: { status: 'PUBLISHED' }, _count: { _all: true } }),
+      this.prisma.jobApplication.count({ where: { job: real } }),
+      this.prisma.jobApplication.count({ where: { status: 'HIRED', job: real } }),
+      this.prisma.userRole.count({ where: { roleCode: 'EMPLOYER', status: 'APPROVED', user: { employerProfile: { isNot: { isTest: true } } } } }),
+      this.prisma.jobListing.groupBy({ by: ['jobCategoryId'], where: { status: 'PUBLISHED', ...real }, _count: { _all: true } }),
+      this.prisma.jobListing.groupBy({ by: ['district'], where: { status: 'PUBLISHED', ...real }, _count: { _all: true } }),
     ]);
     const cats = await this.prisma.jobCategory.findMany({ where: { id: { in: byCategoryRaw.map((r) => r.jobCategoryId).filter((x): x is string => !!x) } }, select: { id: true, name: true } });
     const catName = new Map(cats.map((c) => [c.id, c.name]));
