@@ -195,3 +195,64 @@ describe('agency <-> agent link', () => {
     expect(await ctx.prisma.agencyAgentInvite.count({ where: { agentProfileId: ag.agent.id, status: 'ACCEPTED' } })).toBe(1);
   });
 });
+
+describe('an agent puts one of their listings under their agency, deliberately', () => {
+  async function joined() {
+    const mgr = await agentUser('mgr', true);
+    const ag = await agentUser('ag');
+    const listing = await listingFor(ag.agent.id, 'PUBLISHED');
+    const inv = await post(mgr.cookies, 'agency/members', { agentProfileId: ag.agent.id });
+    expect((await post(ag.cookies, `agency-invites/${inv.body.id}/accept`)).status).toBe(201);
+    // These tests are about the explicit act, so start every listing personal whatever joining does to it.
+    await ctx.prisma.propertyListing.update({ where: { id: listing }, data: { agencyId: null } });
+    const ownerUserId = (await ctx.prisma.propertyListing.findUniqueOrThrow({ where: { id: listing }, select: { ownerProfile: { select: { userId: true } } } })).ownerProfile.userId;
+    return { mgr, ag, listing, ownerUserId };
+  }
+  const agencyOf = async (id: string) => (await ctx.prisma.propertyListing.findUniqueOrThrow({ where: { id } })).agencyId;
+
+  it('is explicit, per listing, tells the owner, is idempotent and reversible', async () => {
+    const { mgr, ag, listing, ownerUserId } = await joined();
+    const second = await listingFor(ag.agent.id, 'PUBLISHED');
+    await ctx.prisma.propertyListing.update({ where: { id: second }, data: { agencyId: null } });
+    const r = await post(ag.cookies, `listings/${listing}/agency`);
+    expect(r.status).toBe(201);
+    expect(r.body).toMatchObject({ listingId: listing, agencyId: mgr.agency!.id, assigned: true });
+    expect(await agencyOf(listing)).toBe(mgr.agency!.id);
+    expect(await agencyOf(second)).toBeNull(); // only the one named listing
+    expect((await post(ag.cookies, `listings/${listing}/agency`)).body).toMatchObject({ assigned: true }); // idempotent
+    expect((await kinds(ownerUserId)).filter((k) => k === 'LISTING_AGENCY_ASSIGNED')).toHaveLength(1); // told once, not twice
+    expect((await kinds(mgr.userId)).filter((k) => k === 'LISTING_AGENCY_ASSIGNED')).toHaveLength(0); // agency neither asked nor notified as approver
+    // undo
+    expect((await del(ag.cookies, `listings/${listing}/agency`)).body).toEqual({ listingId: listing, assigned: false });
+    expect((await del(ag.cookies, `listings/${listing}/agency`)).body).toEqual({ listingId: listing, assigned: false }); // repeat
+    expect(await agencyOf(listing)).toBeNull();
+    expect((await kinds(ownerUserId)).filter((k) => k === 'LISTING_AGENCY_UNASSIGNED')).toHaveLength(1);
+    expect(await ctx.prisma.propertyListing.findUniqueOrThrow({ where: { id: listing } })).toMatchObject({ agentProfileId: ag.agent.id, status: 'PUBLISHED' });
+  });
+
+  it('refuses every wrong party and wrong state', async () => {
+    const { mgr, ag, listing } = await joined();
+    const other = await agentUser('othermgr', true);
+    const stranger = await agentUser('stranger');
+    const inv2 = await post(other.cookies, 'agency/members', { agentProfileId: stranger.agent.id });
+    expect((await post(stranger.cookies, `agency-invites/${inv2.body.id}/accept`)).status).toBe(201); // a member of ANOTHER agency
+    const loner = await agentUser('loner');
+    const lonersListing = await listingFor(loner.agent.id);
+    expect((await post(loner.cookies, `listings/${lonersListing}/agency`)).status).toBe(409); // no agency
+    expect((await post(stranger.cookies, `listings/${listing}/agency`)).status).toBe(404); // not their listing
+    expect((await del(stranger.cookies, `listings/${listing}/agency`)).status).toBe(404);
+    expect((await post(ag.cookies, 'listings/does-not-exist/agency')).status).toBe(404);
+    expect((await post(mgr.cookies, `listings/${listing}/agency`)).status).toBe(409); // the manager is not a member of their own agency, so cannot assign anything
+    expect((await request(ctx.server).post(`${base}/listings/${listing}/agency`)).status).toBe(401);
+    await ctx.prisma.agencyProfile.update({ where: { id: mgr.agency!.id }, data: { approvalStatus: 'SUSPENDED' } });
+    expect((await post(ag.cookies, `listings/${listing}/agency`)).status).toBe(409); // agency not approved
+    expect(await agencyOf(listing)).toBeNull();
+  });
+
+  it('leaving the agency still reverts an assigned listing to the agent alone', async () => {
+    const { ag, listing } = await joined();
+    expect((await post(ag.cookies, `listings/${listing}/agency`)).status).toBe(201);
+    expect((await del(ag.cookies, `agency/members/${ag.agent.id}`)).body).toEqual({ removed: true });
+    expect(await agencyOf(listing)).toBeNull();
+  });
+});
