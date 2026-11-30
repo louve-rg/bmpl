@@ -215,7 +215,7 @@ export function audienceForRoles(
   // resolved to AGENT first; genuinely ambiguous, and no worse than the
   // existing VENDOR/CUSTOMER tie-break above.
   const LISTER_EVENTS = new Set(['PROPERTY_ENQUIRY_CREATED', 'PROPERTY_VIEWING_REQUESTED', 'PROPERTY_VIEWING_UPDATED']);
-  if (isAgentRole && n.category === 'PROPERTY' && (String(n.event) === 'PROPERTY_ASSIGNMENT_INVITED' || LISTER_EVENTS.has(String(n.event)))) return 'AGENT';
+  if (isAgentRole && n.category === 'PROPERTY' && (String(n.event) === 'PROPERTY_ASSIGNMENT_INVITED' || String(n.event) === 'PROPERTY_ASSIGNMENT_ENDED' || LISTER_EVENTS.has(String(n.event)))) return 'AGENT';
   if (isAgentRole && n.category === 'ACCOUNT' && str(d.agentProfileId)) return 'AGENT';
   if (isOwnerRole && n.category === 'PROPERTY' && (String(n.event) === 'PROPERTY_ASSIGNMENT_ACCEPTED' || LISTER_EVENTS.has(String(n.event)))) return 'OWNER';
   if (isOwnerRole && n.category === 'ACCOUNT' && str(d.propertyOwnerProfileId)) return 'OWNER';

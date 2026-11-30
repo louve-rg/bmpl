@@ -568,3 +568,86 @@ describe('notification event codes are property-specific, not PRODUCT_MODERATED 
     expect(await latestEvent(adminUserId)).toBe('PROPERTY_LISTING_REPORTED');
   });
 });
+
+describe('owner revokes an agent assignment (MDF-1306)', () => {
+  async function listingWithAgent(accept = true) {
+    const owner = await makeOwner();
+    const agent = await makeAgent();
+    const c = await post(owner.cookies, 'property-owner/listings', { purpose: 'FOR_RENT', propertyType: 'CONDO', title: `Revoke ${uniq()}`, description: 'A condo the owner wants an agent to manage on their behalf.', priceMinor: 200000, rentalPeriod: 'MONTH', district: 'BELIZE' });
+    const id = c.body.id as string;
+    const asg = await post(owner.cookies, `property-owner/listings/${id}/assign-agent`, { agentProfileId: agent.agentProfileId });
+    expect(asg.status).toBe(201);
+    const asgId = asg.body.assignments[0].id as string;
+    if (accept) expect((await post(agent.cookies, `real-estate-agent/assignments/${asgId}/accept`)).status).toBe(201);
+    return { owner, agent, id, asgId };
+  }
+  const revoke = (cookies: string[], id: string, asgId: string, body: object = {}) => post(cookies, `property-owner/listings/${id}/assignments/${asgId}/revoke`, body);
+
+  it('removes the accepted agent: assignment ENDED, listing back to the owner, agent loses access, agent is notified', async () => {
+    const { owner, agent, id, asgId } = await listingWithAgent();
+    expect((await get(agent.cookies, `real-estate-agent/listings/${id}`)).status).toBe(200);
+    const r = await revoke(owner.cookies, id, asgId, { reason: 'changing agents' });
+    expect(r.status).toBe(200);
+    expect(r.body.agent).toBeNull();
+    expect(r.body.assignments.find((a: { id: string }) => a.id === asgId)).toMatchObject({ status: 'ENDED' });
+    expect(r.body.assignments.find((a: { id: string }) => a.id === asgId).endedAt).toBeTruthy();
+    expect(typeof r.body.openViewingCount).toBe('number');
+    expect(typeof r.body.openEnquiryCount).toBe('number');
+    expect((await get(agent.cookies, `real-estate-agent/listings/${id}`)).status).toBe(404);
+    expect((await get(owner.cookies, `property-owner/listings/${id}`)).status).toBe(200);
+    const audit = await ctx.prisma.auditLog.findFirst({ where: { action: 'PROPERTY_ASSIGNMENT_CHANGED', AND: [{ newValue: { path: ['assignmentId'], equals: asgId } }, { newValue: { path: ['status'], equals: 'ENDED' } }] } });
+    expect(audit?.newValue).toMatchObject({ by: 'OWNER', reason: 'changing agents' });
+    const note = await ctx.prisma.notification.findFirst({ where: { event: 'PROPERTY_ASSIGNMENT_ENDED' }, orderBy: { createdAt: 'desc' } });
+    expect(note?.body).toContain('The owner ended your assignment');
+    const again = await revoke(owner.cookies, id, asgId);
+    expect(again.status).toBe(400);
+    expect(again.body.message).toBe('This assignment has already ended.');
+  });
+
+  it('withdraws a PENDING invite without touching the listing', async () => {
+    const { owner, agent, id, asgId } = await listingWithAgent(false);
+    const r = await revoke(owner.cookies, id, asgId);
+    expect(r.status).toBe(200);
+    expect(r.body.assignments.find((a: { id: string }) => a.id === asgId).status).toBe('ENDED');
+    expect((await ctx.prisma.propertyListing.findUniqueOrThrow({ where: { id } })).agentProfileId).toBeNull();
+    expect((await post(agent.cookies, `real-estate-agent/assignments/${asgId}/accept`)).status).toBe(400);
+  });
+
+  it('is owner-only, masks a stranger, and its errors are verbatim', async () => {
+    const { owner, agent, id, asgId } = await listingWithAgent();
+    const other = await makeOwner();
+    // a plain agent never reaches the route (role guard); an agent who ALSO holds the owner role reaches the service and is refused there
+    expect((await revoke(agent.cookies, id, asgId)).status).toBe(403);
+    await ctx.prisma.userRole.create({ data: { userId: agent.userId, roleCode: 'PROPERTY_OWNER', status: 'APPROVED', approvedAt: new Date() } });
+    const dual = await login((await ctx.prisma.user.findUniqueOrThrow({ where: { id: agent.userId } })).email, 'CustomerPass123');
+    expect((await put(dual, 'property-owner/profile', { legalName: `Dual ${uniq()}` })).status).toBe(200);
+    const byAgent = await revoke(dual, id, asgId);
+    expect(byAgent.status).toBe(403);
+    expect(byAgent.body.message).toBe('Only the listing owner can revoke an agent.');
+    const byStranger = await revoke(other.cookies, id, asgId);
+    expect(byStranger.status).toBe(404);
+    expect(byStranger.body.message).toBe('Listing not found.');
+    const wrong = await revoke(owner.cookies, id, 'does-not-exist');
+    expect(wrong.status).toBe(404);
+    expect(wrong.body.message).toBe('Assignment not found.');
+    expect((await revoke(owner.cookies, id, asgId, { reason: 'x'.repeat(501) })).status).toBe(400);
+    expect((await ctx.prisma.propertyListingAssignment.findUniqueOrThrow({ where: { id: asgId } })).status).toBe('ACCEPTED');
+    expect((await request(ctx.server).post(`/api/property-owner/listings/${id}/assignments/${asgId}/revoke`).send({})).status).toBe(401);
+  });
+
+  it('works even when the agent is suspended, and does NOT cancel a confirmed viewing', async () => {
+    const { owner, agent, id, asgId } = await listingWithAgent();
+    expect((await post(owner.cookies, `property-owner/listings/${id}/submit`)).status).toBeLessThan(400);
+    await post(admin, `admin/properties/${id}/moderate`, { action: 'APPROVE' });
+    const seeker = await register(`vs_${uniq()}@ex.bz`);
+    const vr = await post(seeker.cookies, 'property-seeker/viewing-requests', { listingId: id, requestedDate: new Date(Date.now() + 86400000).toISOString(), requestedTime: '10:00', message: 'hi' });
+    expect(vr.status).toBe(201);
+    const vid = vr.body.id as string;
+    expect((await post(owner.cookies, `property-owner/viewings/${vid}/transition`, { status: 'CONFIRMED', confirmedDate: new Date(Date.now() + 86400000).toISOString(), confirmedTime: '10:00' })).status).toBe(201);
+    await ctx.prisma.realEstateAgentProfile.update({ where: { id: agent.agentProfileId }, data: { approvalStatus: 'SUSPENDED' } });
+    const r = await revoke(owner.cookies, id, asgId);
+    expect(r.status).toBe(200);
+    expect(r.body.openViewingCount).toBe(1);
+    expect((await ctx.prisma.propertyViewingRequest.findUniqueOrThrow({ where: { id: vid } })).status).toBe('CONFIRMED');
+  });
+});
