@@ -31,6 +31,10 @@ beforeAll(async () => {
   ctx = await bootApp();
   await resetDb(ctx.prisma);
   await seedRoles(ctx.prisma);
+  // main.ts trusts one proxy hop; the test app does not unless told. Do the same so each request can
+  // carry its own client address (below) and this spec exercises the PER-ADDRESS cap alone, with the
+  // per-IP bucket (which ratelimit.integration.spec leaves blocked in the shared Redis) out of play.
+  ctx.app.getHttpAdapter().getInstance().set('trust proxy', 1);
 });
 beforeEach(() => {
   sendSpy = vi.spyOn(ctx.app.get(EmailService), 'send').mockResolvedValue(true); // per test: the config restores spies
@@ -48,7 +52,15 @@ afterAll(async () => {
   }
 });
 
-const post = (route: string, email: string) => request(ctx.server).post(`/api/auth/${route}`).send({ email });
+let nextClient = 0;
+/** A fresh client address per request, so the per-IP guard never limits this spec. */
+const clientIp = () => `10.${Number.parseInt(tag, 36) % 250}.${Math.floor(nextClient / 250)}.${nextClient++ % 250}`;
+const post = (route: string, email: string) => request(ctx.server).post(`/api/auth/${route}`).set('X-Forwarded-For', clientIp()).send({ email });
+const signUp = (email: string) =>
+  request(ctx.server)
+    .post('/api/auth/register')
+    .set('X-Forwarded-For', clientIp())
+    .send({ email, password: 'CustomerPass123', firstName: 'L', lastName: 'R', acceptedTerms: true });
 const shape = async (route: string, email: string) => {
   const r = await post(route, email);
   return { status: r.status, body: r.body };
@@ -58,9 +70,7 @@ describe('per-address notice rate limit (MDF-24)', () => {
   it('stops sending after the limit, and a real address and an unknown one are capped identically', async () => {
     const real = `lim_real_${tag}@example.bz`;
     const unknown = `lim_nobody_${tag}@example.bz`;
-    await request(ctx.server)
-      .post('/api/auth/register')
-      .send({ email: real, password: 'CustomerPass123', firstName: 'L', lastName: 'R', acceptedTerms: true });
+    await signUp(real);
 
     const tokensBefore = await ctx.prisma.passwordResetToken.count();
     sendSpy.mockClear();
@@ -88,9 +98,7 @@ describe('per-address notice rate limit (MDF-24)', () => {
 
   it('applies the same cap to resend-verification and counts the routes separately', async () => {
     const email = `lim_resend_${tag}@example.bz`;
-    await request(ctx.server)
-      .post('/api/auth/register')
-      .send({ email, password: 'CustomerPass123', firstName: 'L', lastName: 'S', acceptedTerms: true });
+    await signUp(email);
     const before = await ctx.prisma.emailVerificationToken.count();
     for (let i = 0; i < 6; i++) await post('resend-verification', email);
     expect((await ctx.prisma.emailVerificationToken.count()) - before).toBe(3);
@@ -104,9 +112,7 @@ describe('per-address notice rate limit (MDF-24)', () => {
     const a = `lim_a_${tag}@example.bz`;
     const b = `lim_b_${tag}@example.bz`;
     for (const e of [a, b]) {
-      await request(ctx.server)
-        .post('/api/auth/register')
-        .send({ email: e, password: 'CustomerPass123', firstName: 'L', lastName: 'P', acceptedTerms: true });
+      await signUp(e);
     }
     const before = await ctx.prisma.passwordResetToken.count();
     for (let i = 0; i < 5; i++) await post('forgot-password', a);
