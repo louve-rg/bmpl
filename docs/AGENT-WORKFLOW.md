@@ -121,6 +121,37 @@ change. Migrations carry the same explanation in their SQL (see
 Do not include unrelated files. If `git status` shows something you did not
 intend to change, find out why before committing it.
 
+### A script-driven edit can silently eat non-ASCII characters in a comment
+
+Nothing catches this on its own: no test fails, typecheck passes, ESLint is
+silent. Em dashes, arrows and ellipses in **code comments** can be dropped
+by an edit script, and the only evidence is deleted comment lines sitting in
+a diff — exactly the part of a diff people skim past. Confirmed tonight
+(2026-11-30) on `apps/api/src/realestate/properties.service.ts` across two
+PRs, found only because its author read their own diff and noticed the
+deleted lines.
+
+Before pushing a branch where an edit script (not a hand-typed change)
+touched a file with non-ASCII comments, check it rather than skim it:
+
+```bash
+git show <ref>:<path> | grep -cP '[^\x00-\x7F]'   # run on your branch AND on main
+```
+
+**The counts must match.** 15 on `main` and 12 on your branch means three
+lines lost their characters. Also grep the branch for the classic signs of
+*double*-encoding rather than loss — `â€`, `Ã`, the replacement character —
+since those indicate a different failure than deletion. And the one that
+gets skipped because it is the obvious one: **read the deleted lines in
+your own diff before you push.**
+
+This is the same shape as `grep -c` miscounting a one-line JSON array and a
+cached typecheck that never read a newly added file (`CLAUDE.md` §10): the
+tooling reports success while the thing you actually cared about did not
+happen. git-bash heredocs have the same failure mode for non-ASCII in a
+*commit message* — use the `Write` tool plus `git commit -F <file>` there
+instead of a heredoc.
+
 ---
 
 ## 4. Verification — run it before you claim it
