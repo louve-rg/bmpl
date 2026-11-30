@@ -19,6 +19,19 @@ import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { assertOperableProvider } from './provider-eligibility';
 
+/** What {@link LogisticsNetworkService.hubHoursStatus} and {@link LogisticsNetworkService.hubHoursStatusBatch} return — one hub's hours resolved to one instant. */
+export interface HubHoursStatusOut {
+  hubId: string;
+  at: string;
+  configured: boolean;
+  isOpen: boolean;
+  openTime: string | null;
+  closeTime: string | null;
+  isException: boolean;
+  reason: string | null;
+  nextOpen: { date: string; openTime: string | null; closeTime: string | null } | null;
+}
+
 /**
  * Minor units leave this service as numbers, matching the rest of the API. The
  * BigInt JSON patch lives in main.ts, which the test harness does not load, so a
@@ -127,11 +140,19 @@ export class LogisticsNetworkService {
 
   /* --------------------------------------------------------------- hubs */
 
+  /**
+   * HUB-HOURS-NO-CONSUMER: hours were writable (admin's hours-editor) and
+   * resolvable (`hubHoursStatus`) but surfaced to no customer or dispatcher
+   * anywhere — this is the hub read a customer actually uses when choosing
+   * one, so `hours` rides along here. Display/report only: it informs the
+   * picker, it does not remove a hub from the list or gate anything.
+   */
   private async hubsForSide(isTest: boolean) {
     const hubs = await this.prisma.logisticsHub.findMany({
       where: { isActive: true, isTest },
       orderBy: [{ district: 'asc' }, { name: 'asc' }],
     });
+    const hours = await this.hubHoursStatusBatch(hubs.map((h) => h.id));
     return hubs.map((h) => ({
       id: h.id,
       code: h.code,
@@ -144,6 +165,7 @@ export class LogisticsNetworkService {
       longitude: h.longitude,
       modes: h.modes,
       instructions: h.instructions,
+      hours: hours.get(h.id) ?? null,
     }));
   }
 
@@ -703,12 +725,19 @@ export class LogisticsNetworkService {
       closeTime: e.closeTime,
       reason: e.reason,
     }));
+    return this.resolveHoursOut(hubId, weeklyPattern, hoursExceptions, instant);
+  }
+
+  /** The exact resolution `hubHoursStatus` returns, pinned to one instant — factored out so a
+   *  batched caller (`hubHoursStatusBatch`) composes the SAME resolution rather than a second
+   *  one that could silently disagree with the admin diagnostic (`hubHoursStatus` itself). */
+  private resolveHoursOut(hubId: string, weeklyPattern: WeeklyOpeningHours[], hoursExceptions: HoursException[], instant: Date): HubHoursStatusOut {
     const resolution = resolveHoursStatus(instant, weeklyPattern, hoursExceptions);
     const next = resolution.isOpen ? null : nextOpenWindow(instant, weeklyPattern, hoursExceptions);
     return {
       hubId,
       at: instant.toISOString(),
-      configured: days.length > 0 || exceptions.length > 0,
+      configured: weeklyPattern.length > 0 || hoursExceptions.length > 0,
       isOpen: resolution.isOpen,
       openTime: resolution.openTime,
       closeTime: resolution.closeTime,
@@ -716,6 +745,23 @@ export class LogisticsNetworkService {
       reason: resolution.reason,
       nextOpen: next ? { date: next.date.toISOString().slice(0, 10), openTime: next.openTime, closeTime: next.closeTime } : null,
     };
+  }
+
+  /**
+   * Batched hours STATUS (not raw config) for several hubs at once, each pinned to the
+   * same instant — for a hub picker or a shipment/leg payload showing several hubs at
+   * once, so a page with N hubs costs the same two queries as one (`hubHoursConfig`
+   * below), not N. Composes `resolveHoursOut` per hub — the identical resolution
+   * `hubHoursStatus` uses, never a re-derivation.
+   */
+  async hubHoursStatusBatch(hubIds: readonly string[], at?: Date): Promise<Map<string, HubHoursStatusOut>> {
+    const instant = at ?? new Date();
+    const config = await this.hubHoursConfig(hubIds);
+    const out = new Map<string, HubHoursStatusOut>();
+    for (const [hubId, { weeklyPattern, exceptions }] of config) {
+      out.set(hubId, this.resolveHoursOut(hubId, weeklyPattern, exceptions, instant));
+    }
+    return out;
   }
 
   /**
