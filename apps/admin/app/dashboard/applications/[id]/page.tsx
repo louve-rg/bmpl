@@ -52,6 +52,10 @@ export default async function ApplicationDetailPage({ params }: { params: { id: 
   // form, whether or not they held role_applications.review.
   const me = await serverGet<{ adminPermissions?: string[] }>('/me');
   const canReview = me.ok ? (me.data.adminPermissions ?? []).includes('role_applications.review') : false;
+  // Document links call GET /admin/documents/:id/url, guarded by documents.read
+  // — a different permission from role_applications.read, which is all this
+  // page needed until now. Same /me call, no extra request.
+  const canReadDocuments = me.ok ? (me.data.adminPermissions ?? []).includes('documents.read') : false;
 
   return (
     <div className="mx-auto max-w-3xl">
@@ -94,6 +98,7 @@ export default async function ApplicationDetailPage({ params }: { params: { id: 
                 key={doc.id}
                 documentId={doc.id}
                 label={doc.label ?? doc.contentType ?? 'Document'}
+                canRead={canReadDocuments}
               />
             ))}
           </div>

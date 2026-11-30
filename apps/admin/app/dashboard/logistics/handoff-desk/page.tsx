@@ -81,6 +81,12 @@ interface RevealedPin {
 const when = (iso: string | null) =>
   iso ? new Date(iso).toLocaleString('en-BZ', { dateStyle: 'medium', timeStyle: 'short' }) : null;
 
+interface Permissions {
+  canRead: boolean;
+  canVerify: boolean;
+  canOperate: boolean;
+}
+
 export default function HandoffDeskPage() {
   const [hubs, setHubs] = useState<HubOption[] | null>(null);
   const [hubId, setHubId] = useState('');
@@ -90,6 +96,33 @@ export default function HandoffDeskPage() {
   const [pins, setPins] = useState<Record<string, RevealedPin>>({});
   const [pinErr, setPinErr] = useState<Record<string, string>>({});
   const [pinBusy, setPinBusy] = useState<string | null>(null);
+
+  // The hub picker and expected-leg list (logistics.read), PIN reveal
+  // (logistics.verify) and handoff/release-to-courier (logistics.operate)
+  // are three DIFFERENT permissions. This screen previously checked none of
+  // them client-side and relied entirely on the API's own 403 — on an
+  // operational page where someone is standing at a counter, a button that
+  // renders and then fails is worse than one that is simply absent. /me
+  // returns the same grant rows PermissionsGuard evaluates, so what this
+  // screen shows and what the API enforces cannot disagree. Fail closed
+  // (all false) on any fetch error or before it resolves.
+  const [perms, setPerms] = useState<Permissions>({ canRead: false, canVerify: false, canOperate: false });
+  const [permsLoaded, setPermsLoaded] = useState(false);
+
+  useEffect(() => {
+    api
+      .get<{ adminPermissions?: string[] }>('/me')
+      .then((me) => {
+        const held = me.adminPermissions ?? [];
+        setPerms({
+          canRead: held.includes('logistics.read'),
+          canVerify: held.includes('logistics.verify'),
+          canOperate: held.includes('logistics.operate'),
+        });
+      })
+      .catch(() => setPerms({ canRead: false, canVerify: false, canOperate: false }))
+      .finally(() => setPermsLoaded(true));
+  }, []);
 
   // FIRST_MILE: the entry field the courier's presented code goes into.
   const [handoffForms, setHandoffForms] = useState<Record<string, { pin: string; receivedByName: string }>>({});
@@ -102,6 +135,7 @@ export default function HandoffDeskPage() {
   const [releaseBusy, setReleaseBusy] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!permsLoaded || !perms.canRead) return;
     let cancelled = false;
     api
       .get<HubOption[]>('/admin/logistics/hubs')
@@ -118,10 +152,10 @@ export default function HandoffDeskPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [permsLoaded, perms.canRead]);
 
   const load = useCallback(async () => {
-    if (!hubId) return;
+    if (!hubId || !perms.canRead) return;
     setLoading(true);
     // Revealed codes, and anything mid-typed into an entry field, never
     // survive a reload or a change of terminal.
@@ -139,9 +173,10 @@ export default function HandoffDeskPage() {
     } finally {
       setLoading(false);
     }
-  }, [hubId]);
+  }, [hubId, perms.canRead]);
 
   async function revealPin(legId: string) {
+    if (!perms.canVerify) return;
     setPinBusy(legId);
     setPinErr((prev) => {
       const { [legId]: _drop, ...rest } = prev;
@@ -173,6 +208,7 @@ export default function HandoffDeskPage() {
    * this screen never learns or sends a courier's user id.
    */
   async function submitHandoff(legId: string) {
+    if (!perms.canOperate) return;
     const form = handoffForms[legId] ?? { pin: '', receivedByName: '' };
     const pin = form.pin.trim();
     const receivedByName = form.receivedByName.trim();
@@ -208,6 +244,7 @@ export default function HandoffDeskPage() {
    * derives the presenter from the leg's own assignment unconditionally.
    */
   async function submitRelease(legId: string) {
+    if (!perms.canOperate) return;
     const pin = (releaseForms[legId] ?? '').trim();
     if (!pin) {
       setReleaseErr((prev) => ({ ...prev, [legId]: 'Enter the code the courier presented.' }));
@@ -249,7 +286,11 @@ export default function HandoffDeskPage() {
 
       {err && <Alert tone="warning" className="mb-4">{err}</Alert>}
 
-      {hubs && hubs.length === 0 ? (
+      {permsLoaded && !perms.canRead ? (
+        <Alert tone="warning" className="mt-4">
+          You don&apos;t have the <code>logistics.read</code> permission.
+        </Alert>
+      ) : hubs && hubs.length === 0 ? (
         // The normal state until operations configures the transport network —
         // not an error, and not something this screen can or should fill in.
         <EmptyState
@@ -329,7 +370,7 @@ export default function HandoffDeskPage() {
                   {/* LINE_HAUL only: no courier exists in this flow, so staff
                       revealing and submitting the same code is correct, not a
                       leak. Unchanged by TERM-5-UI. */}
-                  {r.kind === 'LINE_HAUL' && (
+                  {r.kind === 'LINE_HAUL' && perms.canVerify && (
                     <div className="mt-3 border-t border-slate-100 pt-2">
                       {pins[r.legId] ? (
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
@@ -374,7 +415,7 @@ export default function HandoffDeskPage() {
                   {/* FIRST_MILE: an entry field, not a reveal — the courier
                       read this code off their own device and presents it
                       here. Staff never learn it ahead of time. */}
-                  {r.kind === 'FIRST_MILE' && (
+                  {r.kind === 'FIRST_MILE' && perms.canOperate && (
                     <div className="mt-3 border-t border-slate-100 pt-2">
                       <p className="text-xs text-[color:var(--bmpl-text-muted)]">
                         Ask the courier for the code on their own device, and who at the counter is taking the parcel.
@@ -420,7 +461,7 @@ export default function HandoffDeskPage() {
                   {/* LAST_MILE: confirmPickup (the courier's own self-submit
                       path) never took a code for this leg kind at all — this
                       is its first verification, staff- or courier-side. */}
-                  {r.kind === 'LAST_MILE' && (
+                  {r.kind === 'LAST_MILE' && perms.canOperate && (
                     <div className="mt-3 border-t border-slate-100 pt-2">
                       <p className="text-xs text-[color:var(--bmpl-text-muted)]">
                         Ask the courier collecting this parcel for the code on their own device.

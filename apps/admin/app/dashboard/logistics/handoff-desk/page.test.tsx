@@ -15,6 +15,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
  * courier id the browser looked up), and LAST_MILE's new release-to-courier
  * entry (no courier id field at all -- the server derives it unconditionally
  * for that route).
+ *
+ * ADMIN-UNGATED-UI-FIX added a second concern on the same page: the hub
+ * list, the LINE_HAUL PIN reveal, the FIRST_MILE handoff form and the
+ * LAST_MILE release form previously had no client-side permission check at
+ * all (logistics.read / logistics.verify / logistics.operate). The TERM-5-UI
+ * suite above exercises the mechanics with every permission held (the
+ * `adminPermissions` stub default below), and the new describe blocks at
+ * the bottom exercise the three gates independently.
  */
 
 const { default: HandoffDeskPage } = await import('./page');
@@ -60,6 +68,8 @@ const LAST_MILE_LEG = {
   forRecipient: 'Maria Lopez',
 };
 
+const ALL_PERMS = ['logistics.read', 'logistics.verify', 'logistics.operate'];
+
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
 
@@ -73,16 +83,23 @@ type StubOpts = {
   handoffBody?: unknown;
   releaseStatus?: number;
   releaseBody?: unknown;
+  adminPermissions?: string[];
 };
+
+const requested: string[] = [];
 
 function stubFetch(opts: StubOpts = {}) {
   const rows = opts.rows ?? [FIRST_MILE_LEG, LINE_HAUL_LEG, LAST_MILE_LEG];
+  const adminPermissions = opts.adminPermissions ?? ALL_PERMS;
   const calls: Array<{ url: string; method: string; body: unknown }> = [];
+  requested.length = 0;
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      requested.push(url);
       const method = init?.method ?? 'GET';
+      if (url.includes('/api/me')) return jsonResponse(200, { adminPermissions });
       if (url.includes('/api/admin/logistics/hubs') && !url.includes('expected')) return jsonResponse(200, [HUB]);
       if (url.includes(`/api/admin/logistics/hubs/${HUB.id}/expected`)) return jsonResponse(200, rows);
       if (url.includes('/handoff-pin')) {
@@ -119,6 +136,13 @@ async function mount() {
   await act(async () => {
     await new Promise((r) => setTimeout(r, 0));
   });
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 0));
+  });
+}
+
+function buttonTexts(): string[] {
+  return Array.from(document.body.querySelectorAll('button')).map((b) => b.textContent?.trim() ?? '');
 }
 
 afterEach(() => {
@@ -225,5 +249,100 @@ describe('HandoffDeskPage (TERM-5-UI)', () => {
 
     const releaseCall = calls.find((c) => c.url.includes('/release-to-courier'));
     expect(releaseCall?.body).toEqual({ pin: '7733' });
+  });
+});
+
+/**
+ * ADMIN-UNGATED-UI-FIX: the hub list, the LINE_HAUL PIN reveal, the
+ * FIRST_MILE handoff form and the LAST_MILE release form previously had no
+ * client-side permission check at all — all rendered unconditionally and
+ * relied entirely on the API's own 403. Three INDEPENDENT permissions are
+ * involved (logistics.read, logistics.verify, logistics.operate), not one
+ * boolean — a reader holding one must see exactly that one affordance.
+ */
+describe('HandoffDeskPage — logistics.read gates the hub list itself', () => {
+  it('a reader with none of the three permissions sees a restricted message, and the hub list is never requested', async () => {
+    stubFetch({ adminPermissions: [] });
+    await mount();
+
+    expect(document.body.textContent).toMatch(/logistics\.read/);
+    expect(requested.some((u) => u.endsWith('/api/admin/logistics/hubs'))).toBe(false);
+    expect(requested.some((u) => u.includes('/expected'))).toBe(false);
+    expect(document.body.querySelector('select')).toBeNull();
+  });
+
+  it('logistics.read alone loads the terminal and leg list but shows no write affordance', async () => {
+    stubFetch({ adminPermissions: ['logistics.read'] });
+    await mount();
+
+    expect(document.body.textContent).toMatch(/SHP-1001/);
+    expect(document.body.textContent).toMatch(/SHP-1002/);
+    expect(document.body.textContent).toMatch(/SHP-1003/);
+
+    const texts = buttonTexts();
+    expect(texts.some((t) => t.includes('Reveal'))).toBe(false);
+    expect(texts.some((t) => t === 'Record handoff')).toBe(false);
+    expect(texts.some((t) => t === 'Release to courier')).toBe(false);
+  });
+});
+
+describe('HandoffDeskPage — logistics.verify gates only the LINE_HAUL PIN reveal', () => {
+  it('shows the reveal button and requests handoff-pin only when clicked, with logistics.operate controls absent', async () => {
+    stubFetch({ adminPermissions: ['logistics.read', 'logistics.verify'] });
+    await mount();
+
+    const texts = buttonTexts();
+    expect(texts.some((t) => t.includes('Reveal'))).toBe(true);
+    expect(texts.some((t) => t === 'Record handoff')).toBe(false);
+    expect(texts.some((t) => t === 'Release to courier')).toBe(false);
+
+    expect(requested.some((u) => u.includes('/handoff-pin'))).toBe(false);
+    const revealBtn = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.includes('Reveal'));
+    await act(async () => {
+      revealBtn!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(requested.some((u) => u.includes('/handoff-pin'))).toBe(true);
+    expect(document.body.textContent).toContain('5150');
+  });
+
+  it('without logistics.verify the reveal button is absent and handoff-pin is never requested', async () => {
+    stubFetch({ adminPermissions: ['logistics.read'] });
+    await mount();
+
+    expect(buttonTexts().some((t) => t.includes('Reveal'))).toBe(false);
+    expect(requested.some((u) => u.includes('/handoff-pin'))).toBe(false);
+  });
+});
+
+describe('HandoffDeskPage — logistics.operate gates the FIRST_MILE handoff form and the LAST_MILE release form', () => {
+  it('shows Record handoff and Release to courier, with the PIN reveal absent', async () => {
+    stubFetch({ adminPermissions: ['logistics.read', 'logistics.operate'] });
+    await mount();
+
+    const texts = buttonTexts();
+    expect(texts).toContain('Record handoff');
+    expect(texts).toContain('Release to courier');
+    expect(texts.some((t) => t.includes('Reveal'))).toBe(false);
+  });
+
+  it('without logistics.operate neither form renders and their routes are never requested', async () => {
+    stubFetch({ adminPermissions: ['logistics.read'] });
+    await mount();
+
+    const texts = buttonTexts();
+    expect(texts).not.toContain('Record handoff');
+    expect(texts).not.toContain('Release to courier');
+    expect(requested.some((u) => u.includes('/handoff') || u.includes('/release-to-courier'))).toBe(false);
+  });
+
+  it('holding all three shows every write affordance', async () => {
+    stubFetch({ adminPermissions: ALL_PERMS });
+    await mount();
+
+    const texts = buttonTexts();
+    expect(texts.some((t) => t.includes('Reveal'))).toBe(true);
+    expect(texts).toContain('Record handoff');
+    expect(texts).toContain('Release to courier');
   });
 });
