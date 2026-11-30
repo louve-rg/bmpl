@@ -184,3 +184,18 @@ describe('admin-controlled ad placement + dual eligibility', () => {
     expect(reSubmit.body.position).toBe(5);
   });
 });
+
+describe('a category-scoped placement serves only its own category', () => {
+  it('is not served in the unscoped slot, nor for another category; only for the category it was assigned to', async () => {
+    const biz = await makeVendor();
+    const a = (await post(admin, 'admin/categories', { name: `Cat A ${uniq()}` })).body.id as string;
+    const b = (await post(admin, 'admin/categories', { name: `Cat B ${uniq()}` })).body.id as string;
+    const id = await approvedCampaign(biz);
+    expect((await post(admin, `admin/marketing/promotions/${id}/placements`, { placement: 'CATEGORY_PAGE', categoryId: a })).status).toBe(201);
+
+    expect(await inSlot('CATEGORY_PAGE', id, `?categoryId=${a}`)).toBe(true);
+    expect(await inSlot('CATEGORY_PAGE', id, `?categoryId=${b}`)).toBe(false);
+    // no category named: a category-scoped ad must not leak into the unscoped slot (and so not onto the homepage bundle)
+    expect(await inSlot('CATEGORY_PAGE', id)).toBe(false);
+  });
+});
