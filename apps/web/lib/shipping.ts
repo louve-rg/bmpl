@@ -10,6 +10,26 @@ import { api } from './api';
  * reason about them.
  */
 
+/**
+ * HUB-HOURS-NO-CONSUMER (PR #1019): exactly `HubHoursStatusOut` from
+ * apps/api/src/shipping/logistics-network.service.ts, resolved to one
+ * instant (`at`) server-side — never re-derived here. `configured: false`
+ * means no weekly pattern and no exception row exist for this hub; `isOpen`
+ * is still reported in that case (the resolver's own unconstrained default),
+ * but it must never be rendered as a real status — see `hubHoursSummary`.
+ */
+export interface HubHoursStatus {
+  hubId: string;
+  at: string;
+  configured: boolean;
+  isOpen: boolean;
+  openTime: string | null;
+  closeTime: string | null;
+  isException: boolean;
+  reason: string | null;
+  nextOpen: { date: string; openTime: string | null; closeTime: string | null } | null;
+}
+
 export interface ShippingHub {
   id: string;
   code: string;
@@ -22,6 +42,7 @@ export interface ShippingHub {
   longitude: number | null;
   modes: string[];
   instructions: string | null;
+  hours: HubHoursStatus | null;
 }
 
 export interface ShipmentLegHub {
@@ -32,6 +53,7 @@ export interface ShipmentLegHub {
   instructions: string | null;
   latitude: number | null;
   longitude: number | null;
+  hours: HubHoursStatus | null;
 }
 
 /** Who is actually showing up (BMPL-180). Display name only — never legal
@@ -720,6 +742,63 @@ export function etaLine(eta: ShipmentEtaSummary | undefined, formattedDate: stri
 export function legEtaNote(leg: ShipmentLegView): string | null {
   if (leg.exceptionReason) return null;
   return leg.eta?.reason ?? null;
+}
+
+/** "HH:MM" (Belize local, exactly as the API sends it) -> the clock reading a customer reads, e.g. "2:00 PM". */
+function formatHubClock(hhmm: string): string {
+  const parts = hhmm.split(':');
+  const h = Number(parts[0] ?? 0);
+  const m = Number(parts[1] ?? 0);
+  return new Date(2000, 0, 1, h, m).toLocaleTimeString('en-BZ', { hour: 'numeric', minute: '2-digit' });
+}
+
+/**
+ * `nextOpen.date` is a plain "YYYY-MM-DD" calendar date with no time-of-day
+ * component (same representation the API's own `belizeCalendarDate` uses) —
+ * parsed as a LOCAL date here, never `new Date(dateKey)` directly, which
+ * JavaScript reads as UTC midnight and can print the day BEFORE in any
+ * timezone west of UTC (every Belize-adjacent one).
+ */
+function formatHubNextOpenDate(dateKey: string): string {
+  const parts = dateKey.split('-');
+  const y = Number(parts[0] ?? 0);
+  const mo = Number(parts[1] ?? 1);
+  const da = Number(parts[2] ?? 1);
+  return new Date(y, mo - 1, da).toLocaleDateString('en-BZ', { month: 'short', day: 'numeric' });
+}
+
+export interface HubHoursSummary {
+  tone: 'open' | 'closed';
+  text: string;
+  /** Only ever set from an exception row — the holiday-closure reason a
+   *  customer or dispatcher actually needs, never invented here. */
+  reason: string | null;
+}
+
+/**
+ * HUB-HOURS-NO-CONSUMER: the one line a customer or dispatcher reads next to
+ * a hub, from the API's own already-resolved `HubHoursStatus` — never a
+ * second resolution computed here, which could disagree with it.
+ *
+ * Returns null for `configured: false` (and for a missing/absent `hours`,
+ * same as web/api deploying independently elsewhere in this file): an
+ * unconstrained hub has no schedule entered, and reporting "open" or
+ * "closed" for one would invent a status nobody configured — exactly the
+ * fabrication root CLAUDE.md sec 5 forbids. Render nothing rather than guess.
+ */
+export function hubHoursSummary(hours: HubHoursStatus | null | undefined): HubHoursSummary | null {
+  if (!hours || !hours.configured) return null;
+  const reason = hours.isException ? hours.reason : null;
+  if (hours.isOpen) {
+    return { tone: 'open', text: hours.closeTime ? `Open now · closes ${formatHubClock(hours.closeTime)}` : 'Open now', reason };
+  }
+  if (hours.nextOpen) {
+    const when = hours.nextOpen.openTime
+      ? `${formatHubNextOpenDate(hours.nextOpen.date)} at ${formatHubClock(hours.nextOpen.openTime)}`
+      : formatHubNextOpenDate(hours.nextOpen.date);
+    return { tone: 'closed', text: `Closed · next open ${when}`, reason };
+  }
+  return { tone: 'closed', text: 'Closed', reason };
 }
 
 /**

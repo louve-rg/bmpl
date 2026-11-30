@@ -5,10 +5,12 @@ import {
   etaLine,
   formatTransitTime,
   headlineFor,
+  hubHoursSummary,
   legEtaNote,
   legPhase,
   shippingMoney,
   showsEta,
+  type HubHoursStatus,
   type ShipmentLegView,
   type ShipmentView,
 } from '../../lib/shipping';
@@ -47,6 +49,23 @@ function messageCourierLabel(kind: ShipmentLegView['kind']): string {
   if (kind === 'FIRST_MILE') return 'Message your courier about pickup';
   if (kind === 'LAST_MILE') return 'Message your courier about delivery';
   return 'Message your courier';
+}
+
+/**
+ * HUB-HOURS-NO-CONSUMER: display/report only — never gates anything here
+ * either. Renders nothing for `configured: false` (hubHoursSummary's own
+ * rule); CLAUDE.md sec 5 forbids inventing a status for a hub nobody has
+ * entered hours for.
+ */
+function HubHours({ hours }: { hours: HubHoursStatus | null }) {
+  const summary = hubHoursSummary(hours);
+  if (!summary) return null;
+  return (
+    <p className={`mt-1 text-xs font-medium ${summary.tone === 'open' ? 'text-emerald-700' : 'text-amber-700'}`}>
+      {summary.text}
+      {summary.reason && <span className="ml-1 font-normal text-slate-500">({summary.reason})</span>}
+    </p>
+  );
 }
 
 function LegRow({ leg, isLast }: { leg: ShipmentLegView; isLast: boolean }) {
@@ -139,6 +158,11 @@ function LegRow({ leg, isLast }: { leg: ShipmentLegView; isLast: boolean }) {
         {leg.destinationHub?.instructions && phase === 'current' && (
           <p className="mt-1 text-xs text-slate-600">{leg.destinationHub.instructions}</p>
         )}
+        {/* HUB-HOURS-NO-CONSUMER: only for the leg actually in progress, same
+            scoping as the instructions line above — a future or completed
+            leg's hub hours are not something this customer needs mid-journey. */}
+        {phase === 'current' && <HubHours hours={leg.originHub?.hours ?? null} />}
+        {phase === 'current' && <HubHours hours={leg.destinationHub?.hours ?? null} />}
       </div>
     </li>
   );
@@ -223,6 +247,10 @@ export function ShipmentJourney({ shipment }: { shipment: ShipmentView }) {
             // ready for anything.
             <p className="mt-2 break-words text-sm text-emerald-800">{collectHub.instructions}</p>
           )}
+          {/* HUB-HOURS-NO-CONSUMER: the single most useful place for this —
+              a customer told "ready to collect" needs to know whether the
+              counter is actually open right now, and when it reopens if not. */}
+          <HubHours hours={collectHub.hours} />
           {collectHub.latitude != null && collectHub.longitude != null && (
             <a
               href={`https://www.google.com/maps/dir/?api=1&destination=${collectHub.latitude},${collectHub.longitude}`}

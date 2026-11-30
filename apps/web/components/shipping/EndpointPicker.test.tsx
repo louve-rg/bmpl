@@ -21,6 +21,7 @@ const HUB: ShippingHub = {
   longitude: null,
   modes: ['LAND'],
   instructions: null,
+  hours: null,
 };
 
 let root: Root | null = null;

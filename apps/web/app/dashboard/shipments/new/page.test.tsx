@@ -631,6 +631,7 @@ describe('NewShipmentPage hub-destination recipient email (MDF-746)', () => {
     longitude: null,
     modes: ['LAND'],
     instructions: null,
+    hours: null,
   };
 
   function fieldByLabel(fieldset: Element, textMatch: RegExp): HTMLInputElement {
@@ -726,6 +727,7 @@ describe('NewShipmentPage same-town local-delivery hint (ROUTE-SAME-DISTRICT-DOO
     longitude: null,
     modes: ['LAND'],
     instructions: null,
+    hours: null,
   };
 
   /** Door to terminal, both ends Belize City -- Stanley's exact repro --

@@ -3,7 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ShipmentJourney } from './ShipmentJourney';
-import type { ShipmentLegView, ShipmentView } from '../../lib/shipping';
+import type { HubHoursStatus, ShipmentLegHub, ShipmentLegView, ShipmentView } from '../../lib/shipping';
 
 // react-dom's act() checks this flag; see AvailabilityWindows.test.tsx /
 // LocationPicker.test.tsx for the same convention (no @testing-library/react
@@ -71,6 +71,35 @@ function shipment(over: Partial<ShipmentView> = {}): ShipmentView {
   };
 }
 
+function hubHoursStatus(over: Partial<HubHoursStatus> = {}): HubHoursStatus {
+  return {
+    hubId: 'h1',
+    at: '2026-11-29T18:00:00.000Z',
+    configured: true,
+    isOpen: true,
+    openTime: null,
+    closeTime: null,
+    isException: false,
+    reason: null,
+    nextOpen: null,
+    ...over,
+  };
+}
+
+function hub(over: Partial<ShipmentLegHub> = {}): ShipmentLegHub {
+  return {
+    id: 'h1',
+    code: 'SPA',
+    name: 'San Pedro Airstrip',
+    city: 'San Pedro',
+    instructions: null,
+    latitude: null,
+    longitude: null,
+    hours: hubHoursStatus(),
+    ...over,
+  };
+}
+
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
 
@@ -126,5 +155,65 @@ describe('ShipmentJourney — pickup code (SHIPPING-E2E)', () => {
     );
     expect(el.textContent).toContain('Your pickup code');
     expect(el.textContent).toContain('Your delivery code');
+  });
+});
+
+/**
+ * HUB-HOURS-NO-CONSUMER: the four rendering states `apps/api`'s
+ * `HubHoursStatusOut` can be in, proven at the DOM level via the "ready to
+ * collect" card — the single place a customer most needs this (CLAUDE.md
+ * requirement 3: an exception's reason is the most useful thing in the
+ * payload). Display/report only throughout: none of these change whether
+ * the hub is selectable or remove it from anything.
+ */
+describe('ShipmentJourney — hub hours (HUB-HOURS-NO-CONSUMER)', () => {
+  const collectingAt = (destinationHub: ShipmentLegHub) =>
+    shipment({
+      status: 'AWAITING_COLLECTION',
+      statusLabel: 'Ready to collect',
+      endsAtHub: true,
+      legs: [leg({ status: 'COMPLETED', destinationHub })],
+    });
+
+  it('shows nothing for an unconfigured hub -- never "open" or "closed" for one nobody entered hours for', () => {
+    const el = mount(collectingAt(hub({ hours: hubHoursStatus({ configured: false, isOpen: true }) })));
+    expect(el.textContent).not.toContain('Open now');
+    expect(el.textContent).not.toContain('Closed');
+  });
+
+  it('shows open, visibly distinct from closed', () => {
+    const el = mount(collectingAt(hub({ hours: hubHoursStatus({ isOpen: true, openTime: '09:00', closeTime: '17:00' }) })));
+    expect(el.textContent).toContain('Open now');
+    expect(el.textContent).not.toContain('Closed');
+  });
+
+  it('shows closed with when it next opens', () => {
+    const el = mount(
+      collectingAt(
+        hub({ hours: hubHoursStatus({ isOpen: false, nextOpen: { date: '2026-12-02', openTime: '08:00', closeTime: '16:00' } }) }),
+      ),
+    );
+    expect(el.textContent).toContain('Closed');
+    // Locale-formatted month/day order is an ICU detail (see shipping.test.ts
+    // for the same note) — only that the right month and day made it in.
+    expect(el.textContent).toMatch(/Dec/);
+    expect(el.textContent).toMatch(/\b0?2\b/);
+  });
+
+  it('shows the exception reason -- a holiday closure, read verbatim', () => {
+    const el = mount(
+      collectingAt(
+        hub({
+          hours: hubHoursStatus({ isOpen: false, isException: true, reason: 'Closed for Garifuna Settlement Day', nextOpen: null }),
+        }),
+      ),
+    );
+    expect(el.textContent).toContain('Closed');
+    expect(el.textContent).toContain('Closed for Garifuna Settlement Day');
+  });
+
+  it('does not crash when hours is absent entirely (web/api deploy independently)', () => {
+    const raw = JSON.parse(JSON.stringify(collectingAt(hub({ hours: null })))) as Record<string, unknown>;
+    expect(() => mount(raw as unknown as ShipmentView)).not.toThrow();
   });
 });
