@@ -25,6 +25,7 @@ const get = (c: string[], p: string) => request(ctx.server).get(`/api/${p}`).set
 const post = (c: string[], p: string, b: object = {}) => request(ctx.server).post(`/api/${p}`).set('Cookie', c).send(b);
 const put = (c: string[], p: string, b: object) => request(ctx.server).put(`/api/${p}`).set('Cookie', c).send(b);
 const patch = (c: string[], p: string, b: object) => request(ctx.server).patch(`/api/${p}`).set('Cookie', c).send(b);
+const del = (c: string[], p: string) => request(ctx.server).delete(`/api/${p}`).set('Cookie', c);
 
 async function registerUser(email: string) {
   const reg = await request(ctx.server)
@@ -251,6 +252,35 @@ describe('a vehicle has exactly one owner', () => {
     // And neither owner can touch the other's vehicle.
     expect((await patch(d.cookies, `passenger/driver/vehicles/${pv.body.id}`, { color: 'red' })).status).toBe(404);
     expect((await patch(o.cookies, `passenger/provider/vehicles/${dv.body.id}`, { color: 'red' })).status).toBe(404);
+  });
+});
+
+describe('one fleet cannot touch a vehicle owned by another fleet', () => {
+  it('answers a stranger and a missing id identically, and changes nothing', async () => {
+    const a = await registerUser(`pfa_${uniq()}@example.com`);
+    await put(a.cookies, 'passenger/provider/profile', { businessName: 'Fleet A', contactEmail: 'a@example.com' });
+    const va = await post(a.cookies, 'passenger/provider/vehicles', { ...vehicleBody(), type: 'BUS', seatCapacity: 40 });
+    expect(va.status).toBe(201);
+    const b = await registerUser(`pfb_${uniq()}@example.com`);
+    await put(b.cookies, 'passenger/provider/profile', { businessName: 'Fleet B', contactEmail: 'b@example.com' });
+
+    const stranger = await patch(b.cookies, `passenger/provider/vehicles/${va.body.id}`, { color: 'red' });
+    const missing = await patch(b.cookies, 'passenger/provider/vehicles/no-such-vehicle', { color: 'red' });
+    expect(stranger.status).toBe(404);
+    expect(missing.status).toBe(404);
+    expect(stranger.body.message).toBe(missing.body.message);
+    const strangerDel = await del(b.cookies, `passenger/provider/vehicles/${va.body.id}`);
+    const missingDel = await del(b.cookies, 'passenger/provider/vehicles/no-such-vehicle');
+    expect(strangerDel.status).toBe(404);
+    expect(missingDel.status).toBe(404);
+    expect(strangerDel.body.message).toBe(missingDel.body.message);
+    const untouched = await ctx.prisma.passengerVehicle.findUniqueOrThrow({ where: { id: va.body.id } });
+    expect(untouched.color).not.toBe('red');
+
+    // control: the owner can still change and then delete it
+    expect((await patch(a.cookies, `passenger/provider/vehicles/${va.body.id}`, { color: 'red' })).status).toBe(200);
+    expect((await del(a.cookies, `passenger/provider/vehicles/${va.body.id}`)).status).toBeLessThan(300);
+    expect(await ctx.prisma.passengerVehicle.findUnique({ where: { id: va.body.id } })).toBeNull();
   });
 });
 
