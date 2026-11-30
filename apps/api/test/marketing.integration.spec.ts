@@ -137,6 +137,46 @@ describe('promotion lifecycle + moderation + public serving', () => {
   });
 });
 
+describe('device targeting: a placement pinned to one device is not served to the other', () => {
+  it('MOBILE-only is served to a mobile viewer and not a desktop one, DESKTOP-only the reverse, BOTH to either', async () => {
+    const vendor = await makeApprovedVendor();
+    const mobileOnly = await publishPromotion(vendor, await makeProduct(vendor));
+    const desktopOnly = await publishPromotion(vendor, await makeProduct(vendor));
+    const both = await publishPromotion(vendor, await makeProduct(vendor));
+
+    // The device is set by an admin on the placement row (owners cannot set it).
+    const rows = await get(admin, 'admin/marketing/placements?placement=HOMEPAGE_FEATURED_PRODUCTS');
+    expect(rows.status).toBe(200);
+    const placementIdOf = (promotionId: string) => {
+      const row = (rows.body as Array<{ id: string; promotionId: string }>).find((r) => r.promotionId === promotionId);
+      expect(row).toBeTruthy();
+      return row!.id;
+    };
+    expect((await patch(admin, `admin/marketing/placements/${placementIdOf(mobileOnly)}`, { device: 'MOBILE' })).status).toBe(200);
+    expect((await patch(admin, `admin/marketing/placements/${placementIdOf(desktopOnly)}`, { device: 'DESKTOP' })).status).toBe(200);
+
+    const idsFor = async (device?: string) => {
+      const r = await guest(`marketing/placements/HOMEPAGE_FEATURED_PRODUCTS${device ? `?device=${device}` : ''}`);
+      expect(r.status).toBe(200);
+      return (r.body as Array<{ id: string }>).map((p) => p.id);
+    };
+
+    const mobile = await idsFor('MOBILE');
+    expect(mobile).toContain(mobileOnly);
+    expect(mobile).not.toContain(desktopOnly);
+    expect(mobile).toContain(both);
+
+    const desktop = await idsFor('DESKTOP');
+    expect(desktop).toContain(desktopOnly);
+    expect(desktop).not.toContain(mobileOnly);
+    expect(desktop).toContain(both);
+
+    // No device given: no filter (what a caller that cannot tell the device gets).
+    const unknown = await idsFor();
+    expect(unknown).toEqual(expect.arrayContaining([mobileOnly, desktopOnly, both]));
+  });
+});
+
 describe('security: target ownership + cross-owner isolation', () => {
   it('forbids targeting another business’s product and hides others’ promotions', async () => {
     const a = await makeApprovedVendor();

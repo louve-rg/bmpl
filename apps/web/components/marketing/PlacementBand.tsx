@@ -1,5 +1,6 @@
 import type { PromotionPlacementType } from '@bmpl/shared';
 import { serverGetSafe } from '../../lib/server-api';
+import { currentViewerDevice, placementPath } from '../../lib/viewer-device';
 import type { ServeCard } from '../../lib/marketing';
 import { SponsoredRow } from './SponsoredRow';
 
@@ -20,8 +21,7 @@ export async function PlacementBand({
   title?: string;
   className?: string;
 }) {
-  const query = categoryId ? `?categoryId=${encodeURIComponent(categoryId)}` : '';
-  const res = await serverGetSafe<ServeCard[]>(`/marketing/placements/${placement}${query}`);
+  const res = await serverGetSafe<ServeCard[]>(placementPath(placement, { categoryId, device: currentViewerDevice() }));
   if (!res.ok || res.data.length === 0) return null;
 
   return (
