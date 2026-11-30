@@ -1,7 +1,6 @@
 import { serverGetSafe } from '../../lib/server-api';
-import { HOMEPAGE_PLACEMENTS } from '@bmpl/shared';
-import { currentViewerDevice, placementPath } from '../../lib/viewer-device';
-import type { HomepageBundle, ServeCard } from '../../lib/marketing';
+import { currentViewerDevice, homepagePath } from '../../lib/viewer-device';
+import type { HomepageBundle } from '../../lib/marketing';
 import { SponsoredRow } from './SponsoredRow';
 
 /**
@@ -12,17 +11,9 @@ import { SponsoredRow } from './SponsoredRow';
  * placements are ADDITIVE and never affect the organic discovery/marketplace sections.
  */
 export async function PromotedSections() {
-  // `/marketing/homepage` takes no device, so fetch the same five placements it bundles
-  // (HOMEPAGE_PLACEMENTS, same order) one by one with the viewer's device applied.
-  const device = currentViewerDevice();
-  const results = await Promise.all(
-    HOMEPAGE_PLACEMENTS.map((p) => serverGetSafe<ServeCard[]>(placementPath(p, { device }))),
-  );
-  // Same behaviour as before: the band is all-or-nothing on the feed being available.
-  if (results.some((r) => !r.ok)) return null;
-  const [hero, featuredBusinesses, featuredProducts, featuredJobs, featuredProperties] = results.map((r) =>
-    r.ok ? r.data : [],
-  ) as [HomepageBundle['hero'], HomepageBundle['featuredBusinesses'], HomepageBundle['featuredProducts'], HomepageBundle['featuredJobs'], HomepageBundle['featuredProperties']];
+  const res = await serverGetSafe<HomepageBundle>(homepagePath(currentViewerDevice()));
+  if (!res.ok) return null;
+  const { hero, featuredBusinesses, featuredProducts, featuredJobs, featuredProperties } = res.data;
 
   const hasAnything =
     (hero?.length ?? 0) +

@@ -45,3 +45,8 @@ export function placementPath(
   const qs = q.toString();
   return `/marketing/placements/${placement}${qs ? `?${qs}` : ''}`;
 }
+
+/** `/marketing/homepage` (all five homepage placements in one call) with the viewer's device applied. */
+export function homepagePath(device?: ViewerDevice): string {
+  return device ? `/marketing/homepage?device=${device}` : '/marketing/homepage';
+}
