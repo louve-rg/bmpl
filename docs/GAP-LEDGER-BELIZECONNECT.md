@@ -70,6 +70,18 @@ to rule out a same-name false match: confirmed a different namespace (`saved.ts`
 list screen or a saved-page section, reusing `JobCard` and the already-correct client
 method.
 
+**One difference from the Real Estate case is worth keeping, because it points to a
+different history**: here the client wrapper exists (`jobsApi.recentlyViewed()`,
+`lib/jobs.ts:637`) with no caller, where Real Estate had no wrapper method at all. A
+dead wrapper means someone started this and stopped; no wrapper means it was never
+begun.
+
+**There are now three similarly-named "recently viewed" implementations across this
+codebase** — this one (jobs, dead wrapper), Real Estate's (`property-seeker`, no
+wrapper), and the marketplace's unrelated one above (`saved.ts`/products, the only one
+with a real caller). Worth stating once here: the next person to grep "recently
+viewed" will find all three, and needs to know only one of them works end to end.
+
 ## 2. Employer (`apps/api/src/jobs/employer.controller.ts`)
 
 | Step | Route | Caller | Status |
