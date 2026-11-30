@@ -28,15 +28,15 @@ const COLUMNS: Array<{ heading: string; links: LinkItem[] }> = [
   {
     heading: 'Resources',
     links: [
-      { label: 'Privacy', href: '#' },
-      { label: 'Terms', href: '#' },
+      { label: 'Privacy', href: '/privacy' },
+      { label: 'Terms', href: '/terms' },
     ],
   },
 ];
 
 const LEGAL: LinkItem[] = [
-  { label: 'Privacy', href: '#' },
-  { label: 'Terms', href: '#' },
+  { label: 'Privacy', href: '/privacy' },
+  { label: 'Terms', href: '/terms' },
 ];
 
 export function Footer() {
