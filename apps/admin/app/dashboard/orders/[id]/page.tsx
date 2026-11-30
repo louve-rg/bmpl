@@ -5,15 +5,31 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { api } from '../../../../lib/api';
 import { StatusBadge } from '../../../../components/StatusBadge';
-import { Badge, Breadcrumbs, Card, Spinner } from '../../../../components/ui';
+import { Badge, Breadcrumbs, Button, Card, Spinner } from '../../../../components/ui';
 import { adminCrumbs } from '../../../../lib/admin-nav';
 import { addressLines } from '@bmpl/shared';
 import { AddressMapPreview } from '../../../../components/maps/AddressMapPreview';
 import type { MapPoint } from '../../../../lib/trip-map';
 import { diagnoseOrder } from '../../../../lib/order-diagnosis';
 import { OrderResolution } from '../../../../components/OrderResolution';
+import { AdminConfirmPickupPanel } from '../../../../components/AdminConfirmPickupPanel';
 import type { OrderPayment, OrderResolutionState } from '../../../../lib/order-resolution';
 import { money } from '../../../../lib/money';
+
+/**
+ * MDF-ADMIN-CONFIRM-PICKUP: mirrors `PickupService.adminConfirmPickup`'s own
+ * up-front refusal (pickup.service.ts:96-106) as a positive allow-list, not
+ * "not finished yet" — a vendor-order that is not a PICKUP, already
+ * PICKED_UP, or whose order already had its reservations released is
+ * refused unconditionally by the server too, so offering the trigger there
+ * is a button guaranteed to be refused. READY_FOR_PICKUP and PENDING are
+ * the only statuses the server's own allow-list accepts. The server's own
+ * guard is what actually enforces this; a drift between this list and that
+ * one surfaces through the real refusal message, same discipline as
+ * `OrderResolution`'s `resolution` fields on this same page.
+ */
+const canOfferAdminConfirmPickup = (vo: Pick<VendorOrder, 'deliveryMethod' | 'status'>, reservationsReleasedAt: string | null | undefined) =>
+  vo.deliveryMethod === 'PICKUP' && (vo.status === 'READY_FOR_PICKUP' || vo.status === 'PENDING') && reservationsReleasedAt == null;
 
 interface Item {
   productTitle: string;
@@ -83,6 +99,7 @@ export default function AdminOrderDetailPage() {
   const [order, setOrder] = useState<AdminOrder | null>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [canManage, setCanManage] = useState(false);
+  const [confirmingPickup, setConfirmingPickup] = useState<{ id: string; orderNumber: string } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -204,6 +221,16 @@ export default function AdminOrderDetailPage() {
                 {vo.orderNumber}
                 <Badge tone={vo.deliveryMethod === 'DELIVERY' ? 'info' : 'neutral'}>{vo.deliveryMethod === 'DELIVERY' ? 'Delivery' : 'Pickup'}</Badge>
                 <StatusBadge status={vo.status} />
+                {/* MDF-ADMIN-CONFIRM-PICKUP: the only caller anywhere in apps/admin
+                    for POST /admin/orders/vendor-orders/:vendorOrderId/confirm-pickup
+                    — see AdminConfirmPickupPanel for the full design and the
+                    permission this is gated on (orders.manage, the same /me read
+                    this page already does for canManage). */}
+                {canManage && canOfferAdminConfirmPickup(vo, order.reservationsReleasedAt) && (
+                  <Button variant="outline" size="sm" onClick={() => setConfirmingPickup({ id: vo.id, orderNumber: vo.orderNumber })}>
+                    Confirm pickup (admin)
+                  </Button>
+                )}
               </span>
             </header>
             {vo.originLocation && (
@@ -255,6 +282,18 @@ export default function AdminOrderDetailPage() {
           <div className="mt-1 flex justify-between border-t border-slate-100 pt-2 text-base"><span className="font-semibold text-[color:var(--bmpl-text)]">Total</span><span className="font-bold text-[color:var(--bmpl-text)]">{money(order.totalMinor)} {order.currency}</span></div>
         </Card>
       </div>
+
+      {confirmingPickup && (
+        <AdminConfirmPickupPanel
+          vendorOrderId={confirmingPickup.id}
+          orderNumber={confirmingPickup.orderNumber}
+          onClose={() => setConfirmingPickup(null)}
+          onConfirmed={async () => {
+            setConfirmingPickup(null);
+            await load();
+          }}
+        />
+      )}
     </div>
   );
 }
