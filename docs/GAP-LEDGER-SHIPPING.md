@@ -146,13 +146,60 @@ by the same page read. **No gap.**
 
 ## 6. Recipient
 
+**Coverage correction (Pam, re-derived against `origin/main`): this section
+previously scoped "Recipient" to the anonymous token flow only, which documents 3
+of the module's real recipient-facing routes. A second, larger controller —
+`ShipmentRecipientController` (`shipping/incoming`), for a genuinely LINKED
+recipient account — appeared under no section at all. Both flows are real, both
+are distinct (a visitor holding a tracking link vs. a signed-in account that has
+claimed a shipment), and both are listed below by name rather than merged, per
+the correction.** Cited to Pam's verification; re-traced two rows myself (noted
+where, below) rather than copying every line uninspected.
+
+### 6a. Anonymous recipient (holds a tracking link, no account required)
+
 | Step | Route | Screen | Status |
 | --- | --- | --- | --- |
 | Track by token | `GET shipping/track/:token` | `apps/web` tracking page | wired |
 | Claim | `POST shipping/track/:token/claim` | same | wired |
 | Delivery / collection code | `POST shipping/track/:token/{delivery,collection}-code/{request,reveal}` | same | wired |
 
-**No gap.** All exact, literal call sites.
+No gap. All exact, literal call sites — 6 literal routes behind these 3 rows
+(`claim`, and `{delivery,collection}-code` each have a separate `request` and
+`reveal` route).
+
+### 6b. Linked recipient (signed in, has claimed the shipment to their own account)
+
+| Step | Route | Caller | Status |
+| --- | --- | --- | --- |
+| List my incoming shipments | `GET shipping/incoming` | `app/dashboard/incoming/page.tsx:46` (`shippingApi.incoming()`, chained) | CLOSED |
+| View one claimed shipment | `GET shipping/incoming/:reference` | `app/dashboard/incoming/[reference]/page.tsx:38-39` (`incomingOne`) | CLOSED |
+| View / set my availability window | `GET/PUT shipping/incoming/:reference/availability-window` | `components/shipping/RecipientAvailabilityWindow.tsx:55-56,94`, hosted at `[reference]/page.tsx:80` | CLOSED |
+| View my delivery (handoff) code | `GET shipping/incoming/:reference/delivery-code` | `components/shipping/RecipientDeliveryCode.tsx:26-27`, hosted at `[reference]/page.tsx:69` | CLOSED |
+| View my collection code | `GET shipping/incoming/:reference/collection-code` | `components/shipping/RecipientCollectionCode.tsx:40-41`, hosted at `[reference]/page.tsx:74` | CLOSED |
+| See whether a courier conversation is open | `GET shipping/incoming/:reference/courier-conversation` | `components/shipping/RecipientCourierMessage.tsx:19-20`, hosted at `[reference]/page.tsx:75` | CLOSED |
+| **Open / join the courier conversation** | `POST shipping/incoming/:reference/courier-conversation` | *(none)* | **see note below** |
+
+**Re-traced this row myself rather than booking it as a fresh gap, because the
+count mattered: `ShipmentRecipientController` (`shipping.controller.ts:236-328`)
+has 8 routes, not 9 — direct read, twice, to be sure. The 8th is the POST above,
+and it genuinely has no caller anywhere in `apps/web`/`apps/admin`/`apps/mobile`
+(`grep -rn "courier-conversation"` finds only the one `GET` wrapper in
+`lib/shipping.ts`). That reads exactly like the seeker/job-seeker recently-viewed
+shape — a route with no caller — but it is not the same shape underneath, and the
+service's own comments say why: `MessagingService.authorize()`
+(`messaging.service.ts:427-438`) grants the recipient RELATIONSHIP-based access to
+the conversation "even before a participant row exists," so the GET above plus
+this relationship check already deliver the full capability (see the open
+conversation, reply in it) without the POST ever needing to fire. The POST's own
+doc comment (`messaging.service.ts:215-253`) says it exists to give the recipient
+"a discovery path" into a conversation they're not an initial member of — but
+`RecipientCourierMessage.tsx` ended up solving discovery with the GET read
+instead, superseding the join step it was written for. Booked under
+"Looks missing but is not" below, not as a gap, on that evidence — not on the
+precedent of the other recently-viewed findings alone.**
+
+No other gap on the linked-recipient journey.
 
 ## 7. Admin / operations — exceptions, excluded drivers, auto-assign, re-routing
 
@@ -186,6 +233,19 @@ read as silent on something the owner explicitly asked about by name.
   comment records that `resolve-exception` itself was once exactly this kind of gap
   ("had zero UI callers") and was fixed; `recover-stranded`, its narrower sibling added
   later (MDF-1074), got the same fix in PR #1005 — see section 4.
+- **`GET terminal/outbound` has no caller, and that is by deliberate design, not an
+  oversight.** `apps/web/app/dashboard/terminal/page.tsx:124-126` names the reason in
+  its own comment: "the one MDF-700 endpoint deliberately NOT surfaced — the owner
+  never named departures, and god was explicit it stays out." Flagged (Pam) only so a
+  future pass doesn't rediscover it as a gap — same family as the deprecated-presign
+  routes: a documented decision that looks exactly like a defect.
+- **`POST shipping/incoming/:reference/courier-conversation` (the linked recipient's
+  join/open route) has no caller, and the capability it would provide already works
+  without it.** See section 6b for the full trace — the recipient's relationship-based
+  authorization in `MessagingService.authorize()` already grants read + reply access
+  to the conversation the moment it exists, so the route this ledger might otherwise
+  have flagged as a second "write exists, read missing" recently-viewed-shaped gap
+  turned out, on inspection, to be a superseded discovery step instead.
 
 ## Refresh log
 
@@ -210,3 +270,19 @@ updated; no gap was re-derived and none was added.
   — no dispatch named them as possibly closed, and re-deriving every "no gap"
   verdict on every refresh is exactly the repetitive auditing this refresh is
   meant to avoid repeating.
+
+2026-11-30, against `origin/main` at `e1fbcef1feb79b878a4e92cdea55e9cf0cdf593c`
+(coverage correction, not a re-derivation of the above — Pam independently
+re-verified sections 1, 2, 5, 6 and the section-7 remainder, all clean, no new
+gaps there):
+
+- **Section 6 — scope correction.** The section previously covered only the
+  anonymous tracking-token flow (3 rows / 6 literal routes). Split into 6a
+  (unchanged) and 6b, adding the 8-route `ShipmentRecipientController`
+  (`shipping/incoming`) for a linked recipient account, which the ledger had not
+  listed under any section. 7 of 8 close with real callers (Pam's citations,
+  re-traced here against the actual source rather than copied uninspected); the
+  8th (`POST .../courier-conversation`) has no caller but is resolved as a
+  near-miss, not a gap — see 6b and "Looks missing but is not" for why.
+- **Near-miss added: `GET terminal/outbound`** — no caller, by the owner's own
+  explicit, documented decision (`terminal/page.tsx:124-126`), not an oversight.
