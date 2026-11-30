@@ -5,7 +5,8 @@
  * here adds line items up. The server leaves unpurchasable lines out of its
  * subtotal, so a locally summed figure would disagree with what is charged.
  */
-import type { ApiClient } from './http';
+import { effectiveUnitPrice } from '@bmpl/shared';
+import { ApiError, errorMessage, type ApiClient } from './http';
 import { formatPrice, type Availability } from './marketplace';
 
 export type CartIssue =
@@ -97,24 +98,21 @@ export const lineNote = (l: CartLine): string | null => {
 };
 
 /**
- * The price to show for a chosen variant BEFORE it is added. Mirrors the API
- * precedence (variant sale, variant price, product sale, product price —
- * apps/api/src/products/pricing.util.ts); the cart then returns the
- * authoritative unit price, which is what the customer actually pays.
+ * The price to show for a chosen variant BEFORE it is added. The amount comes
+ * from effectiveUnitPrice in @bmpl/shared — the same function the API uses to
+ * price a cart line — so what is shown cannot come from a different rule. Only
+ * the struck-through list price (`was`) is derived here, for display.
  */
 export function selectedPrice(
   product: { priceMinor: number | null; salePriceMinor: number | null; currency: string | null },
   variant: { priceMinor: number | null; salePriceMinor: number | null } | null,
 ): { current: string; was: string | null } {
   const c = product.currency;
+  const current = formatPrice(effectiveUnitPrice<number | null>(product, variant), c);
   if (variant && (variant.salePriceMinor != null || variant.priceMinor != null)) {
-    return variant.salePriceMinor != null
-      ? { current: formatPrice(variant.salePriceMinor, c), was: variant.priceMinor != null ? formatPrice(variant.priceMinor, c) : null }
-      : { current: formatPrice(variant.priceMinor, c), was: null };
+    return { current, was: variant.salePriceMinor != null && variant.priceMinor != null ? formatPrice(variant.priceMinor, c) : null };
   }
-  return product.salePriceMinor != null
-    ? { current: formatPrice(product.salePriceMinor, c), was: formatPrice(product.priceMinor, c) }
-    : { current: formatPrice(product.priceMinor, c), was: null };
+  return { current, was: product.salePriceMinor != null ? formatPrice(product.priceMinor, c) : null };
 }
 
 /** Can this selection be added? Display gate only; the API re-checks stock and variant on add. */
@@ -127,4 +125,22 @@ export function addState(
   const a = hasVariants ? selected!.availability : productAvailability;
   if (a.outOfStock) return { ok: false, reason: 'Out of stock' };
   return { ok: true, reason: null };
+}
+
+/** The API's refusal text when the caller holds no approved CUSTOMER role (RolesGuard). */
+export const NOT_A_CUSTOMER_API_MESSAGE = 'You do not have an approved role for this action.';
+
+/**
+ * Words for a failed cart call. The cart is customer-only (@Roles('CUSTOMER')),
+ * so that one refusal gets its real cause; every other failure keeps the
+ * server's own message (e.g. a suspended account says so).
+ */
+export const isNotCustomerError = (e: unknown): boolean =>
+  e instanceof ApiError && e.status === 403 && e.message === NOT_A_CUSTOMER_API_MESSAGE;
+
+export function cartErrorMessage(e: unknown, fallback: string): string {
+  if (isNotCustomerError(e)) {
+    return 'A customer account is required to use the cart.';
+  }
+  return errorMessage(e, fallback);
 }

@@ -128,14 +128,22 @@ export function EmptyState({
 }
 
 /** A failed load. A lost signal and a server refusal read differently, and both offer a retry. */
-export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+export function ErrorState({
+  error,
+  onRetry,
+  describe,
+}: {
+  error: unknown;
+  onRetry?: () => void;
+  /** Words for a cause this screen knows about; falls back to the generic text. */
+  describe?: (e: unknown) => string | null;
+}) {
   const offline = isNetworkError(error);
   return (
     <View style={{ padding: 16 }}>
       <Banner tone={offline ? 'warn' : 'error'} actionLabel={onRetry ? 'Try again' : undefined} onAction={onRetry}>
-        {offline
-          ? 'No connection. Check your signal and try again.'
-          : errorMessage(error, 'Could not load this. Please try again.')}
+        {describe?.(error) ??
+          (offline ? 'No connection. Check your signal and try again.' : errorMessage(error, 'Could not load this. Please try again.'))}
       </Banner>
     </View>
   );
@@ -192,10 +200,12 @@ export function AsyncView({
   resolved,
   onRetry,
   empty,
+  describeError,
   children,
 }: {
   resolved: ResolvedView & { error: unknown };
   onRetry?: () => void;
+  describeError?: (e: unknown) => string | null;
   /** Omit when the caller renders its own empty state (e.g. one with a route elsewhere). */
   empty?: { title: string; body?: string };
   children: ReactNode;
@@ -204,7 +214,7 @@ export function AsyncView({
     case 'loading':
       return <LoadingState />;
     case 'error':
-      return <ErrorState error={resolved.error} onRetry={onRetry} />;
+      return <ErrorState error={resolved.error} onRetry={onRetry} describe={describeError} />;
     case 'empty':
       if (!empty) return null;
       return <EmptyState title={empty.title} body={empty.body} actionLabel={onRetry ? 'Refresh' : undefined} onAction={onRetry} />;
