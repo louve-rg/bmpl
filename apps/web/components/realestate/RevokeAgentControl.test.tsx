@@ -59,7 +59,9 @@ describe('RevokeAgentControl', () => {
     const revoke = vi.fn(async () => updated);
     const { onChanged, onDone, reload } = setup(asn('ACCEPTED'), revoke);
     click('Remove agent');
-    expect(host!.textContent).toContain('Remove Ana Agent from this listing? They lose access immediately.');
+    expect(host!.textContent).toContain('Remove Ana Agent from this listing? They lose access to the listing right away.');
+    expect(host!.textContent).toContain('are not closed');
+    expect(host!.textContent).not.toContain('access immediately');
     expect(revoke).not.toHaveBeenCalled();
     click('Remove agent');
     await flush();
