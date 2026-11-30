@@ -101,8 +101,21 @@ export interface ShipmentLegView {
    *  typed words — the API gates that by audience before this ever reaches
    *  the customer's own dashboard. */
   exceptionReason: string | null;
-  /** Only ever set on the customer's own final delivery leg. */
+  /**
+   * MDF-1040: always null now — the API no longer hands the sender the
+   * recipient's own proof-of-delivery code (a sender holding it could read
+   * it out to a driver who never reached the recipient). Kept on the type
+   * only so a leftover reference doesn't crash; use `handoffPinIssued`.
+   */
   handoffPin: string | null;
+  /**
+   * MDF-1040: existence only, never the digits — lets the UI say "your
+   * recipient has a code" without being able to relay it. Optional for the
+   * same reason `pickupPin` below is: web and api deploy independently, so
+   * absence means "the API hasn't shipped this field yet," not "no code" —
+   * callers fall back to the old field's mere non-null-ness in that case.
+   */
+  handoffPinIssued?: boolean;
   /**
    * SHIPPING-E2E: the sender's own collection code — the mirror of
    * `handoffPin` above, for the START of a leg instead of the end. Set only

@@ -790,11 +790,16 @@ describe('the complete chain, sender to recipient, every handoff proven (Edward 
     expect((await post(driver2.cookies, `driver/shipping-jobs/${lastMile.id}/arriving`)).status).toBe(201);
 
     const lastMilePin = await pinOf(lastMile.id);
-    // This is the ONE code the CUSTOMER legitimately holds — a LAST_MILE leg
-    // ends at a door, not a desk, so the recipient's side is who must produce
-    // it, and the sender's own view is where it has to appear.
+    // MDF-1040: this code is the RECIPIENT's proof the parcel reached them —
+    // a LAST_MILE leg ends at a door, not a desk, so the sender holding the
+    // digits would let them read it out to a courier who never got there.
+    // The sender's own view may say a code exists; it must never say what
+    // it is.
     const customerView = await request(ctx.server).get(`/api/shipping/${s.reference}`).set('Cookie', customer);
-    expect(customerView.body.legs.find((l: { id: string }) => l.id === lastMile.id).handoffPin).toBe(lastMilePin);
+    const customerLeg = customerView.body.legs.find((l: { id: string }) => l.id === lastMile.id);
+    expect(customerLeg.handoffPin).toBeNull();
+    expect(customerLeg.handoffPinIssued).toBe(true);
+    expect(findPinLeak(customerView.body, lastMilePin)).toBeNull();
 
     // (d) Staff never see it listed (pinFor is null for STAFF unconditionally),
     // and there is nothing for them to deliberately reveal either — a

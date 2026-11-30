@@ -169,7 +169,11 @@ function LegRow({ leg, isLast }: { leg: ShipmentLegView; isLast: boolean }) {
 }
 
 export function ShipmentJourney({ shipment }: { shipment: ShipmentView }) {
-  const doorCode = shipment.legs.find((l) => l.handoffPin)?.handoffPin ?? null;
+  // MDF-1040: the API no longer sends the recipient's own delivery code to
+  // the sender — `handoffPinIssued` says only that one currently exists.
+  // Falls back to the old field's mere presence when `handoffPinIssued` is
+  // absent (web shipped before the API caught up), never to its DIGITS.
+  const handoffPinIssued = shipment.legs.some((l) => l.handoffPinIssued ?? l.handoffPin != null);
   // SHIPPING-E2E: the sender's own collection code, shown only while a leg
   // still needs to be picked up FROM them — never the driver's to read, since
   // the driver is who the sender is checking against. Same lifecycle as
@@ -223,15 +227,18 @@ export function ShipmentJourney({ shipment }: { shipment: ShipmentView }) {
         </div>
       )}
 
-      {/* The door code. Shown only on a shipment that ends at an address, and
-          only while it is still on its way — after that it is just a stale
-          number somebody might read out to the wrong person. */}
-      {doorCode && (
+      {/* MDF-1040: existence only, never the code — it is the RECIPIENT's
+          proof that the parcel reached them, and the sender holding the
+          digits would let the delivery check be satisfied by a driver who
+          never actually got there. The recipient gets their own copy
+          through their own account, or by requesting it on their tracking
+          link — never by the sender reading it out. */}
+      {handoffPinIssued && (
         <div className="rounded-bmpl-xl border border-blue-300 bg-blue-50 p-4">
-          <p className="text-sm font-medium text-slate-900">Your delivery code</p>
-          <p className="mt-1 font-mono text-3xl font-bold tracking-[0.3em] text-belize-blue">{doorCode}</p>
+          <p className="text-sm font-medium text-slate-900">Your recipient has a delivery code</p>
           <p className="mt-2 text-xs text-slate-600">
-            Share this with whoever will receive the parcel — the driver asks for it when the parcel is handed over.
+            The driver will ask for it when they hand over the parcel. It is not shown here — your recipient gets it
+            from their own tracking link or account.
           </p>
         </div>
       )}

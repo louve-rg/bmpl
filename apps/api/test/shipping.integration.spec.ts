@@ -1105,14 +1105,16 @@ describe('handoff verification', () => {
     for (const leg of staffView.body.legs) expect(leg.handoffPin).toBeNull();
   });
 
-  it('gives the customer only their own door code', async () => {
+  it('MDF-1040: the customer never receives the door code itself — existence only, on the one leg it belongs to', async () => {
     const s = await book();
-    const mine = s.legs.filter((l: { handoffPin: string | null }) => l.handoffPin != null);
-    expect(mine).toHaveLength(1);
-    expect(mine[0].kind).toBe('LAST_MILE');
+    // Never the digits, on any leg, whatever its kind.
+    for (const l of s.legs as Array<{ handoffPin: string | null }>) expect(l.handoffPin).toBeNull();
+    const issued = (s.legs as Array<{ kind: string; handoffPinIssued?: boolean }>).filter((l) => l.handoffPinIssued);
+    expect(issued).toHaveLength(1);
+    expect(issued[0]!.kind).toBe('LAST_MILE');
   });
 
-  it('gives a hub-ending shipment no door code at all', async () => {
+  it('MDF-1040: gives a hub-ending shipment no door code at all — not issued, and still never the digits', async () => {
     const s = await book({
       service: 'DOOR_TO_HUB',
       origin: { district: 'STANN_CREEK', city: 'Placencia', address: '1 Sidewalk', name: 'S', phone: '501-2223333' },
@@ -1120,6 +1122,7 @@ describe('handoff verification', () => {
       preferredMode: 'AIR',
     });
     expect(s.legs.every((l: { handoffPin: string | null }) => l.handoffPin == null)).toBe(true);
+    expect(s.legs.every((l: { handoffPinIssued?: boolean }) => !l.handoffPinIssued)).toBe(true);
   });
 });
 

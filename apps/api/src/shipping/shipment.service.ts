@@ -5488,10 +5488,27 @@ export class ShipmentService {
         // words. Everyone else gets the one approved sentence — see
         // `customerFacingExceptionReason`'s own doc for why there is only one.
         exceptionReason: opts.audience === 'STAFF' ? l.exceptionReason : customerFacingExceptionReason(l.exceptionReason),
-        // The customer's own door code, and nothing else.
-        handoffPin: this.pinFor(l, opts.audience, endsAtHub),
-        // The sender's own collection code — exact mirror of handoffPin above,
-        // for the other end of the leg.
+        // MDF-1040: never the raw code to whoever is looking at serialize()'s
+        // output — audience here is always the shipment's SENDER
+        // (customerUserId, the only non-staff viewer track() admits) or
+        // STAFF (pinFor already nulls this for STAFF; staff reveal it
+        // deliberately via the admin handoff-desk route instead). The
+        // RECIPIENT's own path to this code never goes through serialize():
+        // recipientDeliveryCode() for a linked account,
+        // requestDeliveryCodeEmail()/revealDeliveryCode() for an unlinked
+        // one. Handing the raw code to the sender let a sender read it out
+        // to a driver who never reached the recipient, defeating the one
+        // thing this code exists to prove.
+        handoffPin: null,
+        // Existence only, never the digits — lets the sender's UI say "your
+        // recipient has a code" without being able to relay it. Same
+        // lifecycle pinFor already computes (hidden once
+        // COMPLETED/CANCELLED, hidden for a leg that ends at a hub);
+        // reused, not re-derived.
+        handoffPinIssued: this.pinFor(l, opts.audience, endsAtHub) !== null,
+        // The sender's own collection code — this one IS theirs: they read it
+        // to the driver who collects FROM them, so the sender holding it is
+        // correct, not the bug MDF-1040 closes.
         pickupPin: this.pickupPinFor(l, opts.audience, startsAtHub),
         // Per-leg, never pooled: a pickup photo belongs to the leg it was taken
         // on and must not appear on any sibling leg of the same shipment.
