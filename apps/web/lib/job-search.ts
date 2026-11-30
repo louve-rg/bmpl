@@ -102,3 +102,35 @@ export function withoutFilter(filters: JobFilterValues, key: JobFilterKey): JobF
   delete next[key];
   return next;
 }
+
+/**
+ * Short human summary of a saved search, for the saved-searches list. Reuses the
+ * same labels as `activeFilters`; a search with nothing applied reads as "All jobs".
+ */
+export function describeSavedFilters(
+  filters: Record<string, unknown>,
+  categories: { slug: string; name: string }[] = [],
+): string {
+  const s = (k: string) => (filters[k] === undefined || filters[k] === null ? '' : String(filters[k]).trim());
+  const parts: string[] = [];
+  if (s('q')) parts.push(`“${s('q')}”`);
+  if (s('category')) parts.push(categories.find((c) => c.slug === s('category'))?.name ?? s('category'));
+  if (s('district')) parts.push(DISTRICT_LABELS[s('district') as District] ?? s('district'));
+  if (s('city')) parts.push(s('city'));
+  if (s('employmentType')) parts.push(EMPLOYMENT_TYPE_LABELS[s('employmentType') as EmploymentType] ?? s('employmentType'));
+  if (s('workArrangement')) parts.push(WORK_ARRANGEMENT_LABELS[s('workArrangement') as WorkArrangement] ?? s('workArrangement'));
+  if (s('remote') === 'true') parts.push('Remote');
+  if (s('experienceLevel')) parts.push(EXPERIENCE_LEVEL_LABELS[s('experienceLevel') as ExperienceLevel] ?? s('experienceLevel'));
+  if (s('educationLevel')) parts.push(EDUCATION_LEVEL_LABELS[s('educationLevel') as EducationLevel] ?? s('educationLevel'));
+  if (s('salaryMin') || s('salaryMax')) {
+    const lo = s('salaryMin');
+    const hi = s('salaryMax');
+    parts.push(lo && hi ? `$${lo}–$${hi}` : lo ? `from $${lo}` : `up to $${hi}`);
+  }
+  if (s('postedWithinDays')) {
+    parts.push(POSTED_WITHIN_OPTIONS.find((o) => o.value === s('postedWithinDays'))?.label ?? `Last ${s('postedWithinDays')} days`);
+  }
+  if (s('closingSoon') === 'true') parts.push('Closing within 7 days');
+  if (s('deadlineBefore')) parts.push(`Apply by ${s('deadlineBefore')}`);
+  return parts.length ? parts.join(' · ') : 'All jobs';
+}
