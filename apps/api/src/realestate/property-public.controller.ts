@@ -87,13 +87,13 @@ export class PropertyPublicController {
 
   // ---- static routes before :slug ----
   @Get('agents/:slug')
-  agent(@Param('slug') slug: string) {
-    return this.discovery.agentListings(slug);
+  agent(@Param('slug') slug: string, @Query('page') page?: string, @Query('limit') limit?: string) {
+    return this.discovery.agentListings(slug, { page: Number(page) || 1, limit: limit ? Number(limit) : undefined });
   }
 
   @Get('agencies/:slug')
-  agency(@Param('slug') slug: string) {
-    return this.discovery.agencyListings(slug);
+  agency(@Param('slug') slug: string, @Query('page') page?: string, @Query('limit') limit?: string) {
+    return this.discovery.agencyListings(slug, { page: Number(page) || 1, limit: limit ? Number(limit) : undefined });
   }
 
   @Get(':slug')

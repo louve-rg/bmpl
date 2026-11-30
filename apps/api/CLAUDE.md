@@ -71,8 +71,32 @@ The prefix tells you the audience, and therefore the guard you should expect:
 | `driver-<domain>.controller.ts` | Approved driver | `@Roles('DELIVERY_DRIVER')` |
 | `admin-<domain>.controller.ts` | Admin console | `@RequirePermission(...)` |
 
-A self-scoped read must filter by `user.userId` in the query — never fetch then
-compare in application code, and never trust an id from the request body.
+A self-scoped read must filter by `user.userId` in the query. This is the
+first and preferred form, and the codebase already has a clean model of it:
+`findFirst({ where: { id, enquirerId: userId } })`
+(`apps/api/src/realestate/property-enquiries.service.ts:81`).
+
+**Fetch-then-compare in application code is the second, permitted form — but
+only when the comparison runs before any return.** An inline check is fine
+for a single call site. **The moment a second route needs the same ownership
+check, extract it into one shared helper rather than copying it** —
+`customerDeliveryOrThrow`
+(`apps/api/src/dispatch/delivery-access.service.ts:25-29`) is the model:
+one function backs `GET /:id`, `GET /:id/pin` and `GET /:id/proof`, so the
+PIN route's check cannot drift away from its siblings' — there is only one
+check, not three, so there is nothing for it to drift away from. One caller
+may check inline; a second caller means extract. The danger was never the
+shape of the check — it was having two copies of it.
+
+Never trust an id from the request body, in either form.
+
+**This matters more than it looks on a `@Roles('CUSTOMER')` controller:**
+`CUSTOMER` is auto-granted and `APPROVED` on every account at signup, in the
+same transaction that creates the account
+(`packages/shared/src/roles.ts:68-76`,
+`apps/api/src/auth/auth.service.ts:66-68`) — so the role guard restricts
+nobody there. The handler's own ownership check **is** the authorization on
+those routes. Treat it accordingly, not as a style preference.
 
 ## 4. Validation
 

@@ -17,8 +17,18 @@ import {
   type AreaUnit,
 } from '@bmpl/shared';
 import { Button, Input, Label, Select } from '../ui';
-import { normalizeSearch } from '../../lib/property-search';
+import { invalidNumericFields, normalizeSearch } from '../../lib/property-search';
 import { PROPERTY_SORT_LABELS } from '../../lib/realestate';
+
+const NUMERIC_FIELD_LABELS: Record<string, string> = {
+  priceMin: 'Min. price',
+  priceMax: 'Max. price',
+  bedrooms: 'Min. bedrooms',
+  bathrooms: 'Min. bathrooms',
+  parking: 'Min. parking spaces',
+  minPropertySize: 'Min. floor area',
+  minLandSize: 'Min. lot size',
+};
 
 export interface PropertyFilterValues {
   q?: string;
@@ -50,13 +60,20 @@ export interface PropertyFilterValues {
 export function SearchFilters({ initial }: { initial: PropertyFilterValues }) {
   const router = useRouter();
   const [v, setV] = useState<PropertyFilterValues>(initial);
+  const [invalid, setInvalid] = useState<string[]>([]);
 
   function set<K extends keyof PropertyFilterValues>(k: K, val: string) {
+    setInvalid([]);
     setV((prev) => ({ ...prev, [k]: val || undefined }));
   }
 
   function apply(e: React.FormEvent) {
     e.preventDefault();
+    const bad = invalidNumericFields(v as Record<string, string | undefined>);
+    if (bad.length > 0) {
+      setInvalid(bad);
+      return;
+    }
     const p = new URLSearchParams();
     for (const [k, val] of Object.entries(normalizeSearch(v as Record<string, string | undefined>))) {
       p.set(k, val);
@@ -66,6 +83,7 @@ export function SearchFilters({ initial }: { initial: PropertyFilterValues }) {
   }
 
   function reset() {
+    setInvalid([]);
     setV({});
     router.push('/properties');
   }
@@ -243,9 +261,9 @@ export function SearchFilters({ initial }: { initial: PropertyFilterValues }) {
         </div>
         <div>
           <Label htmlFor="re-sort">Sort by</Label>
-          <Select id="re-sort" value={v.sort ?? ''} onChange={(e) => set('sort', e.target.value)}>
-            <option value="">Relevance</option>
-            {PROPERTY_SORTS.map((s) => (
+          <Select id="re-sort" value={v.sort === 'relevance' || v.sort === 'newest' ? '' : (v.sort ?? '')} onChange={(e) => set('sort', e.target.value)}>
+            <option value="">{PROPERTY_SORT_LABELS.newest}</option>
+            {PROPERTY_SORTS.filter((s) => s !== 'relevance' && s !== 'newest').map((s) => (
               <option key={s} value={s}>
                 {PROPERTY_SORT_LABELS[s]}
               </option>
@@ -254,6 +272,11 @@ export function SearchFilters({ initial }: { initial: PropertyFilterValues }) {
         </div>
       </div>
 
+      {invalid.length > 0 && (
+        <p role="alert" className="text-sm text-red-700">
+          Enter a number in: {invalid.map((k) => NUMERIC_FIELD_LABELS[k] ?? k).join(', ')}. Use whole numbers for bedrooms, bathrooms and parking.
+        </p>
+      )}
       <label className="flex items-center gap-2 text-sm text-slate-700">
         <input
           type="checkbox"
