@@ -110,11 +110,29 @@ export interface DeliveryDetail {
   timeline: DeliveryTimelineEvent[];
 }
 
-export function ordersApi(api: Pick<ApiClient, 'get'>) {
+/** GET /orders/vendor-orders/:id/pickup-pin. The code is present only while the vendor-order is READY_FOR_PICKUP. */
+export interface PickupPinView {
+  vendorOrderId: string;
+  status: string;
+  pickupPin: string | null;
+  pickedUpAt: string | null;
+}
+
+/** GET /deliveries/:id/pin. */
+export interface DeliveryPinView {
+  deliveryPin: string;
+  verificationStatus: string;
+  status: string;
+}
+
+export function ordersApi(api: Pick<ApiClient, 'get' | 'post'>) {
   return {
     list: () => api.get<OrderListItem[]>('/orders'),
     get: (id: string) => api.get<OrderView>(`/orders/${encodeURIComponent(id)}`),
     delivery: (id: string) => api.get<DeliveryDetail>(`/deliveries/${encodeURIComponent(id)}`),
+    deliveryPin: (id: string) => api.get<DeliveryPinView>(`/deliveries/${encodeURIComponent(id)}/pin`),
+    pickupPin: (vendorOrderId: string) => api.get<PickupPinView>(`/orders/vendor-orders/${encodeURIComponent(vendorOrderId)}/pickup-pin`),
+    cancel: (id: string) => api.post<OrderView>(`/orders/${encodeURIComponent(id)}/cancel`, {}),
   };
 }
 
