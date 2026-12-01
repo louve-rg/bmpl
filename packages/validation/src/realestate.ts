@@ -209,7 +209,12 @@ export type EnquiryReplyInput = z.infer<typeof enquiryReplySchema>;
 // codebase (driver day-start, analytics, shipping dates) already boundaries
 // on the one real Belize calendar day, and a requester or agent sitting
 // outside Belize doesn't change what day it is where the property and the
-// viewing are.
+// viewing are. alternateDate is the same kind of date (a second choice, not a
+// second kind of thing) so it gets the identical boundary — but it's optional
+// AND nullable, so it's only checked when a value is actually present; null
+// and omitted both stay legal. Each refine carries its own `path` so a
+// field-level error (web and mobile both render those) lands on the date that
+// actually caused it rather than on the request object as a whole.
 export const createViewingRequestSchema = z
   .object({
     listingId: cuid,
@@ -220,7 +225,14 @@ export const createViewingRequestSchema = z
     alternateTime: optText(40),
     message: optText(2000),
   })
-  .refine((v) => v.requestedDate.getTime() >= belizeCalendarDate(new Date()).getTime(), 'Choose a viewing date that has not already passed.');
+  .refine((v) => v.requestedDate.getTime() >= belizeCalendarDate(new Date()).getTime(), {
+    message: 'Choose a viewing date that has not already passed.',
+    path: ['requestedDate'],
+  })
+  .refine((v) => !v.alternateDate || v.alternateDate.getTime() >= belizeCalendarDate(new Date()).getTime(), {
+    message: 'Choose an alternate date that has not already passed.',
+    path: ['alternateDate'],
+  });
 export type CreateViewingRequestInput = z.infer<typeof createViewingRequestSchema>;
 
 /** Owner/agent (or requester cancel) viewing transition — validated against the map. */
