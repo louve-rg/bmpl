@@ -15,6 +15,12 @@ import type { RoleCode } from './roles';
 export const SECTION_ROLES = {
   /** Mobile "Shop". Not a web sidebar group; CUSTOMER is granted to every account. */
   customer: ['CUSTOMER'],
+  // JOB_SEEKER is a presentation marker, granted the moment someone first saves a
+  // job, applies, or writes a profile (`job-seeker.service.ts`) — it is never read
+  // for authorization anywhere in apps/api. This entry is deliberately narrower
+  // than the job-seeker API's own guard (CUSTOMER, i.e. any signed-in account):
+  // it hides the section until someone has engaged, rather than showing it to
+  // every vendor, driver and property owner from day one.
   'belize-connect': ['JOB_SEEKER'],
   'real-estate': ['PROPERTY_OWNER', 'REAL_ESTATE_AGENT'],
   driver: ['DELIVERY_DRIVER'],

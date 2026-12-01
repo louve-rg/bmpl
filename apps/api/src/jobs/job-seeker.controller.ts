@@ -27,6 +27,10 @@ import { ApplicationsService } from './applications.service';
 import { JobReportsService } from './job-reports.service';
 
 /** Job-seeker surface: profile, résumés, saved/viewed jobs, and applications. */
+// CUSTOMER here means any signed-in account, not "the customer-shaped role": CUSTOMER
+// is granted APPROVED in the same transaction as account creation and no code path
+// ever revokes it, so every account already satisfies this — it is deliberately not
+// a narrower gate than "signed in." Each handler's own userId scoping is the real check.
 @Roles('CUSTOMER')
 @Controller('job-seeker')
 export class JobSeekerController {
