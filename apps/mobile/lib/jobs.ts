@@ -10,10 +10,6 @@
  * @bmpl/shared (the same tables web uses); whether an application can still be
  * withdrawn is the shared `isActiveApplicationStatus` the API itself enforces.
  *
- * KNOWN DUPLICATE TO HOIST: `salaryText` and `locationText` restate web's
- * formatSalary / locationLabel (apps/web/lib/jobs.ts) because this slice may
- * not touch apps/web. They are display formatting of API fields, not decisions,
- * but they should be single-sourced in @bmpl/shared.
  */
 import {
   DISTRICT_LABELS,
@@ -21,6 +17,8 @@ import {
   JOB_APPLICATION_STATUS_LABELS,
   SALARY_PERIOD_LABELS,
   WORK_ARRANGEMENT_LABELS,
+  formatJobSalary,
+  jobLocationLabel,
   isActiveApplicationStatus,
   type JobApplicationStatus,
 } from '@bmpl/shared';
@@ -122,23 +120,10 @@ export function appendJobs(cur: JobPage | null, next: JobPage): JobPage {
   return { ...next, items: [...(cur?.items ?? []), ...next.items.filter((j) => !seen.has(j.id))] };
 }
 
-const dollars = (minor: number): string => `$${(minor / 100).toFixed(2)}`;
+/** The salary the API sent, in words; the rule (hidden, exact, range) is @bmpl/shared's, shared with web. */
+export const salaryText = (s: JobSalary | null | undefined): string | null => formatJobSalary(s);
 
-/** The salary the API sent, in words. A null salary is hidden by the API: nothing is shown. */
-export function salaryText(s: JobSalary | null | undefined): string | null {
-  if (!s) return null;
-  const period = s.period ? ` ${SALARY_PERIOD_LABELS[s.period]}` : '';
-  const { minMinor: lo, maxMinor: hi } = s;
-  if (lo != null && hi != null && lo !== hi) return `${dollars(lo)} – ${dollars(hi)}${period}`;
-  const v = lo ?? hi;
-  return v == null ? null : `${dollars(v)}${period}`;
-}
-
-export function locationText(j: Pick<JobCard, 'city' | 'district' | 'workArrangement'>): string {
-  if (j.workArrangement === 'REMOTE') return 'Remote';
-  const parts = [j.city, j.district ? DISTRICT_LABELS[j.district] : null].filter(Boolean);
-  return parts.length ? parts.join(', ') : 'Belize';
-}
+export const locationText = (j: Pick<JobCard, 'city' | 'district' | 'workArrangement'>): string => jobLocationLabel(j);
 
 export const employmentText = (j: Pick<JobCard, 'employmentType'>): string => EMPLOYMENT_TYPE_LABELS[j.employmentType] ?? j.employmentType;
 

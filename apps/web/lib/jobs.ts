@@ -7,7 +7,6 @@
 import {
   applicationDeadlineClosesAt,
   DISTRICT_LABELS,
-  SALARY_PERIOD_LABELS,
   type District,
   type EmploymentType,
   type WorkArrangement,
@@ -463,38 +462,11 @@ export const money = (c: number): string => `$${(c / 100).toFixed(2)}`;
 export const districtLabel = (d: District | null | undefined): string =>
   d ? DISTRICT_LABELS[d] : '';
 
-/** Location string, e.g. "Belize City, Belize" or "Belize" or "Remote". */
-export function locationLabel(job: {
-  city: string | null;
-  district: District | null;
-  workArrangement?: WorkArrangement | null;
-}): string {
-  if (job.workArrangement === 'REMOTE') return 'Remote';
-  const parts = [job.city, job.district ? DISTRICT_LABELS[job.district] : null].filter(Boolean);
-  return parts.length ? parts.join(', ') : 'Belize';
-}
-
 /**
- * Salary shown to the public respecting visibility. HIDDEN → null (render
- * nothing). RANGE → "$min – $max per month". EXACT → a single figure.
+ * Location and salary wording are single-sourced in @bmpl/shared (job-display.ts) so web and
+ * mobile read alike. Kept under the old names so existing importers are untouched.
  */
-export function formatSalary(salary: JobSalary | null | undefined): string | null {
-  if (!salary || salary.visibility === 'HIDDEN') return null;
-  const period = salary.period ? ` ${SALARY_PERIOD_LABELS[salary.period]}` : '';
-  const { minMinor, maxMinor } = salary;
-  if (salary.visibility === 'EXACT') {
-    const v = minMinor ?? maxMinor;
-    if (v == null) return null;
-    return `${money(v)}${period}`;
-  }
-  // RANGE
-  if (minMinor != null && maxMinor != null && minMinor !== maxMinor) {
-    return `${money(minMinor)} – ${money(maxMinor)}${period}`;
-  }
-  const v = minMinor ?? maxMinor;
-  if (v == null) return null;
-  return `${money(v)}${period}`;
-}
+export { jobLocationLabel as locationLabel, formatJobSalary as formatSalary } from '@bmpl/shared';
 
 export interface DeadlineInfo {
   label: string;
