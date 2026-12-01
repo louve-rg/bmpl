@@ -43,6 +43,22 @@ async function seedFor(userId: string, over: { category?: string; event?: string
   return n.recipients[0]!.id;
 }
 
+/** Same as seedFor, but with an explicit recipient createdAt — for forcing timestamp ties. */
+async function seedForAt(userId: string, createdAt: Date, over: { category?: string; event?: string; title?: string } = {}) {
+  const n = await ctx.prisma.notification.create({
+    data: {
+      type: 'MARKETPLACE',
+      category: (over.category ?? 'ORDER') as never,
+      event: over.event ?? 'ORDER_PLACED',
+      title: over.title ?? 'Order placed',
+      body: 'body',
+      recipients: { create: { userId, createdAt } },
+    },
+    include: { recipients: true },
+  });
+  return n.recipients[0]!.id;
+}
+
 beforeAll(async () => {
   ctx = await bootApp();
   await resetDb(ctx.prisma);
@@ -117,6 +133,38 @@ describe('notification center', () => {
     // no overlap between pages
     const ids1 = new Set(p1.body.items.map((n: { id: string }) => n.id));
     expect(p2.body.items.some((n: { id: string }) => ids1.has(n.id))).toBe(false);
+  });
+
+  it('a tied createdAt straddling a page boundary is neither skipped nor repeated (MDF-1653-FOLLOWUP)', async () => {
+    const a = await registerCustomer(`nc_tie_${uniq()}@example.bz`);
+    const base = Date.now() + 10_000;
+    // 6 distinct timestamps, each shared by exactly 2 notifications — with limit=5
+    // below, the boundary between page 1 and page 2 is forced to land INSIDE a tied
+    // pair. This is exactly the shape a one-shot admin fan-out writes (several rows
+    // in the same millisecond), which is what made the bare `cursor: { id }, skip: 1`
+    // form unsafe: it locates position by id while ordering by createdAt alone.
+    const ids: string[] = [];
+    for (let i = 0; i < 12; i += 1) ids.push(await seedForAt(a.userId, new Date(base + Math.floor(i / 2) * 1000)));
+    const collected: string[] = [];
+    let cursor: string | null = null;
+    let pages = 0;
+    do {
+      const res = await get(a.cookies, `notifications?limit=5${cursor ? `&cursor=${cursor}` : ''}`);
+      expect(res.status).toBe(200);
+      collected.push(...res.body.items.map((n: { id: string }) => n.id));
+      cursor = res.body.nextCursor ?? null;
+      pages += 1;
+      expect(pages).toBeLessThan(10); // guard against an infinite loop if nextCursor never terminates
+    } while (cursor);
+    expect(collected).toHaveLength(12);
+    expect(new Set(collected).size).toBe(12); // no repeat
+    for (const id of ids) expect(collected).toContain(id); // no skip
+  });
+
+  it('a malformed cursor is a 400, not a silent empty page (MDF-1653-FOLLOWUP)', async () => {
+    const a = await registerCustomer(`nc_badcursor_${uniq()}@example.bz`);
+    const res = await get(a.cookies, 'notifications?cursor=not-a-real-recipient-id');
+    expect(res.status).toBe(400);
   });
 
   it('reads and updates per-category preferences', async () => {
