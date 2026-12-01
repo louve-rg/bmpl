@@ -1,5 +1,5 @@
-import { SectionScreen } from '../../components/section-screen';
+import { ShopScreen } from '../../components/shop-screen';
 
 export default function Screen() {
-  return <SectionScreen id="customer" />;
+  return <ShopScreen />;
 }
