@@ -440,9 +440,9 @@ describe('AssignPlacementForm — real category selection, not a typed id (MDF-5
 
 describe('MarketingPage - promotion target price display', () => {
   it.each([
-    [25000000, 'BZD 250,000'],
-    [25000050, 'BZD 250,000.5'],
-    [5, 'BZD 0.05'],
+    [25000000, 'BZ$250,000'],
+    [25000050, 'BZ$250,000.50'],
+    [5, 'BZ$0.05'],
   ])('a target priced %i minor units reads "%s"', async (priceMinor, expected) => {
     const original = PROMOTION_DETAIL.targets;
     (PROMOTION_DETAIL as { targets: unknown[] }).targets = [{ targetType: 'PRODUCT', id: 't1', label: 'Mango box', externalUrl: null, priceMinor }];

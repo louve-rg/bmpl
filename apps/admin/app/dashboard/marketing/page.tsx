@@ -36,6 +36,7 @@ import {
   type CouponDiscountType,
   type CouponStatus,
   type CouponScope,
+  formatBZD,
 } from '@bmpl/shared';
 import { api, type ApiError } from '../../../lib/api';
 import { relativeTime } from '../../../lib/notifications';
@@ -69,11 +70,6 @@ function apiMessage(err: unknown, fallback: string): string {
 
 function num(n: number): string {
   return Math.round(n).toLocaleString();
-}
-
-/** Minor units (cents) → BZD dollars string. */
-function moneyMinor(minor: number): string {
-  return `BZD ${(minor / 100).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
 }
 
 function promotionTypeLabel(s: string): string {
@@ -773,7 +769,7 @@ function PromotionDetailPanel({ id, onUpdated }: { id: string; onUpdated: (p: Pr
                 <Badge key={`${t.targetType}-${t.id ?? i}`} tone="neutral">
                   {targetTypeLabel(t.targetType)}
                   {t.label ? `: ${t.label}` : t.externalUrl ? `: ${t.externalUrl}` : ''}
-                  {t.priceMinor != null ? ` · ${moneyMinor(t.priceMinor)}` : ''}
+                  {t.priceMinor != null ? ` · ${formatBZD(t.priceMinor)}` : ''}
                 </Badge>
               ))}
             </div>
@@ -1359,7 +1355,7 @@ function CouponsTab() {
 
 function couponDiscountLabel(c: CouponItem): string {
   if (c.discountType === 'PERCENTAGE') return `${c.percentOff ?? 0}% off`;
-  return `${moneyMinor(c.amountOffMinor ?? 0)} off`;
+  return `${formatBZD(c.amountOffMinor ?? 0)} off`;
 }
 
 function CouponRow({
@@ -1412,8 +1408,8 @@ function CouponRow({
       </div>
 
       <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[color:var(--bmpl-text-muted-strong)]">
-        {coupon.minSpendMinor != null && <span>Min spend {moneyMinor(coupon.minSpendMinor)}</span>}
-        {coupon.maxDiscountMinor != null && <span>Max discount {moneyMinor(coupon.maxDiscountMinor)}</span>}
+        {coupon.minSpendMinor != null && <span>Min spend {formatBZD(coupon.minSpendMinor)}</span>}
+        {coupon.maxDiscountMinor != null && <span>Max discount {formatBZD(coupon.maxDiscountMinor)}</span>}
         {coupon.maxUses != null && <span>Max uses {num(coupon.maxUses)}</span>}
         {coupon.perUserLimit != null && <span>Per user {num(coupon.perUserLimit)}</span>}
         <span>
