@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   addState,
+  cartErrorMessage,
   cartApi,
   isCartEmpty,
   issueText,
@@ -10,7 +11,9 @@ import {
   type CartLine,
   type CartView,
 } from './cart';
-import type { Availability } from './marketplace';
+import { effectiveUnitPrice } from '@bmpl/shared';
+import { ApiError } from './http';
+import { formatPrice, type Availability } from './marketplace';
 
 const avail = (o: Partial<Availability> = {}): Availability => ({
   inStock: true, lowStock: false, outOfStock: false, available: null, unlimited: false, allowBackorders: false, ...o,
@@ -116,5 +119,34 @@ describe('addState uses the SELECTED variant availability', () => {
   it('a product without variants uses the product availability', () => {
     expect(addState(false, null, avail({ outOfStock: true })).ok).toBe(false);
     expect(addState(false, null, avail()).ok).toBe(true);
+  });
+});
+
+describe('selectedPrice and the shared rule cannot disagree', () => {
+  const prices = [null, 0, 800, 1000, 1500];
+  it('over every combination, the amount shown is the shared effectiveUnitPrice', () => {
+    for (const pp of prices) for (const ps of prices) for (const vp of prices) for (const vs of prices) {
+      if (pp === null) continue;
+      const product = { priceMinor: pp, salePriceMinor: ps, currency: 'BZD' };
+      for (const variant of [null, { priceMinor: vp, salePriceMinor: vs }]) {
+        expect(selectedPrice(product, variant).current).toBe(
+          formatPrice(effectiveUnitPrice<number | null>(product, variant), 'BZD'),
+        );
+      }
+    }
+  });
+});
+
+describe('cartErrorMessage', () => {
+  it('a non-customer is told a customer account is required', () => {
+    const e = new ApiError('server', 'You do not have an approved role for this action.', 403);
+    expect(cartErrorMessage(e, 'x')).toBe('A customer account is required to use the cart.');
+  });
+  it('other 403s keep the server message (e.g. a suspended account)', () => {
+    expect(cartErrorMessage(new ApiError('server', 'Account is suspended or deactivated.', 403), 'x')).toBe('Account is suspended or deactivated.');
+  });
+  it('other failures keep their own message, or the fallback for non-errors', () => {
+    expect(cartErrorMessage(new ApiError('server', 'Only 2 in stock.', 400), 'x')).toBe('Only 2 in stock.');
+    expect(cartErrorMessage('boom', 'fallback')).toBe('fallback');
   });
 });

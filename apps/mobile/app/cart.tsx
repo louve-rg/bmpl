@@ -4,8 +4,7 @@ import { Pressable, ScrollView, Text, View } from 'react-native';
 import { ProductThumb } from '../components/shop-screen';
 import { AsyncView, Banner, Button, Card, colors, EmptyState, SectionLabel } from '../components/ui';
 import { mobileApi } from '../lib/api';
-import { cartApi, isCartEmpty, lineNote, subtotalLabel, type CartLine } from '../lib/cart';
-import { errorMessage } from '../lib/http';
+import { cartApi, cartErrorMessage, isCartEmpty, isNotCustomerError, lineNote, subtotalLabel, type CartLine } from '../lib/cart';
 import { formatPrice } from '../lib/marketplace';
 import { useResource } from '../lib/use-resource';
 
@@ -37,7 +36,7 @@ export default function CartScreen() {
       await run();
       await res.reload();
     } catch (e) {
-      setError(errorMessage(e, 'Could not update your cart.'));
+      setError(cartErrorMessage(e, 'Could not update your cart.'));
     } finally {
       setBusyId(null);
     }
@@ -46,7 +45,7 @@ export default function CartScreen() {
   return (
     <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ padding: 16, flexGrow: 1 }}>
       {error ? <Banner tone="error">{error}</Banner> : null}
-      <AsyncView resolved={res} onRetry={() => void res.reload()}>
+      <AsyncView resolved={res} onRetry={() => void res.reload()} describeError={(e) => (isNotCustomerError(e) ? cartErrorMessage(e, '') : null)}>
         {cart ? (
           <>
             {cart.hasUnavailableItems ? (

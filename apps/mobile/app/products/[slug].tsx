@@ -3,8 +3,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Image, Pressable, ScrollView, Text, View } from 'react-native';
 import { AsyncView, Banner, Button, Card, colors, SectionLabel } from '../../components/ui';
 import { mobileApi } from '../../lib/api';
-import { addState, cartApi, selectedPrice } from '../../lib/cart';
-import { errorMessage } from '../../lib/http';
+import { addState, cartApi, cartErrorMessage, selectedPrice } from '../../lib/cart';
 import { availabilityLabel, marketplaceApi, type ProductDetail } from '../../lib/marketplace';
 import { useResource } from '../../lib/use-resource';
 
@@ -50,7 +49,7 @@ function Detail({ p }: { p: ProductDetail }) {
       await cart.add(p.id, selected ? selected.id : null, 1);
       setAdded(true);
     } catch (e) {
-      setError(errorMessage(e, 'Could not add to cart.'));
+      setError(cartErrorMessage(e, 'Could not add to cart.'));
     } finally {
       setBusy(false);
     }
