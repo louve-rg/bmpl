@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import type { NotificationMessage } from '@bmpl/notifications';
 import {
   NEVER_SUPPRESSED_CATEGORIES,
@@ -126,12 +126,26 @@ export class NotificationsService {
   /**
    * List the caller's notifications (newest first), excluding dismissed ones.
    * Cursor-paginated by recipient id. Filters by category and unread-only.
+   *
+   * The wire cursor stays a bare recipient id (MDF-1653-FOLLOWUP) — the
+   * already-shipped mobile client (#1130) only ever round-trips it, so
+   * changing its encoding would be a breaking change for a session that has
+   * the list open across a deploy. Internally it's resolved to that row's
+   * own (createdAt, id) and the range is applied by hand with an explicit
+   * tiebreaker, instead of Prisma's `cursor: { id }, skip: 1` — that form
+   * locates position by `id` while this ordered by `createdAt` alone, so two
+   * notifications sharing a millisecond (exactly what a one-shot admin
+   * fan-out writes) made the page boundary skip one or repeat one.
    */
   async listForUser(
     userId: string,
     opts: { category?: string; unreadOnly?: boolean; limit?: number; cursor?: string } = {},
   ) {
     const limit = Math.min(Math.max(opts.limit ?? 20, 1), 50);
+    const cursorRow = opts.cursor
+      ? await this.prisma.notificationRecipient.findUnique({ where: { id: opts.cursor }, select: { createdAt: true, id: true } })
+      : null;
+    if (opts.cursor && !cursorRow) throw new BadRequestException('Invalid cursor.');
     const where: Prisma.NotificationRecipientWhereInput = {
       userId,
       deletedAt: null,
@@ -139,13 +153,15 @@ export class NotificationsService {
       ...(opts.category && (NOTIFICATION_CATEGORIES as readonly string[]).includes(opts.category)
         ? { notification: { category: opts.category as NotificationCategory } }
         : {}),
+      ...(cursorRow
+        ? { OR: [{ createdAt: { lt: cursorRow.createdAt } }, { createdAt: cursorRow.createdAt, id: { lt: cursorRow.id } }] }
+        : {}),
     };
     const rows = await this.prisma.notificationRecipient.findMany({
       where,
       include: { notification: true },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: limit + 1,
-      ...(opts.cursor ? { cursor: { id: opts.cursor }, skip: 1 } : {}),
     });
     const hasMore = rows.length > limit;
     const items = rows.slice(0, limit);
