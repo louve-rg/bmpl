@@ -28,6 +28,7 @@ vi.mock('next/link', () => ({
 }));
 
 import EmployerApplicantPage from './page';
+import type { EmployerApplicantProfile } from '../../../../../lib/jobs';
 
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
@@ -122,14 +123,13 @@ describe('employer applicant detail page', () => {
 });
 
 /**
- * Shape produced by JobSeekerService.getOwn() (the payload applications.service
+ * Shape produced by JobSeekerService.getForEmployer() (the ALLOWLIST payload applications.service
  * employerGet puts under `applicantProfile`). Distinctive strings so assertions
  * pin real values, not headings.
  */
 function apiProfile(over: Record<string, unknown> = {}) {
   return {
     preferredName: 'Fixture Preferred Zed',
-    legalName: 'Fixture Legal Quill',
     headline: 'Fixture headline: night-shift line cook',
     summary: 'Fixture summary: ten years on the grill.',
     district: 'BELIZE',
@@ -142,15 +142,13 @@ function apiProfile(over: Record<string, unknown> = {}) {
     availabilityDate: '2026-12-20T00:00:00.000Z',
     salaryExpectMinor: 123456,
     salaryPeriod: 'MONTH',
-    salaryExpectPublic: true,
-    visibility: 'EMPLOYERS_ONLY',
+    salaryCurrency: 'BZD',
     skills: [{ id: 's1', name: 'Fixture-skill-fryer' }],
     education: [{ id: 'e1', institution: 'Fixture Institute Omega', level: null, fieldOfStudy: 'Fixture field', startYear: 2010, endYear: 2012, current: false }],
     experience: [{ id: 'x1', title: 'Fixture Sous Chef', company: 'Fixture Kitchen Ltd', district: null, startDate: '2020-01-01T00:00:00.000Z', endDate: null, current: true, description: 'Fixture duties.' }],
     certifications: [{ id: 'c1', name: 'Fixture Food Handler Cert', issuer: 'Fixture Issuer', issuedYear: 2021 }],
     languages: [{ id: 'l1', name: 'Fixture-Kriol', proficiency: 'Native' }],
     workCategories: [{ jobCategory: { id: 'jc1', name: 'Fixture Hospitality Work', slug: 'fixture-hospitality' } }],
-    resumes: [],
     ...over,
   };
 }
@@ -161,7 +159,6 @@ describe('employer applicant page: applicant profile', () => {
     const text = container!.textContent ?? '';
     for (const v of [
       'Fixture Preferred Zed',
-      'Fixture Legal Quill',
       'Fixture headline: night-shift line cook',
       'Fixture summary: ten years on the grill.',
       'fixture-contact@example.test',
@@ -174,18 +171,40 @@ describe('employer applicant page: applicant profile', () => {
       'Fixture Food Handler Cert',
       'Fixture-Kriol (Native)',
       'Fixture Hospitality Work',
-      '$1234.56 per month',
     ]) {
       expect(text).toContain(v);
     }
   });
 
-  it('withholds the salary figure when the seeker did not choose to show it', async () => {
-    await mount(null, { applicantProfile: apiProfile({ salaryExpectPublic: false }) });
+  it('renders the salary when the API sends a figure (the server already applied the seeker consent)', async () => {
+    await mount(null, { applicantProfile: apiProfile() });
+    const text = container!.textContent ?? '';
+    expect(text).toContain('Salary expectation');
+    expect(text).toContain('$1234.56 per month');
+  });
+
+  it('shows NO salary when the API sends null for it, which is what a non-consenting seeker produces', async () => {
+    await mount(null, {
+      applicantProfile: apiProfile({ salaryExpectMinor: null, salaryCurrency: null, salaryPeriod: null }),
+    });
     const text = container!.textContent ?? '';
     expect(text).toContain('Fixture headline: night-shift line cook');
     expect(text).not.toContain('1234.56');
     expect(text).not.toContain('Salary expectation');
+  });
+
+  it('the employer payload type is the allowlist, not the seeker-own shape (type-level)', () => {
+    const p = apiProfile() as unknown as EmployerApplicantProfile;
+    // Fields the employer endpoint does NOT send must not typecheck as readable.
+    // @ts-expect-error legalName is not in the employer allowlist
+    void p.legalName;
+    // @ts-expect-error resumes is not in the employer allowlist
+    void p.resumes;
+    // @ts-expect-error salaryExpectPublic is consumed by the server, never sent
+    void p.salaryExpectPublic;
+    // @ts-expect-error visibility is the seeker's own setting, never sent
+    void p.visibility;
+    expect(p.preferredName).toBe('Fixture Preferred Zed');
   });
 
   it('renders NOTHING profile-shaped when the API omits applicantProfile, and the rest of the page is intact', async () => {

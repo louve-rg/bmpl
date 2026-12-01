@@ -207,6 +207,40 @@ export interface SeekerProfile {
   workCategories?: SeekerWorkCategory[];
 }
 
+/**
+ * What the EMPLOYER endpoint returns for an applicant: the allowlist in
+ * `JobSeekerService.getForEmployer`, NOT the seeker's own `SeekerProfile`.
+ * Deliberately a `Pick` of NAMED fields rather than an `Omit`: a field added to
+ * `SeekerProfile` next month must not become readable here until the server
+ * allowlist shares it too (same "unsafe direction is never the default" rule).
+ * Absent on purpose: legalName, resumes, photoKey, visibility, salaryExpectPublic.
+ * The salary trio is null unless the seeker consented -- the server decides.
+ */
+export type EmployerApplicantProfile = Pick<
+  SeekerProfile,
+  | 'preferredName'
+  | 'headline'
+  | 'summary'
+  | 'district'
+  | 'contactEmail'
+  | 'contactPhone'
+  | 'employmentStatus'
+  | 'preferredTypes'
+  | 'preferredDistricts'
+  | 'remotePreference'
+  | 'availabilityDate'
+  | 'salaryExpectMinor'
+  | 'salaryPeriod'
+  | 'skills'
+  | 'education'
+  | 'experience'
+  | 'certifications'
+  | 'languages'
+> & {
+  salaryCurrency: string | null;
+  workCategories: SeekerWorkCategory[];
+};
+
 /** Scalar body accepted by PUT /job-seeker/profile. */
 export interface SeekerProfileInput {
   preferredName: string;
@@ -439,12 +473,12 @@ export interface EmployerApplicationDetail {
   timeline: ApplicationTimelineEntry[];
   interviews: Interview[];
   /**
-   * The applicant's structured seeker profile (the same payload they see of
-   * themselves). The SERVER decides whether it is included: it is simply
+   * The applicant's structured seeker profile, narrowed by the server to an
+   * employer-safe allowlist (NOT the seeker's own payload). The SERVER decides whether it is included: it is simply
    * ABSENT when the seeker withheld it. Render it when present, render
    * nothing when absent -- never branch on the profile's own `visibility`.
    */
-  applicantProfile?: SeekerProfile;
+  applicantProfile?: EmployerApplicantProfile;
 }
 
 export interface EmployerAnalytics {

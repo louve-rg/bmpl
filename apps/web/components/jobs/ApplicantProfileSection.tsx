@@ -6,7 +6,7 @@ import {
   WORK_ARRANGEMENT_LABELS,
   type SeekerEmploymentStatus,
 } from '@bmpl/shared';
-import { fmtDateOnly, money, type SeekerProfile } from '../../lib/jobs';
+import { fmtDateOnly, money, type EmployerApplicantProfile } from '../../lib/jobs';
 import { Card } from '../ui';
 
 // Same wording as the seeker's own profile page (dashboard/jobs/profile).
@@ -30,13 +30,12 @@ const EMPLOYMENT_STATUS_LABELS: Record<SeekerEmploymentStatus, string> = {
  * Everything here is what the person says about themselves; BML does not
  * verify it, and the section says so.
  */
-export function ApplicantProfileSection({ profile }: { profile: SeekerProfile }) {
+export function ApplicantProfileSection({ profile }: { profile: EmployerApplicantProfile }) {
   const details: Array<[string, string]> = [];
   const add = (label: string, value: string | null | undefined) => {
     if (value && value.trim()) details.push([label, value]);
   };
   add('Preferred name', profile.preferredName);
-  add('Legal name', profile.legalName);
   add('District', profile.district ? DISTRICT_LABELS[profile.district] : null);
   add('Employment status', EMPLOYMENT_STATUS_LABELS[profile.employmentStatus]);
   add('Contact email', profile.contactEmail);
@@ -45,15 +44,15 @@ export function ApplicantProfileSection({ profile }: { profile: SeekerProfile })
   add('Preferred districts', profile.preferredDistricts.map((d) => DISTRICT_LABELS[d]).join(', '));
   add('Work arrangement', profile.remotePreference ? WORK_ARRANGEMENT_LABELS[profile.remotePreference] : null);
   add('Available from', profile.availabilityDate ? fmtDateOnly(profile.availabilityDate) : null);
-  // The seeker's separate "Show my salary expectation to employers" choice.
-  // The payload carries the figure either way, so that flag is honoured here.
-  if (profile.salaryExpectPublic && profile.salaryExpectMinor != null) {
+  // The server sends null for the figure unless the seeker consented to show
+  // it, so presence is the whole rule: trust the server, no second gate here.
+  if (profile.salaryExpectMinor != null) {
     add(
       'Salary expectation',
       `${money(profile.salaryExpectMinor)}${profile.salaryPeriod ? ` ${SALARY_PERIOD_LABELS[profile.salaryPeriod]}` : ''}`,
     );
   }
-  const categories = (profile.workCategories ?? []).map((w) => w.jobCategory.name);
+  const categories = profile.workCategories.map((w) => w.jobCategory.name);
 
   return (
     <Card className="space-y-4 p-5" data-testid="applicant-profile">
