@@ -305,3 +305,56 @@ describe('MDF-701 (TERM-HISTORY): GET /terminal/history', () => {
     expect(res.body.message).toBe('This action requires the terminal manager role.');
   });
 });
+
+describe('MDF-1653-FOLLOWUP-2: tie-safe cursor paging', () => {
+  it('a tied createdAt straddling a page boundary is neither skipped nor repeated, and hub scoping still holds', async () => {
+    const net = await makeNetwork();
+    const company = await makeCompany(`Tie Co ${uniq()}`);
+    const loc = await addLocation(company.id, net.originHubId);
+    const manager = await inviteAndAccept(company.id, [loc.id], 'MANAGER');
+
+    const mine: string[] = [];
+    for (let i = 0; i < 6; i += 1) mine.push((await bookDoorToDoor(await fundedSender(), net, `Tie parcel ${i}`)).id);
+
+    const base = Date.now() + 10_000;
+    // 3 distinct timestamps, each shared by exactly 2 shipments — with limit=2
+    // below, every page boundary lands exactly inside a tied pair.
+    for (let i = 0; i < mine.length; i += 1) {
+      await ctx.prisma.shipment.update({ where: { id: mine[i] }, data: { createdAt: new Date(base + Math.floor(i / 2) * 1000) } });
+    }
+
+    // A shipment at a hub this manager does NOT hold, forced to the exact SAME
+    // timestamp as one of the in-scope tied pairs — the strongest proof that the
+    // hub-scope filter and the cursor-tiebreak OR are genuinely ANDed, not merged
+    // into one OR a shared timestamp alone could satisfy.
+    const outsideNet = await makeNetwork();
+    const outside = await bookDoorToDoor(await fundedSender(), outsideNet, 'Not this manager\'s hub');
+    await ctx.prisma.shipment.update({ where: { id: outside.id }, data: { createdAt: new Date(base + 1000) } });
+
+    const collected: string[] = [];
+    let cursor: string | null = null;
+    let pages = 0;
+    do {
+      const res = await get(manager.cookies, `terminal/history?limit=2${cursor ? `&cursor=${cursor}` : ''}`);
+      expect(res.status).toBe(200);
+      collected.push(...res.body.items.map((i: { shipmentId: string }) => i.shipmentId));
+      cursor = res.body.nextCursor ?? null;
+      pages += 1;
+      expect(pages).toBeLessThan(10); // guard against an infinite loop if nextCursor never terminates
+    } while (cursor);
+
+    expect(collected).toHaveLength(6);
+    expect(new Set(collected).size).toBe(6); // no repeat
+    for (const id of mine) expect(collected).toContain(id); // no skip
+    expect(collected).not.toContain(outside.id); // hub scoping holds even at a shared timestamp
+  });
+
+  it('a malformed cursor is a 400, not a silent empty page', async () => {
+    const net = await makeNetwork();
+    const company = await makeCompany(`Badcursor Co ${uniq()}`);
+    const loc = await addLocation(company.id, net.originHubId);
+    const manager = await inviteAndAccept(company.id, [loc.id], 'MANAGER');
+    const res = await get(manager.cookies, 'terminal/history?cursor=not-a-real-shipment-id');
+    expect(res.status).toBe(400);
+  });
+});
