@@ -12,13 +12,17 @@ import { Button } from '../../../../components/ui';
  * what the API enforces cannot disagree. On any doubt (request fails,
  * field absent) it stays hidden: fail closed.
  */
-export function VendorModeration({ id, status }: { id: string; status: string }) {
+export function VendorModeration({ id, status, isTest }: { id: string; status: string; isTest: boolean }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [canModerate, setCanModerate] = useState(false);
-  // The vendor read endpoints do not return isTest, so the current mode is
-  // only known after this control has changed it (from the PATCH response).
-  const [mode, setMode] = useState<boolean | null>(null);
+  // `isTest` is the mode the API reported when the page was read
+  // (Vendor.isTest, returned by adminGet). After a change the PATCH response is
+  // shown straight away; router.refresh() then re-reads the page and the prop
+  // catches up, so a stale override is dropped whenever the prop changes.
+  const [override, setOverride] = useState<boolean | null>(null);
+  const mode = override ?? isTest;
+  useEffect(() => setOverride(null), [isTest]);
   const [modeBusy, setModeBusy] = useState(false);
   const [modeError, setModeError] = useState<string | null>(null);
 
@@ -58,7 +62,7 @@ export function VendorModeration({ id, status }: { id: string; status: string })
     setModeBusy(true);
     try {
       const res = await api.patch<{ isTest: boolean }>(`/admin/vendors/${id}/test-mode`, { isTest, reason });
-      setMode(res.isTest);
+      setOverride(res.isTest);
       router.refresh();
     } catch (e) {
       setModeError((e as ApiError).message ?? 'Could not change test mode.');
@@ -102,18 +106,11 @@ export function VendorModeration({ id, status }: { id: string; status: string })
           the boundary cannot be switched.
         </p>
         <p className="mt-1 text-sm text-slate-600">
-          {mode === null
-            ? 'Current mode is not shown here — the API does not return it when reading a vendor. It appears after you change it.'
-            : mode
-              ? 'Current mode: simulation store.'
-              : 'Current mode: real store.'}
+          {mode ? 'Current mode: simulation store.' : 'Current mode: real store.'}
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" disabled={modeBusy} onClick={() => void setTestMode(true)}>
-            {modeBusy ? 'Saving…' : 'Make simulation'}
-          </Button>
-          <Button size="sm" variant="outline" disabled={modeBusy} onClick={() => void setTestMode(false)}>
-            {modeBusy ? 'Saving…' : 'Make real'}
+          <Button size="sm" variant="outline" disabled={modeBusy} onClick={() => void setTestMode(!mode)}>
+            {modeBusy ? 'Saving…' : mode ? 'Make real' : 'Make simulation'}
           </Button>
         </div>
         {modeError && (

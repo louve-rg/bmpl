@@ -50,12 +50,12 @@ function stubFetch(adminPermissions: string[], patchResponse: { status: number; 
   );
 }
 
-async function mount(status: string) {
+async function mount(status: string, isTest = false) {
   document.body.innerHTML = '<div id="root"></div>';
   container = document.getElementById('root') as HTMLDivElement;
   root = createRoot(container);
   await act(async () => {
-    root!.render(<VendorModeration id="vendor_1" status={status} />);
+    root!.render(<VendorModeration id="vendor_1" status={status} isTest={isTest} />);
   });
   await act(async () => {
     await new Promise((r) => setTimeout(r, 0));
@@ -125,8 +125,8 @@ describe('VendorModeration — simulation-mode control gated on vendors.moderate
   it('a holder PATCHes exactly { isTest, reason } to the vendors test-mode route and the response sets the shown mode', async () => {
     stubFetch(['vendors.moderate']);
     window.prompt = vi.fn(() => 'rehearsal store');
-    await mount('APPROVED');
-    expect(document.body.textContent).toMatch(/Current mode is not shown here/);
+    await mount('APPROVED', false);
+    expect(document.body.textContent).toMatch(/Current mode: real store/);
     await click('Make simulation');
 
     expect(fetchCalls).toHaveLength(1);
@@ -137,14 +137,14 @@ describe('VendorModeration — simulation-mode control gated on vendors.moderate
 
   it('available on any approval status, e.g. PENDING', async () => {
     stubFetch(['vendors.moderate']);
-    await mount('PENDING');
+    await mount('PENDING', true);
     expect(buttonTexts()).toContain('Make real');
   });
 
   it('a refusal from the API is shown, and the mode is not claimed changed', async () => {
     stubFetch(['vendors.moderate'], { status: 400, body: { message: 'This store already has 3 order(s) on the other side of the test boundary.' } });
     window.prompt = vi.fn(() => 'rehearsal store');
-    await mount('APPROVED');
+    await mount('APPROVED', false);
     await click('Make simulation');
 
     expect(document.body.textContent).toMatch(/3 order\(s\) on the other side/);
@@ -154,9 +154,54 @@ describe('VendorModeration — simulation-mode control gated on vendors.moderate
   it('a too-short reason sends nothing', async () => {
     stubFetch(['vendors.moderate']);
     window.prompt = vi.fn(() => 'no');
-    await mount('APPROVED');
+    await mount('APPROVED', true);
     await click('Make real');
 
     expect(fetchCalls).toHaveLength(0);
+  });
+});
+
+describe('VendorModeration — the current mode follows the API value (isTest)', () => {
+  // Hard-coding either state fails one of these: each case asserts the shown
+  // mode AND the offered destination, for both values.
+  it('isTest: true shows the simulation store and offers only Make real', async () => {
+    stubFetch(['vendors.moderate']);
+    await mount('APPROVED', true);
+
+    expect(document.body.textContent).toMatch(/Current mode: simulation store/);
+    expect(document.body.textContent).not.toMatch(/Current mode: real store/);
+    expect(buttonTexts()).toContain('Make real');
+    expect(buttonTexts()).not.toContain('Make simulation');
+  });
+
+  it('isTest: false shows the real store and offers only Make simulation', async () => {
+    stubFetch(['vendors.moderate']);
+    await mount('APPROVED', false);
+
+    expect(document.body.textContent).toMatch(/Current mode: real store/);
+    expect(document.body.textContent).not.toMatch(/Current mode: simulation store/);
+    expect(buttonTexts()).toContain('Make simulation');
+    expect(buttonTexts()).not.toContain('Make real');
+  });
+
+  it('no longer carries the interim "not shown here" copy', async () => {
+    stubFetch(['vendors.moderate']);
+    await mount('APPROVED', false);
+    expect(document.body.textContent).not.toMatch(/not shown here|does not return it/);
+  });
+
+  it('after a change the PATCH response is shown, then a re-read prop takes over', async () => {
+    stubFetch(['vendors.moderate'], { status: 200, body: { id: 'vendor_1', isTest: true } });
+    window.prompt = vi.fn(() => 'rehearsal store');
+    await mount('APPROVED', false);
+    const btn = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Make simulation')!;
+    await act(async () => {
+      btn.click();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(document.body.textContent).toMatch(/Current mode: simulation store/);
+    expect(buttonTexts()).toContain('Make real');
   });
 });
