@@ -1,12 +1,14 @@
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { SessionGuard } from '../components/session-guard';
 import { AuthProvider } from '../lib/auth-context';
 
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <AuthProvider>
+        <SessionGuard />
         <StatusBar style="light" />
         <Stack screenOptions={{ headerStyle: { backgroundColor: '#1e40af' }, headerTintColor: '#fff' }}>
           <Stack.Screen name="index" options={{ headerShown: false }} />
