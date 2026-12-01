@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Stack } from 'expo-router';
+import { useCallback, useState } from 'react';
+import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { AsyncView, Banner, Button, Card, colors } from '../../../components/ui';
 import { mobileApi } from '../../../lib/api';
@@ -19,6 +19,13 @@ const api = workCategoriesApi(mobileApi);
 /** Kinds of work the person says they will do. Self-declared; the API replaces the whole set on save. */
 export default function WorkCategoriesScreen() {
   const res = useResource(api.load, (s) => s.categories.length === 0);
+  // Coming back from the profile screen must show the new state without a manual refresh.
+  useFocusEffect(
+    useCallback(() => {
+      void res.reload();
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []),
+  );
   return (
     <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ padding: 16 }}>
       <Stack.Screen options={{ title: 'Kinds of work' }} />
@@ -35,14 +42,16 @@ export default function WorkCategoriesScreen() {
 
 function Editor({ state }: { state: WorkCategoriesState }) {
   const [selected, setSelected] = useState<string[]>(state.selectedIds);
+  const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
 
   if (!state.hasProfile) {
     return (
-      <Banner tone="warn">
-        {NO_PROFILE_NOTE}
-      </Banner>
+      <View>
+        <Banner tone="warn">{NO_PROFILE_NOTE}</Banner>
+        <Button label="Create your profile" onPress={() => router.push('/belize-connect/profile' as never)} />
+      </View>
     );
   }
 

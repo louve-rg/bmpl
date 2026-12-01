@@ -26,7 +26,7 @@ export const SELF_DECLARED_NOTE =
   'The kinds of work you say you are willing to do. This is your own statement: BML does not check it, and it is not a qualification, licence or certificate.';
 
 export const NO_PROFILE_NOTE =
-  'You need to complete your job-seeker profile first. That is currently done on the BML web app; once it exists you can choose your kinds of work here.';
+  'You need to create your job-seeker profile first. You can do that here with just your name, then come back to choose your kinds of work.';
 
 export function workCategoriesApi(api: Pick<ApiClient, 'get' | 'put'>) {
   return {
