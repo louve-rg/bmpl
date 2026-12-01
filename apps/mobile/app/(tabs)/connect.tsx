@@ -1,5 +1,5 @@
-import { SectionScreen } from '../../components/section-screen';
+import { JobsScreen } from '../../components/jobs-screen';
 
 export default function Screen() {
-  return <SectionScreen id="connect" />;
+  return <JobsScreen />;
 }
