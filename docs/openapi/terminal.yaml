@@ -897,6 +897,36 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /terminal/shipments/{id}/request-unlock:
+    post:
+      tags: [TerminalStaff]
+      summary: A terminal company's own MANAGER asks an admin to unlock a locked collection (MDF-718)
+      description: >-
+        A REQUEST, never the unlock itself — this never writes
+        `collectionVerificationStatus`/`collectionPinAttempts`. The actual
+        unlock stays exactly where it was: admin-only, `logistics.operate`,
+        `POST /shipping/shipments/{id}/unlock-collection` (shipping.yaml).
+        MANAGER-only (`assertActiveMemberRole`), then hub-scoped
+        (`assertStaffLocationAccess` against the shipment's own destination
+        hub) — the same two already-existing mechanisms `/collect` above
+        relies on; no new or widened permission.
+      parameters: [{ $ref: "#/components/parameters/shipmentId" }]
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RequestCollectionUnlockInput" }
+      responses:
+        "201":
+          description: Request recorded and an admin notified; the collection itself is still locked
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RequestCollectionUnlockResult" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /terminal/shipments/{reference}:
     get:
       tags: [TerminalStaff]
@@ -1072,6 +1102,17 @@ components:
         collected: { type: boolean }
         reference: { type: string }
         status: { type: string }
+    RequestCollectionUnlockInput:
+      type: object
+      required: [note]
+      properties:
+        note: { type: string, minLength: 4, maxLength: 500, description: Why this unlock is being requested. }
+    RequestCollectionUnlockResult:
+      type: object
+      properties:
+        shipmentId: { type: string }
+        reference: { type: string }
+        requested: { type: boolean }
     TerminalCompany:
       type: object
       properties:

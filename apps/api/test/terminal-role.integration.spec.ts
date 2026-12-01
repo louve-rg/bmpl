@@ -339,6 +339,13 @@ describe('MDF-716: every terminal-staff route is accounted for here — a new on
     { controller: 'TerminalLegsController', route: 'POST /terminal/legs/:id/depart', roles: 'ANY', throttled: true },
     { controller: 'TerminalLegsController', route: 'POST /terminal/legs/:id/arrive', roles: 'ANY', throttled: true },
     { controller: 'TerminalShipmentsController', route: 'POST /terminal/shipments/:id/collect', roles: 'ANY', throttled: true },
+    // MDF-718: MANAGER-only, same role axis /staff and /history already
+    // use — a terminal company's own MANAGER asking an admin to unlock a
+    // locked collection, never the unlock itself (still admin-only,
+    // logistics.operate, unchanged by this card). Throttled like /collect
+    // immediately above: the :id in the path is a shipment id a caller
+    // could otherwise use to probe many shipments' lock state.
+    { controller: 'TerminalShipmentsController', route: 'POST /terminal/shipments/:id/request-unlock', roles: 'MANAGER', throttled: true },
     { controller: 'TerminalShipmentsController', route: 'GET /terminal/shipments/:reference', roles: 'ANY', throttled: true },
   ] as const;
 

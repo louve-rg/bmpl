@@ -559,6 +559,14 @@ enum AuditAction {
   // same discipline as SHIPMENT_HANDOFF_PIN_REVEALED/DELIVERY_PINS_REVEALED
   // above.
   SHIPMENT_HANDOFF_CODE_LOOKUP
+  // ---- Terminal-initiated collection unlock REQUEST (MDF-718) ----
+  // A terminal company's own MANAGER asking an admin to unlock a locked
+  // collection — distinct from SHIPMENT_LEG_EXCEPTION_RESOLVED, which is
+  // reused for the unlock ITSELF (still logistics.operate admin-only,
+  // unchanged by this card). Keeping "who asked and why" as its own action
+  // is the whole point: collapsing it into the resolution action would make
+  // a request indistinguishable from the grant it led to.
+  SHIPMENT_COLLECTION_UNLOCK_REQUESTED
 }
 
 // ---- Reviews & Ratings (Phase 4 · M19) --------------------------------------

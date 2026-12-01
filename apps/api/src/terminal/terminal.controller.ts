@@ -12,6 +12,7 @@ import {
   legHandoffSchema,
   legLookupByCodeSchema,
   legReleaseToCourierSchema,
+  requestCollectionUnlockSchema,
   updateTerminalCompanySchema,
   type AcceptTerminalInviteInput,
   type AddTerminalCompanyLocationInput,
@@ -24,6 +25,7 @@ import {
   type LegHandoffInput,
   type LegLookupByCodeInput,
   type LegReleaseToCourierInput,
+  type RequestCollectionUnlockInput,
   type UpdateTerminalCompanyInput,
 } from '@bmpl/validation';
 import { ZodBody } from '../common/zod-validation.pipe';
@@ -447,6 +449,38 @@ export class TerminalShipmentsController {
     // value staff can read off a response. Reshaped to the same minimal,
     // fact-only shape every other terminal write on this controller returns.
     return { collected: true, reference: result.reference, status: result.status };
+  }
+
+  /**
+   * MDF-718 (TERM-UNLOCK-REQ): the way a terminal company's own MANAGER
+   * asks an admin to unlock a locked collection, instead of the only path
+   * before this card — out of band, nowhere this system could see. Two
+   * independent gates, both already-existing mechanisms, neither widened
+   * and no new permission invented (the owner's explicit instruction):
+   * `assertActiveMemberRole(['MANAGER'])` — the exact MANAGER-only check
+   * MDF-698 built, checked FIRST so an OPERATOR gets the same
+   * distinguishable 403 `staff`/`history` already give, never a hub lookup
+   * for a role that cannot use it — then `assertStaffLocationAccess` against
+   * the SPECIFIC hub this shipment is actually waiting at
+   * (`shipmentHubForLocationCheck`, the same resolution `collect` above
+   * uses), so a manager who was never granted that hub cannot request an
+   * unlock for a shipment that isn't theirs to ask about — the identical
+   * hub-scoped, not company-scoped, authorization boundary `collect` and
+   * every other terminal write already apply, not a new or stricter one. The
+   * actual unlock stays exactly where it was: admin-only, logistics.operate,
+   * `ShippingController.unlockCollection` — this never performs it.
+   */
+  @StrictThrottle()
+  @Post(':id/request-unlock')
+  async requestUnlock(
+    @CurrentUser() u: AuthContext,
+    @Param('id') id: string,
+    @Body(ZodBody(requestCollectionUnlockSchema)) dto: RequestCollectionUnlockInput,
+  ) {
+    const manager = await this.terminal.assertActiveMemberRole(u.userId, ['MANAGER']);
+    const hubId = await this.shipments.shipmentHubForLocationCheck(id);
+    await this.terminal.assertStaffLocationAccess(u.userId, hubId);
+    return this.shipments.requestCollectionUnlock(id, dto.note, { userId: u.userId, terminalCompanyId: manager.terminalCompanyId });
   }
 
   /**

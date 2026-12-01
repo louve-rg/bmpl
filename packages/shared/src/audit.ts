@@ -379,6 +379,13 @@ export const AUDIT_ACTIONS = [
   // Never carries the submitted code itself — only the actor, the hubs
   // searched and the outcome shape.
   'SHIPMENT_HANDOFF_CODE_LOOKUP',
+  // ---- Terminal-initiated collection unlock REQUEST (MDF-718) ----
+  // A terminal company's own MANAGER asking an admin to unlock a locked
+  // collection — distinct from SHIPMENT_LEG_EXCEPTION_RESOLVED, reused for
+  // the unlock ITSELF (still logistics.operate admin-only). Keeping "who
+  // asked and why" as its own action keeps a request distinguishable from
+  // the grant it led to.
+  'SHIPMENT_COLLECTION_UNLOCK_REQUESTED',
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
