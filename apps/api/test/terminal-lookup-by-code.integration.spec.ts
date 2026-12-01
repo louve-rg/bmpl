@@ -366,8 +366,11 @@ describe('EDW-P2 (MDF-1173): POST terminal/legs/lookup-by-code', () => {
     expect(rows[0]!.newValue).toMatchObject({ outcome: 'MISS', candidateCount: 0 });
     expect(rows[1]!.newValue).toMatchObject({ outcome: 'HIT', candidateCount: 1 });
     for (const row of rows) {
-      expect(JSON.stringify(row.newValue)).not.toContain(code);
-      expect(JSON.stringify(row.newValue)).not.toContain(BOGUS_CODE);
+      // findPinLeak (BMPL-348 / SEC-1): newValue carries hubIds (cuids), and
+      // a stringify+substring scan can collide with digits inside one of
+      // those by chance, same failure mode as the handoff-PIN leak check.
+      expect(findPinLeak(row.newValue, code)).toBeNull();
+      expect(findPinLeak(row.newValue, BOGUS_CODE)).toBeNull();
     }
   });
 

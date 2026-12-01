@@ -9,7 +9,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
-import { bootApp, cookiesOf, putToPresigned, resetDb, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
+import { bootApp, cookiesOf, findPinLeak, putToPresigned, resetDb, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let adminCookies: string[];
@@ -289,6 +289,96 @@ describe('employer reads the applicant profile: application-bound, visibility-ga
     const appB = (await post(seeker.cookies, 'job-seeker/applications', { jobId: jobB.jobId, resumeId: seeker.resumeId, answers: [{ questionId: jobB.questionId, text: 'y' }] })).body.id;
     expect((await get(empA.cookies, `employer/applications/${appA}`)).body.applicantProfile?.preferredName).toBe('Two Employers Seeker');
     expect((await get(empB.cookies, `employer/applications/${appB}`)).body.applicantProfile?.preferredName).toBe('Two Employers Seeker');
+  });
+});
+
+/**
+ * EMPLOYER-PROFILE-PROJECTION: the applicantProfile above is now an ALLOWLIST
+ * (JobSeekerService.getForEmployer), not a reuse of getOwn(). Two things
+ * getOwn() happily includes must never reach an employer this way:
+ *   1. salaryExpectMinor — gated on its OWN consent, salaryExpectPublic, a
+ *      narrower opt-in than the profile-wide `visibility` the describe block
+ *      above already covers. Scanning the whole body, not one field, is the
+ *      same discipline as the PIN leak checks elsewhere in this suite: a
+ *      number that escaped through a field nobody named would still be a
+ *      leak, and a narrow `expect(body.salaryExpectMinor).toBeNull()` cannot
+ *      see that.
+ *   2. The seeker's full résumé list — an employer's only résumé access is
+ *      the ONE file attached to THEIR application (employerResumeUrl),
+ *      never a profile-wide listing of every résumé the seeker has ever
+ *      uploaded, some of which may name other employers.
+ */
+describe('EMPLOYER-PROFILE-PROJECTION: salary consent and résumé-list leak', () => {
+  const SALARY_MINOR = 250000; // BZD 2,500.00 — distinctive enough to find anywhere in the body
+  async function applyWithSalary(salaryExpectPublic: boolean) {
+    const emp = await makeEmployer();
+    const { jobId, questionId } = await publishJob(emp);
+    const seeker = await makeSeekerWithResume();
+    const upd = await request(ctx.server)
+      .put('/api/job-seeker/profile')
+      .set('Cookie', seeker.cookies)
+      .send({ preferredName: 'Salary Test Seeker', visibility: 'EMPLOYERS_ONLY', salaryExpectMinor: SALARY_MINOR, salaryPeriod: 'MONTH', salaryExpectPublic });
+    expect(upd.status).toBe(200);
+    // A second résumé the seeker never attaches to this application — its
+    // label is the thing that must never reach this employer.
+    const pre2 = await post(seeker.cookies, 'job-seeker/resumes/presign', { fileName: 'other.pdf', contentType: 'application/pdf', sizeBytes: PDF.length });
+    expect(pre2.status).toBe(201);
+    expect(await putToPresigned(pre2.body.uploadUrl, PDF, 'application/pdf')).toBe(200);
+    const conf2 = await post(seeker.cookies, 'job-seeker/resumes', { storageKey: pre2.body.key, label: 'Decoy CV for Another Employer' });
+    expect(conf2.status).toBe(201);
+    const appId = (await post(seeker.cookies, 'job-seeker/applications', { jobId, resumeId: seeker.resumeId, answers: [{ questionId, text: 'pick me' }] })).body.id;
+    return { emp, seeker, appId };
+  }
+
+  it('salaryExpectPublic false: the response carries no salary figure anywhere, under any field name', async () => {
+    const { emp, appId } = await applyWithSalary(false);
+    const r = await get(emp.cookies, `employer/applications/${appId}`);
+    expect(r.status).toBe(200);
+    expect(r.body.applicantProfile.salaryExpectMinor).toBeNull();
+    expect(findPinLeak(r.body, String(SALARY_MINOR))).toBeNull();
+  });
+
+  it('salaryExpectPublic true: the salary figure is present', async () => {
+    const { emp, appId } = await applyWithSalary(true);
+    const r = await get(emp.cookies, `employer/applications/${appId}`);
+    expect(r.body.applicantProfile.salaryExpectMinor).toBe(SALARY_MINOR);
+    expect(r.body.applicantProfile.salaryPeriod).toBe('MONTH');
+  });
+
+  it('the employer response carries no résumé metadata beyond what the application itself already carried', async () => {
+    const { emp, appId } = await applyWithSalary(true);
+    const r = await get(emp.cookies, `employer/applications/${appId}`);
+    expect(r.status).toBe(200);
+    expect(r.body.applicantProfile.resumes).toBeUndefined();
+    // The decoy résumé's own label must not surface anywhere in the body —
+    // not in applicantProfile, not folded into any other field.
+    expect(JSON.stringify(r.body)).not.toContain('Decoy CV for Another Employer');
+    // The attached résumé's OWN metadata (the application's own "resume"
+    // field, unrelated to the profile projection) is unaffected.
+    expect(r.body.resume.label).toBe('My CV');
+  });
+
+  it("the seeker's own profile view is unchanged: salary and the full résumé list both still return, consent or not", async () => {
+    const { seeker } = await applyWithSalary(false); // salaryExpectPublic:false — getOwn ignores that; it's the owner
+    const mine = await get(seeker.cookies, 'job-seeker/profile');
+    expect(mine.status).toBe(200);
+    expect(mine.body.salaryExpectMinor).toBe(SALARY_MINOR);
+    expect(mine.body.resumes).toHaveLength(2);
+    expect(mine.body.resumes.map((r: { label: string }) => r.label).sort()).toEqual(['Decoy CV for Another Employer', 'My CV']);
+  });
+
+  it("confirms the résumé metadata's own downloadUrl is a dead end for an employer: ownResumeUrl scopes to the CALLER's own profile, so the seeker's résumé id never resolves under the employer's session", async () => {
+    const { seeker } = await applyWithSalary(true);
+    const emp = await makeEmployer();
+    // The employer has no job-seeker profile at all — requireProfile() 404s
+    // before the résumé lookup even runs.
+    expect((await get(emp.cookies, `job-seeker/resumes/${seeker.resumeId}/url`)).status).toBe(404);
+    // Even an employer who ALSO happens to hold their own seeker profile
+    // cannot reach it: ownResumeUrl scopes the résumé lookup to the
+    // CALLER's own profileId, and the seeker's résumé belongs to a
+    // different profile entirely.
+    await request(ctx.server).put('/api/job-seeker/profile').set('Cookie', emp.cookies).send({ preferredName: 'Also A Seeker' });
+    expect((await get(emp.cookies, `job-seeker/resumes/${seeker.resumeId}/url`)).status).toBe(404);
   });
 });
 

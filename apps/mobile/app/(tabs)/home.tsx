@@ -1,17 +1,29 @@
-import { useState } from 'react';
-import { useRouter } from 'expo-router';
+import { useCallback, useState } from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { ScrollView, Text, View } from 'react-native';
 import { Banner, Button, Card, colors, EmptyState, ListRow, SectionLabel } from '../../components/ui';
 import { mobileApi } from '../../lib/api';
 import { errorMessage } from '../../lib/http';
+import { notificationsApi } from '../../lib/notifications';
+import { useResource } from '../../lib/use-resource';
 import { BELIZE_CONNECT_OPT_IN_NOTE, DISCOVERY_ENTRIES, canOptInToBelizeConnect, optInToBelizeConnect } from '../../lib/seeker-entry';
 import { useAuth } from '../../lib/auth-context';
 import { visibleSections } from '../../lib/nav';
 
 /** Landing tab: who is signed in, and a way into each audience section they hold a role for. */
+const notificationsClient = notificationsApi(mobileApi);
+
 export default function Home() {
   const { me, offline, refreshMe } = useAuth();
   const router = useRouter();
+  const unread = useResource<{ count: number }>(() => notificationsClient.unreadCount());
+  // Coming back from the notifications screen must show the new number without a manual refresh.
+  useFocusEffect(
+    useCallback(() => {
+      void unread.reload();
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []),
+  );
   const [optBusy, setOptBusy] = useState(false);
   const [optError, setOptError] = useState<string | null>(null);
   if (!me) return null;
@@ -41,6 +53,14 @@ export default function Home() {
           No connection. Showing what was last saved on this phone.
         </Banner>
       ) : null}
+
+      <View style={{ borderRadius: 12, overflow: 'hidden', marginBottom: 8 }}>
+        <ListRow
+          title="Notifications"
+          right={unread.data ? (unread.data.count > 0 ? `${unread.data.count} unread` : 'None unread') : undefined}
+          onPress={() => router.push('/notifications' as never)}
+        />
+      </View>
 
       <SectionLabel>Find and browse</SectionLabel>
       <View style={{ borderRadius: 12, overflow: 'hidden', marginBottom: 8 }}>

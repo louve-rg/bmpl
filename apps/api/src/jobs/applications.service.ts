@@ -176,14 +176,17 @@ export class ApplicationsService {
    *
    * Gate is JobSeekerProfile.visibility, read from the enum's own names, not
    * invented: PRIVATE (default, including no profile row at all) -> withheld;
-   * EMPLOYERS_ONLY or PUBLIC_SUMMARY -> the full profile, same payload the
-   * seeker sees of themselves (JobSeekerService.getOwn) — no separate "summary"
-   * field set exists in the schema, so none is invented here.
+   * EMPLOYERS_ONLY or PUBLIC_SUMMARY -> the profile, via JobSeekerService's
+   * employer-facing ALLOWLIST (getForEmployer), never getOwn(). getOwn() is
+   * owner-shaped — it spreads every column and lists every résumé — and
+   * reusing it here is exactly how this leaked a seeker's salary expectation
+   * and full résumé metadata to every employer, salaryExpectPublic consent
+   * notwithstanding. See getForEmployer's own doc comment for the field list.
    */
   private async applicantProfileFor(applicantId: string) {
     const p = await this.prisma.jobSeekerProfile.findUnique({ where: { userId: applicantId }, select: { visibility: true } });
     if (!p || p.visibility === 'PRIVATE') return undefined;
-    return this.seeker.getOwn(applicantId);
+    return this.seeker.getForEmployer(applicantId);
   }
 
   /** Signed résumé URL for the employer — only for an application to their own job. */

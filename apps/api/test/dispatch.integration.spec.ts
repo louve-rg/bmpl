@@ -8,7 +8,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
-import { bootApp, cookiesOf, resetDb, seedRoles, seedSuperAdmin, seedLimitedAdmin, putToPresigned, type TestContext } from './helpers';
+import { bootApp, cookiesOf, findPinLeak, resetDb, seedRoles, seedSuperAdmin, seedLimitedAdmin, putToPresigned, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let adminCookies: string[];
@@ -839,10 +839,13 @@ describe('visibility, proof, permissions', () => {
     expect(row.ipAddress).not.toBeNull();
     expect(row.sessionId).not.toBeNull();
 
-    // THE NON-NEGOTIABLE: no PIN-shaped value anywhere in the row, in any field.
-    const serialized = JSON.stringify(row);
-    expect(serialized).not.toContain(res.body.pickupPin);
-    if (res.body.deliveryPin) expect(serialized).not.toContain(res.body.deliveryPin);
+    // THE NON-NEGOTIABLE: no PIN-shaped value anywhere in the row, in any
+    // field. findPinLeak (BMPL-348 / SEC-1) walks the parsed row rather than
+    // scanning one flattened string, so a digit run inside an unrelated
+    // field (a cuid, a timestamp, a session id) cannot falsely trip this on
+    // correct code the way `JSON.stringify(row).not.toContain(pin)` can.
+    expect(findPinLeak(row, res.body.pickupPin)).toBeNull();
+    if (res.body.deliveryPin) expect(findPinLeak(row, res.body.deliveryPin)).toBeNull();
   });
 
   it('a second PIN reveal writes a second audit row — each read is its own record, not deduplicated', async () => {
