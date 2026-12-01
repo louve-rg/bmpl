@@ -14,7 +14,7 @@ const api = driverApi(mobileApi);
  * driver is already online, and a refusal is shown in the server's own words with the status left
  * as the server last reported it. Silent if the driver has no profile or it cannot be read.
  */
-export function DriverAvailability() {
+export function DriverAvailability({ onChanged }: { onChanged?: () => void } = {}) {
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -37,6 +37,7 @@ export function DriverAvailability() {
     try {
       const p = await api.setAvailability(next);
       setStatus(p.availability);
+      onChanged?.();
     } catch (e) {
       setError(errorMessage(e, 'Could not change your availability.'));
     } finally {

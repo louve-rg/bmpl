@@ -16,6 +16,7 @@ import {
 } from '../../lib/driver-legs';
 import { Banner, Card, colors } from '../../components/ui';
 import { DriverAvailability } from '../../components/driver-availability';
+import { DriverEligibility } from '../../components/driver-eligibility';
 
 const api = driverApi(mobileApi);
 
@@ -40,6 +41,7 @@ export default function Jobs() {
   const [error, setError] = useState<{ offline: boolean; message: string } | null>(null);
   const [loadedAt, setLoadedAt] = useState<Date | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [eligibilityKey, setEligibilityKey] = useState(0);
   const seq = useRef(0);
   // Until the driver picks a tab, open the first one that has work in it.
   const chosen = useRef(false);
@@ -126,7 +128,8 @@ export default function Jobs() {
         contentContainerStyle={{ padding: 16 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(view)} />}
       >
-        <DriverAvailability />
+        <DriverAvailability onChanged={() => setEligibilityKey((k) => k + 1)} />
+        <DriverEligibility refreshKey={eligibilityKey} />
         {error ? (
           <Banner
             tone={error.offline ? 'warn' : 'error'}
