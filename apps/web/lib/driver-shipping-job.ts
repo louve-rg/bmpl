@@ -6,15 +6,26 @@ import { canReportLegIssue } from '@bmpl/shared';
  * lib/driver-job.ts, the marketplace equivalent).
  */
 
-export type PickupPhotoSection = 'hidden' | 'existing' | 'addable';
+export interface PickupPhotoDisplay {
+  /** Render the thumbnails for whatever is already attached to this leg. */
+  showExisting: boolean;
+  /**
+   * Offer the add-photo control. MDF-55: `confirmPickupPhoto` now MERGES a
+   * newly attached key into the leg's existing `handoffPhotoKeys` (deduped,
+   * capped at `MAX_PICKUP_PHOTO_KEYS` total) instead of replacing them
+   * wholesale — so a photo already being attached is no longer a reason to
+   * withhold the control. Hiding "add" once one photo existed was itself the
+   * defect (a driver who photographed pickup in an earlier session could
+   * never add a second one); this must stay independent of `showExisting`.
+   */
+  showAdd: boolean;
+}
 
 /**
- * Which of the three pickup-photo states to render (BMPL-178/352, Edward
- * req 2) — decided once, pure, so the "only offer 'add' when nothing is
- * attached yet" rule (see the page's own `addPhoto` comment for why a
- * second session cannot safely add to a first, since `confirmPickupPhoto`
- * replaces the stored keys wholesale and the read side never returns the
- * underlying keys back) can't drift between JSX branches.
+ * How to render the pickup-photo card (BMPL-178/352, Edward req 2; merge
+ * behaviour MDF-55) — decided once, pure, so the two independent questions
+ * ("is there something to show" and "is there still a reason to let the
+ * driver attach another") can't drift between JSX branches.
  *
  * Gated on acceptance, not `addressUnlocked`: since SHIP-B, `addressUnlocked`
  * is structurally always true for a leg's own door from offer time on, so it
@@ -30,14 +41,25 @@ export type PickupPhotoSection = 'hidden' | 'existing' | 'addable';
  * empty — web and api deploy independently, and a required field read
  * unguarded is how a screen crashes on the api side lagging behind a merge
  * (BMPL-349).
+ *
+ * Deliberately NOT gated on how many photos are already attached: the
+ * server is the one enforcing the 6-photo cap, by refusing the call rather
+ * than truncating (see the page's own `addPhoto`) — this function must not
+ * pre-emptively hide the control for that, or any other, reason once the
+ * leg can still act. A driver at the cap finds out from the server's own
+ * refusal, same as any other control here that the server can reject.
  */
 export function pickupPhotoSection(
   job: { addressUnlocked: boolean; contactUnlocked?: boolean; pickupPhotoUrls?: string[] },
   canAct: boolean,
-): PickupPhotoSection {
-  if (!(job.contactUnlocked ?? job.addressUnlocked)) return 'hidden';
-  if (job.pickupPhotoUrls && job.pickupPhotoUrls.length > 0) return 'existing';
-  return canAct ? 'addable' : 'hidden';
+): PickupPhotoDisplay {
+  if (!(job.contactUnlocked ?? job.addressUnlocked)) {
+    return { showExisting: false, showAdd: false };
+  }
+  return {
+    showExisting: !!(job.pickupPhotoUrls && job.pickupPhotoUrls.length > 0),
+    showAdd: canAct,
+  };
 }
 
 export type ReportIssueState = 'available' | 'reported' | 'unavailable';

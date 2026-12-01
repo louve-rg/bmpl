@@ -11,7 +11,6 @@ import { driverLegAction, isExceptionBlocked, showsOwnHandoffCode } from '@bmpl/
 import { pickupPhotoSection, reportIssueState } from '../../../../../lib/driver-shipping-job';
 import {
   Alert,
-  Badge,
   Button,
   Card,
   Label,
@@ -272,7 +271,6 @@ export default function DriverShippingJobPage() {
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState('');
   const [receivedBy, setReceivedBy] = useState('');
-  const [photoKeys, setPhotoKeys] = useState<string[]>([]);
   const [photoBusy, setPhotoBusy] = useState(false);
   const [reportedReason, setReportedReason] = useState<string | null>(null);
   const [reportBusy, setReportBusy] = useState(false);
@@ -334,7 +332,7 @@ export default function DriverShippingJobPage() {
   const blocked = job ? isExceptionBlocked(job) : false;
   // Which control to offer is decided in @bmpl/shared (driverLegAction), which also returns null while an exception blocks the leg.
   const action = job ? driverLegAction(job) : null;
-  const photoSection = job ? pickupPhotoSection(job, action !== null) : 'hidden';
+  const photo = job ? pickupPhotoSection(job, action !== null) : { showExisting: false, showAdd: false };
   const reportState = job ? reportIssueState(job.status, reportedReason !== null) : 'unavailable';
   // EDW-P4: true for exactly the two terminal "present, don't type" moments
   // once there is genuinely nothing left for the courier's OWN screen to do
@@ -379,16 +377,28 @@ export default function DriverShippingJobPage() {
    * BMPL-178/352 (Edward req 2): pickup-evidence photo, server-side upload
    * then attach — two independent calls, not bundled into the main action
    * (unlike the marketplace delivery form's podPhotoKeys, which rides the
-   * SAME confirm-delivery POST). `confirmPickupPhoto` REPLACES
-   * `handoffPhotoKeys` wholesale on every call — it does not merge with
-   * what is already stored — and the read side only ever returns signed
-   * URLs, never the underlying keys, so there is no way to recover a
-   * PRIOR session's keys to include them here. Resending every key added
-   * IN THIS SESSION on each call (not just the newest one) is what keeps
-   * a second photo from silently overwriting the first; this control is
-   * offered only while nothing is attached yet (see the render below) so
-   * a session that starts with existing evidence can never reach a
-   * confirm call that would wipe it.
+   * SAME confirm-delivery POST).
+   *
+   * MDF-55: `confirmPickupPhoto` now MERGES the key(s) it is sent into
+   * whatever the leg already has stored (deduped server-side, capped at
+   * `MAX_PICKUP_PHOTO_KEYS` TOTAL for the leg), rather than replacing
+   * `handoffPhotoKeys` wholesale. So this call only ever needs to send the
+   * ONE key just uploaded — never every key accumulated across this
+   * browser session — and a leg that already has a photo from an earlier
+   * session is no longer at risk of having it overwritten. The read side
+   * (`pickupPhotoUrls`) still only ever returns short-lived signed URLs,
+   * never the underlying storage keys (`ShipmentDriverService#photoUrls`)
+   * — but that is no longer a reason to withhold anything here: the server
+   * is the one holding every prior key, this client never needs to
+   * reconstruct them to avoid wiping them.
+   *
+   * The server REFUSES (400, "A leg can carry at most N pickup photos in
+   * total.") once the leg's total would exceed the cap, rather than
+   * truncating — surfaced below like any other refusal on this page. The
+   * add control itself must never be hidden to pre-empt that refusal (see
+   * `pickupPhotoSection` in lib/driver-shipping-job.ts): hiding it once a
+   * photo already existed was the original bug this card fixes, and hiding
+   * it again for a DIFFERENT reason would be the same mistake.
    */
   async function addPhoto(file: File) {
     if (!job) return;
@@ -396,12 +406,10 @@ export default function DriverShippingJobPage() {
     setErr(null);
     try {
       const key = await uploadFile(`/driver/shipping-jobs/${job.id}/pickup-photo/upload`, file);
-      const keys = [...photoKeys, key];
       const updated = await api.post<ShippingJob>(
         `/driver/shipping-jobs/${job.id}/pickup-photo/confirm`,
-        { photoKeys: keys },
+        { photoKeys: [key] },
       );
-      setPhotoKeys(keys);
       setJob(updated);
     } catch (e) {
       setErr(errMessage(e));
@@ -574,14 +582,17 @@ export default function DriverShippingJobPage() {
             {/* BMPL-178/352 (Edward req 2): evidence you actually picked this
                 parcel up for your own leg — sender and staff see the same
                 photo on their own screens. Shown only once you've accepted
-                (nothing to photograph at a door you haven't unlocked), and
-                the "add" control only while nothing is attached yet — see
-                addPhoto's own comment for why a second upload session
-                cannot safely add to a first. */}
-            {photoSection !== 'hidden' && (
+                (nothing to photograph at a door you haven't unlocked).
+                MDF-55: existing evidence and the "add" control are shown
+                independently — a leg with an earlier photo still offers
+                "add" while it can act (see pickupPhotoSection's own comment
+                for why hiding it there was the bug this fixes), and the
+                6-photo cap is enforced by the server's own refusal, not by
+                withholding the control here. */}
+            {(photo.showExisting || photo.showAdd) && (
               <Card className="p-4 sm:p-5">
                 <Label>Pickup photo</Label>
-                {photoSection === 'existing' ? (
+                {photo.showExisting && (
                   <div className="mt-1.5 flex flex-wrap gap-2">
                     {(job.pickupPhotoUrls ?? []).map((url, i) => (
                       // eslint-disable-next-line @next/next/no-img-element
@@ -593,13 +604,9 @@ export default function DriverShippingJobPage() {
                       />
                     ))}
                   </div>
-                ) : (
+                )}
+                {photo.showAdd && (
                   <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                    {photoKeys.map((k) => (
-                      <Badge key={k} tone="success">
-                        Photo added
-                      </Badge>
-                    ))}
                     <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 rounded-lg border border-[color:var(--bmpl-border)] px-3 py-1.5 text-sm font-semibold text-[color:var(--bmpl-text)] transition hover:border-belize-blue hover:bg-belize-blue/5">
                       {photoBusy ? <Spinner className="h-4 w-4" /> : 'Add photo'}
                       <input
