@@ -598,6 +598,10 @@ export class VendorService {
       submittedAt: r.submittedAt,
       owner: r.user,
       locationCount: r._count.locations,
+      // MDF: staff scanning this list for a mislabelled store are the same
+      // people who flip it via setTestMode below — same precedent as the
+      // driver admin list's isTest field.
+      isTest: r.isTest,
     }));
   }
 
@@ -618,6 +622,11 @@ export class VendorService {
     if (!profile) throw new NotFoundException('Vendor profile not found.');
     return {
       ...this.publicShape(profile),
+      // Admin-only: `publicShape` is also the base for the vendor's own
+      // profile view (`serializeOwn`), so `isTest` is added here rather than
+      // in `publicShape` itself — it must not leak into that owner-facing
+      // response, let alone a customer-facing one.
+      isTest: profile.isTest,
       owner: profile.user,
       settings: settingsShape(profile.settings),
       locations: profile.locations,
