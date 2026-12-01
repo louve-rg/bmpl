@@ -27,8 +27,7 @@ vi.mock('../lib/api', () => ({
 
 import { ApiError } from '../lib/http';
 import Messages from '../app/messages/index';
-import Thread, { CAPPED_NOTE, CLOSED_NOTE } from '../app/messages/[id]';
-import { THREAD_FETCH_CAP } from '../lib/messaging';
+import Thread, { CLOSED_NOTE, LOAD_OLDER } from '../app/messages/[id]';
 
 const msg = (id: string, over: Record<string, unknown> = {}) => ({
   id, type: 'USER', body: `body ${id}`, deleted: false, senderName: 'Sam Vendor', isMine: false, attachments: [], createdAt: '2026-12-01T10:00:00Z', ...over,
@@ -111,18 +110,70 @@ describe('thread', () => {
     expect(screen.getByText('This message was removed.')).toBeTruthy();
     expect(screen.getByText('Sent an attachment. Attachments are not shown in the app.')).toBeTruthy();
   });
-  it('says plainly that the oldest are not shown when the server has hit its 500-message cap, and not before', async () => {
-    routes['GET /conversations/c1'] = thread(Array.from({ length: THREAD_FETCH_CAP }, (_, i) => msg(`m${i}`)));
-    render(<Thread />);
-    expect(await screen.findByText(CAPPED_NOTE)).toBeTruthy();
-    // The wording itself: the OLDEST are missing, the newest are shown, and no other surface is promised.
-    expect(CAPPED_NOTE).toBe('This conversation is long. Its oldest messages are not shown here; everything recent is.');
-    expect(CAPPED_NOTE).not.toMatch(/newest|first|website|web/i);
-    cleanup();
-    routes['GET /conversations/c1'] = thread(Array.from({ length: THREAD_FETCH_CAP - 1 }, (_, i) => msg(`m${i}`)));
-    render(<Thread />);
-    await screen.findByText('body m0');
-    expect(screen.queryByText(CAPPED_NOTE)).toBeNull();
+  describe('older history (cursor paging)', () => {
+    const shown = () => screen.getAllByText(/^body /).map((e) => e.textContent);
+    const gets = () => calls.filter((c) => c.method === 'GET' && c.path.startsWith('/conversations/c1')).map((c) => c.path);
+
+    it('offers no load-older control without a nextCursor, however many messages there are', async () => {
+      routes['GET /conversations/c1'] = thread(Array.from({ length: 500 }, (_, i) => msg(`m${i}`)));
+      render(<Thread />);
+      await screen.findByText('body m0');
+      expect(screen.queryByText(LOAD_OLDER)).toBeNull();
+    });
+    it('hands the cursor back exactly as received and puts the older page above, then follows the next cursor', async () => {
+      routes['GET /conversations/c1'] = thread([msg('c'), msg('d')], { nextCursor: 'Y3Vyc29yLTE_-x' });
+      routes['GET /conversations/c1?cursor=Y3Vyc29yLTE_-x'] = thread([msg('a'), msg('b')], { nextCursor: 'bmV4dC0y' });
+      routes['GET /conversations/c1?cursor=bmV4dC0y'] = thread([msg('Z')]);
+      render(<Thread />);
+      await screen.findByText('body c');
+      fireEvent.click(screen.getByText(LOAD_OLDER));
+      await screen.findByText('body a');
+      expect(shown()).toEqual(['body a', 'body b', 'body c', 'body d']);
+      fireEvent.click(screen.getByText(LOAD_OLDER));
+      await screen.findByText('body Z');
+      expect(shown()).toEqual(['body Z', 'body a', 'body b', 'body c', 'body d']);
+      expect(gets()).toEqual(['/conversations/c1', '/conversations/c1?cursor=Y3Vyc29yLTE_-x', '/conversations/c1?cursor=bmV4dC0y']);
+      expect(screen.queryByText(LOAD_OLDER)).toBeNull(); // the last page carried no cursor
+    });
+    it('a refused load shows the refusal, keeps the control, and a retry uses the same cursor', async () => {
+      routes['GET /conversations/c1'] = thread([msg('c')], { nextCursor: 'abc123' });
+      routes['GET /conversations/c1?cursor=abc123'] = new ApiError('server', 'Invalid cursor.', 400);
+      render(<Thread />);
+      await screen.findByText('body c');
+      fireEvent.click(screen.getByText(LOAD_OLDER));
+      expect(await screen.findByText('Invalid cursor.')).toBeTruthy();
+      expect(screen.getByText(LOAD_OLDER)).toBeTruthy(); // not mistaken for the end of the thread
+      expect(shown()).toEqual(['body c']);
+      routes['GET /conversations/c1?cursor=abc123'] = thread([msg('b')]);
+      fireEvent.click(screen.getByText(LOAD_OLDER));
+      await screen.findByText('body b');
+      expect(gets().filter((p) => p === '/conversations/c1?cursor=abc123')).toHaveLength(2);
+      expect(screen.queryByText('Invalid cursor.')).toBeNull();
+    });
+    it('sending after loading older keeps the older messages and adds the new one at the bottom', async () => {
+      routes['GET /conversations/c1'] = thread([msg('c')], { nextCursor: 'abc123' });
+      routes['GET /conversations/c1?cursor=abc123'] = thread([msg('b')]);
+      routes['POST /conversations/c1/messages'] = thread([msg('c'), msg('d', { isMine: true, body: 'body d' })], { nextCursor: 'abc123' });
+      render(<Thread />);
+      await screen.findByText('body c');
+      fireEvent.click(screen.getByText(LOAD_OLDER));
+      await screen.findByText('body b');
+      fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'hi' } });
+      fireEvent.click(screen.getByText('Send'));
+      await screen.findByText('body d');
+      expect(shown()).toEqual(['body b', 'body c', 'body d']);
+    });
+    it('Refresh returns to the newest page', async () => {
+      routes['GET /conversations/c1'] = thread([msg('c')], { nextCursor: 'abc123' });
+      routes['GET /conversations/c1?cursor=abc123'] = thread([msg('b')]);
+      render(<Thread />);
+      await screen.findByText('body c');
+      fireEvent.click(screen.getByText(LOAD_OLDER));
+      await screen.findByText('body b');
+      fireEvent.click(screen.getByText('Refresh'));
+      await waitFor(() => expect(shown()).toEqual(['body c']));
+      expect(screen.getByText(LOAD_OLDER)).toBeTruthy();
+    });
   });
   it('refreshing re-reads the thread without marking it read again', async () => {
     routes['GET /conversations/c1'] = () => thread([msg('m1')]);
