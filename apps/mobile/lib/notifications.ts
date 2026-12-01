@@ -25,7 +25,7 @@ export interface NotificationPage {
   unreadCount: number;
 }
 
-export function notificationsApi(api: Pick<ApiClient, 'get' | 'patch'>) {
+export function notificationsApi(api: Pick<ApiClient, 'get' | 'patch' | 'delete'>) {
   return {
     list: (cursor?: string, extra: { unread?: boolean; category?: string; limit?: number } = {}) => {
       const p = new URLSearchParams({ limit: String(extra.limit ?? 20) });
@@ -36,6 +36,8 @@ export function notificationsApi(api: Pick<ApiClient, 'get' | 'patch'>) {
     },
     unreadCount: () => api.get<{ count: number }>('/notifications/unread-count'),
     markRead: (id: string) => api.patch<{ ok: boolean }>(`/notifications/${encodeURIComponent(id)}/read`),
+    /** Soft-dismisses the caller's own notification (DELETE /notifications/:id). */
+    remove: (id: string) => api.delete<{ ok: boolean }>(`/notifications/${encodeURIComponent(id)}`),
     markAllRead: () => api.patch<{ ok: boolean }>('/notifications/read-all'),
   };
 }
