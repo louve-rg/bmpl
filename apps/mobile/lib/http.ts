@@ -47,7 +47,7 @@ export interface ApiClientOptions {
   onSessionExpired?: () => void;
 }
 
-async function readJson(res: Response): Promise<any> {
+async function readJson(res: Response): Promise<unknown> {
   const text = await res.text();
   if (!text) return null;
   try {
@@ -57,8 +57,8 @@ async function readJson(res: Response): Promise<any> {
   }
 }
 
-function messageFrom(data: any, fallback: string): string {
-  const m = data?.message;
+function messageFrom(data: unknown, fallback: string): string {
+  const m = (data as { message?: unknown } | null)?.message;
   if (Array.isArray(m)) return m.join(' ');
   return typeof m === 'string' && m ? m : fallback;
 }
@@ -148,7 +148,8 @@ export function createApiClient(opts: ApiClientOptions) {
       );
       const data = await readJson(res);
       if (!res.ok) throw new ApiError('server', messageFrom(data, 'Unable to sign in.'), res.status, data);
-      await opts.store.save(data.accessToken, data.refreshToken);
+      const tokens = data as { accessToken: string; refreshToken: string };
+      await opts.store.save(tokens.accessToken, tokens.refreshToken);
     },
     async logout(): Promise<void> {
       try {

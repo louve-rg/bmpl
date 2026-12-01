@@ -126,7 +126,7 @@ export default function Jobs() {
 
       <ScrollView
         contentContainerStyle={{ padding: 16 }}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(view)} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(view)} />}
       >
         <DriverAvailability onChanged={() => setEligibilityKey((k) => k + 1)} />
         <DriverEligibility refreshKey={eligibilityKey} />
@@ -134,7 +134,7 @@ export default function Jobs() {
           <Banner
             tone={error.offline ? 'warn' : 'error'}
             actionLabel="Try again"
-            onAction={() => load(view)}
+            onAction={() => void load(view)}
           >
             {error.message}
             {jobs && loadedAt ? ` Showing the list as of ${timeOf(loadedAt)}; it may be out of date.` : ''}

@@ -50,7 +50,7 @@ export default function Account() {
             return (
               <Pressable
                 key={r.roleCode}
-                onPress={() => pick(r.roleCode)}
+                onPress={() => void pick(r.roleCode)}
                 accessibilityRole="button"
                 accessibilityState={{ selected: active }}
                 style={{
