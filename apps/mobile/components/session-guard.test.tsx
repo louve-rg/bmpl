@@ -41,4 +41,13 @@ describe('session guard', () => {
     render(<SessionGuard />);
     expect(replaced).toEqual([]);
   });
+  it('does not redirect a signed-out person off the account-recovery screens', () => {
+    auth = { loading: false, me: null };
+    for (const screen of ['forgot-password', 'resend-verification']) {
+      segments = [screen];
+      render(<SessionGuard />);
+      cleanup();
+    }
+    expect(replaced).toEqual([]);
+  });
 });

@@ -13,6 +13,8 @@ export default function RootLayout() {
         <Stack screenOptions={{ headerStyle: { backgroundColor: '#1e40af' }, headerTintColor: '#fff' }}>
           <Stack.Screen name="index" options={{ headerShown: false }} />
           <Stack.Screen name="login" options={{ title: 'Sign in' }} />
+          <Stack.Screen name="forgot-password" options={{ title: 'Reset password' }} />
+          <Stack.Screen name="resend-verification" options={{ title: 'Verify email' }} />
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           <Stack.Screen name="products/[slug]" options={{ title: 'Product' }} />
           <Stack.Screen name="cart" options={{ title: 'Cart' }} />
