@@ -181,7 +181,19 @@ jobs:
       # was a no-op for the browser itself but still re-ran `apt-get` against
       # the Ubuntu mirrors on every PR -- removed.
       - name: Install Playwright's Chromium (web + admin share this cache)
-        run: pnpm --filter @bmpl/web exec playwright install --with-deps chromium
+        # MDF-1654: --with-deps stays. It installs the fonts that decide how text renders in a
+        # screenshot, so dropping it would not fail, it would silently move every visual baseline.
+        # A runner whose apt mirror is mid-sync can answer "E: Unable to locate package" (exit 100)
+        # for the font packages; a fresh apt-get update plus a retry clears it. A retry only follows a
+        # failed install, and three failures in a row still fail the job.
+        run: |
+          for attempt in 1 2 3; do
+            sudo apt-get update || true
+            if pnpm --filter @bmpl/web exec playwright install --with-deps chromium; then exit 0; fi
+            echo "playwright install attempt $attempt failed" >&2
+            sleep $((attempt * 15))
+          done
+          exit 1
 
       # REQUIRED AS OF MDF-906's gate: eleven consecutive clean main-branch
       # runs (zero failed AND zero flaky) through eedca0de/#855, a twelfth
@@ -638,7 +650,19 @@ jobs:
       # install that used to sit before "Visual regression baseline (admin)"
       # was a no-op for the browser itself but still re-ran `apt-get` -- removed.
       - name: Install Playwright's Chromium (web + admin share this cache)
-        run: pnpm --filter @bmpl/web exec playwright install --with-deps chromium
+        # MDF-1654: --with-deps stays. It installs the fonts that decide how text renders in a
+        # screenshot, so dropping it would not fail, it would silently move every visual baseline.
+        # A runner whose apt mirror is mid-sync can answer "E: Unable to locate package" (exit 100)
+        # for the font packages; a fresh apt-get update plus a retry clears it. A retry only follows a
+        # failed install, and three failures in a row still fail the job.
+        run: |
+          for attempt in 1 2 3; do
+            sudo apt-get update || true
+            if pnpm --filter @bmpl/web exec playwright install --with-deps chromium; then exit 0; fi
+            echo "playwright install attempt $attempt failed" >&2
+            sleep $((attempt * 15))
+          done
+          exit 1
 
       - name: Visual regression baseline (web)
         id: visual-web
@@ -1020,7 +1044,9 @@ jobs:
             echo "VERSION MISMATCH: expected gitleaks v${VER}, extracted binary reports '${ACTUAL_VER}' — refusing to run an unverified scanner." >&2
             exit 1
           fi
-          /tmp/gitleaks dir . --config .gitleaks.toml --redact --no-banner --exit-code 2
+          # -v prints rule, file, line and entropy for each finding; --redact keeps the matched value
+          # out of the log, and --exit-code 2 is still what fails the job. (MDF-1654)
+          /tmp/gitleaks dir . --config .gitleaks.toml --redact --no-banner -v --exit-code 2
 
   docker-build-api:
     # FLOOR-6, part 2: no job anywhere in this workflow actually builds the
