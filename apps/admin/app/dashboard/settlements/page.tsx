@@ -21,12 +21,22 @@ import { moneyOrDash } from '../../../lib/money';
 
 /* --------------------------------------------------------------- types */
 
-interface Reconciliation {
+interface ReconciliationByCurrency {
+  currency: string;
   escrowBalanceMinor: number;
   platformRevenueMinor: number;
   pendingVendorLiabilityMinor: number;
   pendingDriverLiabilityMinor: number;
   globalLedgerNetMinor: number;
+  balanced: boolean;
+}
+
+// Every tile is grouped by currency rather than assumed BZD (see PR). With
+// real data that is exactly one BZD entry. `balanced` at the top level is
+// AND'd across every currency's own check — a count (failedSettlements) is
+// not money, so it stays a single total.
+interface Reconciliation {
+  byCurrency: ReconciliationByCurrency[];
   balanced: boolean;
   failedSettlements: number;
 }
@@ -109,8 +119,9 @@ interface Exception {
 
 /* --------------------------------------------------------------- helpers */
 
-// Takes the currency each payload carries. The default 'BZD' is used only by the reconciliation tiles, whose payload has no currency field (see PR).
-function money(n: number | null | undefined, currency = 'BZD'): string {
+// Takes the currency each payload carries — every figure on this page,
+// including the reconciliation tiles, now has one (see PR).
+function money(n: number | null | undefined, currency: string): string {
   return moneyOrDash(n, currency);
 }
 function errMessage(e: unknown): string {
@@ -215,27 +226,34 @@ function ReconciliationSection() {
   return (
     <section>
       <div className={`rounded-bmpl-xl border p-5 ${data.balanced ? 'border-emerald-200 bg-emerald-50' : 'border-red-300 bg-red-50'}`}>
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Global ledger net</p>
-            <p className={`text-3xl font-bold ${data.balanced ? 'text-emerald-700' : 'text-red-700'}`}>{money(data.globalLedgerNetMinor)}</p>
+        {/* One block per currency the API returns — with real data that is
+            exactly one BZD entry, so this renders the same single global-
+            ledger-net figure and 4-tile grid as before. */}
+        {data.byCurrency.map((c) => (
+          <div key={c.currency} className="mb-4 last:mb-0">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Global ledger net</p>
+                <p className={`text-3xl font-bold ${c.balanced ? 'text-emerald-700' : 'text-red-700'}`}>{money(c.globalLedgerNetMinor, c.currency)}</p>
+              </div>
+              {c.balanced ? (
+                <span className="inline-flex items-center gap-2 rounded-full bg-emerald-600 px-4 py-2 text-sm font-bold text-white">
+                  <span className="h-2 w-2 rounded-full bg-white" aria-hidden /> Balanced ✓
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-2 rounded-full bg-red-600 px-4 py-2 text-sm font-bold text-white">
+                  <span className="h-2 w-2 rounded-full bg-white" aria-hidden /> IMBALANCE
+                </span>
+              )}
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <ReconTile label="Escrow balance" value={money(c.escrowBalanceMinor, c.currency)} />
+              <ReconTile label="Platform revenue" value={money(c.platformRevenueMinor, c.currency)} />
+              <ReconTile label="Pending vendor liability" value={money(c.pendingVendorLiabilityMinor, c.currency)} />
+              <ReconTile label="Pending driver liability" value={money(c.pendingDriverLiabilityMinor, c.currency)} />
+            </div>
           </div>
-          {data.balanced ? (
-            <span className="inline-flex items-center gap-2 rounded-full bg-emerald-600 px-4 py-2 text-sm font-bold text-white">
-              <span className="h-2 w-2 rounded-full bg-white" aria-hidden /> Balanced ✓
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-2 rounded-full bg-red-600 px-4 py-2 text-sm font-bold text-white">
-              <span className="h-2 w-2 rounded-full bg-white" aria-hidden /> IMBALANCE
-            </span>
-          )}
-        </div>
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <ReconTile label="Escrow balance" value={money(data.escrowBalanceMinor)} />
-          <ReconTile label="Platform revenue" value={money(data.platformRevenueMinor)} />
-          <ReconTile label="Pending vendor liability" value={money(data.pendingVendorLiabilityMinor)} />
-          <ReconTile label="Pending driver liability" value={money(data.pendingDriverLiabilityMinor)} />
-        </div>
+        ))}
         {data.failedSettlements > 0 && (
           <p className="mt-4 text-sm font-medium text-red-700">
             {data.failedSettlements} failed settlement{data.failedSettlements === 1 ? '' : 's'} need review — see Exceptions below.

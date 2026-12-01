@@ -18,11 +18,17 @@ import AdminSettlementsPage from './page';
  */
 
 const RECONCILIATION = {
-  escrowBalanceMinor: 100000,
-  platformRevenueMinor: 5000,
-  pendingVendorLiabilityMinor: 20000,
-  pendingDriverLiabilityMinor: 8000,
-  globalLedgerNetMinor: 0,
+  byCurrency: [
+    {
+      currency: 'BZD',
+      escrowBalanceMinor: 100000,
+      platformRevenueMinor: 5000,
+      pendingVendorLiabilityMinor: 20000,
+      pendingDriverLiabilityMinor: 8000,
+      globalLedgerNetMinor: 0,
+      balanced: true,
+    },
+  ],
   balanced: true,
   failedSettlements: 0,
 };

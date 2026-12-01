@@ -203,6 +203,23 @@ describe('ownership, deletion, authorization', () => {
     await request(ctx.server).delete(`/api/vendor/products/${p.body.id}`).set('Cookie', a.cookies).expect(409);
   });
 
+  /**
+   * MDF-1626-follow-up (ADMIN-PRODUCTS-LIST-CURRENCY-OMITTED): `Product.currency`
+   * was selected on the admin product DETAIL payload (`adminGet`) but not on
+   * the admin moderation LIST (`adminList`) — the list row carried a price
+   * with no currency to format it against. One-field fix; checked on the
+   * list specifically, since the detail payload was never the gap.
+   */
+  it('includes currency on the admin product list row, same as the detail payload', async () => {
+    const list = await request(ctx.server).get('/api/admin/products').set('Cookie', adminCookies);
+    expect(list.status).toBe(200);
+    const row = list.body.find((p: { id: string }) => p.id === aProductId);
+    expect(row).toMatchObject({ id: aProductId, currency: 'BZD' });
+
+    const detail = await request(ctx.server).get(`/api/admin/products/${aProductId}`).set('Cookie', adminCookies);
+    expect(detail.body.currency).toBe('BZD');
+  });
+
   it('enforces the authorization matrix', async () => {
     const reg = await request(ctx.server)
       .post('/api/auth/register')

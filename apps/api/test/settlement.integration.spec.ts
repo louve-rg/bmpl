@@ -43,6 +43,13 @@ const globalNet = async () => {
   return rows.reduce((s, e) => s + (e.direction === 'CREDIT' ? e.amountMinor : -e.amountMinor), 0n);
 };
 const systemAcct = (type: string) => ctx.prisma.walletAccount.findFirstOrThrow({ where: { type: type as never, userId: null, currency: 'BZD' } });
+// MDF-1626-follow-up: reconciliation() now returns a per-currency breakdown
+// (ADMIN-ANALYTICS-SETTLEMENTS-CURRENCY-BLIND-AGGREGATION) instead of five
+// flat fields — every fixture in this file is BZD, so this picks that entry
+// out of `byCurrency`, defaulting to zero when it's absent (nothing posted yet).
+type ReconRow = { currency: string; escrowBalanceMinor: number; platformRevenueMinor: number; pendingVendorLiabilityMinor: number; pendingDriverLiabilityMinor: number; globalLedgerNetMinor: number; balanced: boolean };
+const ZERO_RECON: ReconRow = { currency: 'BZD', escrowBalanceMinor: 0, platformRevenueMinor: 0, pendingVendorLiabilityMinor: 0, pendingDriverLiabilityMinor: 0, globalLedgerNetMinor: 0, balanced: true };
+const bzdRecon = (body: { byCurrency: ReconRow[] }) => body.byCurrency.find((c) => c.currency === 'BZD') ?? ZERO_RECON;
 const userAcct = async (userId: string) => {
   return ctx.prisma.walletAccount.findFirst({ where: { userId, type: 'USER', currency: 'BZD' } });
 };
@@ -510,7 +517,7 @@ describe('reads, permissions, reconciliation, fee config', () => {
     const recon = await get(adminCookies, 'admin/settlements/reconciliation');
     expect(recon.status).toBe(200);
     expect(recon.body.balanced).toBe(true);
-    expect(recon.body.globalLedgerNetMinor).toBe(0);
+    expect(bzdRecon(recon.body).globalLedgerNetMinor).toBe(0);
 
     // read fee config (settlements.read)
     const cfg = await get(adminCookies, 'admin/settlements/fee-config');
@@ -548,7 +555,7 @@ describe('reads, permissions, reconciliation, fee config', () => {
     // Both authorized, neither settled: escrow holds both right now, but the
     // reconciliation figure must show only the real one.
     const mid = await get(adminCookies, 'admin/settlements/reconciliation');
-    expect(mid.body.escrowBalanceMinor - before.body.escrowBalanceMinor).toBe(total);
+    expect(bzdRecon(mid.body).escrowBalanceMinor - bzdRecon(before.body).escrowBalanceMinor).toBe(total);
 
     await settle(sim.vendorOrderId).expect(201);
     await settle(real.vendorOrderId).expect(201);
@@ -556,11 +563,11 @@ describe('reads, permissions, reconciliation, fee config', () => {
     const after = await get(adminCookies, 'admin/settlements/reconciliation');
     // Both releases happened — escrow returns to baseline for the real one
     // too, same as it always would once settled.
-    expect(after.body.escrowBalanceMinor - before.body.escrowBalanceMinor).toBe(0);
+    expect(bzdRecon(after.body).escrowBalanceMinor - bzdRecon(before.body).escrowBalanceMinor).toBe(0);
     // commission = 10% of 4000 = 400; driver = 80% of 200 = 160; platformFee
     // = 200 − 160 = 40; platform = 400 + 40 = 440 (DEFAULT_FEE_CONFIG, same
     // formula the existing driver/vendor tests above already rely on).
-    expect(after.body.platformRevenueMinor - before.body.platformRevenueMinor).toBe(440);
+    expect(bzdRecon(after.body).platformRevenueMinor - bzdRecon(before.body).platformRevenueMinor).toBe(440);
   });
 
   /**
@@ -651,8 +658,76 @@ describe('reads, permissions, reconciliation, fee config', () => {
     const real = await minimalOrder(false, 'real');
 
     const after = await get(adminCookies, 'admin/settlements/reconciliation');
-    expect(after.body.pendingVendorLiabilityMinor - before.body.pendingVendorLiabilityMinor).toBe(real.vendorNetMinor);
-    expect(after.body.pendingDriverLiabilityMinor - before.body.pendingDriverLiabilityMinor).toBe(real.driverEarningMinor);
+    expect(bzdRecon(after.body).pendingVendorLiabilityMinor - bzdRecon(before.body).pendingVendorLiabilityMinor).toBe(real.vendorNetMinor);
+    expect(bzdRecon(after.body).pendingDriverLiabilityMinor - bzdRecon(before.body).pendingDriverLiabilityMinor).toBe(real.driverEarningMinor);
+  });
+
+  /**
+   * MDF-1626-follow-up (ADMIN-ANALYTICS-SETTLEMENTS-CURRENCY-BLIND-AGGREGATION):
+   * before this fix, `reconciliation()` picked the FIRST `SYSTEM_ESCROW`/
+   * `SYSTEM_PLATFORM_FEES` row regardless of currency and aggregated every
+   * other figure with no currency filter at all — a USD escrow hold or a USD
+   * PENDING settlement would have been either silently ignored (if a BZD
+   * system account happened to be returned first) or blended into the BZD
+   * totals as if its cents were BZD cents. Direct Prisma fixtures (same
+   * documented-workaround class as the PENDING test above): a USD escrow
+   * ledger entry and a USD PENDING vendor settlement, proven to land in
+   * their OWN `byCurrency` entry without moving the BZD one at all.
+   */
+  it('a USD escrow hold and a USD PENDING settlement get their own currency entry, never blended into BZD', async () => {
+    const before = await get(adminCookies, 'admin/settlements/reconciliation');
+
+    const s = uniq();
+    const vendor = await makeVendor(s, 5000, 300);
+
+    // A USD escrow hold with no corresponding real-money movement anywhere
+    // else — a minimal, deliberately-unbalanced-looking single real
+    // transaction is enough to prove reconciliation reads IT, not a BZD one.
+    const ensureSystemAccount = async (type: 'SYSTEM_ESCROW' | 'SYSTEM_TOPUP_CLEARING') => {
+      const existing = await ctx.prisma.walletAccount.findFirst({ where: { type, userId: null, currency: 'USD' } });
+      return existing ?? ctx.prisma.walletAccount.create({ data: { type, currency: 'USD' } });
+    };
+    const escrowUsd = await ensureSystemAccount('SYSTEM_ESCROW');
+    const clearingUsd = await ensureSystemAccount('SYSTEM_TOPUP_CLEARING');
+    const usdTx = await ctx.prisma.walletTransaction.create({
+      data: { type: 'ESCROW_HOLD', status: 'POSTED', currency: 'USD', isTest: false, reference: `mdf1626-usd-escrow-${s}`, postedAt: new Date() },
+    });
+    await ctx.prisma.walletLedgerEntry.createMany({
+      data: [
+        { transactionId: usdTx.id, accountId: clearingUsd.id, direction: 'DEBIT', amountMinor: 700n },
+        { transactionId: usdTx.id, accountId: escrowUsd.id, direction: 'CREDIT', amountMinor: 700n },
+      ],
+    });
+
+    // A USD PENDING vendor settlement — same shape as the BZD fixture above,
+    // currency flipped.
+    const buyer = await register(`usd_pend_${s}@example.bz`);
+    const order = await ctx.prisma.order.create({
+      data: {
+        orderNumber: `MDF1626USD-${s}`, userId: buyer.userId, status: 'PENDING', itemCount: 1,
+        subtotalMinor: 5000n, deliveryFeeMinor: 300n, totalMinor: 5300n, isTest: false, currency: 'USD',
+        vendorOrders: { create: { orderNumber: `MDF1626USD-${s}-1`, vendorProfileId: vendor.vendorProfileId, deliveryMethod: 'DELIVERY', itemCount: 1, subtotalMinor: 5000n, status: 'PICKED_UP', pickedUpAt: new Date(), currency: 'USD' } },
+        payment: { create: { paymentNumber: `MDF1626USDPAY-${s}`, userId: buyer.userId, amountMinor: 5300n, currency: 'USD', status: 'AUTHORIZED', authorizedAt: new Date() } },
+      },
+      include: { vendorOrders: true, payment: true },
+    });
+    const vo = order.vendorOrders[0]!;
+    await ctx.prisma.vendorSettlement.create({
+      data: {
+        vendorProfileId: vendor.vendorProfileId, vendorOrderId: vo.id, paymentId: order.payment!.id, currency: 'USD',
+        merchandiseSubtotalMinor: 5000n, deliveryFeeMinor: 300n, commissionMinor: 500n, driverAllocationMinor: 240n,
+        platformFeeMinor: 60n, grossMinor: 5300n, netMinor: 350n, status: 'PENDING', snapshot: {},
+      },
+    });
+
+    const after = await get(adminCookies, 'admin/settlements/reconciliation');
+    // The BZD entry is untouched by any of this — a reversion to the old
+    // first-match-wins / unfiltered-sum code would move it instead.
+    expect(bzdRecon(after.body).escrowBalanceMinor - bzdRecon(before.body).escrowBalanceMinor).toBe(0);
+    expect(bzdRecon(after.body).pendingVendorLiabilityMinor - bzdRecon(before.body).pendingVendorLiabilityMinor).toBe(0);
+    // USD gets its own entry with its own figures.
+    const usdRow = after.body.byCurrency.find((c: ReconRow) => c.currency === 'USD');
+    expect(usdRow).toMatchObject({ currency: 'USD', escrowBalanceMinor: 700, pendingVendorLiabilityMinor: 350 });
   });
 
   /**

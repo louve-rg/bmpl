@@ -8,20 +8,30 @@ import AdminSettlementsPage from './page';
 
 /**
  * CHARACTERIZATION ("oracle") test: pins what the settlements screen prints for money TODAY, on
- * unchanged code. The page has its OWN local money(n, currency): 'USD' -> "US$", anything else
- * (including BZD) -> bare "$", always two decimals, null -> em dash. The reconciliation tiles call
- * it with NO currency (so always bare "$"), every other call passes the row's own currency.
- * Percentages (bps / 100).toFixed(2) are pinned too: they are not money but share the idiom.
+ * unchanged code. The page has its OWN local money(n, currency): 'USD' -> "US$", 'BZD' -> "BZ$",
+ * always two decimals, null -> em dash.
+ *
+ * MDF-1626-follow-up (ADMIN-ANALYTICS-SETTLEMENTS-CURRENCY-BLIND-AGGREGATION): the reconciliation
+ * tiles now group by currency too, instead of the API returning no currency at all (the page used
+ * to default those 5 calls to 'BZD'). With real data that is exactly one BZD entry, so the output
+ * below is UNCHANGED from before this fix. A later test adds a USD entry and proves it renders
+ * separately, never blended into BZD.
  */
 
 type Cur = 'BZD' | 'USD';
 
 const RECON = {
-  escrowBalanceMinor: 5,
-  platformRevenueMinor: 0,
-  pendingVendorLiabilityMinor: 250000,
-  pendingDriverLiabilityMinor: 777,
-  globalLedgerNetMinor: -123456,
+  byCurrency: [
+    {
+      currency: 'BZD',
+      escrowBalanceMinor: 5,
+      platformRevenueMinor: 0,
+      pendingVendorLiabilityMinor: 250000,
+      pendingDriverLiabilityMinor: 777,
+      globalLedgerNetMinor: -123456,
+      balanced: true,
+    },
+  ],
   balanced: true,
   failedSettlements: 0,
 };
@@ -246,5 +256,47 @@ describe('settlements money (characterization)', () => {
     const inputs = Array.from(document.body.querySelectorAll<HTMLInputElement>('input[type="number"]')).map((i) => i.value);
     expect(inputs).toEqual(['12.5', '2500.00', '33.33']);
     expect(document.body.textContent).toContain('Driver flat amount (USD)');
+  });
+
+  it('reconciliation: a USD entry renders its own global-ledger-net block and tiles, BZD block unchanged', async () => {
+    const RECON_MULTI = {
+      byCurrency: [
+        ...RECON.byCurrency,
+        {
+          currency: 'USD',
+          escrowBalanceMinor: 100,
+          platformRevenueMinor: 200,
+          pendingVendorLiabilityMinor: 300,
+          pendingDriverLiabilityMinor: 400,
+          globalLedgerNetMinor: 0,
+          balanced: true,
+        },
+      ],
+      balanced: true,
+      failedSettlements: 0,
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/me')) return jsonResponse(200, { adminPermissions: [] });
+        if (url.includes('/api/admin/settlements/reconciliation')) return jsonResponse(200, RECON_MULTI);
+        if (url.includes('/api/admin/settlements/accounts')) return jsonResponse(200, []);
+        if (url.includes('/api/admin/settlements/fee-config')) return jsonResponse(200, feeConfig('BZD'));
+        if (url.includes('/api/admin/settlements/driver-earnings')) return jsonResponse(200, []);
+        if (url.includes('/api/admin/settlements/exceptions')) return jsonResponse(200, []);
+        if (url.includes('/api/admin/settlements')) return jsonResponse(200, []);
+        return jsonResponse(404, { message: 'not mocked: ' + url });
+      }),
+    );
+    await mount();
+    const globalLedgerValues = Array.from(document.body.querySelectorAll('p'))
+      .filter((p) => p.textContent === 'Global ledger net')
+      .map((p) => p.nextElementSibling?.textContent);
+    expect(globalLedgerValues).toEqual(['BZ$-1234.56', 'US$0.00']);
+    const escrowValues = Array.from(document.body.querySelectorAll('p'))
+      .filter((p) => p.textContent === 'Escrow balance')
+      .map((p) => p.nextElementSibling?.textContent);
+    expect(escrowValues).toEqual(['BZ$0.05', 'US$1.00']);
   });
 });

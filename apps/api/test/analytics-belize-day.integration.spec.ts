@@ -48,9 +48,10 @@ describe('AnalyticsService.adminSales day bucket', () => {
 
     const service = new AnalyticsService(ctx.prisma as unknown as PrismaService, new OwnershipService(ctx.prisma as unknown as PrismaService));
     const result = await service.adminSales(3);
+    const series = result.byCurrency.find((c) => c.currency === 'BZD')!.series;
 
-    const day26 = result.series.find((p) => p.date === '2026-09-26');
-    const day27 = result.series.find((p) => p.date === '2026-09-27');
+    const day26 = series.find((p) => p.date === '2026-09-26');
+    const day27 = series.find((p) => p.date === '2026-09-27');
     expect(day26?.orders).toBe(1);
     expect(day26?.grossMinor).toBe(1000);
     expect(day27?.orders).toBe(0);
@@ -92,9 +93,10 @@ describe('AnalyticsService.adminSales day bucket', () => {
 
     const service = new AnalyticsService(ctx.prisma as unknown as PrismaService, new OwnershipService(ctx.prisma as unknown as PrismaService));
     const result = await service.adminSales(3);
+    const series = result.byCurrency.find((c) => c.currency === 'BZD')!.series;
 
-    const day03 = result.series.find((p) => p.date === '2026-11-03');
-    const day04 = result.series.find((p) => p.date === '2026-11-04');
+    const day03 = series.find((p) => p.date === '2026-11-03');
+    const day04 = series.find((p) => p.date === '2026-11-04');
     expect(day03?.orders).toBe(1);
     expect(day03?.grossMinor).toBe(1000);
     expect(day04?.orders).toBe(1);
