@@ -99,6 +99,82 @@ export class JobSeekerService {
   }
 
   /**
+   * Employer-facing projection (EMPLOYER-PROFILE-PROJECTION). An ALLOWLIST,
+   * never a reuse of `getOwn()`: `getOwn()` is OWNER-shaped — it spreads every
+   * column and lists every résumé, which is correct for the seeker looking at
+   * their own data and was the whole bug when reused for an employer. A field
+   * reaches an employer only because it is named below; a field added to
+   * `JobSeekerProfile` next month is NOT shared until someone deliberately
+   * adds it here — the unsafe direction (shared) must never be the default.
+   *
+   * Two separate consents gate two separate things:
+   * - `visibility` (checked by the caller, `ApplicationsService.applicantProfileFor`,
+   *   before this ever runs) gates the profile as a whole.
+   * - `salaryExpectPublic` gates ONLY the salary figure and its two
+   *   companions (currency, period) — a narrower consent the seeker gave
+   *   about money specifically, independent of the profile-wide visibility
+   *   choice. A `false` default means most profiles withhold it.
+   *
+   * Résumés are deliberately absent — an employer's access to a résumé FILE
+   * is `ApplicationsService.employerResumeUrl`, scoped to the one résumé
+   * attached to THEIR application, never this profile-wide list.
+   *
+   * `contactEmail`/`contactPhone`: INCLUDE. The seeker applied to this
+   * employer — the employer is not browsing them — and EMPLOYERS_ONLY exists
+   * precisely so an employer in that relationship can make contact. The
+   * employer already sees the account email on this screen regardless
+   * (`applicant.email`), so withholding `contactEmail` protected nothing.
+   *
+   * `legalName`: EXCLUDE, permanently — not pending. `preferredName` already
+   * serves every display need this screen has; a legal name is identity data
+   * whose use arises at hire/onboarding, which this product does not model
+   * here. There is no screen behind it, so shipping it would only widen what
+   * a third party holds for no feature gained.
+   *
+   * `photoKey` and `visibility` itself remain excluded: `photoKey` has zero
+   * signed-URL builder or presign route anywhere in this codebase, on either
+   * side — not a privacy call, a field with no feature behind it (tracked
+   * separately as a product gap). `visibility` is a seeker-side setting with
+   * nothing for an employer to do with it.
+   */
+  async getForEmployer(userId: string) {
+    const p = await this.prisma.jobSeekerProfile.findUnique({
+      where: { userId },
+      select: {
+        preferredName: true,
+        headline: true,
+        summary: true,
+        district: true,
+        contactEmail: true,
+        contactPhone: true,
+        employmentStatus: true,
+        preferredTypes: true,
+        preferredDistricts: true,
+        remotePreference: true,
+        availabilityDate: true,
+        salaryExpectMinor: true,
+        salaryCurrency: true,
+        salaryPeriod: true,
+        salaryExpectPublic: true,
+        skills: { select: { id: true, name: true }, orderBy: { name: 'asc' } },
+        education: { select: { id: true, institution: true, level: true, fieldOfStudy: true, startYear: true, endYear: true, current: true }, orderBy: { startYear: 'desc' } },
+        experience: { select: { id: true, title: true, company: true, district: true, startDate: true, endDate: true, current: true, description: true }, orderBy: { startDate: 'desc' } },
+        certifications: { select: { id: true, name: true, issuer: true, issuedYear: true }, orderBy: { issuedYear: 'desc' } },
+        languages: { select: { id: true, name: true, proficiency: true }, orderBy: { name: 'asc' } },
+        workCategories: { select: { jobCategory: { select: { id: true, name: true, slug: true } } }, orderBy: { jobCategory: { name: 'asc' } } },
+      },
+    });
+    if (!p) return null;
+    const { salaryExpectPublic, salaryExpectMinor, salaryCurrency, salaryPeriod, ...rest } = p;
+    return {
+      ...rest,
+      salaryExpectMinor: salaryExpectPublic && salaryExpectMinor != null ? Number(salaryExpectMinor) : null,
+      salaryCurrency: salaryExpectPublic ? salaryCurrency : null,
+      salaryPeriod: salaryExpectPublic ? salaryPeriod : null,
+    };
+  }
+
+  /**
    * Replace the seeker's whole set of work categories. Only VISIBLE JobCategory
    * rows are accepted, so a hidden or unknown id is refused as a whole and the
    * previous set is kept. Self-declared: this records what the person says they
