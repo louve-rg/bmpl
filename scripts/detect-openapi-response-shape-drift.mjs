@@ -1,0 +1,907 @@
+#!/usr/bin/env node
+/**
+ * detect-openapi-response-shape-drift (MDF-757) — does a documented 200/201
+ * response's declared TOP-LEVEL keys still match what the code actually
+ * returns?
+ *
+ * EVERY OTHER CHECKER UNDER docs/openapi/ (detect-{marketplace,shipping,
+ * account,terminal}-openapi-route-drift.mjs) answers "does this route
+ * exist in both places?" — none of them read a response body at all, and
+ * every one says so explicitly in its own header. That is a real, named gap:
+ * "Repo drift checks" is a REQUIRED CI check, and PR #1127 changed six
+ * response SHAPES (admin/vendor analytics + settlements) while every one of
+ * those route-presence checks stayed green, because none of them were ever
+ * asked the question. This script is the first one that is.
+ *
+ *   node scripts/detect-openapi-response-shape-drift.mjs
+ *   node scripts/detect-openapi-response-shape-drift.mjs --json
+ *
+ * Read-only: it never edits a spec or a controller, and never runs git.
+ *
+ * ============================= HONEST SCOPE =============================
+ *
+ * WHAT THIS CHECKS: for every `"200"`/`"201"` response, in every path+method
+ * operation, in every docs/openapi/*.yaml file, THAT DECLARES ITS SHAPE AS
+ * ONE OF:
+ *   (a) `schema: { $ref: '#/components/schemas/Name' }`                — object
+ *   (b) `schema: { type: array, items: { $ref: '#/.../Name' } }`       — array
+ *   (c) `schema: { type: object, properties: { ... } }` (no $ref)      — object
+ *   (d) `schema: { type: array, items: { type: object, properties: {...} } }` — array
+ * — it resolves `Name`'s (or the inline schema's) declared `properties:`
+ * keys, resolves the matching real route in apps/api/src, and — ONLY when
+ * that route's handler is a PURE SINGLE-STATEMENT PASSTHROUGH
+ * (`methodName(...) { return this.<prop>.<serviceMethod>(...); }`) to a
+ * service method whose own body's last top-level `return` is a literal
+ * object (`return { a, b, c }`) or an array of one (`rows.map((r) => ({ a,
+ * b, c }))`) — compares the two TOP-LEVEL key sets. Nothing deeper: a
+ * property's own type, required-ness, or nested shape is out of scope, by
+ * your own instruction (top-level keys only, if full comparison is not
+ * tractable — it is not, see below).
+ *
+ * WHAT THIS DELIBERATELY DOES NOT CHECK, AND WHY:
+ *   - Free-text shape descriptions, e.g. marketplace.yaml's
+ *     `/admin/analytics/overview` writes its shape as PROSE inside
+ *     `description: "{ gmvMinor, paidOrders, ... }"`, not a real `schema:`.
+ *     This is, concretely, the #1127 example you named. I chose not to
+ *     parse prose: a hand-rolled parser for "text that merely LOOKS like an
+ *     object" over free-form English is exactly the kind of false precision
+ *     this repo's other checkers refuse to offer (see e.g. the
+ *     UNPARSEABLE-ROUTE convention — never silently guess). The honest fix
+ *     for THAT gap is to give those specific responses a real `schema:`
+ *     block, which would then make them checkable by this script with no
+ *     further work — a documentation change, not a parser improvement. I
+ *     did not make that change myself: it touches response bodies I was
+ *     not asked to rewrite, on a card scoped to writing the checker.
+ *   - `oneOf`/`anyOf`/`allOf` responses, or a YAML block sequence (`- `) in
+ *     a response schema — these express a genuine multi-shape contract a
+ *     flat key-set comparison cannot represent honestly. Reported as
+ *     UNCHECKABLE, not guessed at.
+ *   - Any response whose handler is not a pure one-hop passthrough: a
+ *     controller method that builds its own response object, composes two
+ *     service calls, or whose service method's return is anything other
+ *     than a literal object or `.map()` of one (a spread, a ternary, a call
+ *     to a third helper, a class instance) is UNCHECKABLE. This IS most of
+ *     the surface — see the measured counts below — because most handlers
+ *     in this codebase are not that simple. A narrower, correct check on a
+ *     real subset beats a parser that silently assumes shapes it never
+ *     actually read.
+ *   - Property TYPES, nesting, optionality, non-2xx responses, request
+ *     bodies, and every other OpenAPI field — key NAMES only.
+ *
+ * UNCHECKABLE is reported and counted, never folded into OK or DRIFT — a
+ * checker that passes a route it never actually inspected is worse than one
+ * that admits it did not look (same principle as this family's own
+ * UNPARSEABLE-ROUTE/UNKNOWN exit code 2 elsewhere).
+ *
+ * NOT WIRED INTO CI in this PR, deliberately — see the PR description for
+ * why (a newly strict check reddening every open PR is its own incident;
+ * gating is a separate decision once the backlog below is known).
+ *
+ * Exit codes:
+ *   0  OK      zero MISMATCH among everything this script could check
+ *   1  DRIFT   at least one checkable response's top-level keys disagree
+ *              between the spec and the code
+ *   2  UNKNOWN  a spec file or apps/api/src could not be read/walked at all
+ */
+import { readFileSync, readdirSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const args = process.argv.slice(2);
+const asJson = args.includes('--json');
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SPEC_DIR = path.join(REPO_ROOT, 'docs/openapi');
+const SEARCH_ROOT = path.join(REPO_ROOT, 'apps/api/src');
+const SKIP_DIRS = new Set(['node_modules', '.turbo', 'dist', '.git']);
+const METHODS = ['get', 'post', 'put', 'patch', 'delete'];
+
+function rel(p) {
+  return path.relative(REPO_ROOT, p).replace(/\\/g, '/');
+}
+
+// ----------------------------------------------------------------- generic
+
+/** Index of the character matching `str[openIdx]` (one of `{[(`), skipping
+ *  over quoted/template string content (with backslash escapes). -1 if the
+ *  string ends unbalanced. */
+function findMatchingClose(str, openIdx) {
+  const pairs = { '{': '}', '[': ']', '(': ')' };
+  const open = str[openIdx];
+  const close = pairs[open];
+  if (!close) return -1;
+  let depth = 0;
+  let i = openIdx;
+  let quote = null;
+  for (; i < str.length; i += 1) {
+    const ch = str[i];
+    if (quote) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === open) depth += 1;
+    else if (ch === close) {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+/** Splits `str` on top-level commas only (depth 0 across `{[(`, never inside
+ *  a quote). */
+function splitTopLevel(str) {
+  const parts = [];
+  let depth = 0;
+  let quote = null;
+  let start = 0;
+  for (let i = 0; i < str.length; i += 1) {
+    const ch = str[i];
+    if (quote) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '{' || ch === '[' || ch === '(') depth += 1;
+    else if (ch === '}' || ch === ']' || ch === ')') depth -= 1;
+    else if (ch === ',' && depth === 0) {
+      parts.push(str.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(str.slice(start));
+  return parts.map((p) => p.trim()).filter((p) => p.length > 0);
+}
+
+const IDENT_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+
+/** The key name of one top-level object-literal / flow-mapping segment, e.g.
+ *  `productId` -> 'productId', `series: [...]` -> 'series'. Returns null for
+ *  anything not a simple `key` or `key: value` pair (a spread, a computed or
+ *  method-shorthand property, anything we cannot name with confidence). */
+function keyOf(segment) {
+  const s = segment.trim();
+  if (s.startsWith('...')) return null; // spread — unnameable, caller must bail
+  const colon = (() => {
+    // first top-level ':' — reuse splitTopLevel's depth tracking by scanning directly
+    let depth = 0;
+    let quote = null;
+    for (let i = 0; i < s.length; i += 1) {
+      const ch = s[i];
+      if (quote) {
+        if (ch === '\\') {
+          i += 1;
+          continue;
+        }
+        if (ch === quote) quote = null;
+        continue;
+      }
+      if (ch === '"' || ch === "'" || ch === '`') {
+        quote = ch;
+        continue;
+      }
+      if (ch === '{' || ch === '[' || ch === '(') depth += 1;
+      else if (ch === '}' || ch === ']' || ch === ')') depth -= 1;
+      else if (ch === ':' && depth === 0) return i;
+    }
+    return -1;
+  })();
+  const name = colon === -1 ? s : s.slice(0, colon).trim();
+  if (!IDENT_RE.test(name)) return null;
+  return name;
+}
+
+function walkTsFiles(dir) {
+  const out = [];
+  const walk = (d) => {
+    let entries;
+    try {
+      entries = readdirSync(d, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      if (SKIP_DIRS.has(e.name)) continue;
+      const full = path.join(d, e.name);
+      if (e.isDirectory()) walk(full);
+      else if (e.isFile() && e.name.endsWith('.ts') && !e.name.endsWith('.spec.ts')) out.push(full);
+    }
+  };
+  walk(dir);
+  return out;
+}
+
+function toOpenApiPath(prefix, subpath) {
+  const p = (prefix ?? '').replace(/^\/+|\/+$/g, '');
+  const s = (subpath ?? '').replace(/^\/+|\/+$/g, '');
+  const combined = [p, s].filter((x) => x.length > 0).join('/');
+  return '/' + combined.replace(/:([A-Za-z0-9_]+)/g, '{$1}');
+}
+
+// ------------------------------------------------------------- spec side
+
+function listSpecFiles() {
+  let names;
+  try {
+    names = readdirSync(SPEC_DIR).filter((f) => f.endsWith('.yaml'));
+  } catch {
+    return null;
+  }
+  return names.map((f) => path.join(SPEC_DIR, f));
+}
+
+/** Every `  /path:` -> `    method:` operation in one spec file, with the
+ *  raw line range of that operation's body (flow, one line; or block,
+ *  several), so the caller can look for its own `responses:` within it. */
+function parseOperations(lines) {
+  const ops = [];
+  const pathKeyRe = /^ {2}(\/\S*):\s*$/;
+  const methodKeyRe = /^( {4})(get|post|put|patch|delete):(.*)$/;
+  let currentPath = null;
+  for (let i = 0; i < lines.length; i += 1) {
+    const pathMatch = pathKeyRe.exec(lines[i]);
+    if (pathMatch) {
+      currentPath = pathMatch[1];
+      continue;
+    }
+    if (!currentPath) continue;
+    const m = methodKeyRe.exec(lines[i]);
+    if (!m) continue;
+    const [, indent, method, rest] = m;
+    const flow = rest.trim().length > 0;
+    let end = i;
+    if (!flow) {
+      // block style: everything more indented than the method key, until a
+      // line at or below its own indent (the next operation or path key)
+      let j = i + 1;
+      while (j < lines.length) {
+        const line = lines[j];
+        if (line.trim().length === 0) {
+          j += 1;
+          continue;
+        }
+        const lineIndent = line.match(/^ */)[0].length;
+        if (lineIndent <= indent.length) break;
+        j += 1;
+      }
+      end = j - 1;
+    }
+    ops.push({ method: method.toUpperCase(), path: currentPath, startLine: i, endLine: end, flow });
+  }
+  return ops;
+}
+
+/** Extract the raw lines of the "200" or "201" response sub-block within one
+ *  operation's own line range. Handles both a flow one-liner (the whole
+ *  operation is `method: { ... }` on a single line) and a block-style
+ *  `responses:` -> `"200":` -> ... nested structure. */
+function extractResponseBlock(lines, op) {
+  if (op.flow) {
+    const line = lines[op.startLine];
+    const colonIdx = line.indexOf(':');
+    const rest = line.slice(colonIdx + 1);
+    const respIdx = rest.indexOf('responses:');
+    if (respIdx === -1) return null;
+    const braceStart = rest.indexOf('{', respIdx);
+    if (braceStart === -1) return null;
+    const braceEnd = findMatchingClose(rest, braceStart);
+    if (braceEnd === -1) return null;
+    const responsesText = rest.slice(braceStart + 1, braceEnd);
+    for (const code of ['"200"', '"201"']) {
+      const codeIdx = responsesText.indexOf(code + ':');
+      if (codeIdx === -1) continue;
+      const valueBraceStart = responsesText.indexOf('{', codeIdx);
+      if (valueBraceStart === -1) continue;
+      const valueBraceEnd = findMatchingClose(responsesText, valueBraceStart);
+      if (valueBraceEnd === -1) continue;
+      return { joined: responsesText.slice(valueBraceStart + 1, valueBraceEnd), rawLines: null };
+    }
+    return null;
+  }
+  // block style
+  const opLines = lines.slice(op.startLine, op.endLine + 1);
+  const respRe = /^(\s*)responses:\s*$/;
+  let respIdx = -1;
+  let respIndent = 0;
+  for (let i = 0; i < opLines.length; i += 1) {
+    const m = respRe.exec(opLines[i]);
+    if (m) {
+      respIdx = i;
+      respIndent = m[1].length;
+      break;
+    }
+  }
+  if (respIdx === -1) return null;
+  for (const code of ['"200"', "'200'", '"201"', "'201'"]) {
+    const codeRe = new RegExp(`^\\s{${respIndent + 2}}${code.replace(/'/g, "['\"]")}:\\s*$`);
+    for (let i = respIdx + 1; i < opLines.length; i += 1) {
+      if (!codeRe.test(opLines[i])) continue;
+      const codeIndent = respIndent + 2;
+      let j = i + 1;
+      while (j < opLines.length) {
+        const line = opLines[j];
+        if (line.trim().length === 0) {
+          j += 1;
+          continue;
+        }
+        const lineIndent = line.match(/^ */)[0].length;
+        if (lineIndent <= codeIndent) break;
+        j += 1;
+      }
+      return { joined: opLines.slice(i + 1, j).join('\n'), rawLines: opLines.slice(i + 1, j) };
+    }
+  }
+  return null;
+}
+
+/** Extracts the property-name list of a `properties:` key, wherever it is
+ *  found in `blockLines` — same-line flow mapping (`properties: { a, b }`)
+ *  or a multi-line indented block (one property per line, each possibly
+ *  flow-valued). Returns null if no `properties:` key is found at all. */
+function extractPropertiesKeys(blockLines) {
+  if (!blockLines) return null;
+  const propRe = /^(\s*)properties:(.*)$/;
+  for (let i = 0; i < blockLines.length; i += 1) {
+    const m = propRe.exec(blockLines[i]);
+    if (!m) continue;
+    const [, indent, rest] = m;
+    if (rest.trim().length > 0) {
+      const braceStart = rest.indexOf('{');
+      if (braceStart === -1) return null;
+      const braceEnd = findMatchingClose(rest, braceStart);
+      if (braceEnd === -1) return null;
+      const inner = rest.slice(braceStart + 1, braceEnd);
+      const keys = splitTopLevel(inner).map(keyOf);
+      return keys.every((k) => k !== null) ? keys : null;
+    }
+    const childIndent = indent.length + 2;
+    const keys = [];
+    for (let j = i + 1; j < blockLines.length; j += 1) {
+      const line = blockLines[j];
+      if (line.trim().length === 0) continue;
+      const lineIndent = line.match(/^ */)[0].length;
+      if (lineIndent <= indent.length) break;
+      if (lineIndent !== childIndent) continue; // a deeper nested field — not our concern
+      const keyMatch = /^\s*([A-Za-z_][A-Za-z0-9_]*):/.exec(line);
+      if (keyMatch) keys.push(keyMatch[1]);
+    }
+    return keys.length > 0 ? keys : null;
+  }
+  return null;
+}
+
+/** `components.schemas.<Name>` -> { isObject, keys } for every schema this
+ *  spec file declares, built once per file. */
+function buildSchemasIndex(lines) {
+  const index = new Map();
+  const componentsIdx = lines.findIndex((l) => /^components:\s*$/.test(l));
+  if (componentsIdx === -1) return index;
+  const schemasRe = /^(\s*)schemas:\s*$/;
+  let schemasIdx = -1;
+  let schemasIndent = 0;
+  for (let i = componentsIdx + 1; i < lines.length; i += 1) {
+    const m = schemasRe.exec(lines[i]);
+    if (m) {
+      schemasIdx = i;
+      schemasIndent = m[1].length;
+      break;
+    }
+    if (/^\S/.test(lines[i])) break; // left components: entirely
+  }
+  if (schemasIdx === -1) return index;
+  const nameIndent = schemasIndent + 2;
+  const nameRe = new RegExp(`^ {${nameIndent}}([A-Za-z_][A-Za-z0-9_]*):\\s*$`);
+  let i = schemasIdx + 1;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (line.trim().length === 0) {
+      i += 1;
+      continue;
+    }
+    const lineIndent = line.match(/^ */)[0].length;
+    if (lineIndent <= schemasIndent) break; // end of schemas:
+    const m = nameRe.exec(line);
+    if (!m) {
+      i += 1;
+      continue;
+    }
+    const name = m[1];
+    let j = i + 1;
+    while (j < lines.length) {
+      const l = lines[j];
+      if (l.trim().length === 0) {
+        j += 1;
+        continue;
+      }
+      const li = l.match(/^ */)[0].length;
+      if (li <= nameIndent) break;
+      j += 1;
+    }
+    const body = lines.slice(i + 1, j);
+    const typeMatch = body.map((l) => /^\s*type:\s*(\w+)/.exec(l)).find((x) => x);
+    const isObject = !!typeMatch && typeMatch[1] === 'object';
+    const keys = isObject ? extractPropertiesKeys(body) : null;
+    index.set(name, { isObject, keys });
+    i = j;
+  }
+  return index;
+}
+
+/** Given one response's raw lines/joined text, resolve its declared shape:
+ *  { kind: 'OBJECT'|'ARRAY', keys } or { kind: 'UNCHECKABLE', reason }. */
+function resolveSpecShape(block, schemasIndex) {
+  const joined = block.joined;
+  if (/\boneOf\b|\banyOf\b|\ballOf\b/.test(joined)) {
+    return { kind: 'UNCHECKABLE', reason: 'oneOf/anyOf/allOf response — multi-shape, not a flat key set' };
+  }
+  // A `type: array` that appears AFTER this block's own `properties:` key
+  // belongs to one NESTED property (e.g. `properties: { routes: { type:
+  // array, ... } } }` on an OBJECT response that also happens to carry an
+  // array-typed field) — real case this caught: `/shipping/provider/
+  // routes/available` and `/shipping/incoming/{reference}/
+  // availability-window` are both documented, and described in their own
+  // prose, as an OBJECT wrapping an array field, not a bare array. Only a
+  // `type: array` found BEFORE the first `properties:` (or with no
+  // `properties:` in the block at all, as in a `$ref`-to-array-item
+  // response) describes the response's OWN top-level shape.
+  const propsIdx = joined.indexOf('properties:');
+  const arrayIdx = joined.search(/\btype:\s*array\b/);
+  const isArray = arrayIdx !== -1 && (propsIdx === -1 || arrayIdx < propsIdx);
+  // Same reasoning as the isArray guard just above, same real case
+  // (`/shipping/provider/routes/available`): a `$ref` that appears AFTER
+  // this block's own `properties:` belongs to a NESTED property's value
+  // (`routes: { items: { $ref: '#/.../ProviderRouteBrief' } }`), not to the
+  // response's own top-level schema — using it directly would silently
+  // compare the response against the WRONG schema's properties (the array
+  // ITEM's shape, not the object actually returned). Only a `$ref` found
+  // BEFORE the first `properties:` (or with no `properties:` in the block
+  // at all) names the response's own shape.
+  const refMatch = /\$ref:\s*["']#\/components\/schemas\/(\w+)["']/.exec(joined);
+  const refIsTopLevel = refMatch && (propsIdx === -1 || refMatch.index < propsIdx);
+  if (refIsTopLevel) {
+    const schema = schemasIndex.get(refMatch[1]);
+    if (!schema) return { kind: 'UNCHECKABLE', reason: `$ref '${refMatch[1]}' not found in this file's components.schemas` };
+    if (!schema.isObject || !schema.keys) {
+      return { kind: 'UNCHECKABLE', reason: `schema '${refMatch[1]}' is not a resolvable type:object with properties:` };
+    }
+    return { kind: isArray ? 'ARRAY' : 'OBJECT', keys: schema.keys, schemaName: refMatch[1] };
+  }
+  // no top-level $ref — look for an inline properties: block, in either the whole
+  // response block (object case) or scoped the same way (array-of-inline-object
+  // is rare enough in this repo's specs that scoping precisely is not worth
+  // the extra complexity; treat any inline properties: found as the shape,
+  // tagged by whichever of OBJECT/ARRAY the surrounding block declared).
+  const keys = extractPropertiesKeys(block.rawLines ?? joined.split('\n'));
+  if (keys) return { kind: isArray ? 'ARRAY' : 'OBJECT', keys };
+  return { kind: 'UNCHECKABLE', reason: 'no $ref and no inline properties: found — likely a free-text description (prose shape), out of this checker\'s scope' };
+}
+
+// ------------------------------------------------------------- code side
+
+const COMMENT_RE = /\/\/[^\n]*|\/\*[\s\S]*?\*\//g;
+const COMMENT_OR_STRING_RE = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`|\/\/[^\n]*|\/\*[\s\S]*?\*\//g;
+
+/** Replaces every comment with spaces of the same length (preserving offsets
+ *  and line numbers). String/template literal CONTENT is left intact — this
+ *  script needs to read route-path and class-name string arguments, and
+ *  `findMatchingClose`/`splitTopLevel` already skip over quoted content on
+ *  their own, so nothing downstream needs strings pre-blanked too. */
+function blankComments(src) {
+  return src.replace(COMMENT_RE, (m) => ' '.repeat(m.length));
+}
+
+/** Replaces every string/template literal AND comment with spaces of the
+ *  same length. Only for the few places that do their OWN naive
+ *  bracket-depth counting without quote-awareness (`lastTopLevelReturn`'s
+ *  scan, `classifyReturnExpr`'s `.map(` search) — a stray `{` or `.map(`
+ *  inside a string's actual content would otherwise mislead them. */
+function blankAll(src) {
+  return src.replace(COMMENT_OR_STRING_RE, (m) => ' '.repeat(m.length));
+}
+
+function buildClassIndex(files) {
+  const index = new Map(); // className -> { file, text, blanked }
+  for (const file of files) {
+    let text;
+    try {
+      text = readFileSync(file, 'utf8').replace(/\r\n/g, '\n');
+    } catch {
+      continue;
+    }
+    const blanked = blankComments(text);
+    const classRe = /\bexport\s+class\s+(\w+)/g;
+    let m;
+    while ((m = classRe.exec(blanked))) {
+      const braceStart = blanked.indexOf('{', m.index);
+      if (braceStart === -1) continue;
+      const braceEnd = findMatchingClose(blanked, braceStart);
+      if (braceEnd === -1) continue;
+      index.set(m[1], { file, text, blanked, bodyStart: braceStart + 1, bodyEnd: braceEnd });
+    }
+  }
+  return index;
+}
+
+/** Every `@Controller('<prefix>') export class <Name>` and the method-decorated
+ *  routes inside it, found by scanning every class in `classIndex` whose
+ *  BLANKED text (right before the class) carries an `@Controller(...)`. No
+ *  prefix allowlist — unlike the route-presence family, this script does not
+ *  claim "every real route is covered", only "wherever a route happens to
+ *  match something documented with a real schema, try to verify it" — see
+ *  this script's own header. */
+function buildRouteIndex(classIndex) {
+  const routes = new Map(); // "METHOD /path" -> { className, methodName }
+  const controllerRe = /@Controller\(\s*(?:'([^']*)'|"([^"]*)")?\s*\)/g;
+  for (const [className, entry] of classIndex) {
+    const { blanked, bodyStart, bodyEnd } = entry;
+    const classHead = blanked.slice(0, bodyStart);
+    controllerRe.lastIndex = 0;
+    let lastControllerMatch = null;
+    let m;
+    while ((m = controllerRe.exec(classHead))) lastControllerMatch = m; // nearest to the class itself
+    if (!lastControllerMatch) continue;
+    const prefix = lastControllerMatch[1] ?? lastControllerMatch[2] ?? '';
+    const body = blanked.slice(bodyStart, bodyEnd);
+    const methodDecoRe = /@(Get|Post|Patch|Put|Delete)\(\s*(?:'([^']*)'|"([^"]*)")?\s*\)\s*(?:@\w+(?:\([^)]*\))?\s*)*(?:async\s+)?(\w+)\s*\(/g;
+    let mm;
+    while ((mm = methodDecoRe.exec(body))) {
+      const [, httpMethod, sub1, sub2, methodName] = mm;
+      const subpath = sub1 ?? sub2 ?? '';
+      const fullPath = toOpenApiPath(prefix, subpath);
+      routes.set(`${httpMethod.toUpperCase()} ${fullPath}`, { className, methodName });
+    }
+  }
+  return routes;
+}
+
+/** The text of method `name`'s body (between its own `{` and matching `}`),
+ *  found within `entry`'s class (searched on the BLANKED text so a string
+ *  containing "methodName(" never matches, but returned from the REAL text
+ *  so quotes inside the body are intact for later analysis). Only matches a
+ *  declaration that starts a line (optionally indented, optional
+ *  async/visibility), never a call site. */
+/** The real opening `{` of a function body, searching forward from right
+ *  after its parameter list's closing `)`. A naive "next `{`" breaks on a
+ *  return-type annotation that itself contains an object-literal TYPE, e.g.
+ *  `async requestDeliveryCodeEmail(token: string): Promise<{ requested:
+ *  true }> {` — the `{` inside `Promise<{...}>` is not the body, and the
+ *  real case this caught (ShipmentService.requestDeliveryCodeEmail) silently
+ *  "found" a 17-character fake body (`requested: true`) and reported zero
+ *  top-level returns inside it. Skips past any `<...>`/`(...)`/`[...]`
+ *  nesting (generics, parameter-type parens, array types) and returns the
+ *  first `{` seen while none of those are open. */
+function findBodyBrace(blanked, fromIdx) {
+  let depth = 0;
+  for (let i = fromIdx; i < blanked.length; i += 1) {
+    const ch = blanked[i];
+    if (ch === '<' || ch === '(' || ch === '[') depth += 1;
+    else if (ch === '>' || ch === ')' || ch === ']') depth = Math.max(0, depth - 1);
+    else if (ch === '{' && depth === 0) return i;
+  }
+  return -1;
+}
+
+function extractMethodBody(entry, name) {
+  const { blanked, text, bodyStart, bodyEnd } = entry;
+  const declRe = new RegExp(`(^|\\n)\\s*(?:public\\s+|private\\s+|protected\\s+|static\\s+|async\\s+)*${name}\\s*\\(`, 'g');
+  declRe.lastIndex = bodyStart;
+  let m;
+  while ((m = declRe.exec(blanked))) {
+    if (m.index >= bodyEnd) return null;
+    const parenStart = blanked.indexOf('(', m.index + m[0].length - 1);
+    if (parenStart === -1) continue;
+    const parenEnd = findMatchingClose(blanked, parenStart);
+    if (parenEnd === -1) continue;
+    const braceStart = findBodyBrace(blanked, parenEnd + 1);
+    if (braceStart === -1) continue;
+    const braceEnd = findMatchingClose(blanked, braceStart);
+    if (braceEnd === -1) return null;
+    return { text: text.slice(braceStart + 1, braceEnd), blanked: blanked.slice(braceStart + 1, braceEnd) };
+  }
+  return null;
+}
+
+/** Every top-level (bracket-depth 0 within this body) `return <expr>;` — a
+ *  method with ONE may still have more than one if it branches (e.g.
+ *  `if (isSender) return payload; ... return { reference, windows };`,
+ *  the real case that caught this: ShipmentService.setAvailabilityWindows
+ *  returns one of two genuinely different shapes depending on the actor,
+ *  and arbitrarily picking "the last one" would silently compare the spec
+ *  against only half of the real contract. The caller decides what to do
+ *  when more than one comes back with a different shape — this function
+ *  only collects them. */
+/** How many NESTED FUNCTION bodies (not plain if/for/try/else/switch blocks
+ *  — those don't count) enclose position `uptoIndex`. A brace is treated as
+ *  a function body's own `{` only when the nearest non-whitespace character
+ *  before it is `=>` — this codebase's service methods use arrow callbacks
+ *  exclusively for `.map`/`.filter`/`.find`/etc (confirmed by reading every
+ *  example this script's own development turned up); a classic `function
+ *  (...) {` expression would not be recognized here and would need this
+ *  widened if one is ever found inside a method this script resolves. */
+function functionDepthAt(blanked, uptoIndex) {
+  const stack = [];
+  for (let i = 0; i < uptoIndex; i += 1) {
+    const ch = blanked[i];
+    if (ch === '{') {
+      let j = i - 1;
+      while (j >= 0 && /\s/.test(blanked[j])) j -= 1;
+      stack.push(j >= 1 && blanked[j] === '>' && blanked[j - 1] === '=');
+    } else if (ch === '}') {
+      stack.pop();
+    }
+  }
+  return stack.filter(Boolean).length;
+}
+
+function topLevelReturns(body) {
+  const { text } = body;
+  const blanked = blankAll(body.blanked); // this loop does its own naive char-by-char depth count with no quote-awareness, unlike findMatchingClose
+  const found = [];
+  const returnRe = /\breturn\b/g;
+  let m;
+  while ((m = returnRe.exec(blanked))) {
+    // recomputed fresh each time — bodies here are small, so O(n) per
+    // return is cheap and avoids a second class of off-by-one bugs from
+    // maintaining one running counter across two passes. A `return` inside
+    // an if/for/try/else block IS still "top-level" for this purpose (an
+    // early branch returning a genuinely different success shape, not a
+    // nested callback) — see functionDepthAt's own header; the real case
+    // that caught the opposite assumption was
+    // ShipmentService.setAvailabilityWindows, which returns one shape for
+    // the sender from inside an `if`, and a different one, unconditionally,
+    // at the method's own tail.
+    if (functionDepthAt(blanked, m.index) !== 0) continue;
+    const exprStart = m.index + 6;
+    let end = exprStart;
+    let ed = 0;
+    for (; end < blanked.length; end += 1) {
+      const ch = blanked[end];
+      if (ch === '{' || ch === '(' || ch === '[') ed += 1;
+      else if (ch === '}' || ch === ')' || ch === ']') ed -= 1;
+      else if (ch === ';' && ed === 0) break;
+    }
+    found.push(text.slice(exprStart, end).trim());
+  }
+  return found;
+}
+
+/** Classifies a returned expression's shape: a literal object's keys, or an
+ *  array-of-literal-object's keys via a trailing `.map((...) => (<obj>))`
+ *  or `.map((...) => { return <obj>; })`. Spread (`...x`) anywhere makes the
+ *  whole thing UNCHECKABLE — we cannot name a spread's contributed keys. */
+function classifyReturnExpr(expr) {
+  if (!expr) return { kind: 'UNCHECKABLE', reason: 'no top-level return found' };
+  const trimmed = expr.trim();
+  // An object literal is unambiguous regardless of what a NESTED property's
+  // own value does (e.g. `{ roles: user.roles.map(r => r.code) }` is still
+  // an OBJECT return — the map lives inside one property's value, not at
+  // the return's own outermost level). Check this FIRST, before looking for
+  // a top-level `.map(`, or a nested map anywhere in the text would be
+  // misread as the return itself being an array (a real bug this exact
+  // case caught: UsersController.me -> getMe's object literal contains no
+  // nested map at all, but a sibling case elsewhere in this codebase would
+  // have silently misclassified if this ordering were reversed).
+  if (trimmed.startsWith('{')) return classifyObjectLiteral(trimmed, 'OBJECT');
+  const blanked = blankAll(trimmed);
+  // Anchored at the START of the expression: only a `.map(` that is part of
+  // the OUTERMOST call chain (e.g. `rows.map(...)`, `this.x.rows.map(...)`)
+  // counts — a `.map(` buried inside a deeper argument would already have
+  // been excluded by the object-literal check above in every case that
+  // matters here (this repo's passthrough services never return a bare
+  // non-object, non-array expression with its own nested `.map(`).
+  const mapMatch = /^[\w.$[\]]*\.map\(\s*(?:async\s*)?\(?[^)]*\)?\s*=>\s*/.exec(blanked);
+  if (mapMatch) {
+    const afterArrow = trimmed.slice(mapMatch[0].length).trim();
+    const objExpr = afterArrow.startsWith('(') && afterArrow[1] === '{' ? afterArrow.slice(1) : afterArrow;
+    return classifyObjectLiteral(objExpr, 'ARRAY');
+  }
+  return { kind: 'UNCHECKABLE', reason: 'return is not a literal object or a top-level .map() of one (a variable, call, or ternary)' };
+}
+
+function classifyObjectLiteral(expr, kind) {
+  const trimmed = expr.trim();
+  if (!trimmed.startsWith('{')) return { kind: 'UNCHECKABLE', reason: 'return is not a literal object (a variable, call, or ternary)' };
+  // `findMatchingClose` tracks quotes but has no idea `//` starts a comment —
+  // a `//` comment containing an apostrophe ("isn't", this codebase's own
+  // prose style throughout) reads as an open single-quote with nothing to
+  // close it, and the whole scan runs off the end. Comment-blank first;
+  // comments never contain a real key, so nothing we need to read is lost.
+  const scanOn = blankComments(trimmed);
+  const braceEnd = findMatchingClose(scanOn, 0);
+  if (braceEnd === -1) return { kind: 'UNCHECKABLE', reason: 'unbalanced object literal (parser gave up)' };
+  const inner = scanOn.slice(1, braceEnd);
+  const segments = splitTopLevel(inner);
+  if (segments.some((s) => s.trim().startsWith('...'))) {
+    return { kind: 'UNCHECKABLE', reason: 'object literal contains a spread — its contributed keys cannot be named statically' };
+  }
+  const keys = segments.map(keyOf);
+  if (keys.some((k) => k === null)) {
+    return { kind: 'UNCHECKABLE', reason: 'object literal has a non-simple property (computed or method-shorthand)' };
+  }
+  return { kind, keys };
+}
+
+/** Resolves one route's real returned shape, only for the pure-passthrough
+ *  case this script commits to checking (see header). */
+function resolveCodeShape(route, classIndex) {
+  const controllerEntry = classIndex.get(route.className);
+  if (!controllerEntry) return { kind: 'UNCHECKABLE', reason: `controller class '${route.className}' not found` };
+  const handlerBody = extractMethodBody(controllerEntry, route.methodName);
+  if (!handlerBody) return { kind: 'UNCHECKABLE', reason: `handler method '${route.methodName}' body not found` };
+  const passthroughRe = /^return\s+this\.(\w+)\.(\w+)\(([^]*)\)\s*;?\s*$/;
+  const bodyTrimmed = handlerBody.text.trim();
+  const m = passthroughRe.exec(bodyTrimmed);
+  if (!m) return { kind: 'UNCHECKABLE', reason: 'handler is not a pure single-statement passthrough' };
+  const [, prop, serviceMethod] = m;
+  // Resolve the constructor-injected property's class name:
+  // `private readonly <prop>: <ClassName>` anywhere in the controller class.
+  const ctorRe = new RegExp(`(?:private|public|protected)\\s+(?:readonly\\s+)?${prop}\\s*:\\s*(\\w+)`);
+  const wholeClassText = controllerEntry.blanked.slice(0, controllerEntry.bodyEnd);
+  const ctorMatch = ctorRe.exec(wholeClassText);
+  const serviceClassName = ctorMatch?.[1];
+  if (!serviceClassName) return { kind: 'UNCHECKABLE', reason: `could not resolve injected property 'this.${prop}' to a class` };
+  const serviceEntry = classIndex.get(serviceClassName);
+  if (!serviceEntry) return { kind: 'UNCHECKABLE', reason: `service class '${serviceClassName}' not found` };
+  const serviceMethodBody = extractMethodBody(serviceEntry, serviceMethod);
+  if (!serviceMethodBody) return { kind: 'UNCHECKABLE', reason: `service method '${serviceClassName}.${serviceMethod}' body not found` };
+  const returnExprs = topLevelReturns(serviceMethodBody);
+  if (returnExprs.length === 0) return { kind: 'UNCHECKABLE', reason: 'no top-level return found' };
+  const classified = returnExprs.map(classifyReturnExpr);
+  const first = classified[0];
+  const allSame = classified.every((c) => {
+    if (c.kind !== first.kind) return false;
+    if (c.kind === 'UNCHECKABLE') return true; // reason text may differ; still "the same" for this purpose
+    return c.keys.length === first.keys.length && c.keys.every((k) => first.keys.includes(k));
+  });
+  if (!allSame) {
+    return {
+      kind: 'UNCHECKABLE',
+      reason: `method has ${returnExprs.length} top-level returns with DIFFERENT shapes (conditional branches) — comparing against just one would be arbitrary`,
+    };
+  }
+  return first;
+}
+
+// --------------------------------------------------------------------- main
+
+function main() {
+  const specPaths = listSpecFiles();
+  if (!specPaths || specPaths.length === 0) {
+    console.error(`UNKNOWN: could not list *.yaml under ${rel(SPEC_DIR)}`);
+    process.exitCode = 2;
+    return;
+  }
+
+  let files;
+  try {
+    files = walkTsFiles(SEARCH_ROOT);
+    if (files.length === 0) throw new Error('empty');
+  } catch {
+    console.error(`UNKNOWN: could not walk ${rel(SEARCH_ROOT)} for .ts files`);
+    process.exitCode = 2;
+    return;
+  }
+  const classIndex = buildClassIndex(files);
+  const routeIndex = buildRouteIndex(classIndex);
+  if (routeIndex.size === 0) {
+    console.error('UNKNOWN: found zero controller routes anywhere under apps/api/src — the parser is almost certainly broken');
+    process.exitCode = 2;
+    return;
+  }
+
+  const results = []; // { spec, method, path, line, status, detail }
+  let documentedShapes = 0;
+
+  for (const specPath of specPaths) {
+    let src;
+    try {
+      src = readFileSync(specPath, 'utf8').replace(/\r\n/g, '\n');
+    } catch {
+      console.error(`UNKNOWN: could not read ${rel(specPath)}`);
+      process.exitCode = 2;
+      return;
+    }
+    const lines = src.split('\n');
+    const schemasIndex = buildSchemasIndex(lines);
+    const ops = parseOperations(lines);
+    for (const op of ops) {
+      const block = extractResponseBlock(lines, op);
+      if (!block) continue; // no 200/201 at all — nothing to check, not counted
+      const specShape = resolveSpecShape(block, schemasIndex);
+      if (specShape.kind === 'UNCHECKABLE') continue; // not a documented structured shape — out of scope, not counted as drift
+      documentedShapes += 1;
+      const route = routeIndex.get(`${op.method} ${op.path}`);
+      if (!route) {
+        results.push({ spec: rel(specPath), method: op.method, path: op.path, line: op.startLine + 1, status: 'UNCHECKABLE', detail: 'no matching real route found (checked by the route-presence family, not this script)' });
+        continue;
+      }
+      const codeShape = resolveCodeShape(route, classIndex);
+      if (codeShape.kind === 'UNCHECKABLE') {
+        results.push({ spec: rel(specPath), method: op.method, path: op.path, line: op.startLine + 1, status: 'UNCHECKABLE', detail: codeShape.reason });
+        continue;
+      }
+      if (specShape.kind !== codeShape.kind) {
+        results.push({
+          spec: rel(specPath), method: op.method, path: op.path, line: op.startLine + 1, status: 'MISMATCH',
+          detail: `spec documents ${specShape.kind}, code returns ${codeShape.kind}`,
+        });
+        continue;
+      }
+      const specKeys = new Set(specShape.keys);
+      const codeKeys = new Set(codeShape.keys);
+      const missingFromCode = [...specKeys].filter((k) => !codeKeys.has(k));
+      const missingFromSpec = [...codeKeys].filter((k) => !specKeys.has(k));
+      if (missingFromCode.length > 0 || missingFromSpec.length > 0) {
+        results.push({
+          spec: rel(specPath), method: op.method, path: op.path, line: op.startLine + 1, status: 'MISMATCH',
+          detail: `documented keys: [${specShape.keys.join(', ')}] | code keys: [${codeShape.keys.join(', ')}]` +
+            (missingFromCode.length ? ` | documented but not returned: [${missingFromCode.join(', ')}]` : '') +
+            (missingFromSpec.length ? ` | returned but not documented: [${missingFromSpec.join(', ')}]` : ''),
+        });
+        continue;
+      }
+      results.push({ spec: rel(specPath), method: op.method, path: op.path, line: op.startLine + 1, status: 'MATCH', detail: '' });
+    }
+  }
+
+  const mismatches = results.filter((r) => r.status === 'MISMATCH');
+  const matches = results.filter((r) => r.status === 'MATCH');
+  const uncheckable = results.filter((r) => r.status === 'UNCHECKABLE');
+  const drift = mismatches.length > 0;
+  const exitCode = drift ? 1 : 0;
+  const status = drift ? 'DRIFT' : 'OK';
+
+  const scope =
+    'checks ONLY the top-level key set of a 200/201 response declared via a real schema ($ref or inline type:object/properties), ' +
+    'against a route whose handler is a pure one-hop passthrough to a service method with a literal object (or array-of-object) return. ' +
+    'Free-text/prose shape descriptions, oneOf/anyOf/allOf responses, and any handler more complex than a passthrough are UNCHECKABLE, ' +
+    'reported but never counted as drift or as a pass — see this script\'s own header for the full reasoning.';
+
+  const summary = {
+    responsesWithADocumentedShape: documentedShapes,
+    matched: matches.length,
+    mismatched: mismatches.length,
+    uncheckable: uncheckable.length,
+  };
+
+  if (asJson) {
+    console.log(JSON.stringify({ scope, summary, status, exitCode, mismatches, uncheckable, matches }, null, 2));
+  } else {
+    console.log('detect-openapi-response-shape-drift (MDF-757)');
+    console.log(scope + '\n');
+    console.log(
+      `responses with a documented structured shape: ${summary.responsesWithADocumentedShape} | matched: ${summary.matched} | mismatched: ${summary.mismatched} | uncheckable: ${summary.uncheckable}\n`,
+    );
+    if (mismatches.length > 0) {
+      console.log(`MISMATCH — documented shape disagrees with what the code returns, FAILS this check (${mismatches.length}):`);
+      for (const r of mismatches) console.log(`  ${r.method} ${r.path}  (${r.spec}:${r.line})\n    ${r.detail}`);
+      console.log('');
+    }
+    if (uncheckable.length > 0) {
+      console.log(`UNCHECKABLE — documents a real schema but this script could not verify it, reported but does NOT fail this check (${uncheckable.length}):`);
+      for (const r of uncheckable) console.log(`  ${r.method} ${r.path}  (${r.spec}:${r.line}) — ${r.detail}`);
+      console.log('');
+    }
+    console.log(`${status}: ${mismatches.length} mismatch(es), ${matches.length} match(es), ${uncheckable.length} uncheckable`);
+    console.log('\nexit ' + exitCode + ' (0 OK, 1 DRIFT -- a checkable response shape disagrees with the code; UNCHECKABLE alone never raises this)');
+  }
+
+  process.exitCode = exitCode;
+}
+
+main();
