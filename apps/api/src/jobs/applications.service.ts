@@ -8,6 +8,7 @@ import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { MessagingService } from '../messaging/messaging.service';
 import { EmployerService } from './employer.service';
+import { JobSeekerService } from './job-seeker.service';
 import { visibleJobWhere } from './job-visibility';
 
 export interface Actor {
@@ -31,6 +32,7 @@ export class ApplicationsService {
     private readonly notifications: NotificationsService,
     private readonly messaging: MessagingService,
     private readonly employers: EmployerService,
+    private readonly seeker: JobSeekerService,
   ) {}
 
   // ===========================================================================
@@ -161,7 +163,27 @@ export class ApplicationsService {
       where: { id: applicationId },
       include: { answers: true, events: { orderBy: { createdAt: 'asc' } }, interviews: { orderBy: { scheduledAt: 'asc' } }, resume: { select: { id: true, label: true } }, applicant: { select: { firstName: true, lastName: true, email: true } }, job: { select: { slug: true, status: true } } },
     });
-    return this.serialize(a, true);
+    return { ...this.serialize(a, true), applicantProfile: await this.applicantProfileFor(a.applicantId) };
+  }
+
+  /**
+   * The seeker's structured profile, for an employer who holds THIS application
+   * — the ownedApplication check above is what makes this applicant-bound, not
+   * "is this one company": a second employer with their own application from
+   * the same seeker gets the same access through their own application id.
+   * Candidate search/browse is a different, unauthorized feature — this never
+   * resolves from anything but an application id the employer already owns.
+   *
+   * Gate is JobSeekerProfile.visibility, read from the enum's own names, not
+   * invented: PRIVATE (default, including no profile row at all) -> withheld;
+   * EMPLOYERS_ONLY or PUBLIC_SUMMARY -> the full profile, same payload the
+   * seeker sees of themselves (JobSeekerService.getOwn) — no separate "summary"
+   * field set exists in the schema, so none is invented here.
+   */
+  private async applicantProfileFor(applicantId: string) {
+    const p = await this.prisma.jobSeekerProfile.findUnique({ where: { userId: applicantId }, select: { visibility: true } });
+    if (!p || p.visibility === 'PRIVATE') return undefined;
+    return this.seeker.getOwn(applicantId);
   }
 
   /** Signed résumé URL for the employer — only for an application to their own job. */

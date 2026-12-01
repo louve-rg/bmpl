@@ -223,6 +223,75 @@ describe('applications: submit rules + pipeline + privacy', () => {
   });
 });
 
+/**
+ * Employer reads the APPLICANT's structured job-seeker profile (MDF —
+ * SEEKER-PROFILE-REACHABILITY/EMPLOYER-APPLICANT-PROFILE). Bound to an
+ * existing application and nothing wider — candidate search/browse is a
+ * different, unauthorized feature and is never exercised here. Gated on
+ * JobSeekerProfile.visibility: PRIVATE withholds it (and is the schema
+ * default, so every pre-existing seeker stays inert); EMPLOYERS_ONLY and
+ * PUBLIC_SUMMARY both return the full profile — no invented "summary" trim.
+ */
+describe('employer reads the applicant profile: application-bound, visibility-gated', () => {
+  async function applyWithVisibility(visibility?: 'PRIVATE' | 'EMPLOYERS_ONLY' | 'PUBLIC_SUMMARY') {
+    const emp = await makeEmployer();
+    const { jobId, questionId } = await publishJob(emp);
+    const seeker = await makeSeekerWithResume();
+    if (visibility) {
+      const upd = await request(ctx.server).put('/api/job-seeker/profile').set('Cookie', seeker.cookies).send({ preferredName: 'Visibility Test Seeker', visibility });
+      expect(upd.status).toBe(200);
+    }
+    const skill = await request(ctx.server).post('/api/job-seeker/skills').set('Cookie', seeker.cookies).send({ name: 'Welding' });
+    expect(skill.status).toBe(201);
+    const appId = (await post(seeker.cookies, 'job-seeker/applications', { jobId, resumeId: seeker.resumeId, answers: [{ questionId, text: 'pick me' }] })).body.id;
+    return { emp, seeker, appId };
+  }
+
+  it('PRIVATE (the schema default) withholds the profile, and the rest of the response is unchanged', async () => {
+    const { emp, appId } = await applyWithVisibility(); // no visibility set -> schema default PRIVATE
+    const r = await get(emp.cookies, `employer/applications/${appId}`);
+    expect(r.status).toBe(200);
+    expect(r.body.applicantProfile).toBeUndefined();
+    expect(r.body.status).toBe('SUBMITTED');
+    expect(r.body.applicant.name).toBeTruthy();
+  });
+
+  it('EMPLOYERS_ONLY returns the real structured profile', async () => {
+    const { emp, appId } = await applyWithVisibility('EMPLOYERS_ONLY');
+    const r = await get(emp.cookies, `employer/applications/${appId}`);
+    expect(r.body.applicantProfile).toBeTruthy();
+    expect(r.body.applicantProfile.preferredName).toBe('Visibility Test Seeker');
+    expect(r.body.applicantProfile.skills.some((s: { name: string }) => s.name === 'Welding')).toBe(true);
+  });
+
+  it('PUBLIC_SUMMARY also returns the full profile — a seeker who chose PUBLIC chose MORE openness than employers-only', async () => {
+    const { emp, appId } = await applyWithVisibility('PUBLIC_SUMMARY');
+    const r = await get(emp.cookies, `employer/applications/${appId}`);
+    expect(r.body.applicantProfile).toBeTruthy();
+    expect(r.body.applicantProfile.preferredName).toBe('Visibility Test Seeker');
+  });
+
+  it('an employer with NO application from this seeker is refused, even when the profile is visible', async () => {
+    const { appId } = await applyWithVisibility('EMPLOYERS_ONLY');
+    const stranger = await makeEmployer();
+    expect((await get(stranger.cookies, `employer/applications/${appId}`)).status).toBe(404);
+  });
+
+  it('a second employer who DOES hold an application from the same seeker is allowed — the gate is "holds an application", not "is this one company"', async () => {
+    const empA = await makeEmployer();
+    const empB = await makeEmployer();
+    const jobA = await publishJob(empA);
+    const jobB = await publishJob(empB);
+    const seeker = await makeSeekerWithResume();
+    const upd = await request(ctx.server).put('/api/job-seeker/profile').set('Cookie', seeker.cookies).send({ preferredName: 'Two Employers Seeker', visibility: 'EMPLOYERS_ONLY' });
+    expect(upd.status).toBe(200);
+    const appA = (await post(seeker.cookies, 'job-seeker/applications', { jobId: jobA.jobId, resumeId: seeker.resumeId, answers: [{ questionId: jobA.questionId, text: 'x' }] })).body.id;
+    const appB = (await post(seeker.cookies, 'job-seeker/applications', { jobId: jobB.jobId, resumeId: seeker.resumeId, answers: [{ questionId: jobB.questionId, text: 'y' }] })).body.id;
+    expect((await get(empA.cookies, `employer/applications/${appA}`)).body.applicantProfile?.preferredName).toBe('Two Employers Seeker');
+    expect((await get(empB.cookies, `employer/applications/${appB}`)).body.applicantProfile?.preferredName).toBe('Two Employers Seeker');
+  });
+});
+
 describe('résumé privacy + saved jobs + admin gating', () => {
   it('keeps résumés private (owner signed URL; no public field) and supports saved jobs', async () => {
     const emp = await makeEmployer();
