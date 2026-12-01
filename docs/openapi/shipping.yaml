@@ -447,6 +447,16 @@ paths:
                 properties:
                   reference: { type: string }
                   collectionCode: { type: [string, "null"] }
+                  collectionHoldMessage:
+                    type: [string, "null"]
+                    description: >-
+                      A fixed, plain-language sentence telling the recipient too many
+                      incorrect codes were entered and staff must confirm collection
+                      directly — present only when that lockout is why `collectionCode`
+                      just came back null (`ShipmentService.COLLECTION_LOCKED_CUSTOMER_MESSAGE`).
+                      Never the attempt count or the raw verification status; null for
+                      every other reason the code could be null (already collected,
+                      cancelled, grandfathered, token still valid but not yet due).
         "400": { description: "Reveal token invalid or expired — request a new one" }
         "404": { $ref: "#/components/responses/NotFound" }
   /shipping/incoming:
@@ -542,6 +552,16 @@ paths:
                 properties:
                   reference: { type: string }
                   collectionCode: { type: [string, "null"] }
+                  collectionHoldMessage:
+                    type: [string, "null"]
+                    description: >-
+                      A fixed, plain-language sentence telling the recipient too many
+                      incorrect codes were entered and staff must confirm collection
+                      directly — present only when that lockout is why `collectionCode`
+                      just came back null (`ShipmentService.COLLECTION_LOCKED_CUSTOMER_MESSAGE`).
+                      Never the attempt count or the raw verification status; null for
+                      every other reason the code could be null (not yet
+                      AWAITING_COLLECTION, already collected, grandfathered).
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
   /shipping/incoming/{reference}/courier-conversation:
