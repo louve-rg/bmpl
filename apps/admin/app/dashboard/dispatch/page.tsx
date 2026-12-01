@@ -7,7 +7,7 @@ import { StatusBadge } from '../../../components/StatusBadge';
 import { Alert, Badge, Card, EmptyState, Field, LoadingRow, PageHeader, Select } from '../../../components/ui';
 import { adminCrumbs } from '../../../lib/admin-nav';
 import { manualDispatchNotice, parseDispatchList, rowAction } from '../../../lib/dispatch';
-import { moneyOrDash as money } from '../../../lib/money';
+import { bzdOrDash as money } from '../../../lib/money';
 
 interface DeliveryRow {
   id: string;

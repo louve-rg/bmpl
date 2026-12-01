@@ -74,10 +74,10 @@ describe('logistics board: shipment total money output (characterization)', () =
       totals[a.textContent!] = card.querySelector('p.tabular-nums')!.textContent!;
     });
     expect(totals).toEqual({
-      'REF-1': '$1234.56',
-      'REF-2': '$0.05',
-      'REF-3': '$2500.00',
-      'REF-4': '$0.00',
+      'REF-1': 'BZ$1234.56',
+      'REF-2': 'BZ$0.05',
+      'REF-3': 'BZ$2500.00',
+      'REF-4': 'BZ$0.00',
     });
   });
 });

@@ -88,23 +88,23 @@ afterEach(() => {
 describe('dispatch detail: money output (characterization)', () => {
   it('Fee and BZD payment amount', async () => {
     await mountWith(DELIVERY);
-    expect(rowText('Fee')).toBe('Fee: $1234.56');
-    expect(rowText('Amount')).toBe('Amount: $2500.00 BZD');
+    expect(rowText('Fee')).toBe('Fee: BZ$1234.56');
+    expect(rowText('Amount')).toBe('Amount: BZ$2500.00');
   });
 
   it('a USD payment prints a bare $ amount followed by the USD code', async () => {
     await mountWith({ ...DELIVERY, payment: { status: 'CAPTURED', amountMinor: 250000, currency: 'USD' } });
-    expect(rowText('Amount')).toBe('Amount: $2500.00 USD');
+    expect(rowText('Amount')).toBe('Amount: US$2500.00');
   });
 
   it('null fee prints an em dash; small and zero amounts', async () => {
     await mountWith({ ...DELIVERY, feeMinor: null, payment: { status: 'CAPTURED', amountMinor: 5, currency: 'BZD' } });
     expect(rowText('Fee')).toBe('Fee: —');
-    expect(rowText('Amount')).toBe('Amount: $0.05 BZD');
+    expect(rowText('Amount')).toBe('Amount: BZ$0.05');
   });
 
   it('zero fee', async () => {
     await mountWith({ ...DELIVERY, feeMinor: 0 });
-    expect(rowText('Fee')).toBe('Fee: $0.00');
+    expect(rowText('Fee')).toBe('Fee: BZ$0.00');
   });
 });

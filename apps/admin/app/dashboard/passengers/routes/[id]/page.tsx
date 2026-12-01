@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { api, type ApiError } from '../../../../../lib/api';
 import { adminCrumbs } from '../../../../../lib/admin-nav';
-import { moneyOrDash } from '../../../../../lib/money';
+import { bzdOrDash } from '../../../../../lib/money';
 import { Alert, Badge, Button, EmptyState, Field, Input, PageHeader, Spinner } from '../../../../../components/ui';
 import { RouteFields } from '../_components/RouteFields';
 import { StopsEditor } from '../_components/StopsEditor';
@@ -290,7 +290,7 @@ function EditRouteSection({
             <ReadRow label="Duration" value={route.durationMinutes != null ? `${route.durationMinutes} min` : null} />
             <ReadRow
               label="Fare"
-              value={route.baseFareMinor != null && route.baseFareMinor > 0 ? `BZ${moneyOrDash(route.baseFareMinor)}` : 'Not configured — departures cannot be booked'}
+              value={route.baseFareMinor != null && route.baseFareMinor > 0 ? bzdOrDash(route.baseFareMinor) : 'Not configured — departures cannot be booked'}
             />
           </dl>
         ) : (

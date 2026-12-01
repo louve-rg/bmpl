@@ -78,10 +78,10 @@ afterEach(() => {
 
 describe('shipment ops quotedTotalMinor (characterization)', () => {
   it.each([
-    [123456, '$1234.56'],
-    [5, '$0.05'],
-    [0, '$0.00'],
-    [250000, '$2500.00'],
+    [123456, 'BZ$1234.56'],
+    [5, 'BZ$0.05'],
+    [0, 'BZ$0.00'],
+    [250000, 'BZ$2500.00'],
   ])('quotedTotalMinor %i prints %s (bare $)', async (minor, expected) => {
     await mountWith(minor);
     expect(totalText()).toBe(expected);

@@ -4,7 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, type ApiError } from '../../../lib/api';
 import { Alert, Badge, Card, EmptyState, PageHeader, Select, Spinner } from '../../../components/ui';
 import { adminCrumbs } from '../../../lib/admin-nav';
-import { money } from '../../../lib/money';
+// Analytics payloads carry no currency; the API sums Payment/VendorOrder minor units unfiltered by currency. BZD-only by the data that exists (no writer creates USD); see PR.
+import { bzd as money } from '../../../lib/money';
 
 /* --------------------------------------------------------------- types */
 

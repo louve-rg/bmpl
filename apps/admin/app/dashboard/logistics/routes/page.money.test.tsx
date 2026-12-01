@@ -75,10 +75,10 @@ describe('logistics routes price (characterization)', () => {
       .map((p) => p.textContent!)
       .filter((t) => t.includes(' · '));
     expect(lines).toEqual([
-      'Tropic Air · 25m · $1234.56',
-      'Maya Air · 1h 30m · $0.05',
-      'Carrier not named · 1h · $0.00',
-      'Sea Co · 1h 45m · $2500.00',
+      'Tropic Air · 25m · BZ$1234.56',
+      'Maya Air · 1h 30m · BZ$0.05',
+      'Carrier not named · 1h · BZ$0.00',
+      'Sea Co · 1h 45m · BZ$2500.00',
     ]);
   });
 
@@ -88,7 +88,7 @@ describe('logistics routes price (characterization)', () => {
     const lines = Array.from(document.body.querySelectorAll('p'))
       .map((p) => p.textContent!)
       .filter((t) => t.includes(' · '));
-    expect(lines[0]).toBe('Tropic Air · 25m · $1234.56');
+    expect(lines[0]).toBe('Tropic Air · 25m · BZ$1234.56');
     expect(text).toContain('Price (BZ$) *');
   });
 });

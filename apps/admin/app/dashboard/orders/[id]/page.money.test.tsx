@@ -160,14 +160,14 @@ describe('order detail money output today (bare "$")', () => {
       totalMinor: 370448,
     });
     expect(itemRows()).toEqual([
-      ['$1234.56 × 3', '$3703.68'],
-      ['$0.05 × 1', '$0.05'],
-      ['$0.00 × 2', '$0.00'],
+      ['BZ$1234.56 × 3', 'BZ$3703.68'],
+      ['BZ$0.05 × 1', 'BZ$0.05'],
+      ['BZ$0.00 × 2', 'BZ$0.00'],
     ]);
-    expect(vendorDeliveryLine()).toBe('$0.75');
-    expect(totalsValue('Subtotal')).toBe('$3703.73');
-    expect(totalsValue('Delivery')).toBe('$0.75');
-    expect(totalsValue('Total')).toBe('$3704.48 BZD');
+    expect(vendorDeliveryLine()).toBe('BZ$0.75');
+    expect(totalsValue('Subtotal')).toBe('BZ$3703.73');
+    expect(totalsValue('Delivery')).toBe('BZ$0.75');
+    expect(totalsValue('Total')).toBe('BZ$3704.48');
   });
 
   it('USD order with free delivery: "Free delivery" (:271), "Free" (:292), and total prints bare "$" + literal "USD" (:294)', async () => {
@@ -180,14 +180,14 @@ describe('order detail money output today (bare "$")', () => {
       deliveryFeeMinor: 0,
       totalMinor: 250000,
     });
-    expect(itemRows()).toEqual([['$2500.00 × 1', '$2500.00']]);
+    expect(itemRows()).toEqual([['US$2500.00 × 1', 'US$2500.00']]);
     expect(vendorDeliveryLine()).toBe('Free delivery');
-    expect(totalsValue('Subtotal')).toBe('$2500.00');
+    expect(totalsValue('Subtotal')).toBe('US$2500.00');
     expect(totalsValue('Delivery')).toBe('Free');
-    expect(totalsValue('Total')).toBe('$2500.00 USD');
+    expect(totalsValue('Total')).toBe('US$2500.00');
   });
 
-  it('delivery order, fee 0 but freeApplied=false: vendor line prints "$0.00" (:271) while the order line prints "Free" (:292)', async () => {
+  it('delivery order, fee 0 but freeApplied=false: vendor line prints "BZ$0.00" (:271) while the order line prints "Free" (:292)', async () => {
     await mount({
       currency: 'BZD',
       deliveryMethod: 'DELIVERY',
@@ -197,9 +197,9 @@ describe('order detail money output today (bare "$")', () => {
       deliveryFeeMinor: 0,
       totalMinor: 1000,
     });
-    expect(vendorDeliveryLine()).toBe('$0.00');
+    expect(vendorDeliveryLine()).toBe('BZ$0.00');
     expect(totalsValue('Delivery')).toBe('Free');
-    expect(totalsValue('Total')).toBe('$10.00 BZD');
+    expect(totalsValue('Total')).toBe('BZ$10.00');
   });
 
   it('pickup-only order: Delivery line is an em dash and no vendor delivery line renders (:292 non-money branch)', async () => {
@@ -213,8 +213,8 @@ describe('order detail money output today (bare "$")', () => {
       totalMinor: 1000,
     });
     expect(totalsValue('Delivery')).toBe('—');
-    expect(totalsValue('Subtotal')).toBe('$10.00');
-    expect(totalsValue('Total')).toBe('$10.00 BZD');
+    expect(totalsValue('Subtotal')).toBe('BZ$10.00');
+    expect(totalsValue('Total')).toBe('BZ$10.00');
     expect(Array.from(document.body.querySelectorAll('span')).some((s) => s.textContent === 'Delivery:')).toBe(false);
   });
 });

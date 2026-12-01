@@ -109,13 +109,13 @@ describe('payment detail money output today (bare "$")', () => {
   it('BZD payment: Amount (page.tsx:72), holds (:78), ledger (:84), vendor-order subtotals (:94)', async () => {
     stubFetch('BZD');
     await mount();
-    expect(cardLines('Amount')).toEqual(['$1234.56 BZD', 'Platform wallet']);
-    expect(cardLines('Wallet holds')).toEqual(['$1000.50 — HELD', '$0.00 — RELEASED']);
-    expect(cardLines('Ledger references')).toEqual(['DEBIT $7777.00 — POSTED · tx wtx_1', 'CREDIT $0.09 — PENDING']);
+    expect(cardLines('Amount')).toEqual(['BZ$1234.56', 'Platform wallet']);
+    expect(cardLines('Wallet holds')).toEqual(['BZ$1000.50 — HELD', 'US$0.00 — RELEASED']);
+    expect(cardLines('Ledger references')).toEqual(['DEBIT BZ$7777.00 — POSTED · tx wtx_1', 'CREDIT BZ$0.09 — PENDING']);
     const vendorItems = Array.from(document.body.querySelectorAll('li'))
       .filter((li) => li.textContent?.includes('ORD-ABC-V'))
       .map((li) => li.textContent);
-    expect(vendorItems).toEqual(['Ambergris Grill · ORD-ABC-V1$6543.21', 'Tiny Stall · ORD-ABC-V2$0.05']);
+    expect(vendorItems).toEqual(['Ambergris Grill · ORD-ABC-V1BZ$6543.21', 'Tiny Stall · ORD-ABC-V2BZ$0.05']);
     // order.totalMinor (424242) is in the payload but never rendered here
     expect(document.body.textContent).not.toContain('4242.42');
   });
@@ -123,8 +123,8 @@ describe('payment detail money output today (bare "$")', () => {
   it('USD payment: Amount line is a bare "$" amount followed by the literal code "USD" (page.tsx:72)', async () => {
     stubFetch('USD');
     await mount();
-    expect(cardLines('Amount')[0]).toBe('$2500.00 USD');
+    expect(cardLines('Amount')[0]).toBe('US$2500.00');
     // USD hold row (:78) -- hold currency is ignored, still bare "$"
-    expect(cardLines('Wallet holds')).toEqual(['$1000.50 — HELD', '$0.00 — RELEASED']);
+    expect(cardLines('Wallet holds')).toEqual(['US$1000.50 — HELD', 'US$0.00 — RELEASED']);
   });
 });

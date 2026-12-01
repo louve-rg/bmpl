@@ -463,7 +463,7 @@ export default function ShipmentOpsPage() {
                 <p className="mt-2 break-words text-sm text-[color:var(--bmpl-text-muted)]">{s.explanation}</p>
               </div>
               <p className="shrink-0 text-lg font-bold tabular-nums text-[color:var(--bmpl-text)]">
-                ${(s.quotedTotalMinor / 100).toFixed(2)}
+                BZ${(s.quotedTotalMinor / 100).toFixed(2)}
               </p>
             </div>
 

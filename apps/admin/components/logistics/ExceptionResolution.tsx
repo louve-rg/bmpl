@@ -221,7 +221,7 @@ export function ExceptionResolution({
         {outcome.outcome === 'PREPARED' ? (
           <>
             Nothing is booked and nothing is charged yet. The customer will see this on their own shipment page and must confirm
-            before anything happens — currently priced at ${(outcome.totalMinor / 100).toFixed(2)}.
+            before anything happens — currently priced at BZ${(outcome.totalMinor / 100).toFixed(2)}.
           </>
         ) : (
           <>{outcome.reason} Nothing was charged. An operator will need to handle this manually.</>
@@ -349,7 +349,7 @@ export function ExceptionResolution({
           {priced ? (
             <p className="text-sm text-[color:var(--bmpl-text-muted)]">
               This is a new transport service at BML&apos;s normal configured pricing:{' '}
-              <span className="font-semibold tabular-nums">${((preview.totalMinor ?? 0) / 100).toFixed(2)}</span>.
+              <span className="font-semibold tabular-nums">BZ${((preview.totalMinor ?? 0) / 100).toFixed(2)}</span>.
               {action === 'REROUTE' &&
                 (preview.legCostsMoreThanOriginal
                   ? ' This costs more than what the customer already paid.'

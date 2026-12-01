@@ -177,11 +177,11 @@ describe('settlements money (characterization)', () => {
   it('reconciliation tiles: NO currency passed -> always bare $, negative prints "$-"', async () => {
     stubFetch('BZD', []);
     await mount();
-    expect(after('Global ledger net')).toBe('$-1234.56');
-    expect(after('Escrow balance')).toBe('$0.05');
-    expect(after('Platform revenue')).toBe('$0.00');
-    expect(after('Pending vendor liability')).toBe('$2500.00');
-    expect(after('Pending driver liability')).toBe('$7.77');
+    expect(after('Global ledger net')).toBe('BZ$-1234.56');
+    expect(after('Escrow balance')).toBe('BZ$0.05');
+    expect(after('Platform revenue')).toBe('BZ$0.00');
+    expect(after('Pending vendor liability')).toBe('BZ$2500.00');
+    expect(after('Pending driver liability')).toBe('BZ$7.77');
   });
 
   it("accounts: balance uses the account's own currency (BZD bare $, USD US$)", async () => {
@@ -189,11 +189,11 @@ describe('settlements money (characterization)', () => {
     await mount();
     const sec = section('Internal system accounts');
     const balances = Array.from(sec.querySelectorAll('p.text-2xl')).map((p) => p.textContent);
-    expect(balances).toEqual(['$1234.56', 'US$0.05']);
+    expect(balances).toEqual(['BZ$1234.56', 'US$0.05']);
   });
 
   it.each([
-    ['BZD' as Cur, '$'],
+    ['BZD' as Cur, 'BZ$'],
     ['USD' as Cur, 'US$'],
   ])('everything keyed on a %s row prints with prefix %s', async (cur, p) => {
     stubFetch(cur, ['settlements.manage']);

@@ -65,7 +65,7 @@ export default function AdminWalletPage() {
             {accounts.map((a) => (
               <Card key={a.id} className="p-4">
                 <p className="text-xs font-semibold uppercase tracking-wide text-[color:var(--bmpl-text-muted)]">{a.type.replace(/_/g, ' ')}</p>
-                <p className="mt-1.5 text-xl font-bold text-[color:var(--bmpl-text)]">{money(a.cachedBalanceMinor)} <span className="text-xs font-normal text-[color:var(--bmpl-text-faint)]">{a.currency}</span></p>
+                <p className="mt-1.5 text-xl font-bold text-[color:var(--bmpl-text)]">{money(a.cachedBalanceMinor, a.currency)} <span className="text-xs font-normal text-[color:var(--bmpl-text-faint)]">{a.currency}</span></p>
                 <div className="mt-2">
                   <StatusBadge status={a.status} />
                 </div>
@@ -104,7 +104,7 @@ export default function AdminWalletPage() {
                       <td className="px-4 py-3"><p className="font-medium text-belize-navy">{t.type.replace(/_/g, ' ')}</p><p className="text-xs text-[color:var(--bmpl-text-muted-strong)]">{t.reference}</p></td>
                       <td className="px-4 py-3 text-slate-600">
                         {t.entries.map((e, i) => (
-                          <span key={i} className="mr-2 inline-block">{e.direction === 'DEBIT' ? '−' : '+'}{money(e.amountMinor)} {e.isCustomer ? 'customer' : e.accountType.replace(/_/g, ' ')}</span>
+                          <span key={i} className="mr-2 inline-block">{e.direction === 'DEBIT' ? '−' : '+'}{money(e.amountMinor, t.currency)} {e.isCustomer ? 'customer' : e.accountType.replace(/_/g, ' ')}</span>
                         ))}
                       </td>
                       <td className="px-4 py-3"><StatusBadge status={t.status} /></td>

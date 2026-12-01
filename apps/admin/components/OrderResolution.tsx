@@ -5,6 +5,7 @@ import { api } from '../lib/api';
 import type { ApiError } from '../lib/api';
 import { Alert, Badge, Button, Card, Field, Textarea } from './ui';
 import { StatusBadge } from './StatusBadge';
+import { money } from '../lib/money';
 import { moneyEffect, reasonError, returnedAmountSentence, REASON_MAX, type OrderPayment, type OrderResolutionState } from '../lib/order-resolution';
 
 /**
@@ -29,6 +30,7 @@ export function OrderResolution({
   canManage,
   resolution,
   payment,
+  currency,
   reservationsReleasedAt,
   vendorReservations,
   onResolved,
@@ -38,6 +40,8 @@ export function OrderResolution({
   canManage: boolean;
   resolution: OrderResolutionState;
   payment: OrderPayment | null;
+  /** The order's own currency: the payment/hold payloads here carry none. */
+  currency: string;
   reservationsReleasedAt: string | null;
   vendorReservations: VendorReservation[];
   onResolved: () => Promise<void> | void;
@@ -74,8 +78,8 @@ export function OrderResolution({
         already
           ? 'Nothing changed: this had already been done.'
           : kind === 'cancel'
-            ? ['Order cancelled. Its vendor orders are cancelled and stock is back on the shelf.', returnedAmountSentence(res?.escrowReturnedMinor), 'The details are updated.'].filter(Boolean).join(' ')
-            : ['Reservations released: stock is back on the shelf and the payment hold is released.', returnedAmountSentence(res?.escrowReturnedMinor), 'The order itself is NOT cancelled; it is still open.'].filter(Boolean).join(' '),
+            ? ['Order cancelled. Its vendor orders are cancelled and stock is back on the shelf.', returnedAmountSentence(res?.escrowReturnedMinor, currency), 'The details are updated.'].filter(Boolean).join(' ')
+            : ['Reservations released: stock is back on the shelf and the payment hold is released.', returnedAmountSentence(res?.escrowReturnedMinor, currency), 'The order itself is NOT cancelled; it is still open.'].filter(Boolean).join(' '),
       );
       setOpen(null);
       setReason('');
@@ -122,7 +126,7 @@ export function OrderResolution({
               <>
                 <span>{payment.paymentNumber}</span>
                 <StatusBadge status={payment.status} />
-                <span>${(payment.amountMinor / 100).toFixed(2)}</span>
+                <span>{money(payment.amountMinor, currency)}</span>
                 {payment.holds.map((h) => (
                   <span key={h.id} className="inline-flex items-center gap-1">
                     hold <StatusBadge status={h.status} />
@@ -154,7 +158,7 @@ export function OrderResolution({
               title="Cancel this order"
               available={resolution.canCancel}
               unavailableReason={resolution.cannotCancelReason}
-              before={`Ends the whole order: every vendor order is cancelled, any delivery not yet picked up is cancelled, stock returns to the shelf and the payment is cancelled. ${moneyEffect(payment)} This cannot be undone.`}
+              before={`Ends the whole order: every vendor order is cancelled, any delivery not yet picked up is cancelled, stock returns to the shelf and the payment is cancelled. ${moneyEffect(payment, currency)} This cannot be undone.`}
               confirmLabel="Cancel the order"
               destructive
               open={open === 'cancel'}
@@ -171,7 +175,7 @@ export function OrderResolution({
               title="Release reservations only"
               available={resolution.canRelease}
               unavailableReason={resolution.cannotReleaseReason}
-              before={`Returns stock to the shelf and releases the payment hold. It does NOT cancel the order: the order and its vendor orders stay open, now without stock or payment behind them. Use Cancel to end the order. ${moneyEffect(payment)}`}
+              before={`Returns stock to the shelf and releases the payment hold. It does NOT cancel the order: the order and its vendor orders stay open, now without stock or payment behind them. Use Cancel to end the order. ${moneyEffect(payment, currency)}`}
               confirmLabel="Release reservations"
               open={open === 'release'}
               onToggle={() => choose('release')}

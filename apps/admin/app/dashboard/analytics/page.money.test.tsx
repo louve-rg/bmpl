@@ -45,13 +45,13 @@ const SALES = {
 // total gross = 123461 -> $1234.61 ; peak = 123456 -> $1234.56
 
 const TOP_PRODUCTS = [
-  { productId: 'p1', title: 'Conch Fritters', unitsSold: 4, revenueMinor: 777700 }, // $7777.00
-  { productId: 'p2', title: 'Free Sample', unitsSold: 1, revenueMinor: 0 }, // $0.00
+  { productId: 'p1', title: 'Conch Fritters', unitsSold: 4, revenueMinor: 777700 }, // BZ$7777.00
+  { productId: 'p2', title: 'Free Sample', unitsSold: 1, revenueMinor: 0 }, // BZ$0.00
 ];
 
 const TOP_VENDORS = [
-  { vendorProfileId: 'v1', businessName: 'Ambergris Grill', orders: 5, revenueMinor: 654321 }, // $6543.21
-  { vendorProfileId: 'v2', businessName: 'Tiny Stall', orders: 1, revenueMinor: 9 }, // $0.09
+  { vendorProfileId: 'v1', businessName: 'Ambergris Grill', orders: 5, revenueMinor: 654321 }, // BZ$6543.21
+  { vendorProfileId: 'v2', businessName: 'Tiny Stall', orders: 1, revenueMinor: 9 }, // BZ$0.09
 ];
 
 let root: Root | null = null;
@@ -121,19 +121,19 @@ describe('analytics page money output today (bare "$")', () => {
   it('KPI cards: GMV (page.tsx:160), Platform revenue (:161), Avg order value (:163)', async () => {
     stubFetch(SALES);
     await mount();
-    expect(kpi('GMV')).toBe('$1234.56');
-    expect(kpi('Platform revenue')).toBe('$2500.00');
-    expect(kpi('Avg order value')).toBe('$0.05');
+    expect(kpi('GMV')).toBe('BZ$1234.56');
+    expect(kpi('Platform revenue')).toBe('BZ$2500.00');
+    expect(kpi('Avg order value')).toBe('BZ$0.05');
   });
 
   it('sales chart: header Total gross (:281) and the chart aria-label summary (:275)', async () => {
     stubFetch(SALES);
     await mount();
     const totalGross = Array.from(document.body.querySelectorAll('span')).find((s) => s.textContent?.startsWith('Total gross'));
-    expect(totalGross?.textContent).toBe('Total gross $1234.61');
+    expect(totalGross?.textContent).toBe('Total gross BZ$1234.61');
     const chart = document.body.querySelector('[role="img"]');
     expect(chart?.getAttribute('aria-label')).toBe(
-      'Daily gross sales from Nov 1 to Nov 3. Total $1234.61 across 4 orders. Peak day $1234.56.',
+      'Daily gross sales from Nov 1 to Nov 3. Total BZ$1234.61 across 4 orders. Peak day BZ$1234.56.',
     );
   });
 
@@ -142,7 +142,7 @@ describe('analytics page money output today (bare "$")', () => {
     await mount();
     const bars = Array.from(document.body.querySelectorAll('.flex.h-56.items-end > div')) as HTMLElement[];
     expect(bars).toHaveLength(3);
-    const expected = ['$1234.56', '$0.00', '$0.05'];
+    const expected = ['BZ$1234.56', 'BZ$0.00', 'BZ$0.05'];
     for (let i = 0; i < bars.length; i++) {
       await act(async () => {
         bars[i]!.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: null }));
@@ -161,7 +161,7 @@ describe('analytics page money output today (bare "$")', () => {
     stubFetch({ days: 30, series: [{ date: '2026-11-01', orders: 0, grossMinor: 0 }, { date: '2026-11-02', orders: 0, grossMinor: 0 }] });
     await mount();
     const totalGross = Array.from(document.body.querySelectorAll('span')).find((s) => s.textContent?.startsWith('Total gross'));
-    expect(totalGross?.textContent).toBe('Total gross $0.00');
+    expect(totalGross?.textContent).toBe('Total gross BZ$0.00');
     expect(document.body.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('No sales in this period across 2 days.');
   });
 
@@ -169,8 +169,8 @@ describe('analytics page money output today (bare "$")', () => {
     stubFetch(SALES);
     await mount();
     expect(sectionRows('Top products')).toEqual([
-      ['Conch Fritters', '4', '$7777.00'],
-      ['Free Sample', '1', '$0.00'],
+      ['Conch Fritters', '4', 'BZ$7777.00'],
+      ['Free Sample', '1', 'BZ$0.00'],
     ]);
   });
 
@@ -178,8 +178,8 @@ describe('analytics page money output today (bare "$")', () => {
     stubFetch(SALES);
     await mount();
     expect(sectionRows('Top vendors')).toEqual([
-      ['Ambergris Grill', '5', '$6543.21'],
-      ['Tiny Stall', '1', '$0.09'],
+      ['Ambergris Grill', '5', 'BZ$6543.21'],
+      ['Tiny Stall', '1', 'BZ$0.09'],
     ]);
   });
 });

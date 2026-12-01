@@ -75,9 +75,9 @@ describe('dispatch list: Fee column money output (characterization)', () => {
       feeByOrder[order] = cells[5]!.textContent!;
     });
     expect(feeByOrder).toEqual({
-      'ORD-1': '$1234.56',
-      'ORD-2': '$0.05',
-      'ORD-3': '$0.00',
+      'ORD-1': 'BZ$1234.56',
+      'ORD-2': 'BZ$0.05',
+      'ORD-3': 'BZ$0.00',
       'ORD-4': '—',
     });
   });

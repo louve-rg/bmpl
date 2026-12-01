@@ -44,9 +44,9 @@ const vehicle = (over: Partial<AssignedVehicle> = {}): AssignedVehicle => ({
 
 describe('money', () => {
   it('renders minor units as dollars with two decimals', () => {
-    expect(money(1000)).toBe('$10.00');
-    expect(money(1)).toBe('$0.01');
-    expect(money(0)).toBe('$0.00');
+    expect(money(1000)).toBe('BZ$10.00');
+    expect(money(1)).toBe('BZ$0.01');
+    expect(money(0)).toBe('BZ$0.00');
   });
 
   it('shows an em dash rather than $0.00 when there is no amount at all', () => {

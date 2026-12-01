@@ -88,10 +88,10 @@ describe('orders list money output today (bare "$")', () => {
       total: tr.querySelectorAll('td')[4]!.textContent,
     }));
     expect(totals).toEqual([
-      { order: 'ORD-001', total: '$1234.56' },
-      { order: 'ORD-002', total: '$0.05' },
-      { order: 'ORD-003', total: '$0.00' },
-      { order: 'ORD-004', total: '$2500.00' }, // currency 'USD' -> still bare "$", no US$
+      { order: 'ORD-001', total: 'BZ$1234.56' },
+      { order: 'ORD-002', total: 'BZ$0.05' },
+      { order: 'ORD-003', total: 'BZ$0.00' },
+      { order: 'ORD-004', total: 'US$2500.00' }, // currency 'USD' -> still bare "$", no US$
     ]);
   });
 });

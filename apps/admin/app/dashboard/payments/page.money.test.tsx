@@ -95,10 +95,10 @@ describe('payments list money output today (bare "$")', () => {
       amount: tr.querySelectorAll('td')[3]!.textContent,
     }));
     expect(amounts).toEqual([
-      { payment: 'PAY-001', amount: '$1234.56' },
-      { payment: 'PAY-002', amount: '$0.05' },
-      { payment: 'PAY-003', amount: '$0.00' },
-      { payment: 'PAY-004', amount: '$2500.00' }, // currency 'USD' -> still bare "$"
+      { payment: 'PAY-001', amount: 'BZ$1234.56' },
+      { payment: 'PAY-002', amount: 'BZ$0.05' },
+      { payment: 'PAY-003', amount: 'BZ$0.00' },
+      { payment: 'PAY-004', amount: 'US$2500.00' }, // currency 'USD' -> still bare "$"
     ]);
     // hold amounts (987654 -> $9876.54) are never rendered on the list
     expect(document.body.textContent).not.toContain('9876.54');

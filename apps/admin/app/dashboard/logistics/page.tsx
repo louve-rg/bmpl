@@ -9,7 +9,7 @@ import { legNeedsCarrier, legState, manualAssignmentIsStale, MANUAL_ASSIGNMENT_S
 import { LegAssignModal } from '../../../components/logistics/LegAssignModal';
 import { relativeTime } from '../../../lib/notifications';
 import { Alert, Badge, Button, Card, EmptyState, Field, LoadingRow, PageHeader, Select } from '../../../components/ui';
-import { money } from '../../../lib/money';
+import { bzd as money } from '../../../lib/money';
 
 /**
  * The logistics operations board.

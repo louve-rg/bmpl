@@ -82,9 +82,9 @@ describe('ExceptionResolution — priced path, now PREPARES rather than charges 
 
     await clickAndFlush(findButton(el, 'Return to sender')!);
     expect(apiPost).toHaveBeenCalledWith('/admin/logistics/legs/leg_1/return-quote');
-    expect(el.textContent).toContain('$45.00');
+    expect(el.textContent).toContain('BZ$45.00');
 
-    const confirmBtn = findButton(el, 'Prepare return — $45.00');
+    const confirmBtn = findButton(el, 'Prepare return — BZ$45.00');
     expect(confirmBtn).toBeTruthy();
     expect(confirmBtn!.hasAttribute('disabled')).toBe(true); // no note yet
 
@@ -92,7 +92,7 @@ describe('ExceptionResolution — priced path, now PREPARES rather than charges 
     setValue(textarea, 'Customer refused delivery three times.');
 
     apiPost.mockResolvedValueOnce({ outcome: 'PREPARED', totalMinor: 4500 });
-    await clickAndFlush(findButton(el, 'Prepare return — $45.00')!);
+    await clickAndFlush(findButton(el, 'Prepare return — BZ$45.00')!);
 
     expect(apiPost).toHaveBeenCalledWith('/admin/logistics/legs/leg_1/return-to-sender', { note: 'Customer refused delivery three times.' });
     expect(el.textContent).toContain('Prepared — waiting on the customer');
@@ -123,13 +123,13 @@ describe('ExceptionResolution — every priced reroute prepares the same way, no
       '/admin/logistics/legs/leg_1/reroute-quote',
       expect.objectContaining({ destination: expect.objectContaining({ city: 'Belmopan', district: 'CAYO', name: 'Jane Doe' }) }),
     );
-    expect(el.textContent).toContain('$12.00');
+    expect(el.textContent).toContain('BZ$12.00');
     expect(el.textContent).toContain('does not cost more than what the customer already paid');
 
-    const label = 'Prepare reroute — $12.00';
+    const label = 'Prepare reroute — BZ$12.00';
     const confirmBtn = findButton(el, label);
     expect(confirmBtn).toBeTruthy();
-    expect(el.textContent).not.toMatch(/charge \$12\.00/i);
+    expect(el.textContent).not.toMatch(/charge BZ\$12\.00/i);
 
     const textarea = el.querySelector('textarea')!;
     setValue(textarea, 'Recipient moved to a new address.');
@@ -154,7 +154,7 @@ describe('ExceptionResolution — every priced reroute prepares the same way, no
     await clickAndFlush(findButton(el, 'Get price')!);
 
     expect(el.textContent).toContain('costs more than what the customer already paid');
-    expect(findButton(el, 'Prepare reroute — $32.00')).toBeTruthy();
+    expect(findButton(el, 'Prepare reroute — BZ$32.00')).toBeTruthy();
   });
 });
 
@@ -197,8 +197,8 @@ describe('ExceptionResolution — permission split (operate can preview, only ma
     const el = mount(false);
 
     await clickAndFlush(findButton(el, 'Return to sender')!);
-    expect(el.textContent).toContain('$45.00');
-    expect(findButton(el, 'Prepare return — $45.00')).toBeNull();
+    expect(el.textContent).toContain('BZ$45.00');
+    expect(findButton(el, 'Prepare return — BZ$45.00')).toBeNull();
     expect(el.textContent).toContain('needs the stronger logistics-manage permission');
   });
 });

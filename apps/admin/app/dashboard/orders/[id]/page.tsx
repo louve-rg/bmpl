@@ -182,6 +182,7 @@ export default function AdminOrderDetailPage() {
           canManage={canManage}
           resolution={order.resolution}
           payment={order.payment ?? null}
+          currency={order.currency}
           reservationsReleasedAt={order.reservationsReleasedAt ?? null}
           vendorReservations={order.vendorOrders.flatMap((v) => (v.reservation ? [{ vendorName: v.vendor.businessName, orderNumber: v.orderNumber, reservation: v.reservation }] : []))}
           onResolved={load}
@@ -257,8 +258,8 @@ export default function AdminOrderDetailPage() {
                     <tr key={i} className="border-t border-slate-100 first:border-t-0">
                       <td className="px-4 py-2">{it.productTitle}{it.variantTitle ? ` · ${it.variantTitle}` : ''}</td>
                       <td className="px-4 py-2 text-[color:var(--bmpl-text-muted)]">{it.sku ?? '—'}</td>
-                      <td className="px-4 py-2 text-[color:var(--bmpl-text-muted)]">{money(it.unitPriceMinor)} × {it.quantity}</td>
-                      <td className="px-4 py-2 text-right font-semibold text-[color:var(--bmpl-text)]">{money(it.subtotalMinor)}</td>
+                      <td className="px-4 py-2 text-[color:var(--bmpl-text-muted)]">{money(it.unitPriceMinor, order.currency)} × {it.quantity}</td>
+                      <td className="px-4 py-2 text-right font-semibold text-[color:var(--bmpl-text)]">{money(it.subtotalMinor, order.currency)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -268,7 +269,7 @@ export default function AdminOrderDetailPage() {
               <div className="space-y-1 border-t border-slate-100 px-4 py-2.5 text-xs text-[color:var(--bmpl-text-muted)]">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="font-semibold text-[color:var(--bmpl-text-muted)]">Delivery:</span>
-                  <span>{vo.delivery.freeApplied ? 'Free delivery' : money(vo.delivery.feeMinor)}</span>
+                  <span>{vo.delivery.freeApplied ? 'Free delivery' : money(vo.delivery.feeMinor, order.currency)}</span>
                   {vo.delivery.estimate && (
                     <span className="text-[color:var(--bmpl-text-muted)]">
                       · {vo.delivery.estimate.label ?? `${vo.delivery.estimate.minHours}–${vo.delivery.estimate.maxHours} h`}
@@ -286,12 +287,12 @@ export default function AdminOrderDetailPage() {
 
       <div className="mt-4 flex justify-end">
         <Card className="w-full max-w-xs p-4 text-sm">
-          <div className="flex justify-between text-[color:var(--bmpl-text-muted)]"><span>Subtotal</span><span>{money(order.subtotalMinor)}</span></div>
+          <div className="flex justify-between text-[color:var(--bmpl-text-muted)]"><span>Subtotal</span><span>{money(order.subtotalMinor, order.currency)}</span></div>
           <div className="flex justify-between text-[color:var(--bmpl-text-muted)]">
             <span>Delivery</span>
-            <span>{order.vendorOrders.some((vo) => vo.deliveryMethod === 'DELIVERY') ? (order.deliveryFeeMinor === 0 ? 'Free' : money(order.deliveryFeeMinor)) : '—'}</span>
+            <span>{order.vendorOrders.some((vo) => vo.deliveryMethod === 'DELIVERY') ? (order.deliveryFeeMinor === 0 ? 'Free' : money(order.deliveryFeeMinor, order.currency)) : '—'}</span>
           </div>
-          <div className="mt-1 flex justify-between border-t border-slate-100 pt-2 text-base"><span className="font-semibold text-[color:var(--bmpl-text)]">Total</span><span className="font-bold text-[color:var(--bmpl-text)]">{money(order.totalMinor)} {order.currency}</span></div>
+          <div className="mt-1 flex justify-between border-t border-slate-100 pt-2 text-base"><span className="font-semibold text-[color:var(--bmpl-text)]">Total</span><span className="font-bold text-[color:var(--bmpl-text)]">{money(order.totalMinor, order.currency)}</span></div>
         </Card>
       </div>
 
