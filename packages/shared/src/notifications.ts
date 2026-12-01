@@ -37,6 +37,21 @@ export const NOTIFICATION_CATEGORIES = [
 ] as const;
 export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
 
+/**
+ * Categories a user's stored preference can never suppress in-app delivery
+ * for — a security event, an account state change, a staff operational
+ * alert, or a money event are not things a person can discover by browsing,
+ * and must not be silenceable. Enforced in exactly one place
+ * (`NotificationsService.notifyUsers`) so it can't drift from a condition
+ * re-derived at a call site.
+ */
+export const NEVER_SUPPRESSED_CATEGORIES: readonly NotificationCategory[] = [
+  'SECURITY',
+  'ACCOUNT',
+  'ADMIN_ALERT',
+  'PAYMENT',
+];
+
 /** Human labels for the notification center filter chips. */
 export const NOTIFICATION_CATEGORY_LABELS: Record<NotificationCategory, string> = {
   ORDER: 'Orders',
