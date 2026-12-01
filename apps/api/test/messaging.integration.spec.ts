@@ -184,6 +184,95 @@ describe('getConversation returns the NEWEST 500 messages, not the oldest', () =
   });
 });
 
+describe('MDF-1653: cursor paging past the 500 cap', () => {
+  it('pages all the way back through a thread past the cap, every message exactly once', async () => {
+    const vendor = await makeVendor();
+    const order = await makeDeliveryOrder(vendor);
+    const conv = (await post(order.customerCookies, `conversations/vendor-order/${order.vendorOrderId}`)).body;
+    const total = 1200;
+    const base = Date.now() + 5_000;
+    await ctx.prisma.message.createMany({
+      data: Array.from({ length: total }, (_, i) => ({
+        conversationId: conv.id,
+        senderId: order.customerId,
+        type: 'USER' as const,
+        body: `cur-${i}`,
+        createdAt: new Date(base + i * 1000),
+      })),
+    });
+    // The default (cursor-less) call must be untouched: still the newest 500, ascending,
+    // but now carries nextCursor since this thread is past the cap.
+    const first = await get(order.customerCookies, `conversations/${conv.id}`);
+    expect(first.status).toBe(200);
+    expect(first.body.messages).toHaveLength(500);
+    expect(first.body.messages[499].body).toBe('cur-1199');
+    expect(typeof first.body.nextCursor).toBe('string');
+
+    const collected: string[] = first.body.messages.map((m: { body: string }) => m.body);
+    let cursor: string | null = first.body.nextCursor;
+    let pages = 1;
+    while (cursor) {
+      const res = await get(order.customerCookies, `conversations/${conv.id}?cursor=${encodeURIComponent(cursor)}`);
+      expect(res.status).toBe(200);
+      const bodies: string[] = res.body.messages.map((m: { body: string }) => m.body);
+      // every older page must end immediately before the next-newer page begins
+      expect(bodies[bodies.length - 1]).not.toBe(collected[0]);
+      collected.unshift(...bodies);
+      cursor = res.body.nextCursor ?? null;
+      pages += 1;
+      expect(pages).toBeLessThan(10); // guard against an infinite loop if nextCursor never terminates
+    }
+    // every inserted message, plus the one auto "Conversation started" SYSTEM message, exactly once
+    expect(collected).toHaveLength(total + 1);
+    expect(new Set(collected).size).toBe(collected.length);
+    for (let i = 0; i < total; i++) expect(collected).toContain(`cur-${i}`);
+    // the whole reconstructed thread is in strict chronological order
+    expect(collected[0]).not.toBe('cur-0'); // oldest row is the SYSTEM message, not cur-0
+    expect(collected[1]).toBe('cur-0');
+    expect(collected[collected.length - 1]).toBe('cur-1199');
+  });
+
+  it('a tied createdAt straddling a page boundary is neither skipped nor repeated', async () => {
+    const vendor = await makeVendor();
+    const order = await makeDeliveryOrder(vendor);
+    const conv = (await post(order.customerCookies, `conversations/vendor-order/${order.vendorOrderId}`)).body;
+    const base = Date.now() + 5_000;
+    // 6 distinct timestamps, each shared by exactly 2 messages — with limit=5 below, the
+    // boundary between page 1 and page 2 is forced to land INSIDE one of the tied pairs.
+    await ctx.prisma.message.createMany({
+      data: Array.from({ length: 12 }, (_, i) => ({
+        conversationId: conv.id,
+        senderId: order.customerId,
+        type: 'USER' as const,
+        body: `tie-${i}`,
+        createdAt: new Date(base + Math.floor(i / 2) * 1000),
+      })),
+    });
+    const collected: string[] = [];
+    let cursor: string | null = null;
+    let pages = 0;
+    do {
+      const res = await get(order.customerCookies, `conversations/${conv.id}?limit=5${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+      expect(res.status).toBe(200);
+      collected.unshift(...res.body.messages.map((m: { body: string }) => m.body));
+      cursor = res.body.nextCursor ?? null;
+      pages += 1;
+      expect(pages).toBeLessThan(10);
+    } while (cursor);
+    expect(collected).toHaveLength(13); // 12 tied messages + the auto SYSTEM message
+    expect(new Set(collected).size).toBe(collected.length);
+    for (let i = 0; i < 12; i++) expect(collected).toContain(`tie-${i}`);
+  });
+
+  it('a malformed cursor is a 400, not a silent empty page', async () => {
+    const vendor = await makeVendor();
+    const order = await makeDeliveryOrder(vendor);
+    const conv = (await post(order.customerCookies, `conversations/vendor-order/${order.vendorOrderId}`)).body;
+    const res = await get(order.customerCookies, `conversations/${conv.id}?cursor=not-a-real-cursor`);
+    expect(res.status).toBe(400);
+  });
+});
+
 describe('delivery conversations + reassignment', () => {
   it('customer↔driver works; reassigned driver loses send but keeps read; new driver sends', async () => {
     const vendor = await makeVendor();

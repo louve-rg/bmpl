@@ -62,6 +62,30 @@ const MESSAGE_INCLUDE = {
 } satisfies Prisma.MessageInclude;
 type MessageRow = Prisma.MessageGetPayload<{ include: typeof MESSAGE_INCLUDE }>;
 
+const MESSAGE_PAGE_SIZE = 500;
+
+/**
+ * Opaque pagination cursor for a thread's message list. Keyed on the
+ * (createdAt, id) pair of the oldest message already returned, never on
+ * createdAt alone — two messages can share a timestamp (same millisecond
+ * insert), and a cursor that can't break that tie would skip or repeat a
+ * message at the page boundary. `id` (cuid) is unique, so the pair is a
+ * strict total order with no ties possible.
+ */
+function encodeMessageCursor(m: { createdAt: Date; id: string }): string {
+  return Buffer.from(`${m.createdAt.toISOString()}|${m.id}`, 'utf8').toString('base64url');
+}
+
+function decodeMessageCursor(cursor: string): { createdAt: Date; id: string } {
+  const raw = Buffer.from(cursor, 'base64url').toString('utf8');
+  const sep = raw.indexOf('|');
+  const iso = sep >= 0 ? raw.slice(0, sep) : '';
+  const id = sep >= 0 ? raw.slice(sep + 1) : '';
+  const createdAt = new Date(iso);
+  if (!id || Number.isNaN(createdAt.getTime())) throw new BadRequestException('Invalid cursor.');
+  return { createdAt, id };
+}
+
 /**
  * Scoped, context-bound conversations (M17). No arbitrary user-to-user chat: every
  * conversation is tied to a vendor-order, a delivery, or a support case, and access
@@ -649,15 +673,36 @@ export class MessagingService {
     );
   }
 
-  async getConversation(actor: Actor, conversationId: string) {
+  /**
+   * `opts.cursor`, when passed, pages strictly backward from the oldest
+   * message of a previous call (go-older paging) — the default, cursor-less
+   * call is untouched: same 500-newest window, same shape, `nextCursor`
+   * omitted entirely rather than sent as null. INTERNAL_NOTE filtering and
+   * the cursor range both live in the same `where`, combined by Prisma's
+   * implicit AND, so a non-support viewer pages through their own filtered
+   * view — a page is never short because a filtered-out note "used up" a
+   * cursor slot the viewer couldn't see anyway.
+   */
+  async getConversation(actor: Actor, conversationId: string, opts: { cursor?: string; limit?: number } = {}) {
     const ctx = await this.authorize(actor, conversationId);
     const showInternal = ctx.isSupport;
-    const latest = await this.prisma.message.findMany({
-      where: { conversationId, ...(showInternal ? {} : { type: { not: 'INTERNAL_NOTE' } }) },
-      orderBy: { createdAt: 'desc' },
+    const limit = Math.min(Math.max(opts.limit ?? MESSAGE_PAGE_SIZE, 1), MESSAGE_PAGE_SIZE);
+    const cursor = opts.cursor ? decodeMessageCursor(opts.cursor) : null;
+    const page = await this.prisma.message.findMany({
+      where: {
+        conversationId,
+        ...(showInternal ? {} : { type: { not: 'INTERNAL_NOTE' } }),
+        ...(cursor
+          ? { OR: [{ createdAt: { lt: cursor.createdAt } }, { createdAt: cursor.createdAt, id: { lt: cursor.id } }] }
+          : {}),
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       include: MESSAGE_INCLUDE,
-      take: 500,
+      take: limit + 1,
     });
+    const hasMore = page.length > limit;
+    const latest = page.slice(0, limit);
+    const oldest = latest[latest.length - 1];
     const messages = latest.reverse();
     const serialized = await Promise.all(messages.map((m) => this.serializeMessage(m, actor.userId)));
     return {
@@ -679,6 +724,7 @@ export class MessagingService {
         canSend: p.canSend,
       })),
       messages: serialized,
+      ...(hasMore && oldest ? { nextCursor: encodeMessageCursor(oldest) } : {}),
     };
   }
 

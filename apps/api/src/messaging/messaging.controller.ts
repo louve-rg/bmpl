@@ -68,8 +68,14 @@ export class MessagingController {
   }
 
   @Get(':id')
-  get(@CurrentUser() u: AuthContext, @Req() req: Request, @Param('id') id: string) {
-    return this.messaging.getConversation(this.actor(u, req), id);
+  get(
+    @CurrentUser() u: AuthContext,
+    @Req() req: Request,
+    @Param('id') id: string,
+    @Query('cursor') cursor?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.messaging.getConversation(this.actor(u, req), id, { cursor, limit: limit ? Number(limit) : undefined });
   }
 
   @StrictThrottle()
