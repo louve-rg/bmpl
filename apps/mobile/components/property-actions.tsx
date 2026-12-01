@@ -1,13 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'expo-router';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import type { PropertyReportReason } from '@bmpl/shared';
 import { Banner, Button, Card, colors } from './ui';
 import { mobileApi } from '../lib/api';
 import { errorMessage } from '../lib/http';
 import {
   ENQUIRY_TYPES,
   ENQUIRY_TYPE_LABELS,
+  REPORT_REASONS,
+  REPORT_REASON_LABELS,
   buildEnquiryBody,
+  buildReportBody,
+  reportProblem,
   buildViewingBody,
   enquiryProblem,
   seekerApi,
@@ -162,6 +167,70 @@ export function ViewingPanel({ listingId }: { listingId: string }) {
       <TextInput value={form.requestedTime} onChangeText={(requestedTime) => set({ requestedTime })} placeholder="Preferred time (optional)" accessibilityLabel="Preferred time" autoCapitalize="none" style={{ ...input, marginBottom: 8 }} />
       <TextInput value={form.message} onChangeText={(message) => set({ message })} multiline placeholder="Message (optional)" accessibilityLabel="Viewing message" style={{ ...input, minHeight: 60, textAlignVertical: 'top', marginBottom: 10 }} />
       <Button label="Request viewing" onPress={() => void send()} busy={busy} />
+    </Card>
+  );
+}
+
+/** Records the visit for "Recently viewed", as web's tracker does on the detail page. Silent on failure: it is a convenience. */
+export function RecentlyViewedTracker({ listingId }: { listingId: string }) {
+  useEffect(() => {
+    api.recordView(listingId).catch(() => {});
+  }, [listingId]);
+  return null;
+}
+
+/** "Report this listing", as web's ReportDialog: a reason, optional details. The server decides what happens next. */
+export function ReportPanel({ listingId }: { listingId: string }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState<PropertyReportReason>('SCAM');
+  const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState(false);
+  const sending = useRef(false);
+
+  async function send() {
+    if (sending.current) return;
+    const problem = reportProblem(note);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    sending.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.report(listingId, buildReportBody(reason, note));
+      setDone(true);
+      setOpen(false);
+    } catch (e) {
+      setError(errorMessage(e, 'Unable to submit your report.'));
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
+  }
+
+  if (done) return <Text style={{ color: colors.muted, marginTop: 12 }}>Thanks — this report was submitted for review.</Text>;
+  if (!open) return <View style={{ marginTop: 12 }}><Button label="Report this listing" variant="secondary" onPress={() => setOpen(true)} /></View>;
+  return (
+    <Card>
+      <Text style={{ color: colors.text, fontWeight: '700', marginBottom: 4 }}>Report this listing</Text>
+      {error ? <Banner tone="error">{error}</Banner> : null}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginVertical: 6 }}>
+        {REPORT_REASONS.map((r) => {
+          const on = r === reason;
+          return (
+            <Pressable key={r} onPress={() => setReason(r)} accessibilityRole="button" accessibilityLabel={`Reason: ${REPORT_REASON_LABELS[r]}`} accessibilityState={{ selected: on }}
+              style={{ paddingHorizontal: 14, minHeight: 36, justifyContent: 'center', borderRadius: 20, marginRight: 8, backgroundColor: on ? colors.brand : colors.bg }}>
+              <Text style={{ color: on ? '#fff' : colors.text, fontWeight: '600' }}>{REPORT_REASON_LABELS[r]}</Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+      <TextInput value={note} onChangeText={setNote} multiline placeholder="Details (optional)" accessibilityLabel="Report details" style={{ ...input, minHeight: 60, textAlignVertical: 'top', marginBottom: 10 }} />
+      <Button label="Submit report" onPress={() => void send()} busy={busy} />
+      <View style={{ marginTop: 8 }}><Button label="Cancel" variant="secondary" onPress={() => setOpen(false)} /></View>
     </Card>
   );
 }

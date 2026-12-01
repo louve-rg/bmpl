@@ -1,12 +1,14 @@
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { SessionGuard } from '../components/session-guard';
 import { AuthProvider } from '../lib/auth-context';
 
 export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <AuthProvider>
+        <SessionGuard />
         <StatusBar style="light" />
         <Stack screenOptions={{ headerStyle: { backgroundColor: '#1e40af' }, headerTintColor: '#fff' }}>
           <Stack.Screen name="index" options={{ headerShown: false }} />
@@ -22,6 +24,9 @@ export default function RootLayout() {
           <Stack.Screen name="property-seeker/enquiries/[id]" options={{ title: 'Inquiry' }} />
           <Stack.Screen name="property-seeker/viewings/index" options={{ title: 'My viewings' }} />
           <Stack.Screen name="property-seeker/viewings/[id]" options={{ title: 'Viewing' }} />
+          <Stack.Screen name="property-seeker/saved-searches" options={{ title: 'Saved searches' }} />
+          <Stack.Screen name="property-seeker/recent" options={{ title: 'Recently viewed' }} />
+          <Stack.Screen name="property-seeker/search" options={{ title: 'Saved search' }} />
         </Stack>
       </AuthProvider>
     </SafeAreaProvider>

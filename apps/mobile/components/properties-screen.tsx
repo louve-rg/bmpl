@@ -3,6 +3,7 @@ import { useRouter } from 'expo-router';
 import { FlatList, Image, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { DISTRICTS, DISTRICT_LABELS, LISTING_PURPOSES, PROPERTY_TYPES, type District, type ListingPurpose, type PropertyType } from '@bmpl/shared';
 import { AsyncView, Button, Card, colors, LoadingState } from './ui';
+import { SaveSearchPanel } from './save-search-panel';
 import { mobileApi } from '../lib/api';
 import {
   appendProperties,
@@ -72,17 +73,17 @@ function PropertyRow({ p, onPress }: { p: PropertyCard; onPress: () => void }) {
  * (GET /properties); this screen never filters, ranks or values what came back, and
  * shows each price in the listing's own currency, never converted.
  */
-export function PropertiesScreen() {
+export function PropertiesScreen({ initial }: { initial?: PropertyFilters } = {}) {
   const router = useRouter();
-  const [text, setText] = useState('');
-  const [q, setQ] = useState('');
-  const [purpose, setPurpose] = useState<ListingPurpose | undefined>();
-  const [propertyType, setPropertyType] = useState<PropertyType | undefined>();
-  const [district, setDistrict] = useState<District | undefined>();
-  const [bedrooms, setBedrooms] = useState('');
-  const [priceMin, setPriceMin] = useState('');
-  const [priceMax, setPriceMax] = useState('');
-  const [currency, setCurrency] = useState<'BZD' | 'USD'>('BZD');
+  const [text, setText] = useState(initial?.q ?? '');
+  const [q, setQ] = useState(initial?.q ?? '');
+  const [purpose, setPurpose] = useState<ListingPurpose | undefined>(initial?.purpose);
+  const [propertyType, setPropertyType] = useState<PropertyType | undefined>(initial?.propertyType);
+  const [district, setDistrict] = useState<District | undefined>(initial?.district);
+  const [bedrooms, setBedrooms] = useState(initial?.bedrooms ?? '');
+  const [priceMin, setPriceMin] = useState(initial?.priceMin ?? '');
+  const [priceMax, setPriceMax] = useState(initial?.priceMax ?? '');
+  const [currency, setCurrency] = useState<'BZD' | 'USD'>(initial?.currency ?? 'BZD');
   const [paged, setPaged] = useState<PropertyPage | null>(null);
   const [error, setError] = useState<unknown | null>(null);
   const [loading, setLoading] = useState(true);
@@ -143,11 +144,15 @@ export function PropertiesScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
-      <ScrollView style={{ flexGrow: 0, maxHeight: 380, backgroundColor: '#fff' }} contentContainerStyle={{ padding: 12 }}>
+      <ScrollView style={{ flexGrow: 0, maxHeight: 440, backgroundColor: '#fff' }} contentContainerStyle={{ padding: 12 }}>
         <View style={{ flexDirection: 'row', marginBottom: 8 }}>
           <View style={{ flex: 1, marginRight: 6 }}><Button label="Saved" variant="secondary" onPress={() => router.push('/property-seeker/saved' as never)} /></View>
           <View style={{ flex: 1, marginRight: 6 }}><Button label="Inquiries" variant="secondary" onPress={() => router.push('/property-seeker/enquiries' as never)} /></View>
           <View style={{ flex: 1 }}><Button label="Viewings" variant="secondary" onPress={() => router.push('/property-seeker/viewings' as never)} /></View>
+        </View>
+        <View style={{ flexDirection: 'row', marginBottom: 8 }}>
+          <View style={{ flex: 1, marginRight: 6 }}><Button label="Saved searches" variant="secondary" onPress={() => router.push('/property-seeker/saved-searches' as never)} /></View>
+          <View style={{ flex: 1 }}><Button label="Recently viewed" variant="secondary" onPress={() => router.push('/property-seeker/recent' as never)} /></View>
         </View>
         <TextInput placeholder="Search properties" value={text} onChangeText={setText} autoCapitalize="none" returnKeyType="search" accessibilityLabel="Search properties" style={{ ...field, flex: 0 }} />
         <Chips label="Purpose" options={LISTING_PURPOSES} value={purpose} onChange={setPurpose} text={purposeLabel} />
@@ -160,6 +165,7 @@ export function PropertiesScreen() {
         {hasPrice ? <Chips label="Currency" options={['BZD', 'USD'] as const} value={currency} onChange={(c) => setCurrency(c ?? 'BZD')} text={(c) => (c === 'USD' ? 'US$' : 'BZ$')} /> : null}
         <TextInput placeholder="Bedrooms (minimum)" value={bedrooms} onChangeText={setBedrooms} keyboardType="numeric" accessibilityLabel="Minimum bedrooms" style={{ ...field, flex: 0, marginTop: 8 }} />
         {bad.length ? <Text accessibilityRole="alert" style={{ color: colors.errText, marginTop: 6 }}>Use plain numbers for price and bedrooms (no letters).</Text> : null}
+        {!bad.length ? <SaveSearchPanel filters={filters} /> : null}
       </ScrollView>
 
       <FlatList

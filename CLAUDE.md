@@ -66,7 +66,7 @@ pnpm 9 + Turborepo monorepo. Node 22–24 (`.nvmrc`). ~96k LOC TypeScript.
 | `apps/api` | NestJS 10. **The only thing that talks to the database.** | All persistence, all authorization, all money |
 | `apps/web` | Next.js 14 App Router. Customer, vendor, driver, employer, property-owner, agent | Public + role dashboards |
 | `apps/admin` | Next.js 14. Admin console | Moderation, ops, logistics config |
-| `apps/mobile` | Expo 51. **Skeleton only** (~400 LOC) | Not a current milestone |
+| `apps/mobile` | Expo 51 / expo-router. A real app, not a skeleton: sign-in and role switching, and four role sections (Shop, Driver, Belize Connect, Real Estate). Shop: browse, cart, checkout, orders and delivery tracking. Driver: shipment legs. Belize Connect: jobs, applications, seeker profile. Real Estate: browse, inquiries with replies, viewings, saved. Calls the API only; rules come from `@bmpl/shared`/`@bmpl/validation`. Verified in jsdom, not on a device | Customer, driver, job-seeker and property-seeker journeys on a phone |
 | `packages/database` | Prisma schema, migrations, seed | The schema |
 | `packages/shared` | Framework-free domain logic. **The route planner lives here** | Rules both sides must agree on |
 | `packages/validation` | Zod schemas imported by API *and* browser | Input rules |
