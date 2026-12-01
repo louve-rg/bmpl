@@ -35,5 +35,5 @@ export function useResource<T>(fetcher: () => Promise<T>, isEmpty: (data: T) => 
   }, [reload]);
 
   const resolved: ResolvedView = resolveView({ data, error, loading }, isEmpty);
-  return { data, loading, reload, ...resolved };
+  return { data, error, loading, reload, ...resolved };
 }
