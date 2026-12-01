@@ -104,12 +104,13 @@ describe('property detail', () => {
     expect(screen.getByText('Call 6001234')).toBeTruthy();
   });
 
-  it('with no agent contact it says so, and says what is not in the app yet', async () => {
+  it('with no agent contact it says so, and still offers the in-app actions', async () => {
     params = { slug: 'x' };
     routes['/properties/x'] = detail({ agent: null });
     render(<PropertyDetailScreen />);
     expect(await screen.findByText('This listing shows no agent contact.')).toBeTruthy();
-    expect(screen.getByText(/enquiry, saving a property and requesting a viewing are not in the app yet/)).toBeTruthy();
+    expect(screen.getByText('Send an enquiry')).toBeTruthy();
+    expect(screen.getByText('Request a viewing')).toBeTruthy();
   });
 
   it('a listing that is not open says its status', async () => {

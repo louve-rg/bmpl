@@ -1,6 +1,7 @@
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { Image, Linking, ScrollView, Text, View } from 'react-native';
-import { AsyncView, Banner, Button, Card, colors, SectionLabel } from '../../components/ui';
+import { AsyncView, Button, Card, colors, SectionLabel } from '../../components/ui';
+import { EnquiryPanel, SaveToggle, ViewingPanel } from '../../components/property-actions';
 import { mobileApi } from '../../lib/api';
 import { factsLine, furnishingLabel, locationLabel, priceOf, propertiesApi, purposeLabel, statusLabel, typeLabel, type PropertyDetail } from '../../lib/realestate';
 import { useResource } from '../../lib/use-resource';
@@ -72,10 +73,11 @@ export default function PropertyDetailScreen() {
               ) : (
                 <Text style={{ color: colors.muted }}>This listing shows no agent contact.</Text>
               )}
-              <Banner tone="info">
-                Sending an enquiry, saving a property and requesting a viewing are not in the app yet. They are available on the BML website for now.
-              </Banner>
             </Card>
+
+            <SaveToggle listingId={p.id} />
+            <EnquiryPanel listingId={p.id} />
+            <ViewingPanel listingId={p.id} />
 
             {p.description ? (
               <>
