@@ -821,3 +821,43 @@ describe('DashboardNavList — passenger applicant groups', () => {
     expect(withProfile).toContain('/dashboard/passenger-operator/profile');
   });
 });
+
+/** A delivery driver applicant can build their profile before approval (GET /driver/profile is open to any customer). */
+describe('DashboardNavList — delivery driver applicant group', () => {
+  const customer = [{ roleCode: 'CUSTOMER' as const, label: 'Customer', status: 'APPROVED', isSelectable: true }];
+  const approvedDriver = [...customer, { roleCode: 'DELIVERY_DRIVER' as const, label: 'Driver', status: 'APPROVED', isSelectable: true }];
+  const world = (driver: unknown) => (path: string) => (path === '/driver/profile' ? Promise.resolve(driver) : Promise.resolve([]));
+  const hrefs = (c: HTMLElement) => Array.from(c.querySelectorAll('a')).map((a) => a.getAttribute('href'));
+
+  it('applicant (profile, role not approved) gets the Driver group', async () => {
+    apiGet.mockImplementation(world({ id: 'dp1' }));
+    const c = await mount(meWith(customer));
+    expect(hrefs(c)).toContain('/dashboard/driver');
+  });
+
+  it('no profile (null): no Driver group, same account', async () => {
+    apiGet.mockImplementation(world(null));
+    const c = await mount(meWith(customer));
+    expect(hrefs(c)).not.toContain('/dashboard/driver');
+  });
+
+  it('a failed profile call leaves the nav as it was', async () => {
+    apiGet.mockImplementation((p: string) => (p === '/driver/profile' ? Promise.reject({ status: 500 }) : Promise.resolve([])));
+    const c = await mount(meWith(customer));
+    expect(hrefs(c)).not.toContain('/dashboard/driver');
+    expect(c.textContent).toMatch(/Overview/);
+  });
+
+  it('an APPROVED driver sees the same links with or without a profile row', async () => {
+    apiGet.mockImplementation(world({ id: 'dp1' }));
+    const withProfile = hrefs(await mount(meWith(approvedDriver)));
+    act(() => root!.unmount());
+    container!.remove();
+    root = null;
+    container = null;
+    apiGet.mockImplementation(world(null));
+    const without = hrefs(await mount(meWith(approvedDriver)));
+    expect(withProfile).toEqual(without);
+    expect(withProfile).toContain('/dashboard/driver');
+  });
+});
