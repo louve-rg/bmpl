@@ -9,6 +9,7 @@
  * never reorders organic marketplace/search results. Money is ALWAYS BZD minor units.
  */
 import {
+  formatBZD,
   PROMOTION_TYPE_LABELS,
   PROMOTION_STATUS_LABELS,
   PROMOTION_PLACEMENT_LABELS,
@@ -369,19 +370,8 @@ export const couponDiscountTypeLabel = (t: CouponDiscountType): string => COUPON
 
 export { computeCtr };
 
-/**
- * Money for display. Money is in MINOR units (BZD cents). "BZ$250,000"; whole
- * amounts drop cents. Returns "—" for null/undefined.
- */
-export function formatBZD(minor: number | null | undefined): string {
-  if (minor == null) return '—';
-  const dollars = minor / 100;
-  const amount = dollars.toLocaleString('en-US', {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: dollars % 1 === 0 ? 0 : 2,
-  });
-  return `BZ$${amount}`;
-}
+/** Money for display ("BZ$250,000", minor units in): the rule lives in @bmpl/shared. */
+export { formatBZD };
 
 /** A short human-readable discount, e.g. "20% off" or "BZ$10 off" (+ free shipping). */
 export function formatDiscount(c: Pick<Coupon, 'discountType' | 'percentOff' | 'amountOffMinor' | 'freeShipping'>): string {

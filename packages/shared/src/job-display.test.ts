@@ -8,7 +8,15 @@ import { DISTRICT_LABELS, type District } from './districts';
  * rule moved here (apps/web/lib/jobs.ts), copied verbatim. The shared rule must
  * agree with it over every input - not merely with itself.
  */
-const money = (c: number): string => `$${(c / 100).toFixed(2)}`;
+// web's formatBZD (apps/web/lib/marketing.ts) verbatim as it stood before it moved to shared.
+const money = (minor: number): string => {
+  const dollars = minor / 100;
+  const amount = dollars.toLocaleString('en-US', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: dollars % 1 === 0 ? 0 : 2,
+  });
+  return `BZ$${amount}`;
+};
 function preHoistWebFormatSalary(salary: JobSalaryDisplayInput | null | undefined): string | null {
   if (!salary || salary.visibility === 'HIDDEN') return null;
   const period = salary.period ? ` ${SALARY_PERIOD_LABELS[salary.period]}` : '';
@@ -36,14 +44,15 @@ describe('formatJobSalary (golden, pre-hoist literals)', () => {
     ['null salary', null, null],
     ['undefined salary', undefined, null],
     ['HIDDEN with figures shows nothing, never $0.00', { minMinor: 100000, maxMinor: 150000, period: 'MONTH', visibility: 'HIDDEN' }, null],
-    ['RANGE with both bounds', { minMinor: 100000, maxMinor: 150000, period: 'MONTH', visibility: 'RANGE' }, '$1000.00 – $1500.00 per month'],
-    ['RANGE with equal bounds is one figure', { minMinor: 100000, maxMinor: 100000, period: 'HOUR', visibility: 'RANGE' }, '$1000.00 per hour'],
-    ['RANGE with only a minimum', { minMinor: 250000, maxMinor: null, period: 'YEAR', visibility: 'RANGE' }, '$2500.00 per year'],
-    ['RANGE with only a maximum', { minMinor: null, maxMinor: 500, period: null, visibility: 'RANGE' }, '$5.00'],
+    ['RANGE with both bounds', { minMinor: 100000, maxMinor: 150000, period: 'MONTH', visibility: 'RANGE' }, 'BZ$1,000 – BZ$1,500 per month'],
+    ['RANGE with equal bounds is one figure', { minMinor: 100000, maxMinor: 100000, period: 'HOUR', visibility: 'RANGE' }, 'BZ$1,000 per hour'],
+    ['RANGE with only a minimum', { minMinor: 250000, maxMinor: null, period: 'YEAR', visibility: 'RANGE' }, 'BZ$2,500 per year'],
+    ['RANGE with only a maximum', { minMinor: null, maxMinor: 500, period: null, visibility: 'RANGE' }, 'BZ$5'],
     ['RANGE with neither bound', { minMinor: null, maxMinor: null, period: 'DAY', visibility: 'RANGE' }, null],
-    ['EXACT shows the minimum even when a maximum differs', { minMinor: 100000, maxMinor: 150000, period: 'WEEK', visibility: 'EXACT' }, '$1000.00 per week'],
-    ['EXACT falls back to the maximum', { minMinor: null, maxMinor: 150000, period: null, visibility: 'EXACT' }, '$1500.00'],
-    ['zero is a real figure, not hidden', { minMinor: 0, maxMinor: 0, period: 'HOUR', visibility: 'EXACT' }, '$0.00 per hour'],
+    ['EXACT shows the minimum even when a maximum differs', { minMinor: 100000, maxMinor: 150000, period: 'WEEK', visibility: 'EXACT' }, 'BZ$1,000 per week'],
+    ['EXACT falls back to the maximum', { minMinor: null, maxMinor: 150000, period: null, visibility: 'EXACT' }, 'BZ$1,500'],
+    ['fractional cents keep two decimals, thousands separated', { minMinor: 150050, maxMinor: 1234567, period: 'MONTH', visibility: 'RANGE' }, 'BZ$1,500.50 – BZ$12,345.67 per month'],
+    ['zero is a real figure, not hidden', { minMinor: 0, maxMinor: 0, period: 'HOUR', visibility: 'EXACT' }, 'BZ$0 per hour'],
   ] as const)('%s', (_n, input, expected) => {
     expect(formatJobSalary(input as never)).toBe(expected);
   });

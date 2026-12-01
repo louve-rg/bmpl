@@ -57,9 +57,9 @@ describe('API fields in words', () => {
     expect(salaryText(null)).toBeNull();
   });
   it('range, single figure, one bound', () => {
-    expect(salaryText({ minMinor: 100000, maxMinor: 150000, period: 'MONTH', visibility: 'RANGE' })).toBe('$1000.00 – $1500.00 per month');
-    expect(salaryText({ minMinor: 100000, maxMinor: 100000, period: 'HOUR', visibility: 'EXACT' })).toBe('$1000.00 per hour');
-    expect(salaryText({ minMinor: null, maxMinor: 500, period: null, visibility: 'RANGE' })).toBe('$5.00');
+    expect(salaryText({ minMinor: 100000, maxMinor: 150000, period: 'MONTH', visibility: 'RANGE' })).toBe('BZ$1,000 – BZ$1,500 per month');
+    expect(salaryText({ minMinor: 100000, maxMinor: 100000, period: 'HOUR', visibility: 'EXACT' })).toBe('BZ$1,000 per hour');
+    expect(salaryText({ minMinor: null, maxMinor: 500, period: null, visibility: 'RANGE' })).toBe('BZ$5');
   });
   it('location', () => {
     expect(locationText({ city: 'Belmopan', district: 'CAYO', workArrangement: 'ONSITE' })).toBe('Belmopan, Cayo');

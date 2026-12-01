@@ -71,7 +71,7 @@ describe('job discovery', () => {
     render(<JobsScreen />);
     await waitFor(() => expect(screen.getByText('Chef')).toBeTruthy());
     expect(screen.getByText('Barista')).toBeTruthy();
-    expect(screen.getByText('$1500.00 – $2000.00 per month')).toBeTruthy();
+    expect(screen.getByText('BZ$1,500 – BZ$2,000 per month')).toBeTruthy();
     expect(screen.queryAllByText(/\$/).length).toBe(1); // the hidden-salary job shows none
   });
 

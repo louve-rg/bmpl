@@ -5,11 +5,13 @@
  * The salary rule: a HIDDEN salary (or none) is `null` - nothing is shown, never
  * "$0.00". EXACT is one figure (the minimum, else the maximum). RANGE is
  * "min - max" when both bounds exist and differ, else the single figure. The
- * period label follows the figure. Amounts are integer minor units rendered
- * `$` + major units with two decimals; no currency conversion happens.
+ * period label follows the figure. Amounts are integer minor units (BZD cents)
+ * rendered by `formatBZD` ("BZ$1,500"; whole amounts drop cents). The job's
+ * salary currency is always BZD (validation allows only that); no conversion.
  */
 import { DISTRICT_LABELS, type District } from './districts';
 import { SALARY_PERIOD_LABELS, type SalaryPeriod } from './jobs';
+import { formatBZD } from './money-display';
 
 export interface JobSalaryDisplayInput {
   minMinor: number | null;
@@ -18,7 +20,7 @@ export interface JobSalaryDisplayInput {
   visibility: string;
 }
 
-const dollars = (minor: number): string => `$${(minor / 100).toFixed(2)}`;
+const dollars = formatBZD;
 
 export function formatJobSalary(salary: JobSalaryDisplayInput | null | undefined): string | null {
   if (!salary || salary.visibility === 'HIDDEN') return null;
