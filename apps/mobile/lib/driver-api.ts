@@ -6,10 +6,18 @@ export interface DriverProfileView {
   availability: string;
 }
 
+/** GET /driver/eligibility. `reasonDetails` is EMPTY when the person has no driver profile; `reasons` still has the sentence. */
+export interface DriverEligibilityView {
+  eligible: boolean;
+  reasons: string[];
+  reasonDetails: Array<{ code: string; message: string }>;
+}
+
 /** Thin typed wrappers over the existing driver routes. No new endpoints. */
 export function driverApi(api: Pick<ApiClient, 'get' | 'post' | 'patch'>) {
   return {
     profile: () => api.get<DriverProfileView | null>('/driver/profile'),
+    eligibility: () => api.get<DriverEligibilityView>('/driver/eligibility'),
     setAvailability: (availability: 'ONLINE' | 'OFFLINE') => api.patch<DriverProfileView>('/driver/availability', { availability }),
     list: (view: JobView) => api.get<JobSummary[]>(`/driver/jobs?scope=${view}`),
     counts: () => api.get<Record<JobView, number>>('/driver/jobs/counts'),
