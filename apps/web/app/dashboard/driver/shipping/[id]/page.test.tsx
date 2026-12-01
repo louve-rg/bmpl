@@ -52,10 +52,12 @@ vi.mock('leaflet/dist/leaflet.css', () => ({}));
 
 const apiGet = vi.fn();
 const apiPost = vi.fn();
+const apiUpload = vi.fn();
 vi.mock('../../../../../lib/api', () => ({
   api: {
     get: (...args: unknown[]) => apiGet(...args),
     post: (...args: unknown[]) => apiPost(...args),
+    upload: (...args: unknown[]) => apiUpload(...args),
   },
 }));
 
@@ -115,6 +117,7 @@ afterEach(() => {
   container = null;
   apiGet.mockReset();
   apiPost.mockReset();
+  apiUpload.mockReset();
 });
 
 async function mount() {
@@ -1025,5 +1028,96 @@ describe("DriverShippingJobPage — status badge shows the API's own statusLabel
 
     expect(el.textContent).toContain('Accepted');
     expect(el.textContent).not.toMatch(/DRIVER ACCEPTED/);
+  });
+});
+
+function selectPickupPhoto(input: HTMLInputElement, file: File) {
+  Object.defineProperty(input, 'files', { value: [file], configurable: true });
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+}
+
+/**
+ * MDF-55: PR #1133 (apps/api) changed `confirmPickupPhoto` to MERGE a
+ * newly attached key into the leg's existing `handoffPhotoKeys` (deduped,
+ * capped at `MAX_PICKUP_PHOTO_KEYS` total) instead of replacing them
+ * wholesale — but this screen still carried a client-side workaround from
+ * when it really did replace: the "add" control was hidden outright once
+ * any photo already existed, so a driver with a photo from an earlier
+ * session could never add another, even though the API now supports it.
+ * These two tests are the evidence for that fix — jsdom only, no live
+ * server, so they prove the SCREEN's behaviour, not a round trip against
+ * the real endpoint.
+ */
+describe('DriverShippingJobPage — pickup photo add control (MDF-55)', () => {
+  it('still offers "Add photo" once a photo from a prior session already exists, and sends only the new key — never a resent list', async () => {
+    apiGet.mockResolvedValue(
+      shippingJob({ pickupPhotoUrls: ['https://example.com/existing.jpg'] }),
+    );
+    apiUpload.mockResolvedValue({ key: 'new-key-123' });
+    apiPost.mockResolvedValue(
+      shippingJob({
+        pickupPhotoUrls: ['https://example.com/existing.jpg', 'https://example.com/new.jpg'],
+      }),
+    );
+
+    const el = await mount();
+
+    // The prior-session photo is shown...
+    expect(el.querySelectorAll('img[alt^="Pickup photo"]').length).toBe(1);
+    // ...and the add control is NOT hidden just because something already exists.
+    const input = el.querySelector('input[type="file"]') as HTMLInputElement;
+    expect(input).not.toBeNull();
+
+    const file = new File(['bytes'], 'pickup.jpg', { type: 'image/jpeg' });
+    await act(async () => {
+      selectPickupPhoto(input, file);
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(apiUpload).toHaveBeenCalledWith(
+      expect.stringContaining('/driver/shipping-jobs/job1/pickup-photo/upload'),
+      file,
+    );
+    // Exactly the new key — not [priorSessionKey, newKey] or any resent list.
+    expect(apiPost).toHaveBeenCalledWith('/driver/shipping-jobs/job1/pickup-photo/confirm', {
+      photoKeys: ['new-key-123'],
+    });
+
+    // The second photo now shows too, and "Add photo" is still offered.
+    expect(el.querySelectorAll('img[alt^="Pickup photo"]').length).toBe(2);
+    expect(el.querySelector('input[type="file"]')).not.toBeNull();
+  });
+
+  it("surfaces the server's own over-cap refusal verbatim, and does not hide the control for it", async () => {
+    apiGet.mockResolvedValue(
+      shippingJob({
+        pickupPhotoUrls: Array.from({ length: 6 }, (_, i) => `https://example.com/p${i}.jpg`),
+      }),
+    );
+    apiUpload.mockResolvedValue({ key: 'seventh-key' });
+    apiPost.mockRejectedValue({
+      status: 400,
+      message: 'A leg can carry at most 6 pickup photos in total.',
+    });
+
+    const el = await mount();
+    const input = el.querySelector('input[type="file"]') as HTMLInputElement;
+    expect(input).not.toBeNull();
+
+    const file = new File(['bytes'], 'seventh.jpg', { type: 'image/jpeg' });
+    await act(async () => {
+      selectPickupPhoto(input, file);
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // The server's own wording, not a client-invented message.
+    expect(el.textContent).toContain('A leg can carry at most 6 pickup photos in total.');
+    // Not pre-emptively hidden for being at the cap — that would be the same
+    // mistake the hide-once-anything-exists bug was.
+    expect(el.querySelector('input[type="file"]')).not.toBeNull();
   });
 });

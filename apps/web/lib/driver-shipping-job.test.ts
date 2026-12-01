@@ -3,30 +3,69 @@ import { showsOwnHandoffCode } from '@bmpl/shared';
 import { pickupPhotoSection, reportIssueState } from './driver-shipping-job';
 
 describe('pickupPhotoSection', () => {
-  it('is hidden before the driver has accepted — nothing to photograph at a door you have not committed to', () => {
+  it('shows nothing before the driver has accepted — nothing to photograph at a door you have not committed to', () => {
     // Post-SHIP-B wire shape: addressUnlocked is already true from offer time; contactUnlocked is the real gate.
-    expect(pickupPhotoSection({ addressUnlocked: true, contactUnlocked: false }, true)).toBe('hidden');
-    expect(pickupPhotoSection({ addressUnlocked: true, contactUnlocked: false, pickupPhotoUrls: ['x'] }, true)).toBe('hidden');
+    expect(pickupPhotoSection({ addressUnlocked: true, contactUnlocked: false }, true)).toEqual({
+      showExisting: false,
+      showAdd: false,
+    });
+    // Even with a photo already attached (shouldn't happen pre-accept, but the gate must still hold).
+    expect(
+      pickupPhotoSection({ addressUnlocked: true, contactUnlocked: false, pickupPhotoUrls: ['x'] }, true),
+    ).toEqual({ showExisting: false, showAdd: false });
   });
 
-  it('offers "add" once accepted, with no photo attached yet, while the leg still has a next action', () => {
-    expect(pickupPhotoSection({ addressUnlocked: true, contactUnlocked: true }, true)).toBe('addable');
-    expect(pickupPhotoSection({ addressUnlocked: true, contactUnlocked: true, pickupPhotoUrls: [] }, true)).toBe('addable');
+  it('offers "add", with nothing existing to show, once accepted with no photo attached yet, while the leg still has a next action', () => {
+    expect(pickupPhotoSection({ addressUnlocked: true, contactUnlocked: true }, true)).toEqual({
+      showExisting: false,
+      showAdd: true,
+    });
+    expect(
+      pickupPhotoSection({ addressUnlocked: true, contactUnlocked: true, pickupPhotoUrls: [] }, true),
+    ).toEqual({ showExisting: false, showAdd: true });
   });
 
   it('falls back to addressUnlocked when contactUnlocked is absent — an api deploy older than SHIP-B', () => {
-    expect(pickupPhotoSection({ addressUnlocked: false }, true)).toBe('hidden');
-    expect(pickupPhotoSection({ addressUnlocked: true }, true)).toBe('addable');
+    expect(pickupPhotoSection({ addressUnlocked: false }, true)).toEqual({
+      showExisting: false,
+      showAdd: false,
+    });
+    expect(pickupPhotoSection({ addressUnlocked: true }, true)).toEqual({
+      showExisting: false,
+      showAdd: true,
+    });
   });
 
-  it('hides once the leg has no next action (COMPLETED/CANCELLED/EXCEPTION) and nothing was ever attached', () => {
-    expect(pickupPhotoSection({ addressUnlocked: true, contactUnlocked: true }, false)).toBe('hidden');
+  it('hides "add" once the leg has no next action (COMPLETED/CANCELLED/EXCEPTION) and nothing was ever attached', () => {
+    expect(pickupPhotoSection({ addressUnlocked: true, contactUnlocked: true }, false)).toEqual({
+      showExisting: false,
+      showAdd: false,
+    });
   });
 
-  it('shows the existing photo, never the "add" control, once one is attached — the client cannot safely add a second from a fresh session', () => {
-    expect(pickupPhotoSection({ addressUnlocked: true, contactUnlocked: true, pickupPhotoUrls: ['https://example.com/a.jpg'] }, true)).toBe('existing');
-    // Still shown even once the leg has finished — evidence stays visible after completion.
-    expect(pickupPhotoSection({ addressUnlocked: true, contactUnlocked: true, pickupPhotoUrls: ['https://example.com/a.jpg'] }, false)).toBe('existing');
+  /**
+   * MDF-55 follow-up: `confirmPickupPhoto` now merges rather than replaces,
+   * so a leg that already has a photo attached (from an earlier session,
+   * possibly a different device) must still offer "add" while it can still
+   * act — this is the exact bug this card exists to fix. Hiding "add" here
+   * is the regression; the old test asserted the opposite on purpose.
+   */
+  it('shows the existing photo AND still offers "add" once one is attached, while the leg can still act', () => {
+    expect(
+      pickupPhotoSection(
+        { addressUnlocked: true, contactUnlocked: true, pickupPhotoUrls: ['https://example.com/a.jpg'] },
+        true,
+      ),
+    ).toEqual({ showExisting: true, showAdd: true });
+  });
+
+  it('shows the existing photo but no longer offers "add" once the leg has finished', () => {
+    expect(
+      pickupPhotoSection(
+        { addressUnlocked: true, contactUnlocked: true, pickupPhotoUrls: ['https://example.com/a.jpg'] },
+        false,
+      ),
+    ).toEqual({ showExisting: true, showAdd: false });
   });
 
   it('does not throw when pickupPhotoUrls is absent entirely — a real missing wire field, not an in-memory undefined', () => {
@@ -36,7 +75,7 @@ describe('pickupPhotoSection', () => {
       pickupPhotoUrls?: string[];
     };
     expect(() => pickupPhotoSection(raw, true)).not.toThrow();
-    expect(pickupPhotoSection(raw, true)).toBe('addable');
+    expect(pickupPhotoSection(raw, true)).toEqual({ showExisting: false, showAdd: true });
   });
 });
 
