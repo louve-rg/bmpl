@@ -10,10 +10,11 @@ import DriverServiceAreasPage from './page';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const apiGet = vi.fn();
+const apiPut = vi.fn();
 vi.mock('../../../../lib/api', () => ({
   api: {
     get: (...args: unknown[]) => apiGet(...args),
-    put: vi.fn(),
+    put: (...args: unknown[]) => apiPut(...args),
     post: vi.fn(),
     patch: vi.fn(),
     del: vi.fn(),
@@ -47,6 +48,7 @@ afterEach(() => {
   root = null;
   container = null;
   apiGet.mockReset();
+  apiPut.mockReset();
 });
 
 async function mount() {
@@ -64,41 +66,62 @@ async function mount() {
 }
 
 /**
- * SHIPPING-E2E: this page used to show ONLY its own "no service areas
- * selected" warning (ServiceAreasSection's own, narrower alert) -- a driver
- * blocked from going online for an UNRELATED reason (an unapproved vehicle,
- * a pending document) got no hint of that here, unlike vehicles/page.tsx,
- * which has always repeated the full eligibility reason list. This page now
- * matches that exact shape.
+ * WEB-1126-AMEND: the old client-side, single-cause "You can't go online
+ * yet" block (gated on the dashboard payload's `eligibility.canGoOnline`)
+ * is gone from this page -- `DriverEligibilityPanel`, reading the live
+ * `GET /driver/eligibility`, is a strict superset of it and is the only
+ * eligibility banner here now (see DriverEligibilityPanel.test.tsx for its
+ * own coverage of every reason shape).
  */
-// The page's own `/driver/dashboard` read and the shared `DriverEligibilityPanel`'s
-// independent `/driver/eligibility` read are different endpoints with different
-// shapes -- branch on the path rather than one `mockResolvedValue` for both, or
-// the panel receives the dashboard payload and crashes on a missing field.
-function mockApi(dashboard: unknown, eligibility: unknown = { eligible: true, reasons: [], reasonDetails: [] }) {
-  apiGet.mockImplementation((path: unknown) => Promise.resolve(path === '/driver/eligibility' ? eligibility : dashboard));
-}
-
-describe('DriverServiceAreasPage -- same eligibility-reasons treatment as vehicles/page.tsx', () => {
-  it('shows the full "You can’t go online yet" reason list, same as the vehicle page, even for a reason that has nothing to do with service areas', async () => {
-    mockApi({
-      ...BASE_DASHBOARD,
-      eligibility: { canGoOnline: false, reasons: ['Your primary vehicle is not yet approved.'] },
+describe('DriverServiceAreasPage -- the eligibility panel re-reads after a save', () => {
+  /**
+   * The bug this proves fixed: the panel used to fetch only on mount, so a
+   * driver who added their first district ON THIS PAGE kept seeing
+   * NO_SERVICE_AREAS until they navigated away and back -- worse than no
+   * panel at all, because it looked authoritative and was stale. Asserts
+   * the rendered text actually changes, not merely that a refresh callback
+   * fired.
+   */
+  it('stops showing NO_SERVICE_AREAS once a district is saved, without navigating away', async () => {
+    let eligibilityCalls = 0;
+    const before = {
+      eligible: false,
+      reasons: ['no active service areas configured — add at least one district you can deliver in'],
+      reasonDetails: [
+        {
+          code: 'NO_SERVICE_AREAS',
+          message: 'no active service areas configured — add at least one district you can deliver in',
+        },
+      ],
+    };
+    const after = { eligible: true, reasons: [], reasonDetails: [] };
+    apiGet.mockImplementation((path: unknown) => {
+      if (path === '/driver/eligibility') {
+        eligibilityCalls += 1;
+        return Promise.resolve(eligibilityCalls === 1 ? before : after);
+      }
+      return Promise.resolve({ ...BASE_DASHBOARD, serviceAreas: [] });
     });
+    apiPut.mockResolvedValue({});
+
     const el = await mount();
+    expect(el.textContent).toContain('no active service areas configured');
 
-    expect(el.textContent).toContain('You can’t go online yet');
-    expect(el.textContent).toContain('Your primary vehicle is not yet approved.');
-  });
-
-  it('shows no eligibility banner once the driver can go online', async () => {
-    mockApi({
-      ...BASE_DASHBOARD,
-      serviceAreas: [{ district: 'BELIZE', isActive: true }],
-      eligibility: { canGoOnline: true, reasons: [] },
+    const belize = el.querySelector<HTMLInputElement>('#sa-BELIZE')!;
+    await act(async () => {
+      belize.click();
     });
-    const el = await mount();
+    const saveAreas = Array.from(el.querySelectorAll('button')).find((b) => b.textContent === 'Save service areas')!;
+    await act(async () => {
+      saveAreas.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      // Chain is deeper than a plain save: put -> onDone -> reload (a GET) ->
+      // setEligibilityRefreshKey -> panel effect re-runs -> a second GET.
+      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    });
 
-    expect(el.textContent).not.toContain('You can’t go online yet');
+    expect(apiPut).toHaveBeenCalledWith('/driver/service-areas', { districts: ['BELIZE'] });
+    expect(eligibilityCalls).toBeGreaterThanOrEqual(2);
+    expect(el.textContent).not.toContain('no active service areas configured');
+    expect(el.textContent).toContain('You’re eligible for work');
   });
 });

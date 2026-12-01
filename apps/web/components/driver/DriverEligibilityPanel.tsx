@@ -35,14 +35,22 @@ interface DriverEligibility {
  * reason when `eligible` is false — but it is a normal, deliberate state,
  * not a problem, and is shown as a plain explanation on its own, separate
  * from any other reason that also applies and actually needs fixing.
+ *
+ * `refreshKey`: a caller that can change eligibility from under this panel
+ * (e.g. saving service areas) bumps this to re-read `/driver/eligibility`
+ * — otherwise this panel only ever fetches once, on mount, and would keep
+ * showing a reason the driver just fixed on the same page until they
+ * navigated away and back.
  */
-export function DriverEligibilityPanel() {
+export function DriverEligibilityPanel({ refreshKey }: { refreshKey?: number | string } = {}) {
   const [data, setData] = useState<DriverEligibility | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
+    setError(null);
     api
       .get<DriverEligibility>('/driver/eligibility')
       .then((d) => {
@@ -57,7 +65,7 @@ export function DriverEligibilityPanel() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [refreshKey]);
 
   if (loading) {
     return (
