@@ -149,6 +149,41 @@ describe('messaging + read state + notifications', () => {
   });
 });
 
+describe('getConversation returns the NEWEST 500 messages, not the oldest', () => {
+  it('a thread past 500 messages shows the latest message, drops the oldest, and stays ascending', async () => {
+    const vendor = await makeVendor();
+    const order = await makeDeliveryOrder(vendor);
+    const conv = (await post(order.customerCookies, `conversations/vendor-order/${order.vendorOrderId}`)).body;
+    const total = 510;
+    // Strictly after the automatic "Conversation started" SYSTEM message the POST above
+    // already created, so that message is always the oldest row and never lands in the kept window.
+    const base = Date.now() + 5_000;
+    await ctx.prisma.message.createMany({
+      data: Array.from({ length: total }, (_, i) => ({
+        conversationId: conv.id,
+        senderId: order.customerId,
+        type: 'USER' as const,
+        body: `msg-${i}`,
+        createdAt: new Date(base + i * 1000),
+      })),
+    });
+    const res = await get(order.customerCookies, `conversations/${conv.id}`);
+    expect(res.status).toBe(200);
+    const bodies: string[] = res.body.messages.map((m: { body: string }) => m.body);
+    expect(bodies).toHaveLength(500);
+    // the newest message (msg-509) must be present; a "first 500" bug would have dropped it
+    expect(bodies[bodies.length - 1]).toBe('msg-509');
+    // the oldest 10 must be dropped, not the newest 10
+    expect(bodies[0]).toBe('msg-10');
+    expect(bodies).not.toContain('msg-0');
+    expect(bodies).not.toContain('msg-9');
+    // still ascending (oldest-first) in the response, same contract as before the fix
+    const createdAts: string[] = res.body.messages.map((m: { createdAt: string }) => m.createdAt);
+    const sorted = [...createdAts].sort();
+    expect(createdAts).toEqual(sorted);
+  });
+});
+
 describe('delivery conversations + reassignment', () => {
   it('customer↔driver works; reassigned driver loses send but keeps read; new driver sends', async () => {
     const vendor = await makeVendor();
