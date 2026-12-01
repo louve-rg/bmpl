@@ -44,7 +44,7 @@ export function notificationsApi(api: Pick<ApiClient, 'get' | 'patch'>) {
  * Where a notification opens ON THE PHONE, or null.
  *
  * The destination is web's own resolver (`notificationHref`, @bmpl/shared) for the person's
- * audience, then translated ONLY where a mobile screen exists. Everything else (messages, the
+ * audience, then translated ONLY where a mobile screen exists. Everything else (the
  * shipment tracker, every driver, vendor, employer, owner and agent page, a vendor sub-order)
  * is null: the notification stays readable, but offers no tap that would go nowhere.
  */
@@ -56,6 +56,8 @@ export function mobileTarget(item: Pick<NotificationItem, 'category' | 'event' |
   let x: RegExpMatchArray | null;
   // A customer order. A vendor sub-order id (vendorOrderId alone) is NOT an order id here.
   if ((x = m(/^\/orders\/([^/?#]+)$/)) && typeof d.orderId === 'string' && d.orderId === decodeURIComponent(x[1]!)) return `/orders/${x[1]}`;
+  // A conversation (web: /dashboard/messages?c=<id>). The thread screen exists, so this one has a target.
+  if ((x = m(/^\/dashboard\/messages\?c=([^&#]+)$/))) return `/messages/${x[1]}`;
   if ((x = m(/^\/dashboard\/properties\/enquiries\/([^/?#]+)$/))) return `/property-seeker/enquiries/${x[1]}`;
   if (href === '/dashboard/properties/viewings') return '/property-seeker/viewings';
   if ((x = m(/^\/dashboard\/jobs\/applications\/([^/?#]+)$/))) return `/belize-connect/applications/${x[1]}`;

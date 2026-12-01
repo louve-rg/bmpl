@@ -64,8 +64,11 @@ describe('where a notification opens on the phone', () => {
     expect(mobileTarget({ category: 'JOB', event: 'SAVED_SEARCH_JOB_MATCH', data: { kind: 'JOBS', count: 1, listings: [{ slug: 'cook' }] } }, roles)).toBe('/belize-connect/job/cook');
     expect(mobileTarget({ category: 'JOB', event: 'SAVED_SEARCH_JOB_MATCH', data: { kind: 'JOBS', count: 2, listings: [] } }, roles)).toBe('/connect');
   });
+  it('opens a message notification on its thread, and only when the notification names one', () => {
+    expect(mobileTarget({ category: 'MESSAGE', event: 'MESSAGE_RECEIVED', data: { conversationId: 'c1' } }, roles)).toBe('/messages/c1');
+    expect(mobileTarget({ category: 'MESSAGE', event: 'MESSAGE_RECEIVED', data: {} }, roles)).toBeNull();
+  });
   it('has no target where the phone has no screen', () => {
-    expect(mobileTarget({ category: 'MESSAGE', event: 'MESSAGE_RECEIVED', data: { conversationId: 'c1' } }, roles)).toBeNull(); // web messages page
     expect(mobileTarget({ category: 'DELIVERY', event: 'SHIPMENT_BOOKED', data: { reference: 'BML-1' } }, roles)).toBeNull(); // shipment tracker
     expect(mobileTarget({ category: 'DELIVERY', event: 'DELIVERY_UPDATED', data: { deliveryId: 'd1' } }, roles)).toBeNull();
     expect(mobileTarget({ category: 'ORDER', event: 'VENDOR_ORDER', data: { vendorOrderId: 'vo1' } }, roles)).toBeNull(); // a sub-order id is not an order id
@@ -109,8 +112,17 @@ describe('the list', () => {
     await waitFor(() => expect(of('PATCH', '/notifications/n1/read')).toHaveLength(1));
     expect(pushed).toEqual(['/property-seeker/viewings']);
   });
+  it('a message notification opens its thread, marking it read first', async () => {
+    routes['GET /notifications?limit=20'] = page([note({ id: 'n9', category: 'MESSAGE', event: 'MESSAGE_RECEIVED', title: 'New message', data: { conversationId: 'c1' } })]);
+    routes['GET /notifications/unread-count'] = { count: 1 };
+    routes['PATCH /notifications/n9/read'] = { ok: true };
+    render(<NotificationsScreen />);
+    fireEvent.click(await screen.findByLabelText('Open: New message'));
+    await waitFor(() => expect(of('PATCH', '/notifications/n9/read')).toHaveLength(1));
+    expect(pushed).toEqual(['/messages/c1']);
+  });
   it('a notification whose subject has no phone screen is readable and offers NO tap', async () => {
-    routes['GET /notifications?limit=20'] = page([note({ id: 'n2', category: 'MESSAGE', event: 'MESSAGE_RECEIVED', title: 'New message', body: 'Ana wrote to you.', data: { conversationId: 'c1' } })]);
+    routes['GET /notifications?limit=20'] = page([note({ id: 'n2', category: 'DELIVERY', event: 'SHIPMENT_BOOKED', title: 'New message', body: 'Ana wrote to you.', data: { reference: 'BML-1' } })]);
     routes['GET /notifications/unread-count'] = { count: 1 };
     routes['PATCH /notifications/n2/read'] = { ok: true };
     render(<NotificationsScreen />);
@@ -125,7 +137,7 @@ describe('the list', () => {
     expect(pushed).toEqual([]);
   });
   it("a refused mark-as-read is shown in the server's words and the item stays unread", async () => {
-    routes['GET /notifications?limit=20'] = page([note({ id: 'n3', category: 'MESSAGE', data: { conversationId: 'c1' }, title: 'New message' })]);
+    routes['GET /notifications?limit=20'] = page([note({ id: 'n3', category: 'DELIVERY', event: 'SHIPMENT_BOOKED', data: { reference: 'BML-1' }, title: 'New message' })]);
     routes['GET /notifications/unread-count'] = { count: 1 };
     routes['PATCH /notifications/n3/read'] = new ApiError('server', 'Notification not found.', 404);
     render(<NotificationsScreen />);

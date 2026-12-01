@@ -4,6 +4,7 @@ import { ScrollView, Text, View } from 'react-native';
 import { Banner, Button, Card, colors, EmptyState, ListRow, SectionLabel } from '../../components/ui';
 import { mobileApi } from '../../lib/api';
 import { errorMessage } from '../../lib/http';
+import { messagingApi } from '../../lib/messaging';
 import { notificationsApi } from '../../lib/notifications';
 import { useResource } from '../../lib/use-resource';
 import { BELIZE_CONNECT_OPT_IN_NOTE, DISCOVERY_ENTRIES, canOptInToBelizeConnect, optInToBelizeConnect } from '../../lib/seeker-entry';
@@ -12,15 +13,18 @@ import { visibleSections } from '../../lib/nav';
 
 /** Landing tab: who is signed in, and a way into each audience section they hold a role for. */
 const notificationsClient = notificationsApi(mobileApi);
+const messagingClient = messagingApi(mobileApi);
 
 export default function Home() {
   const { me, offline, refreshMe } = useAuth();
   const router = useRouter();
   const unread = useResource<{ count: number }>(() => notificationsClient.unreadCount());
+  const unreadMessages = useResource<{ count: number }>(() => messagingClient.unreadCount());
   // Coming back from the notifications screen must show the new number without a manual refresh.
   useFocusEffect(
     useCallback(() => {
       void unread.reload();
+      void unreadMessages.reload();
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []),
   );
@@ -59,6 +63,11 @@ export default function Home() {
           title="Notifications"
           right={unread.data ? (unread.data.count > 0 ? `${unread.data.count} unread` : 'None unread') : undefined}
           onPress={() => router.push('/notifications' as never)}
+        />
+        <ListRow
+          title="Messages"
+          right={unreadMessages.data ? (unreadMessages.data.count > 0 ? `${unreadMessages.data.count} unread` : 'None unread') : undefined}
+          onPress={() => router.push('/messages' as never)}
         />
       </View>
 

@@ -26,6 +26,8 @@ export default function RootLayout() {
           <Stack.Screen name="property-seeker/enquiries/[id]" options={{ title: 'Inquiry' }} />
           <Stack.Screen name="property-seeker/viewings/index" options={{ title: 'My viewings' }} />
           <Stack.Screen name="property-seeker/viewings/[id]" options={{ title: 'Viewing' }} />
+          <Stack.Screen name="messages/index" options={{ title: 'Messages' }} />
+          <Stack.Screen name="messages/[id]" options={{ title: 'Conversation' }} />
           <Stack.Screen name="notifications" options={{ title: 'Notifications' }} />
           <Stack.Screen name="property-seeker/saved-searches" options={{ title: 'Saved searches' }} />
           <Stack.Screen name="property-seeker/recent" options={{ title: 'Recently viewed' }} />
