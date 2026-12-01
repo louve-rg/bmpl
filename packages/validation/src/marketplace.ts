@@ -13,7 +13,7 @@ import {
   VENDOR_APPROVAL_STATUSES,
   isWithinBelize,
 } from '@bmpl/shared';
-import { isLocatable, optionalTrimmedText, timeOfDaySchema } from './common';
+import { isLocatable, optionalTrimmedText, queryBooleanSchema, timeOfDaySchema } from './common';
 
 /**
  * Phase 2 marketplace validation building blocks.
@@ -457,8 +457,8 @@ export const productQuerySchema = z.object({
   q: z.string().trim().max(120).optional(),
   categoryId: cuidRef.optional(),
   vendorSlug: slugSchema.optional(),
-  featured: z.coerce.boolean().optional(),
-  inStock: z.coerce.boolean().optional(),
+  featured: queryBooleanSchema.optional(),
+  inStock: queryBooleanSchema.optional(),
   priceMin: moneyMinorSchema.optional(),
   priceMax: moneyMinorSchema.optional(),
   sort: productSortSchema.optional().default('newest'),

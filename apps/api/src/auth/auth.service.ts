@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto';
 import {
   BadRequestException,
   Inject,
   Injectable,
+  Logger,
   UnauthorizedException,
 } from '@nestjs/common';
 import {
@@ -17,6 +19,7 @@ import { ENV } from '../config/config.module';
 import type { Env } from '../config/env';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { RedisService } from '../redis/redis.service';
 import { SessionService, type IssuedSession } from './session.service';
 
 const EMAIL_TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 24h
@@ -30,13 +33,69 @@ interface RequestMeta {
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly sessions: SessionService,
     private readonly audit: AuditService,
     private readonly notifications: NotificationsService,
+    private readonly redis: RedisService,
     @Inject(ENV) private readonly env: Env,
   ) {}
+
+  /**
+   * Anti-enumeration, timing half (MDF-24). The anonymous routes below answer { ok: true }
+   * whether or not the address has an account, so the body is identical; but a request that
+   * awaits a mail round trip only when an account exists is told apart by response time alone.
+   * So NO request waits for mail: the token is written (a local database write) and the send
+   * is started in the background, after which the response goes out. The paths are identical
+   * because neither waits on the transport, not because two costs were matched, and that
+   * stays true if the transport changes. A request that sends nothing (no such account, deleted
+   * account, already verified) does only the lookup plus one cheap indexed read, standing in for
+   * the token write, so the remaining difference is database jitter.
+   */
+  private async noSendDatabaseCost(): Promise<void> {
+    await this.prisma.passwordResetToken.findUnique({ where: { tokenHash: hashToken(generateToken()) }, select: { id: true } });
+  }
+
+  /**
+   * Starts the send and returns without waiting. The caller cannot see a failure (the response
+   * is uniform by design), so a broken transport would otherwise silently stop every password
+   * reset: failures are logged at error level here and by NotificationsService.sendEmail when
+   * the provider declines, so they are detectable from the server side.
+   */
+  private sendInBackground(what: string, message: Parameters<NotificationsService['sendEmail']>[0], to: string): void {
+    this.notifications.sendEmail(message, to).catch((err: unknown) => {
+      this.logger.error(`${what} email could not be sent: ${err instanceof Error ? err.message : 'unknown error'}`);
+    });
+  }
+
+  /**
+   * Per-ADDRESS (not per-IP) ceiling on reset / verification-resend requests, so a caller
+   * spread over many IPs still cannot mail-bomb one inbox. Counted BEFORE any account lookup
+   * and identically for real and unknown addresses, so the limiter cannot be used to learn
+   * existence. The key is a hash, so no address is stored in Redis. Fails open if Redis is
+   * unavailable: the per-IP guard still applies, and a Redis outage must not stop password
+   * reset. Skipped in the test environment on the same condition as BmplThrottlerGuard.
+   */
+  private async underAddressNoticeLimit(route: string, email: string): Promise<boolean> {
+    if (
+      process.env.NODE_ENV === 'test' &&
+      !(process.env.THROTTLE_TEST_ENABLED === 'true' || process.env.THROTTLE_TEST_ENABLED === '1')
+    ) {
+      return true;
+    }
+    try {
+      const key = `email-notice-limit:${route}:${createHash('sha256').update(email.trim().toLowerCase()).digest('hex')}`;
+      const count = await this.redis.client.incr(key);
+      if (count === 1) await this.redis.client.expire(key, this.env.THROTTLE_TTL_SECONDS);
+      return count <= this.env.EMAIL_NOTICE_ADDRESS_LIMIT;
+    } catch (err) {
+      this.logger.warn(`Per-address notice limit unavailable, allowing: ${err instanceof Error ? err.message : 'unknown error'}`);
+      return true;
+    }
+  }
 
   /**
    * Register a new account. Every new user is created ACTIVE with an APPROVED
@@ -164,6 +223,7 @@ export class AuthService {
   }
 
   async resendVerification(email: string): Promise<void> {
+    if (!(await this.underAddressNoticeLimit('resend-verification', email))) return;
     const user = await this.prisma.user.findUnique({ where: { email } });
     // ACCT-DELETED-ACCOUNT-RESURRECTION: a deleted account is folded into
     // the same silent no-op as "already verified" or "no such email" —
@@ -172,7 +232,10 @@ export class AuthService {
     // should ever go out, and no token should ever be mintable, for an
     // account whose owner asked to be erased. Same rule, same shape, in
     // forgotPassword below.
-    if (!user || user.emailVerifiedAt || user.deletedAt) return;
+    if (!user || user.emailVerifiedAt || user.deletedAt) {
+      await this.noSendDatabaseCost();
+      return;
+    }
     const token = generateToken();
     await this.prisma.emailVerificationToken.create({
       data: {
@@ -183,10 +246,7 @@ export class AuthService {
     });
     const link = `${this.env.NEXT_PUBLIC_SITE_URL}/verify-email?token=${token}`;
     const tpl = templates.emailVerification(link);
-    await this.notifications.sendEmail(
-      { userId: user.id, type: 'ACCOUNT', title: tpl.title, body: tpl.body },
-      user.email,
-    );
+    this.sendInBackground('Verification', { userId: user.id, type: 'ACCOUNT', title: tpl.title, body: tpl.body }, user.email);
   }
 
   /**
@@ -199,8 +259,12 @@ export class AuthService {
    * asked to be erased. Read as one decision made twice, not two.
    */
   async forgotPassword(email: string): Promise<void> {
+    if (!(await this.underAddressNoticeLimit('forgot-password', email))) return;
     const user = await this.prisma.user.findUnique({ where: { email } });
-    if (!user || user.deletedAt) return;
+    if (!user || user.deletedAt) {
+      await this.noSendDatabaseCost();
+      return;
+    }
     const token = generateToken();
     await this.prisma.passwordResetToken.create({
       data: {
@@ -211,10 +275,7 @@ export class AuthService {
     });
     const link = `${this.env.NEXT_PUBLIC_SITE_URL}/reset-password?token=${token}`;
     const tpl = templates.passwordReset(link);
-    await this.notifications.sendEmail(
-      { userId: user.id, type: 'SECURITY', title: tpl.title, body: tpl.body },
-      user.email,
-    );
+    this.sendInBackground('Password reset', { userId: user.id, type: 'SECURITY', title: tpl.title, body: tpl.body }, user.email);
   }
 
   async resetPassword(input: ResetPasswordInput, meta: RequestMeta): Promise<void> {

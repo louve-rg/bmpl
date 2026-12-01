@@ -77,6 +77,10 @@ const envSchema = z.object({
   // See apps/api/src/throttling/throttle.decorators.ts (TerminalLookupThrottle)
   // for the full reasoning.
   THROTTLE_TERMINAL_LOOKUP_LIMIT: z.coerce.number().int().default(30),
+  // MDF-24: per-ADDRESS (not per-IP) ceiling on password-reset / verification-resend requests
+  // for one email within a THROTTLE_TTL_SECONDS window, so a caller spread over many IPs still
+  // cannot flood one inbox. Lower than THROTTLE_AUTH_LIMIT: it is scoped to one target.
+  EMAIL_NOTICE_ADDRESS_LIMIT: z.coerce.number().int().default(5),
   // In test, throttling is skipped unless this is set (keeps the suite deterministic).
   THROTTLE_TEST_ENABLED: boolFromString(false),
   // MDF-1258: lets the local-only UAT seed scripts (packages/database/prisma/

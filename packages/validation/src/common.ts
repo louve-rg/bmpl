@@ -46,6 +46,19 @@ export const paginationSchema = z.object({
 export type Pagination = z.infer<typeof paginationSchema>;
 
 /**
+ * A query-string boolean that respects the word "false".
+ *
+ * `z.coerce.boolean()` runs JavaScript's `Boolean()`, and `Boolean('false')`
+ * is TRUE — so `?inStock=false` would parse as `inStock: true`, the opposite
+ * of what the client asked for, with no error. Any filter read from a query
+ * string or route param must use this instead of `z.coerce.boolean()`.
+ */
+export const queryBooleanSchema = z
+  .enum(['true', 'false', '1', '0'])
+  .transform((v) => v === 'true' || v === '1')
+  .or(z.boolean());
+
+/**
  * Is there enough here for a driver to FIND the place?
  *
  * Two ways to answer "where", and either one alone is complete:

@@ -771,3 +771,53 @@ describe('DashboardNavList — collapsed group badge roll-up', () => {
     expect(headingBadge(c, 'Terminal')).toBeNull();
   });
 });
+
+/** A passenger applicant builds their profile before approval (the endpoints are open to any customer), so the group must be findable. */
+describe('DashboardNavList — passenger applicant groups', () => {
+  const customer = [{ roleCode: 'CUSTOMER' as const, label: 'Customer', status: 'APPROVED', isSelectable: true }];
+  const approvedProvider = [...customer, { roleCode: 'PASSENGER_PROVIDER' as const, label: 'Provider', status: 'APPROVED', isSelectable: true }];
+  const world = (provider: unknown, driver: unknown) => (path: string) =>
+    path === '/passenger/provider/profile' ? Promise.resolve(provider) : path === '/passenger/driver/profile' ? Promise.resolve(driver) : Promise.resolve([]);
+  const hrefs = (c: HTMLElement) => Array.from(c.querySelectorAll('a')).map((a) => a.getAttribute('href'));
+
+  it('provider applicant (profile, role not approved) sees Passenger Operator, and not the driver group', async () => {
+    apiGet.mockImplementation(world({ id: 'p1' }, null));
+    const c = await mount(meWith(customer));
+    expect(c.textContent).toMatch(/Passenger Operator/);
+    expect(c.textContent).not.toMatch(/Passenger Driver/);
+    expect(hrefs(c)).toContain('/dashboard/passenger-operator/profile');
+  });
+
+  it('driver applicant (profile, role not approved) sees Passenger Driver, and not the operator group', async () => {
+    apiGet.mockImplementation(world(null, { id: 'd1' }));
+    const c = await mount(meWith(customer));
+    expect(c.textContent).toMatch(/Passenger Driver/);
+    expect(c.textContent).not.toMatch(/Passenger Operator/);
+  });
+
+  it('no profile and no role: neither group shows (null answer)', async () => {
+    apiGet.mockImplementation(world(null, null));
+    const c = await mount(meWith(customer));
+    expect(c.textContent).not.toMatch(/Passenger Operator|Passenger Driver/);
+  });
+
+  it('failed profile calls leave the nav as it was', async () => {
+    apiGet.mockImplementation((p: string) => (p.startsWith('/passenger/') ? Promise.reject({ status: 500 }) : Promise.resolve([])));
+    const c = await mount(meWith(customer));
+    expect(c.textContent).not.toMatch(/Passenger Operator|Passenger Driver/);
+    expect(c.textContent).toMatch(/Overview/);
+  });
+
+  it('an APPROVED provider sees the same links with or without a profile row', async () => {
+    apiGet.mockImplementation(world({ id: 'p1' }, null));
+    const withProfile = hrefs(await mount(meWith(approvedProvider)));
+    act(() => root!.unmount());
+    container!.remove();
+    root = null;
+    container = null;
+    apiGet.mockImplementation(world(null, null));
+    const without = hrefs(await mount(meWith(approvedProvider)));
+    expect(withProfile).toEqual(without);
+    expect(withProfile).toContain('/dashboard/passenger-operator/profile');
+  });
+});

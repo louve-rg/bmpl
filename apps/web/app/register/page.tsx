@@ -83,11 +83,11 @@ export default function RegisterPage() {
           <input type="checkbox" name="acceptedTerms" required className="mt-1 accent-belize-blue" />
           <span>
             I agree to the{' '}
-            <Link href="#" className="text-belize-blue hover:underline">
+            <Link href="/terms" target="_blank" rel="noopener noreferrer" className="text-belize-blue hover:underline">
               Terms
             </Link>{' '}
             and{' '}
-            <Link href="#" className="text-belize-blue hover:underline">
+            <Link href="/privacy" target="_blank" rel="noopener noreferrer" className="text-belize-blue hover:underline">
               Privacy Policy
             </Link>
             .
