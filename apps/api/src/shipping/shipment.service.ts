@@ -6570,11 +6570,34 @@ export class ShipmentService {
   async terminalHistory(hubIds: string[], opts: { cursor?: string; limit?: number } = {}) {
     if (hubIds.length === 0) return { items: [], nextCursor: null };
     const limit = Math.min(Math.max(opts.limit ?? 20, 1), 100);
+    // MDF-1653-FOLLOWUP-2: same tie-safe pattern as MessagingService.getConversation
+    // and NotificationsService.listForUser — Prisma's `cursor: { id }, skip: 1` locates
+    // position by id while ordering by createdAt alone, so two shipments created in the
+    // same millisecond could skip or repeat at a page boundary. The wire cursor stays a
+    // bare Shipment.id (the web dashboard's history tab only round-trips it); it's
+    // resolved here to its own (createdAt, id) and the range applied by hand.
+    //
+    // The hub-scoping OR (inside legs.some) and the cursor-tiebreak OR are kept as two
+    // separate entries of a top-level AND, never merged into one OR list — flattening
+    // them would let a shipment match on EITHER "touches one of my hubs" OR "is old
+    // enough for this page", silently handing a terminal shipments from hubs it does
+    // not hold. Both must hold at once; this is an authorization boundary, not a
+    // cosmetic grouping choice.
+    const cursorRow = opts.cursor
+      ? await this.prisma.shipment.findUnique({ where: { id: opts.cursor }, select: { createdAt: true, id: true } })
+      : null;
+    if (opts.cursor && !cursorRow) throw new BadRequestException('Invalid cursor.');
     const rows = await this.prisma.shipment.findMany({
-      where: { legs: { some: { OR: [{ originHubId: { in: hubIds } }, { destinationHubId: { in: hubIds } }] } } },
-      orderBy: { createdAt: 'desc' },
+      where: {
+        AND: [
+          { legs: { some: { OR: [{ originHubId: { in: hubIds } }, { destinationHubId: { in: hubIds } }] } } },
+          ...(cursorRow
+            ? [{ OR: [{ createdAt: { lt: cursorRow.createdAt } }, { createdAt: cursorRow.createdAt, id: { lt: cursorRow.id } }] }]
+            : []),
+        ],
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: limit + 1,
-      ...(opts.cursor ? { cursor: { id: opts.cursor }, skip: 1 } : {}),
       select: {
         id: true,
         reference: true,
