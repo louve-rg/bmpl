@@ -20,7 +20,9 @@ import {
   formatJobSalary,
   jobLocationLabel,
   isActiveApplicationStatus,
+  type JobApplicationMethod,
   type JobApplicationStatus,
+  type JobQuestionType,
 } from '@bmpl/shared';
 import type { ApiClient } from './http';
 
@@ -54,7 +56,20 @@ export interface JobPage {
   items: JobCard[];
 }
 
+/** A screening question, as GET /jobs/:slug returns it (already ordered by the API). */
+export interface JobQuestion {
+  id: string;
+  prompt: string;
+  type: JobQuestionType;
+  required: boolean;
+  options: string[] | null;
+}
+
 export interface JobDetail extends JobCard {
+  applicationMethod?: JobApplicationMethod;
+  externalUrl?: string | null;
+  applicationEmail?: string | null;
+  questions?: JobQuestion[];
   /** Server-computed: is this listing taking applications? */
   availability?: 'OPEN' | 'EXPIRED' | 'CLOSED';
   description: string;
@@ -87,6 +102,13 @@ export interface ApplicationDetail extends ApplicationListItem {
   interviews: { id: string; scheduledAt: string; mode: string; location: string | null; status: string }[];
 }
 
+/** The body of POST /job-seeker/applications. No resumeId: mobile has no resume upload, and it is optional. */
+export interface ApplicationSubmission {
+  jobId: string;
+  coverLetter?: string;
+  answers?: { questionId: string; text?: string; choices?: string[] }[];
+}
+
 export interface JobFilters {
   q?: string;
   category?: string;
@@ -108,6 +130,7 @@ export function jobsApi(api: Pick<ApiClient, 'get' | 'post'>) {
     categories: () => api.get<JobCategory[]>('/jobs/categories'),
     applications: () => api.get<ApplicationListItem[]>('/job-seeker/applications'),
     application: (id: string) => api.get<ApplicationDetail>(`/job-seeker/applications/${encodeURIComponent(id)}`),
+    apply: (body: ApplicationSubmission) => api.post<unknown>('/job-seeker/applications', body),
     withdraw: (id: string) => api.post<unknown>(`/job-seeker/applications/${encodeURIComponent(id)}/withdraw`),
   };
 }

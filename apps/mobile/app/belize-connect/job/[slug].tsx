@@ -1,5 +1,6 @@
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { ScrollView, Text, View } from 'react-native';
+import { JobApplyPanel } from '../../../components/job-apply';
 import { AsyncView, Card, colors, SectionLabel } from '../../../components/ui';
 import { mobileApi } from '../../../lib/api';
 import { closedNotice, employmentText, jobsApi, locationText, salaryText, type JobDetail } from '../../../lib/jobs';
@@ -48,7 +49,9 @@ export default function JobDetailScreen() {
                 <Text style={{ color: colors.errText, fontWeight: '600', marginVertical: 8 }}>{notice}</Text>
               </View>
             ) : (
-              <Text style={{ color: colors.muted, marginVertical: 8 }}>Applying is not in the app yet. Use the BML website to apply.</Text>
+              <View style={{ marginVertical: 8 }}>
+                <JobApplyPanel job={j} />
+              </View>
             )}
             <Block title="About the job" body={j.description} />
             <Block title="Responsibilities" body={j.responsibilities} />
