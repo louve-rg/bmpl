@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { RoleCode } from '@bmpl/shared';
+import { SECTION_ROLES, type RoleCode } from '@bmpl/shared';
 import { NAV_SECTIONS, needsRoleSwitch, visibleSections, type NavUser } from './nav';
 
 const user = (roles: Array<[RoleCode, string]>, activeRole: RoleCode | null = null): NavUser => ({
@@ -66,5 +66,11 @@ describe('needsRoleSwitch', () => {
 
   it('a section with no active-role requirement never asks for a switch', () => {
     expect(needsRoleSwitch(customer, user([['CUSTOMER', 'APPROVED']], 'DELIVERY_DRIVER'))).toBe(false);
+  });
+});
+
+describe('shared role table', () => {
+  it('every section takes its roles from @bmpl/shared SECTION_ROLES, never its own copy', () => {
+    for (const s of NAV_SECTIONS) expect(s.requires).toEqual(SECTION_ROLES[s.sectionId]);
   });
 });
