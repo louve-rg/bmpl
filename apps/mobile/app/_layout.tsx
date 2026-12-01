@@ -15,6 +15,8 @@ export default function RootLayout() {
           <Stack.Screen name="login" options={{ title: 'Sign in' }} />
           <Stack.Screen name="forgot-password" options={{ title: 'Reset password' }} />
           <Stack.Screen name="resend-verification" options={{ title: 'Verify email' }} />
+          <Stack.Screen name="reset-password" options={{ title: 'New password' }} />
+          <Stack.Screen name="verify-email" options={{ title: 'Email verification' }} />
           <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
           <Stack.Screen name="products/[slug]" options={{ title: 'Product' }} />
           <Stack.Screen name="cart" options={{ title: 'Cart' }} />

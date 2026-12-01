@@ -9,7 +9,7 @@ import { useAuth } from '../lib/auth-context';
  * `login` is where they are going, so neither is redirected; nor are the screens reached from it.
  */
 /** Screens a signed-out person must be able to reach: they exist to get back into an account. */
-export const SIGNED_OUT_SCREENS = ['login', 'forgot-password', 'resend-verification'];
+export const SIGNED_OUT_SCREENS = ['login', 'forgot-password', 'resend-verification', 'reset-password', 'verify-email'];
 
 export function SessionGuard() {
   const { loading, me } = useAuth();
