@@ -119,9 +119,23 @@ export class JobSeekerService {
    * is `ApplicationsService.employerResumeUrl`, scoped to the one résumé
    * attached to THEIR application, never this profile-wide list.
    *
-   * `legalName`, `contactEmail`, `contactPhone`, `photoKey` and `visibility`
-   * itself are left out pending an owner ruling (see PR description for the
-   * per-field reasoning) — the safe default while undecided is NOT shared.
+   * `contactEmail`/`contactPhone`: INCLUDE. The seeker applied to this
+   * employer — the employer is not browsing them — and EMPLOYERS_ONLY exists
+   * precisely so an employer in that relationship can make contact. The
+   * employer already sees the account email on this screen regardless
+   * (`applicant.email`), so withholding `contactEmail` protected nothing.
+   *
+   * `legalName`: EXCLUDE, permanently — not pending. `preferredName` already
+   * serves every display need this screen has; a legal name is identity data
+   * whose use arises at hire/onboarding, which this product does not model
+   * here. There is no screen behind it, so shipping it would only widen what
+   * a third party holds for no feature gained.
+   *
+   * `photoKey` and `visibility` itself remain excluded: `photoKey` has zero
+   * signed-URL builder or presign route anywhere in this codebase, on either
+   * side — not a privacy call, a field with no feature behind it (tracked
+   * separately as a product gap). `visibility` is a seeker-side setting with
+   * nothing for an employer to do with it.
    */
   async getForEmployer(userId: string) {
     const p = await this.prisma.jobSeekerProfile.findUnique({
@@ -131,6 +145,8 @@ export class JobSeekerService {
         headline: true,
         summary: true,
         district: true,
+        contactEmail: true,
+        contactPhone: true,
         employmentStatus: true,
         preferredTypes: true,
         preferredDistricts: true,
