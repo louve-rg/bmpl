@@ -36,9 +36,10 @@ export interface ConversationThread {
 }
 
 /**
- * GET /conversations/:id returns the first 500 messages, oldest first, with no paging
- * (messaging.service.ts `getConversation`, `take: 500`). A thread that reaches the cap may be
- * missing its newest messages, and the screen says so rather than pretending to be complete.
+ * GET /conversations/:id returns the NEWEST 500 messages, in ascending order, with no paging
+ * (messaging.service.ts `getConversation`: a `desc` + `take: 500` fetch, reversed). A thread that
+ * reaches the cap may be missing its OLDEST messages, and the screen says so rather than pretending
+ * to be complete. The web reads the same capped endpoint, so there is nowhere else to point at.
  */
 export const THREAD_FETCH_CAP = 500;
 
