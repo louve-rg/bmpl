@@ -4,6 +4,7 @@ import { ApiError } from './http';
 import {
   CONNECTION_LOST_MESSAGE,
   addressProblem,
+  attemptFingerprint,
   affordability,
   buildCheckoutRequest,
   checkoutApi,
@@ -15,10 +16,10 @@ import {
 } from './checkout';
 import type { CartView } from './cart';
 
-const cart = (vendors = ['v1', 'v2']): CartView =>
+const cart = (vendors = ['v1', 'v2'], qty = 1): CartView =>
   ({
     id: 'c', currency: 'BZD', itemCount: 2, distinctItemCount: 2, subtotalMinor: 3000, hasPriceChanges: false, hasUnavailableItems: false,
-    vendors: vendors.map((id) => ({ vendorProfileId: id, businessName: id, storeStatus: 'OPEN', subtotalMinor: 1500, itemCount: 1, items: [] })),
+    vendors: vendors.map((id) => ({ vendorProfileId: id, businessName: id, storeStatus: 'OPEN', subtotalMinor: 1500, itemCount: 1, items: [{ productId: `p-${id}`, variantId: null, quantity: qty }] })),
   }) as CartView;
 const choices = (methods: Record<string, Method>, notes: Record<string, string> = {}, instructions: Record<string, string> = {}) => ({ methods, notes, instructions });
 const addr = (o: Partial<AddressForm> = {}): AddressForm => ({ ...emptyAddress(), fullName: ' Ana ', phone: ' 600 ', addressLine1: ' 1 Main ', city: ' Belize City ', ...o });
@@ -109,8 +110,8 @@ describe('placing the order (the double-charge guard)', () => {
   it('a retry of the SAME request after a lost connection sends the SAME key', async () => {
     const { keys, api } = recorder(true);
     const k = createAttemptKeys(memory());
-    await expect(placeOrder(api, k, base())).rejects.toBeInstanceOf(ApiError);
-    await placeOrder(api, k, base());
+    await expect(placeOrder(api, k, base(), cart(['v1']))).rejects.toBeInstanceOf(ApiError);
+    await placeOrder(api, k, base(), cart(['v1']));
     expect(keys).toHaveLength(2);
     expect(keys[0]).toBeTruthy();
     expect(keys[1]).toBe(keys[0]);
@@ -119,33 +120,57 @@ describe('placing the order (the double-charge guard)', () => {
   it('a retry after the request CHANGES sends a DIFFERENT key', async () => {
     const { keys, api } = recorder(true);
     const k = createAttemptKeys(memory());
-    await expect(placeOrder(api, k, base())).rejects.toBeInstanceOf(ApiError);
+    await expect(placeOrder(api, k, base(), cart(['v1']))).rejects.toBeInstanceOf(ApiError);
     const changed = buildCheckoutRequest(cart(['v1']), choices({ v1: 'PICKUP' }, { v1: 'now with a note' }), addr(), true);
-    await placeOrder(api, k, changed);
+    await placeOrder(api, k, changed, cart(['v1']));
     expect(keys[1]).not.toBe(keys[0]);
   });
 
   it('paying vs placing without paying is a different attempt, with a different key', async () => {
     const { keys, api } = recorder(true);
     const k = createAttemptKeys(memory());
-    await expect(placeOrder(api, k, base())).rejects.toBeInstanceOf(ApiError);
-    await placeOrder(api, k, buildCheckoutRequest(cart(['v1']), choices({ v1: 'PICKUP' }), addr(), false));
+    await expect(placeOrder(api, k, base(), cart(['v1']))).rejects.toBeInstanceOf(ApiError);
+    await placeOrder(api, k, buildCheckoutRequest(cart(['v1']), choices({ v1: 'PICKUP' }), addr(), false), cart(['v1']));
     expect(keys[1]).not.toBe(keys[0]);
   });
 
   it('the key survives the app being killed mid-request (new instance, same device storage)', async () => {
     const storage = memory();
     const { keys, api } = recorder(true);
-    await expect(placeOrder(api, createAttemptKeys(storage), base())).rejects.toBeInstanceOf(ApiError);
-    await placeOrder(api, createAttemptKeys(storage), base());
+    await expect(placeOrder(api, createAttemptKeys(storage), base(), cart(['v1']))).rejects.toBeInstanceOf(ApiError);
+    await placeOrder(api, createAttemptKeys(storage), base(), cart(['v1']));
     expect(keys[1]).toBe(keys[0]);
+  });
+
+  it('the SAME request for DIFFERENT items (same stores, method, address, pay path) is a different attempt with a different key', async () => {
+    const { keys, api } = recorder(true);
+    const k = createAttemptKeys(memory());
+    await expect(placeOrder(api, k, base(), cart(['v1'], 1))).rejects.toBeInstanceOf(ApiError);
+    await placeOrder(api, k, base(), cart(['v1'], 2)); // same body, quantity changed in the cart
+    expect(keys[1]).not.toBe(keys[0]);
+    expect(attemptFingerprint(base(), cart(['v1'], 1))).not.toBe(attemptFingerprint(base(), cart(['v1'], 2)));
+    expect(attemptFingerprint(base(), cart(['v1'], 1))).toBe(attemptFingerprint(base(), cart(['v1'], 1)));
+  });
+
+  it('a stored attempt stays small even with the longest notes (so secure storage never refuses it)', () => {
+    const long = 'x'.repeat(1000);
+    const request = buildCheckoutRequest(cart(['v1', 'v2', 'v3']), choices({ v1: 'PICKUP', v2: 'PICKUP', v3: 'PICKUP' }, { v1: long, v2: long, v3: long }), addr(), true);
+    expect(JSON.stringify(request).length).toBeGreaterThan(3000);
+    expect(attemptFingerprint(request, cart(['v1', 'v2', 'v3'])).length).toBeLessThan(40);
+  });
+
+  it('paying vs placing without paying differ in the fingerprint itself (payWithWallet is part of it)', () => {
+    const c = cart(['v1']);
+    const a = buildCheckoutRequest(c, choices({ v1: 'PICKUP' }), addr(), true);
+    const b = buildCheckoutRequest(c, choices({ v1: 'PICKUP' }), addr(), false);
+    expect(attemptFingerprint(a, c)).not.toBe(attemptFingerprint(b, c));
   });
 
   it('a COMPLETED order clears the key, so the next identical order is a new attempt', async () => {
     const { keys, api } = recorder();
     const k = createAttemptKeys(memory());
-    await placeOrder(api, k, base());
-    await placeOrder(api, k, base());
+    await placeOrder(api, k, base(), cart(['v1']));
+    await placeOrder(api, k, base(), cart(['v1']));
     expect(keys[1]).not.toBe(keys[0]);
   });
 });

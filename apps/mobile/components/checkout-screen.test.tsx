@@ -47,6 +47,7 @@ vi.mock('../lib/api', () => ({
 
 // ApiError is re-imported after each module reset (see mount) so `instanceof` agrees with the screen's copy.
 let E: typeof import('../lib/http').ApiError;
+let attemptFingerprint: typeof import('../lib/checkout').attemptFingerprint;
 
 const line = { id: 'l1', productId: 'p1', variantId: null, title: 'Mango', slug: 'mango', variantTitle: null, variantLabel: null, imageUrl: null, currency: 'BZD', quantity: 2, unitPriceMinor: 500, unitPriceMinorSnapshot: 500, priceChanged: false, lineSubtotalMinor: 1000, available: 10, issues: [], purchasable: true };
 const fullCart = (o: Record<string, unknown> = {}) => ({ id: 'c1', currency: 'BZD', itemCount: 2, distinctItemCount: 1, subtotalMinor: 1000, hasPriceChanges: false, hasUnavailableItems: false, vendors: [{ vendorProfileId: 'v1', businessName: 'Fruit Co', storeStatus: 'OPEN', subtotalMinor: 1000, itemCount: 2, items: [line] }], ...o });
@@ -56,6 +57,7 @@ const q1 = (o: Record<string, unknown> = {}) => ({ district: 'BELIZE', subtotalM
 async function mount() {
   vi.resetModules();
   E = (await import('../lib/http')).ApiError;
+  attemptFingerprint = (await import('../lib/checkout')).attemptFingerprint;
   const mod = await import('../app/checkout');
   const Screen = mod.default;
   render(<Screen />);
@@ -163,6 +165,21 @@ describe('checkout screen', () => {
 });
 
 describe('idempotency, through the screen (this spends money)', () => {
+  it('a retry with DIFFERENT cart items (body unchanged) sends a DIFFERENT key, not the lost attempt\'s', async () => {
+    let n = 0;
+    checkoutResult = () => (++n === 1 ? new E('network', 'No connection to the server.') : { id: 'o1' });
+    await mount();
+    pay();
+    await screen.findByText(/lost the connection/);
+    cart = fullCart({ vendors: [{ vendorProfileId: 'v1', businessName: 'Fruit Co', storeStatus: 'OPEN', subtotalMinor: 1000, itemCount: 2, items: [{ ...line, productId: 'p2' }] }] });
+    cleanup();
+    await mount();
+    pay();
+    await waitFor(() => expect(checkouts()).toHaveLength(2));
+    expect(checkouts()[1]!.body).toEqual(checkouts()[0]!.body);
+    expect(checkouts()[1]!.headers?.['idempotency-key']).not.toBe(checkouts()[0]!.headers?.['idempotency-key']);
+  });
+
   it('a retry of the SAME request after a lost connection sends the SAME key, with the honest message', async () => {
     let n = 0;
     checkoutResult = () => (++n === 1 ? new E('network', 'No connection to the server.') : { id: 'o1' });
@@ -207,7 +224,7 @@ describe('idempotency, through the screen (this spends money)', () => {
     await waitFor(() => expect(replaced).toHaveLength(1));
     const first = checkouts()[0]!.headers?.['idempotency-key'];
     // simulate: the previous process died before it cleared; the same request is rebuilt in a new process
-    stored = { key: 'survived-the-crash', fingerprint: JSON.stringify(checkouts()[0]!.body) };
+    stored = { key: 'survived-the-crash', fingerprint: attemptFingerprint(checkouts()[0]!.body, cart as never) };
     cleanup();
     posted.length = 0;
     await mount();

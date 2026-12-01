@@ -85,6 +85,13 @@ describe('attempt keys', () => {
     await expect(keys.clear()).resolves.toBeUndefined();
   });
 
+  it('the fingerprint is a short digest: stable, distinct, and the same size for a huge request', () => {
+    const big = { notes: 'y'.repeat(5000) };
+    expect(fingerprint(big)).toBe(fingerprint({ notes: 'y'.repeat(5000) }));
+    expect(fingerprint(big)).not.toBe(fingerprint({ notes: 'y'.repeat(4999) + 'z' }));
+    expect(fingerprint(big).length).toBeLessThan(40);
+  });
+
   it('mints distinct keys', () => {
     expect(newAttemptKey()).not.toBe(newAttemptKey());
     expect(newAttemptKey()).toMatch(/^[0-9a-f-]{36}$/);

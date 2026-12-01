@@ -102,7 +102,7 @@ export default function CheckoutScreen() {
     }
     setPlacing(true);
     try {
-      const order = await placeOrder(api, keys, buildCheckoutRequest(cart, { methods, notes, instructions }, address, payWithWallet));
+      const order = await placeOrder(api, keys, buildCheckoutRequest(cart, { methods, notes, instructions }, address, payWithWallet), cart);
       router.replace((order.replayed ? `/orders/${order.id}?replayed=1` : `/orders/${order.id}?placed=1`) as never);
     } catch (e) {
       setError(placeErrorText(e));

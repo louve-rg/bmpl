@@ -140,6 +140,24 @@ export function placeErrorText(e: unknown): string {
 }
 
 /**
+ * What identifies this attempt: the request body AND what is being bought (vendor,
+ * product, variant, quantity per cart line). DELIBERATE DIVERGENCE FROM WEB, whose
+ * fingerprint is the body alone. The body names no items, so on a phone, where a stored
+ * key can outlive the process, a later order with the same stores, method, address and
+ * pay path but DIFFERENT items would reuse an unconfirmed attempt's key; the server would
+ * replay the OLD order (no second charge) and the new items would stay in the cart while
+ * the person is shown the wrong order. On web the tab dying bounds that; on a phone
+ * nothing does, so the items are part of the identity. Do not "fix" this back into line
+ * with web.
+ */
+export function attemptFingerprint(request: CheckoutRequest, cart: CartView): string {
+  const lines = cart.vendors
+    .flatMap((v) => v.items.map((i) => `${v.vendorProfileId}|${i.productId}|${i.variantId ?? ''}|${i.quantity}`))
+    .sort();
+  return fingerprint({ request, lines });
+}
+
+/**
  * Place the order with its attempt key. The key is made durable BEFORE the request
  * goes out and cleared only after a COMPLETED order; any failure leaves it, so a
  * resubmit of the same request replays instead of duplicating.
@@ -148,8 +166,9 @@ export async function placeOrder(
   api: ReturnType<typeof checkoutApi>,
   keys: ReturnType<typeof createAttemptKeys>,
   request: CheckoutRequest,
+  cart: CartView,
 ): Promise<OrderView> {
-  const key = await keys.keyFor(fingerprint(request));
+  const key = await keys.keyFor(attemptFingerprint(request, cart));
   const order = await api.place(request, key);
   await keys.clear();
   return order;

@@ -48,9 +48,28 @@ export interface AttemptStorage {
   clear(): Promise<void>;
 }
 
-/** Same request built the same way serialises identically (as web's `fingerprint`). */
+/**
+ * A short digest of whatever identifies an attempt (web stores the whole JSON). The value
+ * is persisted in expo-secure-store, which warns past 2048 bytes, and a request with long
+ * notes (up to 1000 characters PER vendor) would exceed that: the write would fail and
+ * quietly degrade to in-memory, removing the survive-an-OS-kill protection for exactly the
+ * largest orders. A digest is always ~30 bytes. A collision could only ever reuse a key for
+ * a DIFFERENT body, which the server refuses outright (409 "already used with a different
+ * request"), never a second charge. Same input, same digest; no crypto dependency (two
+ * independent 32-bit multiply-xor passes plus the input length).
+ */
 export function fingerprint(request: unknown): string {
-  return JSON.stringify(request);
+  const s = JSON.stringify(request) ?? '';
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761);
+    h2 = Math.imul(h2 ^ c, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}-${s.length.toString(16)}`;
 }
 
 /** A random v4-style key. It needs to be unique, not secret. */

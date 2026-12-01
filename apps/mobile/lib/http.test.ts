@@ -81,6 +81,19 @@ describe('api client', () => {
     expect(s).toEqual({ access: 'new', refresh: 'ref2' });
   });
 
+  it('a 401 on a call carrying an idempotency-key retries with the SAME key (the key is never lost mid-flight)', async () => {
+    const { store } = memoryStore('old', 'ref');
+    const seen: (string | undefined)[] = [];
+    const fetchImpl = async (url: string, init: RequestInit) => {
+      if (url.endsWith('/auth/refresh')) return json(200, { accessToken: 'new', refreshToken: 'ref2' });
+      seen.push((init.headers as Record<string, string>)['idempotency-key']);
+      return auth(init) === 'Bearer new' ? json(200, { id: 'o1' }) : json(401, { message: 'expired' });
+    };
+    const api = createApiClient({ baseUrl: 'http://x', store, fetchImpl: fetchImpl as any });
+    await api.post('/checkout', { a: 1 }, { 'idempotency-key': 'k1' });
+    expect(seen).toEqual(['k1', 'k1']);
+  });
+
   it('parallel 401s share ONE refresh (the refresh token rotates once, not N times)', async () => {
     const { store } = memoryStore('old', 'ref');
     let refreshes = 0;
