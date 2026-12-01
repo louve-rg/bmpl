@@ -26,7 +26,7 @@ describe('price: labelled in its own currency, never converted', () => {
   });
 
   it('a USD rent keeps US$ and its period; cents show only when present', () => {
-    expect(formatPrice(150050, { purpose: 'FOR_RENT', rentalPeriod: 'MONTH', currency: 'USD' })).toBe('US$1,500.5/mo');
+    expect(formatPrice(150050, { purpose: 'FOR_RENT', rentalPeriod: 'MONTH', currency: 'USD' })).toBe('US$1,500.50/mo');
     expect(formatPrice(120000, { purpose: 'FOR_RENT', rentalPeriod: 'WEEK', currency: 'BZD' })).toBe('BZ$1,200/wk');
   });
 
