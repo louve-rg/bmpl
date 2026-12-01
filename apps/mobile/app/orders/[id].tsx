@@ -2,6 +2,7 @@ import { useCallback } from 'react';
 import { Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { ScrollView, Text, View } from 'react-native';
 import { DeliveryTracking } from '../../components/delivery-tracking';
+import { CancelOrder, DeliveryCode, PickupCode } from '../../components/order-codes';
 import { AsyncView, Banner, Card, colors, SectionLabel } from '../../components/ui';
 import { mobileApi } from '../../lib/api';
 import { deliveryInlineText, estimateText, ordersApi, statusText, type VendorOrderView, ordersErrorMessage } from '../../lib/orders';
@@ -39,6 +40,7 @@ export default function OrderDetailScreen() {
               <Text style={{ color: colors.text, fontWeight: '700', fontSize: 18 }}>{statusText(o.status)}</Text>
               <Text style={{ color: colors.muted }}>Placed {new Date(o.placedAt).toLocaleString()}</Text>
             </Card>
+            {o.status !== 'CANCELLED' ? <CancelOrder orderId={o.id} onCancelled={() => void res.reload()} /> : null}
 
             {o.deliveryAddress ? (
               <>
@@ -101,7 +103,13 @@ function StoreOrder({ vo }: { vo: VendorOrderView }) {
         {vo.customerNotes ? <Text style={{ color: colors.muted, marginTop: 4 }}>Notes: {vo.customerNotes}</Text> : null}
         <Row label="Store subtotal" value={formatPrice(vo.subtotalMinor, vo.currency)} />
       </Card>
-      {vo.deliveryMethod === 'DELIVERY' && vo.delivery?.id ? <DeliveryTracking deliveryId={vo.delivery.id} /> : null}
+      {vo.deliveryMethod === 'DELIVERY' && vo.delivery?.id ? (
+        <>
+          <DeliveryTracking deliveryId={vo.delivery.id} />
+          <DeliveryCode deliveryId={vo.delivery.id} />
+        </>
+      ) : null}
+      {vo.deliveryMethod === 'PICKUP' ? <PickupCode vendorOrderId={vo.id} /> : null}
     </View>
   );
 }
