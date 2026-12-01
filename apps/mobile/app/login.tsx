@@ -75,9 +75,18 @@ export default function Login() {
       >
         {loading ? <ActivityIndicator color="#fff" /> : <Text style={{ color: '#fff', fontWeight: '600' }}>Sign in</Text>}
       </Pressable>
+      <Pressable onPress={() => router.push('/forgot-password' as never)} accessibilityRole="link" style={linkStyle}>
+        <Text style={linkText}>Forgot your password?</Text>
+      </Pressable>
+      <Pressable onPress={() => router.push('/resend-verification' as never)} accessibilityRole="link" style={linkStyle}>
+        <Text style={linkText}>Resend verification email</Text>
+      </Pressable>
     </KeyboardAvoidingView>
   );
 }
+
+const linkStyle = { minHeight: 44, justifyContent: 'center', alignItems: 'center' } as const;
+const linkText = { color: '#1e40af', fontWeight: '600' } as const;
 
 const inputStyle = {
   borderWidth: 1,
