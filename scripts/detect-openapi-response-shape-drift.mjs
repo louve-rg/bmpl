@@ -51,7 +51,10 @@
  *     block, which would then make them checkable by this script with no
  *     further work — a documentation change, not a parser improvement. I
  *     did not make that change myself: it touches response bodies I was
- *     not asked to rewrite, on a card scoped to writing the checker.
+ *     not asked to rewrite, on a card scoped to writing the checker. A
+ *     response in this state is still recorded as UNCHECKABLE, with the
+ *     reason naming the prose/no-schema cause — never dropped before
+ *     anything counts it, same as every other UNCHECKABLE cause below.
  *   - `oneOf`/`anyOf`/`allOf` responses, or a YAML block sequence (`- `) in
  *     a response schema — these express a genuine multi-shape contract a
  *     flat key-set comparison cannot represent honestly. Reported as
@@ -805,7 +808,8 @@ function main() {
   }
 
   const results = []; // { spec, method, path, line, status, detail }
-  let documentedShapes = 0;
+  let documentedShapes = 0; // responses whose SPEC side resolved to a real, checkable schema
+  let total200Or201Responses = 0; // every 200/201 response block found, resolvable or not
 
   for (const specPath of specPaths) {
     let src;
@@ -822,8 +826,16 @@ function main() {
     for (const op of ops) {
       const block = extractResponseBlock(lines, op);
       if (!block) continue; // no 200/201 at all — nothing to check, not counted
+      total200Or201Responses += 1;
       const specShape = resolveSpecShape(block, schemasIndex);
-      if (specShape.kind === 'UNCHECKABLE') continue; // not a documented structured shape — out of scope, not counted as drift
+      if (specShape.kind === 'UNCHECKABLE') {
+        // the SPEC side itself has no resolvable schema (prose description,
+        // oneOf/anyOf/allOf, or an unresolvable $ref) — still recorded as
+        // UNCHECKABLE, same as every other UNCHECKABLE cause, never silently
+        // dropped before anything counts it.
+        results.push({ spec: rel(specPath), method: op.method, path: op.path, line: op.startLine + 1, status: 'UNCHECKABLE', detail: specShape.reason });
+        continue;
+      }
       documentedShapes += 1;
       const route = routeIndex.get(`${op.method} ${op.path}`);
       if (!route) {
@@ -873,7 +885,14 @@ function main() {
     'reported but never counted as drift or as a pass — see this script\'s own header for the full reasoning.';
 
   const summary = {
-    responsesWithADocumentedShape: documentedShapes,
+    // Renamed from the old `responsesWithADocumentedShape`: that name read
+    // like a total of every documented 200/201 response and actually meant
+    // "resolved to a real, checkable schema" — a prose-described response
+    // IS documented but was never counted here. This field keeps that
+    // narrower, resolvable-schema meaning under a name that says so;
+    // `total200Or201Responses` below is the true total.
+    responsesWithAResolvableSchema: documentedShapes,
+    total200Or201Responses,
     matched: matches.length,
     mismatched: mismatches.length,
     uncheckable: uncheckable.length,
@@ -885,7 +904,7 @@ function main() {
     console.log('detect-openapi-response-shape-drift (MDF-757)');
     console.log(scope + '\n');
     console.log(
-      `responses with a documented structured shape: ${summary.responsesWithADocumentedShape} | matched: ${summary.matched} | mismatched: ${summary.mismatched} | uncheckable: ${summary.uncheckable}\n`,
+      `200/201 responses found: ${summary.total200Or201Responses} | with a resolvable schema: ${summary.responsesWithAResolvableSchema} | matched: ${summary.matched} | mismatched: ${summary.mismatched} | uncheckable: ${summary.uncheckable}\n`,
     );
     if (mismatches.length > 0) {
       console.log(`MISMATCH — documented shape disagrees with what the code returns, FAILS this check (${mismatches.length}):`);
