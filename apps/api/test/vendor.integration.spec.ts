@@ -239,6 +239,25 @@ describe('vendor profile lifecycle', () => {
       expect.arrayContaining(['SUBMITTED', 'APPROVED', 'SUSPENDED', 'RESTORED']),
     );
   });
+
+  it('the list row and the detail both expose isTest, flipped by setTestMode — same precedent as admin/drivers', async () => {
+    const listBefore = await request(ctx.server).get('/api/admin/vendors').set('Cookie', adminCookies);
+    expect(listBefore.body.find((v: { id: string }) => v.id === profileId).isTest).toBe(false);
+    const detailBefore = await request(ctx.server).get(`/api/admin/vendors/${profileId}`).set('Cookie', adminCookies);
+    expect(detailBefore.body.isTest).toBe(false);
+
+    const flipped = await request(ctx.server)
+      .patch(`/api/admin/vendors/${profileId}/test-mode`)
+      .set('Cookie', adminCookies)
+      .send({ isTest: true, reason: 'Simulation cohort.' });
+    expect(flipped.status).toBe(200);
+    expect(flipped.body.isTest).toBe(true);
+
+    const listAfter = await request(ctx.server).get('/api/admin/vendors').set('Cookie', adminCookies);
+    expect(listAfter.body.find((v: { id: string }) => v.id === profileId).isTest).toBe(true);
+    const detailAfter = await request(ctx.server).get(`/api/admin/vendors/${profileId}`).set('Cookie', adminCookies);
+    expect(detailAfter.body.isTest).toBe(true);
+  });
 });
 
 describe('rejection + ownership + authorization', () => {
