@@ -16,6 +16,7 @@ export * from './reviews';
 export * from './driver';
 export * from './passenger';
 export * from './dispatch';
+export * from './delivery-stage-display';
 export * from './shipping-provider-status';
 export * from './shipping';
 export * from './service-schedule';
