@@ -19,6 +19,18 @@ const post = (c: string[], p: string, b: object = {}) => request(ctx.server).pos
 const patch = (c: string[], p: string, b: object = {}) => request(ctx.server).patch(`/api/${p}`).set('Cookie', c).send(b);
 const FUTURE = new Date(Date.now() + 365 * 24 * 3600 * 1000);
 
+// MDF-1626-follow-up: adminOverview/adminSales now return a per-currency
+// breakdown instead of one blind sum (ADMIN-ANALYTICS-SETTLEMENTS-CURRENCY-
+// BLIND-AGGREGATION) — every fixture in this file is BZD, so these pick the
+// BZD entry out of the array and default to zero when it's absent (a window
+// with no data yet).
+const bzdGmv = (body: { gmvByCurrency: Array<{ currency: string; gmvMinor: number; paidOrders: number; aovMinor: number }> }) =>
+  body.gmvByCurrency.find((c) => c.currency === 'BZD') ?? { currency: 'BZD', gmvMinor: 0, paidOrders: 0, aovMinor: 0 };
+const bzdSettlement = (body: { settlementByCurrency: Array<{ currency: string; platformRevenueMinor: number; vendorNetMinor: number; settledGrossMinor: number }> }) =>
+  body.settlementByCurrency.find((c) => c.currency === 'BZD') ?? { currency: 'BZD', platformRevenueMinor: 0, vendorNetMinor: 0, settledGrossMinor: 0 };
+const bzdSalesSeries = (body: { byCurrency: Array<{ currency: string; series: Array<{ date: string; orders: number; grossMinor: number }> }> }) =>
+  body.byCurrency.find((c) => c.currency === 'BZD')?.series ?? [];
+
 async function login(email: string, password: string) {
   const r = await request(ctx.server).post('/api/auth/login').send({ email, password });
   expect(r.status).toBe(201);
@@ -50,23 +62,32 @@ async function makeApprovedDriver() {
   return { driverProfileId: dp.id };
 }
 
-/** Seed a fully paid, settled single-vendor order (subtotal 1000 × qty). */
-async function seedPaidOrder(v: { vendorProfileId: string; productId: string; productTitle: string }, qty = 2, opts: { isTest?: boolean } = {}) {
+/**
+ * Seed a fully paid, settled single-vendor order (subtotal 1000 × qty).
+ * `currency` defaults to BZD — every real writer in this codebase defaults
+ * there too (MDF-1626-follow-up: no non-test code path writes a USD order/
+ * payment/settlement row). Passing 'USD' here is a direct test fixture,
+ * same documented-workaround class as the PENDING/FAILED raw-Prisma rows
+ * elsewhere in this file, used only to prove the admin aggregates group by
+ * currency instead of blending it into BZD.
+ */
+async function seedPaidOrder(v: { vendorProfileId: string; productId: string; productTitle: string }, qty = 2, opts: { isTest?: boolean; currency?: 'BZD' | 'USD' } = {}) {
   const s = uniq();
+  const currency = opts.currency ?? 'BZD';
   const buyer = await register(`buy_${s}@example.bz`);
   const subtotal = BigInt(1000 * qty);
   const delivery = 500n;
   const total = subtotal + delivery;
   const order = await ctx.prisma.order.create({
     data: {
-      orderNumber: `ORD-${s}`, userId: buyer.userId, status: 'PENDING', itemCount: qty, subtotalMinor: subtotal, deliveryFeeMinor: delivery, totalMinor: total, isTest: opts.isTest ?? false,
+      orderNumber: `ORD-${s}`, userId: buyer.userId, status: 'PENDING', itemCount: qty, subtotalMinor: subtotal, deliveryFeeMinor: delivery, totalMinor: total, isTest: opts.isTest ?? false, currency,
       vendorOrders: {
         create: {
-          orderNumber: `ORD-${s}-1`, vendorProfileId: v.vendorProfileId, deliveryMethod: 'DELIVERY', itemCount: qty, subtotalMinor: subtotal, status: 'PICKED_UP', pickedUpAt: new Date(),
-          items: { create: { productId: v.productId, productTitle: v.productTitle, sku: `SK-${s}`, unitPriceMinor: 1000n, quantity: qty, subtotalMinor: subtotal } },
+          orderNumber: `ORD-${s}-1`, vendorProfileId: v.vendorProfileId, deliveryMethod: 'DELIVERY', itemCount: qty, subtotalMinor: subtotal, status: 'PICKED_UP', pickedUpAt: new Date(), currency,
+          items: { create: { productId: v.productId, productTitle: v.productTitle, sku: `SK-${s}`, unitPriceMinor: 1000n, quantity: qty, subtotalMinor: subtotal, currency } },
         },
       },
-      payment: { create: { paymentNumber: `PAY-${s}`, userId: buyer.userId, amountMinor: total, currency: 'BZD', status: 'SETTLED', authorizedAt: new Date() } },
+      payment: { create: { paymentNumber: `PAY-${s}`, userId: buyer.userId, amountMinor: total, currency, status: 'SETTLED', authorizedAt: new Date() } },
     },
     include: { vendorOrders: true, payment: true },
   });
@@ -78,7 +99,7 @@ async function seedPaidOrder(v: { vendorProfileId: string; productId: string; pr
   const platformFee = delivery - driver; // platform's share of the delivery fee
   await ctx.prisma.vendorSettlement.create({
     data: {
-      vendorProfileId: v.vendorProfileId, vendorOrderId: vo.id, paymentId: order.payment!.id, currency: 'BZD',
+      vendorProfileId: v.vendorProfileId, vendorOrderId: vo.id, paymentId: order.payment!.id, currency,
       merchandiseSubtotalMinor: subtotal, deliveryFeeMinor: delivery, commissionMinor: commission, driverAllocationMinor: driver,
       platformFeeMinor: platformFee, grossMinor: total, netMinor: subtotal - commission, status: 'POSTED', postedAt: new Date(), snapshot: {},
     },
@@ -142,7 +163,8 @@ describe('admin platform analytics (analytics.read)', () => {
     // real defect on an aggregate endpoint.
     const before = await get(adminCookies, 'admin/analytics/overview');
     const salesBefore = await get(adminCookies, 'admin/analytics/sales?days=7');
-    const todayBefore = salesBefore.body.series[salesBefore.body.series.length - 1];
+    const todaySeriesBefore = bzdSalesSeries(salesBefore.body);
+    const todayBefore = todaySeriesBefore[todaySeriesBefore.length - 1]!;
 
     const v = await makeVendor();
     const a = await seedPaidOrder(v, 2);
@@ -150,23 +172,29 @@ describe('admin platform analytics (analytics.read)', () => {
 
     const ov = await get(adminCookies, 'admin/analytics/overview');
     expect(ov.status).toBe(200);
-    expect(ov.body.gmvMinor - before.body.gmvMinor).toBe(a.total + b.total);
+    const gmvBefore = bzdGmv(before.body);
+    const gmv = bzdGmv(ov.body);
+    const settlementBefore = bzdSettlement(before.body);
+    const settlement = bzdSettlement(ov.body);
+    expect(gmv.gmvMinor - gmvBefore.gmvMinor).toBe(a.total + b.total);
     expect(ov.body.paidOrders - before.body.paidOrders).toBe(2);
     expect(ov.body.unitsSold - before.body.unitsSold).toBe(a.qty + b.qty);
-    expect(ov.body.platformRevenueMinor - before.body.platformRevenueMinor).toBe(a.platform + b.platform);
+    expect(settlement.platformRevenueMinor - settlementBefore.platformRevenueMinor).toBe(a.platform + b.platform);
     // aovMinor is an AVERAGE, not additive — subtracting the snapshot would
     // produce a subtly wrong number that still happens to pass. Recompute it
-    // from the same before/after totals the server itself combines.
-    const gmvAfter = before.body.gmvMinor + a.total + b.total;
-    const paidOrdersAfter = before.body.paidOrders + 2;
-    expect(ov.body.aovMinor).toBe(Math.round(gmvAfter / paidOrdersAfter));
+    // from the same before/after totals the server itself combines, within
+    // the BZD entry only (that's the only currency any fixture here writes).
+    const gmvAfter = gmvBefore.gmvMinor + a.total + b.total;
+    const paidOrdersAfter = gmvBefore.paidOrders + 2;
+    expect(gmv.aovMinor).toBe(Math.round(gmvAfter / paidOrdersAfter));
     // Already correctly hedged (whoever wrote this knew for THIS one field) —
     // left as-is.
     expect(ov.body.approvedVendors).toBeGreaterThanOrEqual(1);
 
     const sales = await get(adminCookies, 'admin/analytics/sales?days=7');
-    expect(sales.body.series).toHaveLength(7);
-    const today = sales.body.series[sales.body.series.length - 1];
+    const todaySeries = bzdSalesSeries(sales.body);
+    expect(todaySeries).toHaveLength(7);
+    const today = todaySeries[todaySeries.length - 1]!;
     expect(today.orders - todayBefore.orders).toBe(2); // both payments are "today"
     expect(today.grossMinor - todayBefore.grossMinor).toBe(a.total + b.total);
 
@@ -182,6 +210,64 @@ describe('admin platform analytics (analytics.read)', () => {
     const topV = await get(adminCookies, 'admin/analytics/top-vendors');
     const topVEntry = topV.body.find((x: { vendorProfileId: string }) => x.vendorProfileId === v.vendorProfileId);
     expect(topVEntry).toMatchObject({ vendorProfileId: v.vendorProfileId, orders: 2 });
+  });
+
+  /**
+   * MDF-1626-follow-up (ADMIN-ANALYTICS-SETTLEMENTS-CURRENCY-BLIND-AGGREGATION):
+   * a USD order/payment/settlement must appear as its OWN currency entry
+   * everywhere this file aggregates money, never blended into the BZD
+   * figure next to it. Before this fix, every one of these endpoints summed
+   * every row with no currency filter at all — a USD row would have been
+   * added directly into gmvMinor/platformRevenueMinor/the sales series/top-
+   * products revenue/top-vendors revenue as if its cents were BZD cents.
+   * Seeds BOTH currencies in the SAME window so a reversion to a blind sum
+   * would inflate the BZD delta by the USD amount — not merely omit a field.
+   */
+  it('a USD order/payment/settlement gets its own currency entry, never blended into BZD', async () => {
+    const before = await get(adminCookies, 'admin/analytics/overview');
+    const salesBefore = await get(adminCookies, 'admin/analytics/sales?days=7');
+    const bzdSeriesBefore = bzdSalesSeries(salesBefore.body);
+    const todayBzdBefore = bzdSeriesBefore[bzdSeriesBefore.length - 1]!;
+    const usdSeriesBefore = salesBefore.body.byCurrency.find((c: { currency: string }) => c.currency === 'USD');
+
+    const v = await makeVendor();
+    const bzd = await seedPaidOrder(v, 2, { currency: 'BZD' });
+    const usd = await seedPaidOrder(v, 5, { currency: 'USD' });
+
+    const ov = await get(adminCookies, 'admin/analytics/overview');
+    const gmvBefore = bzdGmv(before.body);
+    const gmvNow = bzdGmv(ov.body);
+    const settlementBefore = bzdSettlement(before.body);
+    const settlementNow = bzdSettlement(ov.body);
+    // BZD delta reflects ONLY the BZD order — a blind sum would include usd.total too.
+    expect(gmvNow.gmvMinor - gmvBefore.gmvMinor).toBe(bzd.total);
+    expect(settlementNow.platformRevenueMinor - settlementBefore.platformRevenueMinor).toBe(bzd.platform);
+    // The USD order gets its own entry with its own, separate figures.
+    const usdGmv = ov.body.gmvByCurrency.find((c: { currency: string }) => c.currency === 'USD');
+    expect(usdGmv).toMatchObject({ currency: 'USD', gmvMinor: usd.total, paidOrders: 1 });
+    const usdSettlement = ov.body.settlementByCurrency.find((c: { currency: string }) => c.currency === 'USD');
+    expect(usdSettlement).toMatchObject({ currency: 'USD', platformRevenueMinor: usd.platform });
+
+    const sales = await get(adminCookies, 'admin/analytics/sales?days=7');
+    const bzdSeries = bzdSalesSeries(sales.body);
+    const todayBzd = bzdSeries[bzdSeries.length - 1]!;
+    expect(todayBzd.grossMinor - todayBzdBefore.grossMinor).toBe(bzd.total); // not bzd.total + usd.total
+    const usdSeries = sales.body.byCurrency.find((c: { currency: string }) => c.currency === 'USD');
+    const usdToday = usdSeries.series[usdSeries.series.length - 1];
+    const usdTodayBefore = usdSeriesBefore?.series[usdSeriesBefore.series.length - 1] ?? { grossMinor: 0, orders: 0 };
+    expect(usdToday.grossMinor - usdTodayBefore.grossMinor).toBe(usd.total);
+
+    const topP = await get(adminCookies, 'admin/analytics/top-products');
+    const bzdProduct = topP.body.find((p: { productId: string; currency: string }) => p.productId === v.productId && p.currency === 'BZD');
+    const usdProduct = topP.body.find((p: { productId: string; currency: string }) => p.productId === v.productId && p.currency === 'USD');
+    expect(bzdProduct).toMatchObject({ unitsSold: bzd.qty, revenueMinor: bzd.subtotal });
+    expect(usdProduct).toMatchObject({ unitsSold: usd.qty, revenueMinor: usd.subtotal });
+
+    const topV = await get(adminCookies, 'admin/analytics/top-vendors');
+    const bzdVendor = topV.body.find((x: { vendorProfileId: string; currency: string }) => x.vendorProfileId === v.vendorProfileId && x.currency === 'BZD');
+    const usdVendor = topV.body.find((x: { vendorProfileId: string; currency: string }) => x.vendorProfileId === v.vendorProfileId && x.currency === 'USD');
+    expect(bzdVendor).toMatchObject({ orders: 1, revenueMinor: bzd.subtotal });
+    expect(usdVendor).toMatchObject({ orders: 1, revenueMinor: usd.subtotal });
   });
 
   it('exports an orders CSV with the right content type + header', async () => {
@@ -209,8 +295,10 @@ describe('admin platform analytics (analytics.read)', () => {
     await seedPaidOrder(v, 2, { isTest: true });
     const real = await seedPaidOrder(v, 3, { isTest: false });
     const ov = await get(adminCookies, 'admin/analytics/overview');
-    expect(ov.body.platformRevenueMinor - before.body.platformRevenueMinor).toBe(real.platform);
-    expect(ov.body.vendorNetMinor - before.body.vendorNetMinor).toBe(real.net);
+    const settlementBefore = bzdSettlement(before.body);
+    const settlement = bzdSettlement(ov.body);
+    expect(settlement.platformRevenueMinor - settlementBefore.platformRevenueMinor).toBe(real.platform);
+    expect(settlement.vendorNetMinor - settlementBefore.vendorNetMinor).toBe(real.net);
   });
 
   /**
@@ -318,14 +406,16 @@ describe('admin platform analytics (analytics.read)', () => {
    */
   it('MDF-777 exclusion #3: adminSales (gross/orders time series) excludes a simulation order from today\'s bucket', async () => {
     const salesBefore = await get(adminCookies, 'admin/analytics/sales?days=7');
-    const todayBefore = salesBefore.body.series[salesBefore.body.series.length - 1];
+    const seriesBefore = bzdSalesSeries(salesBefore.body);
+    const todayBefore = seriesBefore[seriesBefore.length - 1]!;
 
     const v = await makeVendor();
     await seedPaidOrder(v, 2, { isTest: true });
     const real = await seedPaidOrder(v, 3, { isTest: false });
 
     const sales = await get(adminCookies, 'admin/analytics/sales?days=7');
-    const today = sales.body.series[sales.body.series.length - 1];
+    const series = bzdSalesSeries(sales.body);
+    const today = series[series.length - 1]!;
     expect(today.orders - todayBefore.orders).toBe(1);
     expect(today.grossMinor - todayBefore.grossMinor).toBe(real.total);
   });

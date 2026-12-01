@@ -566,37 +566,87 @@ export class SettlementService {
    * `globalNet` stays a valid balance check once filtered: every individual
    * transaction nets to zero on its own (`assertBalanced`), so the sum over
    * any subset of them — real transactions alone — nets to zero too.
+   *
+   * MDF-1626-follow-up (ADMIN-ANALYTICS-SETTLEMENTS-CURRENCY-BLIND-AGGREGATION):
+   * `SYSTEM_ESCROW`/`SYSTEM_PLATFORM_FEES` are one pooled ROW PER CURRENCY
+   * (`WalletService.ensureSystemAccount` never creates a second one for the
+   * same currency) — picking the first match regardless of currency silently
+   * ignores every other currency's account entirely, rather than merely
+   * mislabelling it. Every figure below is now grouped by currency instead:
+   * `pendingVendor`/`pendingDriver` use VendorSettlement/DriverEarning's own
+   * `currency` column, and `globalNet` groups each ledger entry by its
+   * transaction's `currency` (entries have no currency of their own — it
+   * lives one hop up, on the transaction that posted them; every entry in one
+   * transaction necessarily shares that one currency, so this is still an
+   * exact balance check per currency, not an approximation).
    */
   async reconciliation() {
-    const accounts = await this.prisma.walletAccount.findMany({ where: { userId: null } });
-    const escrow = accounts.find((a) => a.type === 'SYSTEM_ESCROW');
-    const platform = accounts.find((a) => a.type === 'SYSTEM_PLATFORM_FEES');
-    const escrowBalance = escrow ? await this.wallet.realBalanceMinor(escrow.id) : 0n;
-    const platformBalance = platform ? await this.wallet.realBalanceMinor(platform.id) : 0n;
-    const pendingVendor = await this.prisma.vendorSettlement.aggregate({
+    const accounts = await this.prisma.walletAccount.findMany({
+      where: { userId: null, type: { in: ['SYSTEM_ESCROW', 'SYSTEM_PLATFORM_FEES'] } },
+    });
+    const balanceByCurrency = async (type: 'SYSTEM_ESCROW' | 'SYSTEM_PLATFORM_FEES') => {
+      const rows = accounts.filter((a) => a.type === type);
+      const pairs = await Promise.all(rows.map(async (a) => [a.currency, await this.wallet.realBalanceMinor(a.id)] as const));
+      return new Map<Currency, bigint>(pairs);
+    };
+    const escrowBalances = await balanceByCurrency('SYSTEM_ESCROW');
+    const platformBalances = await balanceByCurrency('SYSTEM_PLATFORM_FEES');
+
+    const pendingVendorRows = await this.prisma.vendorSettlement.groupBy({
+      by: ['currency'],
       where: { status: 'PENDING', vendorOrder: { order: { isTest: false } } },
       _sum: { netMinor: true },
     });
-    const pendingDriver = await this.prisma.driverEarning.aggregate({
+    const pendingDriverRows = await this.prisma.driverEarning.groupBy({
+      by: ['currency'],
       where: {
         status: 'PENDING',
         OR: [{ shipmentLeg: { shipment: { isTest: false } } }, { orderDelivery: { vendorOrder: { order: { isTest: false } } } }],
       },
       _sum: { netMinor: true },
     });
-    // Global ledger net (must be exactly zero if every transaction balanced).
-    const entries = await this.prisma.walletLedgerEntry.findMany({ where: { transaction: { isTest: false } }, select: { direction: true, amountMinor: true } });
-    const globalNet = entries.reduce((s, e) => s + (e.direction === 'CREDIT' ? e.amountMinor : -e.amountMinor), 0n);
+    // Global ledger net per currency (each must be exactly zero if every
+    // transaction in it balanced) — entries carry no currency of their own,
+    // so it's read off the transaction that posted them.
+    const entries = await this.prisma.walletLedgerEntry.findMany({
+      where: { transaction: { isTest: false } },
+      select: { direction: true, amountMinor: true, transaction: { select: { currency: true } } },
+    });
+    const netByCurrency = new Map<Currency, bigint>();
+    for (const e of entries) {
+      const delta = e.direction === 'CREDIT' ? e.amountMinor : -e.amountMinor;
+      netByCurrency.set(e.transaction.currency, (netByCurrency.get(e.transaction.currency) ?? 0n) + delta);
+    }
+
+    const currencies = new Set<Currency>([
+      ...escrowBalances.keys(),
+      ...platformBalances.keys(),
+      ...pendingVendorRows.map((r) => r.currency),
+      ...pendingDriverRows.map((r) => r.currency),
+      ...netByCurrency.keys(),
+    ]);
+    if (currencies.size === 0) currencies.add('BZD'); // system default; nothing has moved yet in any currency
+
+    const byCurrency = [...currencies].map((currency) => {
+      const net = netByCurrency.get(currency) ?? 0n;
+      return {
+        currency,
+        escrowBalanceMinor: money(escrowBalances.get(currency) ?? 0n),
+        platformRevenueMinor: money(platformBalances.get(currency) ?? 0n),
+        pendingVendorLiabilityMinor: money(pendingVendorRows.find((r) => r.currency === currency)?._sum.netMinor),
+        pendingDriverLiabilityMinor: money(pendingDriverRows.find((r) => r.currency === currency)?._sum.netMinor),
+        globalLedgerNetMinor: money(net),
+        balanced: net === 0n,
+      };
+    });
+
     return {
-      escrowBalanceMinor: money(escrowBalance),
-      platformRevenueMinor: money(platformBalance),
-      pendingVendorLiabilityMinor: money(pendingVendor._sum.netMinor),
-      pendingDriverLiabilityMinor: money(pendingDriver._sum.netMinor),
-      globalLedgerNetMinor: money(globalNet),
-      balanced: globalNet === 0n,
+      byCurrency,
+      balanced: byCurrency.every((c) => c.balanced),
       // MDF-777 exclusion #3: the same one-hop filter every other figure in
       // this method already uses — a simulation settlement must not count
-      // toward a real failure the admin console surfaces.
+      // toward a real failure the admin console surfaces. A count, not a
+      // money amount, so it stays a single total across currencies.
       failedSettlements: await this.prisma.vendorSettlement.count({ where: { status: 'FAILED', vendorOrder: { order: { isTest: false } } } }),
     };
   }

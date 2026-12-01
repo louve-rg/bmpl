@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { belizeCalendarDate, DEFAULT_ANALYTICS_DAYS, MAX_ANALYTICS_DAYS, startOfBelizeDay, toCsv } from '@bmpl/shared';
 import { Prisma } from '@bmpl/database';
+import type { Currency } from '@bmpl/database';
 import { PrismaService } from '../prisma/prisma.service';
 import { OwnershipService } from '../products/ownership.service';
 
@@ -61,17 +62,24 @@ export class AnalyticsService {
   // Admin (platform-wide) — requires analytics.read
   // ===========================================================================
   async adminOverview() {
-    const [gmvAgg, totalOrders, cancelledOrders, settlementAgg, unitsAgg, approvedVendors, approvedDrivers, totalCustomers, publishedProducts, reviewAgg] =
+    const [gmvRows, totalOrders, cancelledOrders, settlementRows, unitsAgg, approvedVendors, approvedDrivers, totalCustomers, publishedProducts, reviewAgg] =
       await Promise.all([
         // NOT_TEST on every aggregate: a rehearsal must not move GMV, order
         // volume or units. Payments are filtered through their order because a
         // simulation never has one anyway — belt and braces if that changes.
-        this.prisma.payment.aggregate({ where: { status: { in: ['AUTHORIZED', 'SETTLING', 'SETTLED'] }, order: NOT_TEST }, _sum: { amountMinor: true }, _count: true }),
+        // MDF-1626-follow-up (ADMIN-ANALYTICS-SETTLEMENTS-CURRENCY-BLIND-AGGREGATION):
+        // grouped by Payment's own `currency` rather than a single blind sum —
+        // a plain aggregate adds BZD cents to USD cents as if they were the
+        // same unit the moment a USD order/payment ever exists.
+        this.prisma.payment.groupBy({ by: ['currency'], where: { status: { in: ['AUTHORIZED', 'SETTLING', 'SETTLED'] }, order: NOT_TEST }, _sum: { amountMinor: true }, _count: true }),
         this.prisma.order.count({ where: NOT_TEST }),
         this.prisma.order.count({ where: { ...NOT_TEST, status: 'CANCELLED' } }),
         // MDF-777 exclusion #3: VendorSettlement has no isTest of its own —
         // one hop via vendorOrder.order, same as every other aggregate here.
-        this.prisma.vendorSettlement.aggregate({
+        // MDF-1626-follow-up: grouped by VendorSettlement's own `currency`,
+        // same reasoning as gmvRows above.
+        this.prisma.vendorSettlement.groupBy({
+          by: ['currency'],
           where: { status: 'POSTED', vendorOrder: { order: NOT_TEST } },
           _sum: { commissionMinor: true, platformFeeMinor: true, netMinor: true, grossMinor: true },
         }),
@@ -110,18 +118,29 @@ export class AnalyticsService {
         this.prisma.product.count({ where: { status: 'PUBLISHED', vendorProfile: NOT_TEST } }),
         this.prisma.review.aggregate({ where: { status: 'PUBLISHED' }, _count: true, _avg: { rating: true } }),
       ]);
-    const gmvMinor = n(gmvAgg._sum.amountMinor);
-    const paidOrders = gmvAgg._count;
+    // MDF-1626-follow-up: a count (how many payments/orders) is currency-agnostic —
+    // it is not a money amount, so summing it across currencies is not the blind-
+    // aggregation bug. Only the MINOR-UNIT figures need a currency tag, and each
+    // one gets its own entry per currency actually present, rather than one
+    // number that silently assumes every row is BZD.
+    const paidOrders = gmvRows.reduce((s, r) => s + r._count, 0);
+    const gmvByCurrency = gmvRows.map((r) => {
+      const gmvMinor = n(r._sum.amountMinor);
+      return { currency: r.currency, gmvMinor, paidOrders: r._count, aovMinor: r._count ? Math.round(gmvMinor / r._count) : 0 };
+    });
+    const settlementByCurrency = settlementRows.map((r) => ({
+      currency: r.currency,
+      platformRevenueMinor: n(r._sum.commissionMinor) + n(r._sum.platformFeeMinor),
+      vendorNetMinor: n(r._sum.netMinor),
+      settledGrossMinor: n(r._sum.grossMinor),
+    }));
     return {
-      gmvMinor,
+      gmvByCurrency,
       paidOrders,
       totalOrders,
       cancelledOrders,
-      aovMinor: paidOrders ? Math.round(gmvMinor / paidOrders) : 0,
       unitsSold: n(unitsAgg._sum.quantity),
-      platformRevenueMinor: n(settlementAgg._sum.commissionMinor) + n(settlementAgg._sum.platformFeeMinor),
-      vendorNetMinor: n(settlementAgg._sum.netMinor),
-      settledGrossMinor: n(settlementAgg._sum.grossMinor),
+      settlementByCurrency,
       approvedVendors,
       approvedDrivers,
       totalCustomers,
@@ -148,37 +167,58 @@ export class AnalyticsService {
     // was no hop to isTest in existence — unlike the other four reads in this
     // file, which only needed a WHERE clause added to an existing join, this
     // one needed the join (p."orderId" -> o."isTest") added.
-    const rows = await this.prisma.$queryRaw<Array<{ day: Date; orders: bigint; gross: bigint }>>`
-      SELECT date_trunc('day', p."createdAt" - interval '6 hours') AS day, COUNT(*)::bigint AS orders, COALESCE(SUM(p."amountMinor"),0)::bigint AS gross
+    // MDF-1626-follow-up: also grouped by p.currency — a day's `gross` summed
+    // every payment regardless of currency, so a USD day would silently
+    // inflate (or deflate, in cents terms) the BZD figure shown for that day.
+    const rows = await this.prisma.$queryRaw<Array<{ day: Date; currency: Currency; orders: bigint; gross: bigint }>>`
+      SELECT date_trunc('day', p."createdAt" - interval '6 hours') AS day, p.currency AS currency, COUNT(*)::bigint AS orders, COALESCE(SUM(p."amountMinor"),0)::bigint AS gross
       FROM payments p
       JOIN orders o ON o.id = p."orderId"
       WHERE p.status IN ${PAID} AND p."createdAt" >= ${since} AND o."isTest" = false
-      GROUP BY day ORDER BY day`;
-    return { days: d, series: this.fillSeries(rows, d) };
+      GROUP BY day, p.currency ORDER BY day`;
+    const byCurrencyRows = new Map<Currency, typeof rows>();
+    for (const r of rows) {
+      const list = byCurrencyRows.get(r.currency) ?? [];
+      list.push(r);
+      byCurrencyRows.set(r.currency, list);
+    }
+    // BZD is the system default (every money column defaults to it) — a
+    // window with zero rows at all still gets one zero-filled BZD series
+    // rather than an empty list, so the chart this feeds has a baseline to draw.
+    if (byCurrencyRows.size === 0) byCurrencyRows.set('BZD', []);
+    return {
+      days: d,
+      byCurrency: [...byCurrencyRows.entries()].map(([currency, currencyRows]) => ({ currency, series: this.fillSeries(currencyRows, d) })),
+    };
   }
 
   async adminTopProducts(limit = 10) {
-    const rows = await this.prisma.$queryRaw<Array<{ id: string; title: string; sold: bigint; revenue: bigint }>>`
-      SELECT oi."productId" AS id, MAX(oi."productTitle") AS title, SUM(oi.quantity)::bigint AS sold, SUM(oi."subtotalMinor")::bigint AS revenue
+    // MDF-1626-follow-up: grouped by oi.currency too — a product sold in two
+    // currencies would otherwise have its revenue blended into one meaningless
+    // minor-unit total. In practice this only ever produces one row per
+    // product today (no writer puts a non-BZD row in order_items).
+    const rows = await this.prisma.$queryRaw<Array<{ id: string; title: string; currency: Currency; sold: bigint; revenue: bigint }>>`
+      SELECT oi."productId" AS id, MAX(oi."productTitle") AS title, oi.currency AS currency, SUM(oi.quantity)::bigint AS sold, SUM(oi."subtotalMinor")::bigint AS revenue
       FROM order_items oi
       JOIN vendor_orders vo ON vo.id = oi."vendorOrderId"
       JOIN orders o ON o.id = vo."orderId"
       JOIN payments p ON p."orderId" = o.id
       WHERE oi."productId" IS NOT NULL AND p.status IN ${PAID} AND o."isTest" = false
-      GROUP BY oi."productId" ORDER BY sold DESC LIMIT ${limit}`;
-    return rows.map((r) => ({ productId: r.id, title: r.title, unitsSold: n(r.sold), revenueMinor: n(r.revenue) }));
+      GROUP BY oi."productId", oi.currency ORDER BY sold DESC LIMIT ${limit}`;
+    return rows.map((r) => ({ productId: r.id, title: r.title, currency: r.currency, unitsSold: n(r.sold), revenueMinor: n(r.revenue) }));
   }
 
   async adminTopVendors(limit = 10) {
-    const rows = await this.prisma.$queryRaw<Array<{ id: string; name: string; orders: bigint; revenue: bigint }>>`
-      SELECT vo."vendorProfileId" AS id, MAX(vp."businessName") AS name, COUNT(DISTINCT vo.id)::bigint AS orders, SUM(vo."subtotalMinor")::bigint AS revenue
+    // MDF-1626-follow-up: grouped by vo.currency too, same reasoning as adminTopProducts.
+    const rows = await this.prisma.$queryRaw<Array<{ id: string; name: string; currency: Currency; orders: bigint; revenue: bigint }>>`
+      SELECT vo."vendorProfileId" AS id, MAX(vp."businessName") AS name, vo.currency AS currency, COUNT(DISTINCT vo.id)::bigint AS orders, SUM(vo."subtotalMinor")::bigint AS revenue
       FROM vendor_orders vo
       JOIN vendor_profiles vp ON vp.id = vo."vendorProfileId"
       JOIN orders o ON o.id = vo."orderId"
       JOIN payments p ON p."orderId" = o.id
       WHERE p.status IN ${PAID} AND o."isTest" = false
-      GROUP BY vo."vendorProfileId" ORDER BY revenue DESC LIMIT ${limit}`;
-    return rows.map((r) => ({ vendorProfileId: r.id, businessName: r.name, orders: n(r.orders), revenueMinor: n(r.revenue) }));
+      GROUP BY vo."vendorProfileId", vo.currency ORDER BY revenue DESC LIMIT ${limit}`;
+    return rows.map((r) => ({ vendorProfileId: r.id, businessName: r.name, currency: r.currency, orders: n(r.orders), revenueMinor: n(r.revenue) }));
   }
 
   async adminOrdersCsv() {

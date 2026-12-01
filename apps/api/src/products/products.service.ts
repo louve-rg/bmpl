@@ -229,6 +229,7 @@ export class ProductsService {
       sku: p.sku,
       status: p.status,
       priceMinor: money(p.priceMinor),
+      currency: p.currency,
       featured: p.featured,
       category: p.category.name,
       vendor: p.vendorProfile.businessName,
