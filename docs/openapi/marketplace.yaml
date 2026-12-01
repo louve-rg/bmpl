@@ -162,6 +162,42 @@ components:
         inStock: { type: boolean }
         lowStock: { type: boolean }
         outOfStock: { type: boolean }
+    ProductInventoryRow:
+      type: object
+      description: >-
+        The Availability shape plus which Inventory row this is and whether it
+        has adopted per-location tracking. `hasLocations` is the same "any
+        InventoryLocation child rows at all" fact `adjust()` already refuses
+        on and `chooseLocation()` already branches on (BMPL-175/BMPL-372) —
+        read once here so the vendor UI can grey out the legacy single-bucket
+        control before ever submitting and hitting the server-side refusal.
+      allOf:
+        - $ref: "#/components/schemas/Availability"
+        - type: object
+          properties:
+            inventoryId: { type: string }
+            hasLocations: { type: boolean }
+    ProductInventory:
+      type: object
+      description: >-
+        Current shape of `GET /vendor/products/{productId}/inventory`
+        (`InventoryService.getForProduct`), since the product/variant split
+        (BMPL-175/BMPL-372). A flat `Availability` object alone is NOT what
+        this endpoint returns.
+      properties:
+        product:
+          description: The product-level (variantId null) inventory row — always present, even for a product with variants.
+          allOf: [{ $ref: "#/components/schemas/ProductInventoryRow" }]
+        variants:
+          type: array
+          description: One entry per variant that has its own inventory row; empty for a product with no variants.
+          items:
+            allOf:
+              - $ref: "#/components/schemas/ProductInventoryRow"
+              - type: object
+                properties:
+                  variantId: { type: string }
+                  sku: { type: [string, "null"] }
     ProductCard:
       type: object
       properties:
@@ -629,7 +665,7 @@ paths:
     patch: { tags: [Vendor], summary: Update variant, parameters: [ { $ref: "#/components/parameters/productId" }, { name: variantId, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "200": { description: OK } } }
     delete: { tags: [Vendor], summary: Delete variant, parameters: [ { $ref: "#/components/parameters/productId" }, { name: variantId, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "200": { description: OK } } }
   /vendor/products/{productId}/inventory:
-    get: { tags: [Vendor], summary: Product + variant stock, parameters: [ { $ref: "#/components/parameters/productId" } ], security: [{ cookieAuth: [] }], responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Availability" } } } } } }
+    get: { tags: [Vendor], summary: Product + variant stock, parameters: [ { $ref: "#/components/parameters/productId" } ], security: [{ cookieAuth: [] }], responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ProductInventory" } } } } } }
     patch: { tags: [Vendor], summary: Inventory settings, parameters: [ { $ref: "#/components/parameters/productId" }, { $ref: "#/components/parameters/variantIdQuery" } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "200": { description: OK } } }
   /vendor/products/{productId}/inventory/adjust:
     post: { tags: [Vendor], summary: Adjust stock (transactional + history), parameters: [ { $ref: "#/components/parameters/productId" }, { $ref: "#/components/parameters/variantIdQuery" } ], security: [{ cookieAuth: [], csrfToken: [] }], requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/InventoryAdjust" } } } }, responses: { "201": { description: OK }, "400": { $ref: "#/components/responses/ValidationError" } } }
@@ -1272,7 +1308,39 @@ paths:
   /admin/settlements:
     get: { tags: [Settlement], summary: "All settlements (status filter)", security: [{ cookieAuth: [] }], responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Forbidden" } }, description: "Requires settlements.read" }
   /admin/settlements/reconciliation:
-    get: { tags: [Settlement], summary: "Escrow / liabilities / platform revenue + global-ledger-net balanced flag", security: [{ cookieAuth: [] }], responses: { "200": { description: "{ byCurrency: [{ currency, escrowBalanceMinor, platformRevenueMinor, pendingVendorLiabilityMinor, pendingDriverLiabilityMinor, globalLedgerNetMinor, balanced }], balanced, failedSettlements }" } }, description: "Requires settlements.read. Every money figure is grouped by currency — SYSTEM_ESCROW/SYSTEM_PLATFORM_FEES are one pooled account per currency. Top-level balanced is AND'd across every currency's own check; failedSettlements is a single count, not money." }
+    get:
+      tags: [Settlement]
+      summary: Escrow / liabilities / platform revenue + global-ledger-net balanced flag
+      security: [{ cookieAuth: [] }]
+      description: >-
+        Requires settlements.read. Every money figure is grouped by currency
+        — SYSTEM_ESCROW/SYSTEM_PLATFORM_FEES are one pooled account per
+        currency. Top-level `balanced` is AND'd across every currency's own
+        check; `failedSettlements` is a single count, not money, because a
+        count is currency-agnostic (`SettlementService.reconciliation`).
+      responses:
+        "200":
+          description: Per-currency reconciliation figures + the global balanced flag
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  byCurrency:
+                    type: array
+                    description: One entry per currency that has moved money through any of the five sources below; BZD alone if none has.
+                    items:
+                      type: object
+                      properties:
+                        currency: { type: string }
+                        escrowBalanceMinor: { type: integer, description: Live SYSTEM_ESCROW wallet balance for this currency }
+                        platformRevenueMinor: { type: integer, description: Live SYSTEM_PLATFORM_FEES wallet balance for this currency }
+                        pendingVendorLiabilityMinor: { type: integer, description: Sum of PENDING VendorSettlement.netMinor for this currency }
+                        pendingDriverLiabilityMinor: { type: integer, description: Sum of PENDING DriverEarning.netMinor for this currency }
+                        globalLedgerNetMinor: { type: integer, description: Sum of every non-test ledger entry's signed amount for this currency; must be exactly 0 }
+                        balanced: { type: boolean, description: "globalLedgerNetMinor === 0 for this currency" }
+                  balanced: { type: boolean, description: AND of every currency's own balanced flag }
+                  failedSettlements: { type: integer, description: Single count across every currency, not money }
   /admin/settlements/accounts:
     get: { tags: [Settlement], summary: "Internal system account balances (read-only)", security: [{ cookieAuth: [] }], responses: { "200": { description: OK } }, description: "Requires settlements.read" }
   /admin/settlements/driver-earnings:
@@ -1361,13 +1429,143 @@ paths:
     get: { tags: [Discovery], summary: "Personalized recommendations (own signals only)", security: [{ cookieAuth: [] }], responses: { "200": { description: "{ personalized: boolean, items: Card[] }" }, "401": { $ref: "#/components/responses/Unauthorized" } }, description: "Requires CUSTOMER role; from the caller's own recently-viewed/saved categories, excluding engaged items; popular fallback on cold start" }
   # ---- Analytics & Reporting (Phase 4 · M22) ----
   /admin/analytics/overview:
-    get: { tags: [Analytics], summary: "Platform KPI overview", security: [{ cookieAuth: [] }], responses: { "200": { description: "{ gmvByCurrency: [{ currency, gmvMinor, paidOrders, aovMinor }], paidOrders, totalOrders, cancelledOrders, unitsSold, settlementByCurrency: [{ currency, platformRevenueMinor, vendorNetMinor, settledGrossMinor }], approvedVendors, approvedDrivers, totalCustomers, publishedProducts, reviewCount, avgRating }" }, "403": { $ref: "#/components/responses/Forbidden" } }, description: "Requires analytics.read (ADMIN/SUPER_ADMIN). GMV = collected payments; revenue = POSTED settlements. Every money figure is grouped by currency (one entry per currency actually present, BZD today); top-level paidOrders/totalOrders/unitsSold stay single totals — a count, not money" }
+    get:
+      tags: [Analytics]
+      summary: Platform KPI overview
+      security: [{ cookieAuth: [] }]
+      description: >-
+        Requires analytics.read (ADMIN/SUPER_ADMIN). GMV = collected
+        payments; revenue = POSTED settlements. Every money figure is
+        grouped by currency (one entry per currency actually present, BZD
+        today) — MDF-1626-follow-up: a plain cross-currency sum would add
+        BZD cents to USD cents as if they were the same unit. Top-level
+        `paidOrders`/`totalOrders`/`unitsSold` stay single totals because a
+        count is currency-agnostic, not money (`AnalyticsService.adminOverview`).
+      responses:
+        "200":
+          description: Platform-wide KPIs, money grouped per currency
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  gmvByCurrency:
+                    type: array
+                    description: One entry per currency with at least one collected (AUTHORIZED/SETTLING/SETTLED) payment.
+                    items:
+                      type: object
+                      properties:
+                        currency: { type: string }
+                        gmvMinor: { type: integer, description: Sum of collected payment amounts in this currency's minor units }
+                        paidOrders: { type: integer, description: Count for this currency only }
+                        aovMinor: { type: integer, description: gmvMinor / paidOrders, rounded; 0 if paidOrders is 0 }
+                  paidOrders: { type: integer, description: Total across every currency }
+                  totalOrders: { type: integer }
+                  cancelledOrders: { type: integer }
+                  unitsSold: { type: integer }
+                  settlementByCurrency:
+                    type: array
+                    description: One entry per currency with at least one POSTED vendor settlement.
+                    items:
+                      type: object
+                      properties:
+                        currency: { type: string }
+                        platformRevenueMinor: { type: integer, description: Commission + flat platform fee, summed }
+                        vendorNetMinor: { type: integer }
+                        settledGrossMinor: { type: integer }
+                  approvedVendors: { type: integer }
+                  approvedDrivers: { type: integer }
+                  totalCustomers: { type: integer }
+                  publishedProducts: { type: integer }
+                  reviewCount: { type: integer }
+                  avgRating: { type: number, description: Rounded to 2 decimal places; 0 when reviewCount is 0 }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /admin/analytics/sales:
-    get: { tags: [Analytics], summary: "Daily sales time-series", parameters: [ { name: days, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 365 } } ], security: [{ cookieAuth: [] }], responses: { "200": { description: "{ days, byCurrency: [{ currency, series: [{ date, orders, grossMinor }] }] }" } }, description: "Requires analytics.read; each currency's series is independently gap-filled over the continuous window" }
+    get:
+      tags: [Analytics]
+      summary: Daily sales time-series
+      parameters:
+        - { name: days, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 365 } }
+      security: [{ cookieAuth: [] }]
+      description: >-
+        Requires analytics.read; each currency's series is independently
+        gap-filled over the continuous window (`AnalyticsService.adminSales`)
+        — a day with zero orders in a currency still gets a zero-valued
+        point. BZD alone, zero-filled, if no currency has any order in the
+        window at all.
+      responses:
+        "200":
+          description: Gap-filled daily series, one per currency with activity in the window
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  days: { type: integer, description: The clamped window size actually used (1-365) }
+                  byCurrency:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        currency: { type: string }
+                        series:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              date: { type: string, description: "Belize calendar day, YYYY-MM-DD" }
+                              orders: { type: integer }
+                              grossMinor: { type: integer }
   /admin/analytics/top-products:
-    get: { tags: [Analytics], summary: "Best-selling products", parameters: [ { name: limit, in: query, required: false, schema: { type: integer } } ], security: [{ cookieAuth: [] }], responses: { "200": { description: "[{ productId, title, currency, unitsSold, revenueMinor }]" } }, description: "Requires analytics.read; grouped by currency — a product sold in two currencies produces two rows" }
+    get:
+      tags: [Analytics]
+      summary: Best-selling products
+      parameters:
+        - { name: limit, in: query, required: false, schema: { type: integer } }
+      security: [{ cookieAuth: [] }]
+      description: >-
+        Requires analytics.read; grouped by currency — a product sold in two
+        currencies produces two rows (`AnalyticsService.adminTopProducts`).
+      responses:
+        "200":
+          description: Best sellers by units sold, one row per product per currency
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    productId: { type: string }
+                    title: { type: string }
+                    currency: { type: string }
+                    unitsSold: { type: integer }
+                    revenueMinor: { type: integer }
   /admin/analytics/top-vendors:
-    get: { tags: [Analytics], summary: "Top vendors by revenue", parameters: [ { name: limit, in: query, required: false, schema: { type: integer } } ], security: [{ cookieAuth: [] }], responses: { "200": { description: "[{ vendorProfileId, businessName, currency, orders, revenueMinor }]" } }, description: "Requires analytics.read; grouped by currency, same reasoning as top-products" }
+    get:
+      tags: [Analytics]
+      summary: Top vendors by revenue
+      parameters:
+        - { name: limit, in: query, required: false, schema: { type: integer } }
+      security: [{ cookieAuth: [] }]
+      description: >-
+        Requires analytics.read; grouped by currency, same reasoning as
+        top-products (`AnalyticsService.adminTopVendors`).
+      responses:
+        "200":
+          description: Top vendors by revenue, one row per vendor per currency
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    vendorProfileId: { type: string }
+                    businessName: { type: string }
+                    currency: { type: string }
+                    orders: { type: integer, description: Distinct vendor-order count for this currency }
+                    revenueMinor: { type: integer }
   /admin/analytics/reports/orders.csv:
     get: { tags: [Analytics], summary: "Orders CSV export", security: [{ cookieAuth: [] }], responses: { "200": { description: "text/csv attachment" } }, description: "Requires analytics.read; RFC-4180 quoted" }
   /vendor/analytics/overview:
