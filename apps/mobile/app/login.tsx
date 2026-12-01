@@ -7,9 +7,9 @@ import {
   Pressable,
   Text,
   TextInput,
-  View,
 } from 'react-native';
 import { useAuth } from '../lib/auth-context';
+import { errorMessage } from '../lib/http';
 
 export default function Login() {
   const { me, signIn } = useAuth();
@@ -28,7 +28,7 @@ export default function Login() {
       await signIn(email.trim(), password);
       router.replace('/home');
     } catch (err) {
-      setError((err as Error).message);
+      setError(errorMessage(err, 'Unable to sign in.'));
     } finally {
       setLoading(false);
     }
@@ -69,7 +69,7 @@ export default function Login() {
       />
 
       <Pressable
-        onPress={submit}
+        onPress={() => void submit()}
         disabled={loading}
         style={{ backgroundColor: '#1e40af', borderRadius: 10, padding: 14, alignItems: 'center', marginTop: 8 }}
       >
