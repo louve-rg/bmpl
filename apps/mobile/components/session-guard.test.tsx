@@ -43,7 +43,7 @@ describe('session guard', () => {
   });
   it('does not redirect a signed-out person off the account-recovery screens', () => {
     auth = { loading: false, me: null };
-    for (const screen of ['forgot-password', 'resend-verification']) {
+    for (const screen of ['forgot-password', 'resend-verification', 'reset-password', 'verify-email']) {
       segments = [screen];
       render(<SessionGuard />);
       cleanup();
