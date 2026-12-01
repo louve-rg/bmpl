@@ -16,7 +16,7 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
-import { bootApp, cookiesOf, resetDb, seedLimitedAdmin, seedRoles, seedBaselineCourierCoverage, seedSuperAdmin, type TestContext } from './helpers';
+import { bootApp, cookiesOf, findPinLeak, resetDb, seedLimitedAdmin, seedRoles, seedBaselineCourierCoverage, seedSuperAdmin, type TestContext } from './helpers';
 import { ShipmentDispatchService } from '../src/shipping/shipment-dispatch.service';
 
 let ctx: TestContext;
@@ -1066,7 +1066,11 @@ describe('handoff PIN access', () => {
     // Existence only: the DIRECT leg legitimately has a live code, so the
     // sender's UI may say so — it must never say what it is.
     expect(mine.body.legs[0].handoffPinIssued).toBe(true);
-    expect(JSON.stringify(mine.body)).not.toContain(realPin);
+    // findPinLeak (BMPL-348 / SEC-1), not a stringify+substring scan: a
+    // fixture phone number (`501-2223333`) or any other digit run can
+    // collide with a random 4-digit PIN as a plain substring, failing this
+    // test on correct code. findPinLeak walks the parsed body instead.
+    expect(findPinLeak(mine.body, realPin)).toBeNull();
 
     // Staff serialization stays null too — staff reveal it deliberately, not by listing.
     const staff = await get(admin, `admin/logistics/shipments/${reference}`);

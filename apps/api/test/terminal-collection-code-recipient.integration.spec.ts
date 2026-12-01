@@ -394,7 +394,9 @@ describe('MDF-926 piece 5: a locked-out recipient gets neither code through eith
     expect(Object.keys(res.body).sort()).toEqual(['collectionCode', 'collectionHoldMessage', 'reference']);
     expect(res.body.collectionCode).toBeNull();
     expect(res.body.collectionHoldMessage).toMatch(/staff|administrator|support/i);
-    expect(JSON.stringify(res.body)).not.toContain(real);
+    // findPinLeak (BMPL-348 / SEC-1): a stringify+substring scan can collide
+    // with digits inside an unrelated field (e.g. the reference) by chance.
+    expect(findPinLeak(res.body, real)).toBeNull();
   });
 
   it('the unlinked reveal path answers the same way once locked, even for a token requested before the lockout', async () => {
@@ -425,7 +427,8 @@ describe('MDF-926 piece 5: a locked-out recipient gets neither code through eith
     expect(Object.keys(revealRes.body).sort()).toEqual(['collectionCode', 'collectionHoldMessage', 'reference']);
     expect(revealRes.body.collectionCode).toBeNull();
     expect(revealRes.body.collectionHoldMessage).toMatch(/staff|administrator|support/i);
-    expect(JSON.stringify(revealRes.body)).not.toContain(real);
+    // findPinLeak (BMPL-348 / SEC-1), same reason as above.
+    expect(findPinLeak(revealRes.body, real)).toBeNull();
   });
 });
 
