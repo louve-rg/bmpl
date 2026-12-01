@@ -11,10 +11,12 @@
  */
 import {
   PROPERTY_ENQUIRY_TYPES,
+  PROPERTY_REPORT_REASONS,
   VIEWING_REQUEST_STATUS_LABELS,
   canTransitionViewing,
   type PropertyEnquiryStatus,
   type PropertyEnquiryType,
+  type PropertyReportReason,
   type ViewingRequestStatus,
 } from '@bmpl/shared';
 import type { ApiClient } from './http';
@@ -82,6 +84,7 @@ export interface SavedProperty extends PropertyCard {
 /* ------------------------------------------------------------- the bodies */
 
 export const ENQUIRY_TYPES = PROPERTY_ENQUIRY_TYPES;
+export const REPORT_REASONS = PROPERTY_REPORT_REASONS;
 /** Restates web's PROPERTY_ENQUIRY_TYPE_LABELS / _STATUS_LABELS (web-only tables). */
 export const ENQUIRY_TYPE_LABELS: Record<PropertyEnquiryType, string> = {
   GENERAL: 'General inquiry',
@@ -161,8 +164,36 @@ export function dayText(iso: string | null | undefined): string {
 
 /* -------------------------------------------------------------------- api */
 
+/** Restates web's PROPERTY_REPORT_REASON_LABELS (a web-only table); the reasons themselves are @bmpl/shared's. */
+export const REPORT_REASON_LABELS: Record<PropertyReportReason, string> = {
+  SCAM: 'Scam or fraud',
+  INCORRECT_INFO: 'Incorrect information',
+  DUPLICATE: 'Duplicate listing',
+  PROHIBITED: 'Prohibited content',
+  MISLEADING_PRICE: 'Misleading price',
+  PRIVACY: 'Privacy concern',
+  DISCRIMINATION: 'Discrimination',
+  ALREADY_SOLD: 'Already sold / rented',
+  ILLEGAL: 'Illegal activity',
+  OTHER: 'Other',
+};
+
+/** The body web's ReportDialog sends: the reason, and the note only when one was written (max 1000). */
+export const buildReportBody = (reason: PropertyReportReason, note: string): { reason: PropertyReportReason; note?: string } =>
+  note.trim() ? { reason, note: note.trim() } : { reason };
+
+export const reportProblem = (note: string): string | null => (note.trim().length > 1000 ? 'Details can be at most 1000 characters.' : null);
+
+export interface RecentlyViewedProperty extends PropertyCard {
+  viewedAt: string;
+}
+
 export function seekerApi(api: Pick<ApiClient, 'get' | 'post' | 'delete'>) {
   return {
+    report: (listingId: string, body: ReturnType<typeof buildReportBody>) => api.post<unknown>(`/property-seeker/report/${encodeURIComponent(listingId)}`, body),
+    recentlyViewed: () => api.get<{ items: RecentlyViewedProperty[] }>('/property-seeker/recently-viewed'),
+    recordView: (listingId: string) => api.post<unknown>(`/property-seeker/recently-viewed/${encodeURIComponent(listingId)}`),
+
     createEnquiry: (body: ReturnType<typeof buildEnquiryBody>) => api.post<EnquiryDetail>('/property-seeker/enquiries', body),
     enquiries: () => api.get<EnquiryCard[]>('/property-seeker/enquiries'),
     enquiry: (id: string) => api.get<EnquiryDetail>(`/property-seeker/enquiries/${encodeURIComponent(id)}`),

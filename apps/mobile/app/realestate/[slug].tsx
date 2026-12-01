@@ -1,7 +1,7 @@
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { Image, Linking, ScrollView, Text, View } from 'react-native';
 import { AsyncView, Button, Card, colors, SectionLabel } from '../../components/ui';
-import { EnquiryPanel, SaveToggle, ViewingPanel } from '../../components/property-actions';
+import { EnquiryPanel, SaveToggle, ViewingPanel, RecentlyViewedTracker, ReportPanel } from '../../components/property-actions';
 import { mobileApi } from '../../lib/api';
 import { factsLine, furnishingLabel, locationLabel, priceOf, propertiesApi, purposeLabel, statusLabel, typeLabel, type PropertyDetail } from '../../lib/realestate';
 import { useResource } from '../../lib/use-resource';
@@ -78,6 +78,8 @@ export default function PropertyDetailScreen() {
             <SaveToggle listingId={p.id} />
             <EnquiryPanel listingId={p.id} />
             <ViewingPanel listingId={p.id} />
+            <ReportPanel listingId={p.id} />
+            <RecentlyViewedTracker listingId={p.id} />
 
             {p.description ? (
               <>

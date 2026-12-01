@@ -14,6 +14,8 @@ vi.mock('expo-router', () => ({
 }));
 vi.mock('../lib/api', () => ({
   mobileApi: {
+    // the detail screen records the visit (a silent, best-effort POST); this suite does not exercise it
+    post: async () => ({}),
     get: async (path: string) => {
       calls.push(path);
       const key = Object.keys(routes).find((k) => path.startsWith(k));
