@@ -116,6 +116,9 @@ export function JobsScreen() {
         />
         <View style={{ marginTop: 8 }}>
           <Button label="My applications" variant="secondary" onPress={() => router.push('/belize-connect/applications' as never)} />
+          <View style={{ marginTop: 8 }}>
+            <Button label="Kinds of work I will do" variant="secondary" onPress={() => router.push('/belize-connect/work' as never)} />
+          </View>
         </View>
         {categories.length > 0 ? (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 4 }}>
