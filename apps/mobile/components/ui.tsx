@@ -46,18 +46,21 @@ export function Button({
   label,
   onPress,
   busy,
+  disabled,
   variant = 'primary',
 }: {
   label: string;
   onPress: () => void;
   busy?: boolean;
+  /** Not pressable, but the label stays readable (unlike `busy`, which shows a spinner). */
+  disabled?: boolean;
   variant?: 'primary' | 'secondary';
 }) {
   const primary = variant === 'primary';
   return (
     <Pressable
       onPress={onPress}
-      disabled={busy}
+      disabled={busy || disabled}
       accessibilityRole="button"
       style={{
         backgroundColor: primary ? colors.brand : '#fff',
@@ -68,7 +71,7 @@ export function Button({
         paddingHorizontal: 16,
         alignItems: 'center',
         justifyContent: 'center',
-        opacity: busy ? 0.7 : 1,
+        opacity: busy ? 0.7 : disabled ? 0.5 : 1,
       }}
     >
       {busy ? (

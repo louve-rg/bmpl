@@ -23,6 +23,16 @@ const json = (status: number, body: unknown) =>
 const auth = (init: RequestInit) => (init.headers as Record<string, string>).Authorization;
 
 describe('api client', () => {
+  it('post can carry extra headers (an idempotency-key) alongside the bearer token', async () => {
+    const { store } = memoryStore('tok', 'ref');
+    const fetchImpl = vi.fn(async (_u: string, _i: RequestInit) => json(200, { ok: true }));
+    const api = createApiClient({ baseUrl: 'http://x', store, fetchImpl: fetchImpl as any });
+    await api.post('/checkout', { a: 1 }, { 'idempotency-key': 'k1' });
+    const h = (fetchImpl.mock.calls[0]![1] as RequestInit).headers as Record<string, string>;
+    expect(h['idempotency-key']).toBe('k1');
+    expect(h.Authorization).toBe('Bearer tok');
+    expect(h['Content-Type']).toBe('application/json');
+  });
   it('sends the bearer token and the mobile client header to /api + path', async () => {
     const { store } = memoryStore('tok', 'ref');
     const fetchImpl = vi.fn(async (_u: string, _i: RequestInit) => json(200, { ok: true }));

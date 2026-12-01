@@ -2,7 +2,7 @@ import { useCallback } from 'react';
 import { Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { ScrollView, Text, View } from 'react-native';
 import { DeliveryTracking } from '../../components/delivery-tracking';
-import { AsyncView, Card, colors, SectionLabel } from '../../components/ui';
+import { AsyncView, Banner, Card, colors, SectionLabel } from '../../components/ui';
 import { mobileApi } from '../../lib/api';
 import { deliveryInlineText, estimateText, ordersApi, statusText, type VendorOrderView, ordersErrorMessage } from '../../lib/orders';
 import { formatPrice } from '../../lib/marketplace';
@@ -12,7 +12,7 @@ const api = ordersApi(mobileApi);
 
 /** One order: the status, lines, amounts and per-store delivery tracking the API returns. */
 export default function OrderDetailScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, placed, replayed } = useLocalSearchParams<{ id: string; placed?: string; replayed?: string }>();
   const res = useResource(() => api.get(String(id)));
 
   useFocusEffect(
@@ -30,6 +30,11 @@ export default function OrderDetailScreen() {
         describeError={ordersErrorMessage} empty={{ title: 'Order not found' }}>
         {o ? (
           <>
+            {replayed ? (
+              <Banner tone="info">This order was already placed. This is the original order.</Banner>
+            ) : placed ? (
+              <Banner tone="info">Order placed.</Banner>
+            ) : null}
             <Card>
               <Text style={{ color: colors.text, fontWeight: '700', fontSize: 18 }}>{statusText(o.status)}</Text>
               <Text style={{ color: colors.muted }}>Placed {new Date(o.placedAt).toLocaleString()}</Text>

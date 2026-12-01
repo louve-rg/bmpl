@@ -81,6 +81,8 @@ export interface OrderView {
   deliveryFeeMinor: number;
   totalMinor: number;
   placedAt: string;
+  /** True when POST /checkout recognised its idempotency key and returned the ORIGINAL order. */
+  replayed?: boolean;
   deliveryAddress: OrderAddress | null;
   vendorOrders: VendorOrderView[];
 }
