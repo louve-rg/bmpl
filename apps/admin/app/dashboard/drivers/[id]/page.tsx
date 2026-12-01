@@ -45,6 +45,8 @@ interface DriverDetail {
   licenceExpiryStatus: ExpiryStatus;
   vehicleOwnership: string | null;
   availability: 'OFFLINE' | 'ONLINE' | 'UNAVAILABLE' | 'SUSPENDED';
+  /** DriverProfile.isTest — the simulation-network flag (not User.isTest). */
+  isTest: boolean;
   isActive: boolean;
   ratingAverage: number | null;
   completedDeliveries: number | null;
@@ -126,6 +128,32 @@ export default function DriverDetailPage() {
 }
 
 function DriverDetailView({ driver: d, onChanged, canModerate }: { driver: DriverDetail; onChanged: () => void; canModerate: boolean }) {
+  const [modeBusy, setModeBusy] = useState(false);
+  const [modeError, setModeError] = useState<string | null>(null);
+  const [modeDone, setModeDone] = useState<string | null>(null);
+
+  // PATCH /admin/drivers/:id/test-mode takes { isTest, reason? } (testModeSchema).
+  // The API refuses while the driver has a delivery in progress; that message
+  // is shown as-is.
+  async function toggleTestMode() {
+    setModeError(null);
+    setModeDone(null);
+    const reason = window.prompt(
+      `Why is this driver ${d.isTest ? 'leaving' : 'entering'} simulation mode? (recorded in the audit log)`,
+    )?.trim();
+    if (!reason || reason.length < 4) return;
+    setModeBusy(true);
+    try {
+      await api.patch(`/admin/drivers/${d.id}/test-mode`, { isTest: !d.isTest, reason });
+      setModeDone(d.isTest ? 'Driver is now a real driver.' : 'Driver is now a simulation driver.');
+      onChanged();
+    } catch (e) {
+      setModeError((e as ApiError).message ?? 'Could not change test mode.');
+    } finally {
+      setModeBusy(false);
+    }
+  }
+
   return (
     <div>
       <PageHeader
@@ -136,6 +164,7 @@ function DriverDetailView({ driver: d, onChanged, canModerate }: { driver: Drive
           <>
             {d.roleStatus ? <StatusBadge status={d.roleStatus} /> : <Badge tone="neutral">No role</Badge>}
             <Badge tone={AVAILABILITY_TONE[d.availability] ?? 'neutral'}>{d.availability}</Badge>
+            {d.isTest && <Badge tone="neutral">Simulation</Badge>}
           </>
         }
       />
@@ -176,6 +205,25 @@ function DriverDetailView({ driver: d, onChanged, canModerate }: { driver: Drive
               </Badge>
             )}
           </Row>
+        </InfoCard>
+
+        <InfoCard title="Simulation">
+          <Row label="Simulation">{d.isTest ? 'Yes — only offered simulation deliveries' : 'No — real deliveries only'}</Row>
+          {canModerate && (
+            <Button size="sm" variant="outline" className="mt-3" disabled={modeBusy} onClick={() => void toggleTestMode()}>
+              {modeBusy ? 'Saving…' : d.isTest ? 'Make real' : 'Make simulation'}
+            </Button>
+          )}
+          {modeError && (
+            <p role="alert" className="mt-2 text-sm font-medium text-red-600">
+              {modeError}
+            </p>
+          )}
+          {modeDone && (
+            <p role="status" className="mt-2 text-sm font-medium text-emerald-700">
+              {modeDone}
+            </p>
+          )}
         </InfoCard>
 
         <InfoCard title="Service areas" className="md:col-span-2">

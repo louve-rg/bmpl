@@ -39,6 +39,7 @@ const DRIVER = {
   vehicleOwnership: 'OWNED',
   availability: 'ONLINE',
   isActive: true,
+  isTest: false,
   ratingAverage: 4.8,
   completedDeliveries: 120,
   createdAt: new Date().toISOString(),
@@ -77,11 +78,18 @@ function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 }
 
-function stubFetch(adminPermissions: string[]) {
+const fetchCalls: Array<{ url: string; method: string; body: unknown }> = [];
+
+function stubFetch(adminPermissions: string[], patchResponse: { status: number; body: unknown } = { status: 200, body: { id: 'driver_1', isTest: true } }) {
+  fetchCalls.length = 0;
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (input: RequestInfo | URL) => {
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if (init?.method === 'PATCH') {
+        fetchCalls.push({ url, method: 'PATCH', body: JSON.parse(String(init.body)) });
+        return jsonResponse(patchResponse.status, patchResponse.body);
+      }
       if (url.includes('/api/me')) return jsonResponse(200, { adminPermissions });
       if (url.includes('/api/admin/drivers/driver_1')) return jsonResponse(200, DRIVER);
       return jsonResponse(404, { message: 'not mocked: ' + url });
@@ -137,5 +145,56 @@ describe('DriverDetailPage — VehicleCard write affordances gated on drivers.mo
     const texts = buttonTexts();
     expect(texts).toContain('Approve');
     expect(texts).toContain('Reject');
+  });
+});
+
+describe('DriverDetailPage — simulation-mode toggle gated on drivers.moderate', () => {
+  async function clickToggle() {
+    const btn = Array.from(document.body.querySelectorAll('button')).find((b) => /Make (simulation|real)/.test(b.textContent ?? ''))!;
+    await act(async () => {
+      btn.click();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+  }
+
+  it('a reader sees the state but no toggle', async () => {
+    stubFetch(['drivers.read']);
+    await mount();
+
+    expect(document.body.textContent).toMatch(/real deliveries only/);
+    expect(buttonTexts().some((t) => /Make (simulation|real)/.test(t))).toBe(false);
+  });
+
+  it('a drivers.moderate holder PATCHes exactly { isTest, reason } to the drivers test-mode route', async () => {
+    stubFetch(['drivers.moderate']);
+    window.prompt = vi.fn(() => '  rehearsal driver  ');
+    await mount();
+    await clickToggle();
+
+    expect(fetchCalls).toHaveLength(1);
+    expect(fetchCalls[0]!.url).toMatch(/\/api\/admin\/drivers\/driver_1\/test-mode$/);
+    expect(fetchCalls[0]!.body).toEqual({ isTest: true, reason: 'rehearsal driver' });
+    expect(document.body.textContent).toMatch(/now a simulation driver/);
+  });
+
+  it('a refusal from the API is shown on the page, not swallowed', async () => {
+    stubFetch(['drivers.moderate'], { status: 400, body: { message: 'This driver has 1 delivery(ies) in progress.' } });
+    window.prompt = vi.fn(() => 'rehearsal driver');
+    await mount();
+    await clickToggle();
+
+    expect(document.body.textContent).toMatch(/1 delivery\(ies\) in progress/);
+    expect(document.body.textContent).not.toMatch(/now a simulation driver/);
+  });
+
+  it('a too-short reason sends nothing', async () => {
+    stubFetch(['drivers.moderate']);
+    window.prompt = vi.fn(() => 'no');
+    await mount();
+    await clickToggle();
+
+    expect(fetchCalls).toHaveLength(0);
   });
 });

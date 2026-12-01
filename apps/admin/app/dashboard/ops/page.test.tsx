@@ -54,7 +54,9 @@ function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 }
 
-function stubFetch(email: unknown, adminPermissions: string[] = ['ops.read']) {
+const MIGRATIONS = { latestMigration: '20261101000000_example_migration', appliedAt: '2026-11-01T12:00:00.000Z' };
+
+function stubFetch(email: unknown, adminPermissions: string[] = ['ops.read'], migrations: unknown = MIGRATIONS) {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
@@ -63,6 +65,11 @@ function stubFetch(email: unknown, adminPermissions: string[] = ['ops.read']) {
       if (url.includes('/api/admin/ops/email')) {
         if (email === 'forbidden') return jsonResponse(403, { message: 'forbidden' });
         return jsonResponse(200, email);
+      }
+      if (url.includes('/api/admin/ops/migrations')) {
+        if (migrations === 'forbidden') return jsonResponse(403, { message: 'forbidden' });
+        if (migrations === 'error') return jsonResponse(500, { message: 'boom' });
+        return jsonResponse(200, migrations);
       }
       if (url.includes('/api/me')) return jsonResponse(200, { adminPermissions });
       // MDF-560: DriverCoverage also mounts on this page and queries this
@@ -166,5 +173,40 @@ describe('Operations console — audit log CSV link gated on audit.read', () => 
     const link = document.querySelector('a[href="/api/admin/ops/audit.csv"]');
     expect(link).not.toBeNull();
     expect(link!.textContent).toMatch(/Download audit log CSV/);
+  });
+});
+
+describe('Operations console — database migrations panel', () => {
+  const EMAIL_OK = { provider: 'resend', credentialPresent: true, canDeliver: true };
+
+  it('shows exactly the latest migration name and when it was applied', async () => {
+    stubFetch(EMAIL_OK);
+    await mount();
+
+    expect(document.body.textContent).toMatch(/Latest applied migration/);
+    expect(document.body.textContent).toMatch(/20261101000000_example_migration/);
+    expect(document.body.textContent).toMatch(/2026/);
+  });
+
+  it('an empty migrations table is said plainly, not rendered as a blank value', async () => {
+    stubFetch(EMAIL_OK, ['ops.read'], { latestMigration: null, appliedAt: null });
+    await mount();
+
+    expect(document.body.textContent).toMatch(/No applied migration found/);
+  });
+
+  it('a 403 on just this endpoint shows the restricted message', async () => {
+    stubFetch(EMAIL_OK, ['ops.read'], 'forbidden');
+    await mount();
+
+    expect(document.body.textContent).toMatch(/ops\.read/);
+    expect(document.body.textContent).not.toMatch(/Latest applied migration/);
+  });
+
+  it('a server error shows an error alert, not stale or empty data', async () => {
+    stubFetch(EMAIL_OK, ['ops.read'], 'error');
+    await mount();
+
+    expect(document.body.textContent).toMatch(/couldn.t load the migration state/);
   });
 });
