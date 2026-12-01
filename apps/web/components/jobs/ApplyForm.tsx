@@ -2,19 +2,16 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { YES_NO_ANSWERS, buildApplicationAnswers, unansweredRequired, type ApplicationAnswerState } from '@bmpl/shared';
 import { api, type ApiError } from '../../lib/api';
 import {
   jobsApi,
   type JobQuestion,
   type SeekerResume,
-  type ApplicationAnswerInput,
 } from '../../lib/jobs';
 import { Alert, Button, Field, Input, Label, Select, Spinner, Textarea } from '../ui';
 
-interface AnswerState {
-  text: string;
-  choices: string[];
-}
+type AnswerState = ApplicationAnswerState;
 
 /**
  * Internal application form used from the job detail page. Collects résumé
@@ -71,31 +68,14 @@ export function ApplyForm({
     });
   }
 
-  function answerFilled(q: JobQuestion): boolean {
-    const a = answers[q.id];
-    if (!a) return false;
-    if (q.type === 'SINGLE_CHOICE' || q.type === 'MULTIPLE_CHOICE') return a.choices.length > 0;
-    return a.text.trim().length > 0;
-  }
-
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    const missing = questions.filter((q) => q.required && !answerFilled(q));
-    if (missing.length > 0) {
+    if (unansweredRequired(questions, answers).length > 0) {
       setError('Please answer all required questions before submitting.');
       return;
     }
-    const payload: ApplicationAnswerInput[] = [];
-    for (const q of questions) {
-      const a = answers[q.id];
-      if (!a) continue;
-      if (q.type === 'SINGLE_CHOICE' || q.type === 'MULTIPLE_CHOICE') {
-        if (a.choices.length > 0) payload.push({ questionId: q.id, choices: a.choices });
-      } else if (a.text.trim()) {
-        payload.push({ questionId: q.id, text: a.text.trim() });
-      }
-    }
+    const payload = buildApplicationAnswers(questions, answers);
 
     setBusy(true);
     try {
@@ -214,7 +194,7 @@ function QuestionField({
       <div>
         <Label>{label}</Label>
         <div className="mt-1 flex gap-4">
-          {['Yes', 'No'].map((opt) => (
+          {YES_NO_ANSWERS.map((opt) => (
             <label key={opt} className="flex items-center gap-2 text-sm text-slate-700">
               <input
                 type="radio"
