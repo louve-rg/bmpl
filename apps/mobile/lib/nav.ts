@@ -26,25 +26,18 @@ export interface NavSection {
   sectionId: RoleSectionId;
   /** Roles that surface this section (always SECTION_ROLES[sectionId], never hand-written). */
   requires: readonly RoleCode[];
-  /**
-   * The role that must be ACTIVE for this section's API calls to work, when
-   * the API needs one (today only the driver feed). The section still shows
-   * without it — the screen offers the switch instead of hiding.
-   */
-  needsActiveRole?: RoleCode;
 }
 
-const section = (id: SectionId, title: string, sectionId: RoleSectionId, needsActiveRole?: RoleCode): NavSection => ({
+const section = (id: SectionId, title: string, sectionId: RoleSectionId): NavSection => ({
   id,
   title,
   sectionId,
   requires: SECTION_ROLES[sectionId],
-  needsActiveRole,
 });
 
 export const NAV_SECTIONS: readonly NavSection[] = [
   section('customer', 'Shop', 'customer'),
-  section('driver', 'Driver', 'driver', 'DELIVERY_DRIVER'),
+  section('driver', 'Driver', 'driver'),
   section('connect', 'Belize Connect', 'belize-connect'),
   section('realestate', 'Real Estate', 'real-estate'),
 ];
@@ -74,7 +67,16 @@ export function visibleSections(me: NavUser | null): NavSection[] {
   return NAV_SECTIONS.filter((s) => s.requires.length > 0 && hasAnyApprovedRole(subject, [...s.requires]));
 }
 
-/** True when the section is shown but its API needs a different active role first. */
-export function needsRoleSwitch(section: NavSection, me: NavUser): boolean {
-  return !!section.needsActiveRole && me.activeRole !== section.needsActiveRole;
+/**
+ * What a section's screen offers. There is deliberately NO active-role check:
+ * the API grants the driver routes (/driver/jobs incl. claimable + claim, and
+ * /driver/shipping-jobs) to anyone HOLDING an APPROVED DELIVERY_DRIVER role
+ * (RolesGuard, apps/api/src/auth/guards.ts), whichever role is active. A gate
+ * stricter than the API hid entitled work. Switching role stays available in
+ * Account; it is just never a prerequisite for seeing a section's work.
+ */
+export type SectionAction = { kind: 'open'; href: string } | { kind: 'placeholder' };
+
+export function sectionAction(section: NavSection): SectionAction {
+  return section.id === 'driver' ? { kind: 'open', href: '/jobs' } : { kind: 'placeholder' };
 }
