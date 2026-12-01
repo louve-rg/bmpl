@@ -33,7 +33,7 @@ let root: Root | null = null;
 let container: HTMLDivElement | null = null;
 
 /** Shape produced by apps/api/src/jobs/applications.service.ts serialize(privileged = true). */
-function apiApplication(employerNotes: string | null) {
+function apiApplication(employerNotes: string | null, extra: Record<string, unknown> = {}) {
   return {
     id: 'app1',
     jobId: 'job1',
@@ -50,16 +50,17 @@ function apiApplication(employerNotes: string | null) {
     answers: [],
     timeline: [{ from: null, to: 'SUBMITTED', note: null, at: '2026-11-28T12:00:00.000Z' }],
     interviews: [],
+    ...extra,
   };
 }
 
-async function mount(employerNotes: string | null) {
+async function mount(employerNotes: string | null, extra: Record<string, unknown> = {}) {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.endsWith('/api/employer/applications/app1')) {
-        return new Response(JSON.stringify(apiApplication(employerNotes)), {
+        return new Response(JSON.stringify(apiApplication(employerNotes, extra)), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         });
@@ -117,5 +118,92 @@ describe('employer applicant detail page', () => {
       await new Promise((r) => setTimeout(r, 0));
     });
     expect(routerPush).toHaveBeenCalledWith('/dashboard/messages?c=conv42');
+  });
+});
+
+/**
+ * Shape produced by JobSeekerService.getOwn() (the payload applications.service
+ * employerGet puts under `applicantProfile`). Distinctive strings so assertions
+ * pin real values, not headings.
+ */
+function apiProfile(over: Record<string, unknown> = {}) {
+  return {
+    preferredName: 'Fixture Preferred Zed',
+    legalName: 'Fixture Legal Quill',
+    headline: 'Fixture headline: night-shift line cook',
+    summary: 'Fixture summary: ten years on the grill.',
+    district: 'BELIZE',
+    contactEmail: 'fixture-contact@example.test',
+    contactPhone: '+501-600-0000',
+    employmentStatus: 'OPEN_TO_WORK',
+    preferredTypes: ['FULL_TIME'],
+    preferredDistricts: ['CAYO'],
+    remotePreference: 'ONSITE',
+    availabilityDate: '2026-12-20T00:00:00.000Z',
+    salaryExpectMinor: 123456,
+    salaryPeriod: 'MONTH',
+    salaryExpectPublic: true,
+    visibility: 'EMPLOYERS_ONLY',
+    skills: [{ id: 's1', name: 'Fixture-skill-fryer' }],
+    education: [{ id: 'e1', institution: 'Fixture Institute Omega', level: null, fieldOfStudy: 'Fixture field', startYear: 2010, endYear: 2012, current: false }],
+    experience: [{ id: 'x1', title: 'Fixture Sous Chef', company: 'Fixture Kitchen Ltd', district: null, startDate: '2020-01-01T00:00:00.000Z', endDate: null, current: true, description: 'Fixture duties.' }],
+    certifications: [{ id: 'c1', name: 'Fixture Food Handler Cert', issuer: 'Fixture Issuer', issuedYear: 2021 }],
+    languages: [{ id: 'l1', name: 'Fixture-Kriol', proficiency: 'Native' }],
+    workCategories: [{ jobCategory: { id: 'jc1', name: 'Fixture Hospitality Work', slug: 'fixture-hospitality' } }],
+    resumes: [],
+    ...over,
+  };
+}
+
+describe('employer applicant page: applicant profile', () => {
+  it('renders the profile fields the API returned', async () => {
+    await mount(null, { applicantProfile: apiProfile() });
+    const text = container!.textContent ?? '';
+    for (const v of [
+      'Fixture Preferred Zed',
+      'Fixture Legal Quill',
+      'Fixture headline: night-shift line cook',
+      'Fixture summary: ten years on the grill.',
+      'fixture-contact@example.test',
+      '+501-600-0000',
+      'Open to work',
+      'Fixture-skill-fryer',
+      'Fixture Institute Omega',
+      'Fixture Sous Chef',
+      'Fixture Kitchen Ltd',
+      'Fixture Food Handler Cert',
+      'Fixture-Kriol (Native)',
+      'Fixture Hospitality Work',
+      '$1234.56 per month',
+    ]) {
+      expect(text).toContain(v);
+    }
+  });
+
+  it('withholds the salary figure when the seeker did not choose to show it', async () => {
+    await mount(null, { applicantProfile: apiProfile({ salaryExpectPublic: false }) });
+    const text = container!.textContent ?? '';
+    expect(text).toContain('Fixture headline: night-shift line cook');
+    expect(text).not.toContain('1234.56');
+    expect(text).not.toContain('Salary expectation');
+  });
+
+  it('renders NOTHING profile-shaped when the API omits applicantProfile, and the rest of the page is intact', async () => {
+    await mount(null);
+    const text = container!.textContent ?? '';
+    expect(container!.querySelector('[data-testid="applicant-profile"]')).toBeNull();
+    // No heading, placeholder or hidden/private/withheld wording of any kind.
+    // ("Private notes" is the employer's own existing card, not a profile message.)
+    const rest = text.replace('Private notes', '');
+    for (const w of [/profile/i, /private/i, /hidden/i, /not (been )?shared/i, /withh[eo]ld/i, /has not provided/i, /keeps/i]) {
+      expect(rest).not.toMatch(w);
+    }
+    // What employers had before is unchanged.
+    expect(text).toContain('Fixture Seeker');
+    expect(text).toContain('fixture-seeker@example.test');
+    expect(text).toContain('Synthetic cover letter.');
+    expect(text).toContain('Update status');
+    expect(text).toContain('Status history');
+    expect(text).toContain('No résumé submitted');
   });
 });

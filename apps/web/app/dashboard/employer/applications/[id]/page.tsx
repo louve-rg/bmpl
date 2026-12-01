@@ -26,6 +26,7 @@ import {
   INTERVIEW_STATUS_LABELS,
 } from '../../../../../components/jobs/status';
 import { EmployerGate } from '../../../../../components/jobs/EmployerGate';
+import { ApplicantProfileSection } from '../../../../../components/jobs/ApplicantProfileSection';
 import {
   Alert,
   Badge,
@@ -89,6 +90,9 @@ export default function EmployerApplicantPage() {
         <ResumeButton id={app.id} hasResume={!!app.resume} />
         <MessageButton id={app.id} onError={setError} router={router} />
       </div>
+
+      {/* Present only when the server included it; absent => render nothing at all. */}
+      {app.applicantProfile && <ApplicantProfileSection profile={app.applicantProfile} />}
 
       <StatusControls app={app} onChanged={load} />
       <NotesEditor app={app} onChanged={load} />

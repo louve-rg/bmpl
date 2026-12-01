@@ -438,6 +438,13 @@ export interface EmployerApplicationDetail {
   employerNotes: string | null;
   timeline: ApplicationTimelineEntry[];
   interviews: Interview[];
+  /**
+   * The applicant's structured seeker profile (the same payload they see of
+   * themselves). The SERVER decides whether it is included: it is simply
+   * ABSENT when the seeker withheld it. Render it when present, render
+   * nothing when absent -- never branch on the profile's own `visibility`.
+   */
+  applicantProfile?: SeekerProfile;
 }
 
 export interface EmployerAnalytics {
