@@ -85,3 +85,37 @@ describe('VendorsPage — empty state names the active filter', () => {
     expect(el.textContent).toContain('No vendors at all.');
   });
 });
+
+/**
+ * The list is where an operator scans for a mislabelled store (#1088 added
+ * isTest to adminList for exactly this). Same Simulation badge the passenger
+ * and driver screens use, driven by the returned value only.
+ */
+describe('VendorsPage — Simulation badge follows isTest', () => {
+  const row = (id: string, businessName: string, isTest: boolean) => ({
+    id,
+    businessName,
+    slug: businessName.toLowerCase(),
+    approvalStatus: 'APPROVED',
+    storeStatus: 'OPEN',
+    submittedAt: null,
+    owner: { email: 'o@example.test', firstName: 'O', lastName: 'Wner' },
+    locationCount: 1,
+    isTest,
+  });
+
+  it('badges only the vendor whose isTest is true, and not its neighbour', async () => {
+    apiGet.mockResolvedValue([row('v1', 'Rehearsal', true), row('v2', 'Realstore', false)]);
+    const el = await mount();
+    const rows = Array.from(el.querySelectorAll('tbody tr'));
+    expect(rows).toHaveLength(2);
+    expect(rows[0]!.textContent).toContain('Simulation');
+    expect(rows[1]!.textContent).not.toContain('Simulation');
+  });
+
+  it('shows no badge at all when every vendor is real', async () => {
+    apiGet.mockResolvedValue([row('v2', 'Realstore', false)]);
+    const el = await mount();
+    expect(el.textContent).not.toContain('Simulation');
+  });
+});

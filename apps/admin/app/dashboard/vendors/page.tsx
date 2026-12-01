@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { api } from '../../../lib/api';
 import { loadErrorMessage } from '../../../lib/load-error';
 import { StatusBadge } from '../../../components/StatusBadge';
-import { Alert, PageHeader, LoadingRow } from '../../../components/ui';
+import { Alert, Badge, PageHeader, LoadingRow } from '../../../components/ui';
 import { adminCrumbs } from '../../../lib/admin-nav';
 
 interface VendorRow {
@@ -13,6 +13,8 @@ interface VendorRow {
   businessName: string;
   slug: string;
   approvalStatus: string;
+  /** Vendor.isTest — returned by the admin list so a mislabelled store can be spotted by scanning. */
+  isTest: boolean;
   storeStatus: string;
   submittedAt: string | null;
   owner: { email: string; firstName: string; lastName: string };
@@ -103,7 +105,10 @@ export default function VendorsPage() {
               {rows.map((v) => (
                 <tr key={v.id} className="border-t border-slate-100 hover:bg-slate-50">
                   <td className="px-4 py-3">
-                    <p className="font-medium text-belize-navy">{v.businessName}</p>
+                    <p className="font-medium text-belize-navy">
+                      {v.businessName}
+                      {v.isTest && <Badge tone="neutral" className="ml-1.5">Simulation</Badge>}
+                    </p>
                     <p className="text-xs text-slate-500">
                       /{v.slug} · {v.locationCount} location{v.locationCount === 1 ? '' : 's'}
                     </p>

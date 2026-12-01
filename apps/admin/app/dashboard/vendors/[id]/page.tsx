@@ -3,7 +3,7 @@ import { notFound } from 'next/navigation';
 import { serverGet } from '../../../../lib/server-api';
 import { AccessNotice } from '../../../../components/AccessNotice';
 import { StatusBadge } from '../../../../components/StatusBadge';
-import { Alert, Breadcrumbs } from '../../../../components/ui';
+import { Alert, Badge, Breadcrumbs } from '../../../../components/ui';
 import { adminCrumbs } from '../../../../lib/admin-nav';
 import { VendorModeration } from './VendorModeration';
 
@@ -18,6 +18,8 @@ interface VendorDetail {
   contactPhone: string | null;
   website: string | null;
   approvalStatus: string;
+  /** Vendor.isTest — the simulation-network flag, returned on admin responses only. */
+  isTest: boolean;
   storeStatus: string;
   rejectionReason: string | null;
   logoUrl: string | null;
@@ -62,6 +64,7 @@ export default async function VendorDetailPage({ params }: { params: { id: strin
           <h1 className="bmpl-page-title">{v.businessName}</h1>
           <p className="text-sm text-slate-500">/{v.slug}</p>
         </div>
+        {v.isTest && <Badge tone="neutral">Simulation</Badge>}
         <StatusBadge status={v.approvalStatus} />
       </div>
 
@@ -71,7 +74,7 @@ export default async function VendorDetailPage({ params }: { params: { id: strin
         </Alert>
       )}
 
-      <VendorModeration id={v.id} status={v.approvalStatus} />
+      <VendorModeration id={v.id} status={v.approvalStatus} isTest={v.isTest} />
 
       <div className="mt-6 grid gap-4 md:grid-cols-2">
         <InfoCard title="Business">
