@@ -113,7 +113,7 @@ export default function NotificationsScreen() {
               accessibilityRole="button"
               accessibilityLabel={`Show ${label}`}
               accessibilityState={{ selected: on }}
-              style={{ minHeight: 40, paddingHorizontal: 14, justifyContent: 'center', borderRadius: 20, marginRight: 8, backgroundColor: on ? colors.brand : '#fff', borderWidth: 1, borderColor: on ? colors.brand : colors.border }}
+              style={{ minHeight: 44, paddingHorizontal: 14, justifyContent: 'center', borderRadius: 20, marginRight: 8, backgroundColor: on ? colors.brand : '#fff', borderWidth: 1, borderColor: on ? colors.brand : colors.border }}
             >
               <Text style={{ color: on ? '#fff' : colors.text, fontWeight: '600' }}>{label}</Text>
             </Pressable>
