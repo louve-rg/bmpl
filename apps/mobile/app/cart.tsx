@@ -10,8 +10,6 @@ import { useResource } from '../lib/use-resource';
 
 const api = cartApi(mobileApi);
 
-/** Buying is not built into the app yet; say where it is done rather than leaving the cart a dead end. */
-export const CHECKOUT_NOTICE = 'Checkout is not in the app yet. You can complete this purchase on the BML website for now.';
 
 /**
  * The cart. Every amount shown (unit price, line total, vendor subtotal, cart
@@ -80,7 +78,12 @@ export default function CartScreen() {
                 <Text style={{ fontWeight: '700', color: colors.text, fontSize: 16 }}>{subtotalLabel(cart)}</Text>
               </View>
             </Card>
-            <Banner tone="info">{CHECKOUT_NOTICE}</Banner>
+            <View style={{ marginTop: 12 }}>
+              <Button label="Checkout" onPress={() => router.push('/checkout' as never)} disabled={cart.hasUnavailableItems} />
+              {cart.hasUnavailableItems ? (
+                <Text style={{ color: colors.muted, marginTop: 6 }}>Remove the items that cannot be bought right now to check out.</Text>
+              ) : null}
+            </View>
           </>
         ) : null}
       </AsyncView>

@@ -132,8 +132,9 @@ export function createApiClient(opts: ApiClientOptions) {
   return {
     request,
     get: <T>(path: string) => request<T>(path, { method: 'GET' }),
-    post: <T>(path: string, body?: unknown) =>
-      request<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) }),
+    /** `headers` are extra request headers (e.g. an `idempotency-key`). */
+    post: <T>(path: string, body?: unknown, headers?: Record<string, string>) =>
+      request<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body), ...(headers ? { headers } : {}) }),
     put: <T>(path: string, body?: unknown) =>
       request<T>(path, { method: 'PUT', body: body === undefined ? undefined : JSON.stringify(body) }),
     patch: <T>(path: string, body?: unknown) =>

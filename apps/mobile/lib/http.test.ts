@@ -23,6 +23,16 @@ const json = (status: number, body: unknown) =>
 const auth = (init: RequestInit) => (init.headers as Record<string, string>).Authorization;
 
 describe('api client', () => {
+  it('post can carry extra headers (an idempotency-key) alongside the bearer token', async () => {
+    const { store } = memoryStore('tok', 'ref');
+    const fetchImpl = vi.fn(async (_u: string, _i: RequestInit) => json(200, { ok: true }));
+    const api = createApiClient({ baseUrl: 'http://x', store, fetchImpl: fetchImpl as any });
+    await api.post('/checkout', { a: 1 }, { 'idempotency-key': 'k1' });
+    const h = (fetchImpl.mock.calls[0]![1] as RequestInit).headers as Record<string, string>;
+    expect(h['idempotency-key']).toBe('k1');
+    expect(h.Authorization).toBe('Bearer tok');
+    expect(h['Content-Type']).toBe('application/json');
+  });
   it('sends the bearer token and the mobile client header to /api + path', async () => {
     const { store } = memoryStore('tok', 'ref');
     const fetchImpl = vi.fn(async (_u: string, _i: RequestInit) => json(200, { ok: true }));
@@ -69,6 +79,19 @@ describe('api client', () => {
     const api = createApiClient({ baseUrl: 'http://x', store, fetchImpl: fetchImpl as any });
     expect(await api.get('/me')).toEqual({ id: 1 });
     expect(s).toEqual({ access: 'new', refresh: 'ref2' });
+  });
+
+  it('a 401 on a call carrying an idempotency-key retries with the SAME key (the key is never lost mid-flight)', async () => {
+    const { store } = memoryStore('old', 'ref');
+    const seen: (string | undefined)[] = [];
+    const fetchImpl = async (url: string, init: RequestInit) => {
+      if (url.endsWith('/auth/refresh')) return json(200, { accessToken: 'new', refreshToken: 'ref2' });
+      seen.push((init.headers as Record<string, string>)['idempotency-key']);
+      return auth(init) === 'Bearer new' ? json(200, { id: 'o1' }) : json(401, { message: 'expired' });
+    };
+    const api = createApiClient({ baseUrl: 'http://x', store, fetchImpl: fetchImpl as any });
+    await api.post('/checkout', { a: 1 }, { 'idempotency-key': 'k1' });
+    expect(seen).toEqual(['k1', 'k1']);
   });
 
   it('parallel 401s share ONE refresh (the refresh token rotates once, not N times)', async () => {
