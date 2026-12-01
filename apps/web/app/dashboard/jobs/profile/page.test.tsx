@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 // BML does not verify them, so the page must say so next to each one. This pins
 // that wording, so a certificate typed here cannot render like a checked one.
 const getProfile = vi.fn();
-vi.mock('../../../../lib/jobs', () => ({ jobsApi: { getProfile: () => getProfile() } }));
+vi.mock('../../../../lib/jobs', () => ({ jobsApi: { getProfile: () => getProfile(), categories: () => Promise.resolve([]) } }));
 
 import JobSeekerProfilePage from './page';
 
