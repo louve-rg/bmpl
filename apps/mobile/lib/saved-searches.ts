@@ -78,4 +78,4 @@ export function savedSearchesApi(api: Pick<ApiClient, 'get' | 'post' | 'patch' |
 }
 
 /** What alerts really are, said on the screen: the API creates an in-app notification only. */
-export const ALERT_CHANNEL_NOTE = 'Alerts are in-app notifications on your BML account. No email or push is sent, and this app does not show notifications yet.';
+export const ALERT_CHANNEL_NOTE = 'Alerts arrive as in-app notifications on your BML account. You will find them under Notifications on Home. No email or push is sent.';

@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
@@ -10,10 +11,12 @@ const refreshMe = vi.fn(async () => {});
 
 vi.mock('expo-router', () => ({
   useRouter: () => ({ push: (p: string) => pushed.push(p), replace: () => {} }),
+  useFocusEffect: (cb: () => void) => useEffect(cb, []),
 }));
 vi.mock('../lib/auth-context', () => ({ useAuth: () => ({ me, offline: false, refreshMe }) }));
 vi.mock('../lib/api', () => ({
   mobileApi: {
+    get: async () => ({ count: 0 }), // Home's unread-count row; covered in notifications.test.tsx
     post: async (path: string, body?: any) => {
       posts.push({ path, body });
       if (postResult instanceof Error) throw postResult;
