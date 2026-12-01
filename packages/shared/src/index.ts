@@ -63,3 +63,4 @@ export const BRAND = {
 export * from './area-units';
 export * from './role-sections';
 export * from './pricing';
+export * from './property-display';

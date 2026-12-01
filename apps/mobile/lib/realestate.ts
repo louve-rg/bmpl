@@ -12,8 +12,11 @@
  * The listing's exact address is never returned by the API and is never read here.
  */
 import {
-  DISTRICT_LABELS,
   FURNISHING_LABELS,
+  formatPropertyPrice,
+  invalidPropertyNumericFields,
+  normalizePropertySearch,
+  propertyLocationLabel,
   LISTING_PURPOSE_LABELS,
   PROPERTY_STATUS_LABELS,
   PROPERTY_TYPE_LABELS,
@@ -92,35 +95,13 @@ export interface PropertyDetail extends Omit<PropertyCard, 'agent' | 'agency' | 
 
 /* ------------------------------------------------------------------ money */
 
-const RENTAL_PERIOD_SUFFIX: Record<RentalPeriod, string> = { DAY: '/day', WEEK: '/wk', MONTH: '/mo', YEAR: '/yr' };
-
-/**
- * Price for display, from MINOR units, in the listing's OWN currency: BZD is "BZ$", USD is
- * "US$". Never converted. A rent carries its period suffix. No price: "Price on request".
- */
-export function formatPrice(
-  minor: number | null | undefined,
-  opts: { purpose: ListingPurpose; rentalPeriod?: RentalPeriod | null; currency?: string | null },
-): string {
-  if (minor == null) return 'Price on request';
-  const dollars = minor / 100;
-  const amount = dollars.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: dollars % 1 === 0 ? 0 : 2 });
-  const base = `${opts.currency === 'USD' ? 'US$' : 'BZ$'}${amount}`;
-  return opts.purpose === 'FOR_RENT' && opts.rentalPeriod ? `${base}${RENTAL_PERIOD_SUFFIX[opts.rentalPeriod]}` : base;
-}
+/** The rules below are @bmpl/shared's, the same code web runs (one copy; see packages/shared/src/property-display.ts). */
+export const formatPrice = formatPropertyPrice;
 
 export const priceOf = (p: Pick<PropertyCard, 'priceMinor' | 'purpose' | 'rentalPeriod' | 'currency'>): string =>
   formatPrice(p.priceMinor, { purpose: p.purpose, rentalPeriod: p.rentalPeriod, currency: p.currency });
 
-/** Location respecting the listing's visibility (as web's `locationLabel`); the exact address never arrives. */
-export function locationLabel(location: PropertyLocation | null | undefined): string {
-  if (!location) return 'Belize';
-  const districtName = location.district ? DISTRICT_LABELS[location.district] : null;
-  if (location.visibility === 'DISTRICT_ONLY') return districtName ?? 'Belize';
-  if ((location.visibility === 'APPROXIMATE_MAP' || location.visibility === 'EXACT_ADDRESS') && location.generalAddress) return location.generalAddress;
-  const parts = [location.locality, districtName].filter(Boolean);
-  return parts.length ? parts.join(', ') : 'Belize';
-}
+export const locationLabel = propertyLocationLabel;
 
 /* ----------------------------------------------------------------- search */
 
@@ -136,46 +117,25 @@ export interface PropertyFilters {
   bedrooms?: string;
 }
 
-const INTEGER_FILTERS = ['bedrooms'] as const;
-const DECIMAL_FILTERS = ['priceMin', 'priceMax'] as const;
-
-function cleanNumber(raw: string, integer: boolean): string | null {
-  const t = raw.replace(/[,\s]/g, '');
-  return (integer ? /^\d+$/ : /^\d+(\.\d+)?$/).test(t) ? t : null;
-}
-
 /** Numeric filters whose non-empty value is not a valid number (the API would fail on them). */
-export function invalidNumericFields(f: PropertyFilters): string[] {
-  const bad: string[] = [];
-  for (const k of INTEGER_FILTERS) if (f[k]?.trim() && cleanNumber(f[k]!.trim(), true) === null) bad.push(k);
-  for (const k of DECIMAL_FILTERS) if (f[k]?.trim() && cleanNumber(f[k]!.trim(), false) === null) bad.push(k);
-  return bad;
-}
+export const invalidNumericFields = (f: PropertyFilters): string[] => invalidPropertyNumericFields({ ...f });
 
 /**
- * The query web sends (apps/web/lib/property-search.ts `normalizeSearch`): only non-empty
- * filters; a malformed number is dropped; a price range ALWAYS carries a currency (BZD
- * unless USD is chosen), so a BZ$ range is never compared with US$ listings. No conversion.
+ * The query web sends: @bmpl/shared's `normalizePropertySearch` (only non-empty filters; a
+ * malformed number dropped; a price range ALWAYS carries a currency, BZD unless USD is
+ * chosen; never converted), plus the page.
  */
 export function buildPropertiesQuery(f: PropertyFilters, page = 1): string {
-  const out: Record<string, string> = {};
-  const put = (k: string, v: string | undefined) => {
-    const t = v?.trim();
-    if (t) out[k] = t;
-  };
-  put('q', f.q);
-  put('purpose', f.purpose);
-  put('propertyType', f.propertyType);
-  put('district', f.district);
-  for (const k of INTEGER_FILTERS) {
-    const c = f[k]?.trim() ? cleanNumber(f[k]!.trim(), true) : null;
-    if (c) out[k] = c;
-  }
-  for (const k of DECIMAL_FILTERS) {
-    const c = f[k]?.trim() ? cleanNumber(f[k]!.trim(), false) : null;
-    if (c) out[k] = c;
-  }
-  if (out.priceMin || out.priceMax) out.currency = f.currency === 'USD' ? 'USD' : 'BZD';
+  const out = normalizePropertySearch({
+    q: f.q,
+    purpose: f.purpose,
+    propertyType: f.propertyType,
+    district: f.district,
+    bedrooms: f.bedrooms,
+    priceMin: f.priceMin,
+    priceMax: f.priceMax,
+    currency: f.currency,
+  });
   out.page = String(page);
   return `?${new URLSearchParams(out).toString()}`;
 }
