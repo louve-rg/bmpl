@@ -15,6 +15,7 @@ import {
   type JobView,
 } from '../../lib/driver-legs';
 import { Banner, Card, colors } from '../../components/ui';
+import { DriverAvailability } from '../../components/driver-availability';
 
 const api = driverApi(mobileApi);
 
@@ -125,6 +126,7 @@ export default function Jobs() {
         contentContainerStyle={{ padding: 16 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load(view)} />}
       >
+        <DriverAvailability />
         {error ? (
           <Banner
             tone={error.offline ? 'warn' : 'error'}
