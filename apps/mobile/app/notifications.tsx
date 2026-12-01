@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Stack, useRouter } from 'expo-router';
 import { Pressable, ScrollView, Text, View } from 'react-native';
-import { NOTIFICATION_CATEGORY_LABELS } from '@bmpl/shared';
+import { NOTIFICATION_CATEGORIES, NOTIFICATION_CATEGORY_LABELS, type NotificationCategory } from '@bmpl/shared';
 import { AsyncView, Banner, Button, Card, colors } from '../components/ui';
 import { mobileApi } from '../lib/api';
 import { useAuth } from '../lib/auth-context';
@@ -21,15 +21,34 @@ export default function NotificationsScreen() {
   const router = useRouter();
   const { me } = useAuth();
   const roles = (me?.roles ?? []).filter((r) => r.status === 'APPROVED').map((r) => r.roleCode);
-  const res = useResource<NotificationPage>(() => api.list(), (d) => d.items.length === 0);
+  // The same two filters web offers: one category (or all) and unread-only. The server does the filtering.
+  const [category, setCategory] = useState<NotificationCategory | null>(null);
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  const filters = { unread: unreadOnly, category: category ?? undefined };
+  const filtered = unreadOnly || category !== null;
+  const res = useResource<NotificationPage>(() => api.list(undefined, filters), (d) => d.items.length === 0);
   const count = useResource<{ count: number }>(() => api.unreadCount());
   const [extra, setExtra] = useState<NotificationItem[]>([]);
   const [next, setNext] = useState<string | null | undefined>(undefined);
   const [readIds, setReadIds] = useState<string[]>([]);
+  const [dismissed, setDismissed] = useState<string[]>([]);
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    setExtra([]);
+    setNext(undefined);
+    setReadIds([]);
+    setError(null);
+    void res.reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [category, unreadOnly]);
   const [error, setError] = useState<string | null>(null);
 
   const cursor = next === undefined ? res.data?.nextCursor ?? null : next;
-  const items = [...(res.data?.items ?? []), ...extra];
+  const items = [...(res.data?.items ?? []), ...extra].filter((n) => !dismissed.includes(n.id));
   const isRead = (n: NotificationItem) => n.read || readIds.includes(n.id);
   const unread = count.data ? Math.max(0, count.data.count - readIds.length) : null;
 
@@ -57,11 +76,21 @@ export default function NotificationsScreen() {
   async function more() {
     if (!cursor) return;
     try {
-      const p = await api.list(cursor);
+      const p = await api.list(cursor, filters);
       setExtra((c) => [...c, ...p.items]);
       setNext(p.nextCursor);
     } catch (e) {
       setError(errorMessage(e, 'Could not load more notifications.'));
+    }
+  }
+  async function dismiss(n: NotificationItem) {
+    setError(null);
+    try {
+      await api.remove(n.id);
+      setDismissed((c) => [...c, n.id]);
+      void count.reload();
+    } catch (e) {
+      setError(errorMessage(e, 'Could not dismiss this notification.'));
     }
   }
   function open(n: NotificationItem, target: string) {
@@ -73,9 +102,37 @@ export default function NotificationsScreen() {
     <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ padding: 16 }}>
       <Stack.Screen options={{ title: 'Notifications' }} />
       {error ? <Banner tone="error">{error}</Banner> : null}
-      <AsyncView resolved={res} onRetry={() => void res.reload()} empty={{ title: 'No notifications', body: 'You are all caught up.' }}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
+        {[null, ...NOTIFICATION_CATEGORIES].map((c) => {
+          const on = c === category;
+          const label = c === null ? 'All' : NOTIFICATION_CATEGORY_LABELS[c];
+          return (
+            <Pressable
+              key={c ?? 'ALL'}
+              onPress={() => setCategory(c)}
+              accessibilityRole="button"
+              accessibilityLabel={`Show ${label}`}
+              accessibilityState={{ selected: on }}
+              style={{ minHeight: 40, paddingHorizontal: 14, justifyContent: 'center', borderRadius: 20, marginRight: 8, backgroundColor: on ? colors.brand : '#fff', borderWidth: 1, borderColor: on ? colors.brand : colors.border }}
+            >
+              <Text style={{ color: on ? '#fff' : colors.text, fontWeight: '600' }}>{label}</Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+      <Pressable
+        onPress={() => setUnreadOnly((v) => !v)}
+        accessibilityRole="switch"
+        accessibilityLabel="Unread only"
+        accessibilityState={{ checked: unreadOnly }}
+        style={{ minHeight: 44, flexDirection: 'row', alignItems: 'center', marginBottom: 8 }}
+      >
+        <Text style={{ color: colors.brand, fontWeight: '700', marginRight: 8 }}>{unreadOnly ? '☑' : '☐'}</Text>
+        <Text style={{ color: colors.text }}>Unread only</Text>
+      </Pressable>
+      <AsyncView resolved={res} onRetry={() => void res.reload()} empty={{ title: filtered ? 'Nothing matches this filter' : 'No notifications', body: filtered ? 'Change or clear the filter to see more.' : 'You are all caught up.' }}>
         <Text style={{ color: colors.muted, marginBottom: 8 }}>{unread === null ? '' : unread === 0 ? 'Nothing unread.' : `${unread} unread`}</Text>
-        {unread ? <View style={{ marginBottom: 8 }}><Button label="Mark all read" variant="secondary" onPress={() => void markAll()} /></View> : null}
+        {unread ? <View style={{ marginBottom: 8 }}><Button label={filtered ? 'Mark all read (every category)' : 'Mark all read'} variant="secondary" onPress={() => void markAll()} /></View> : null}
         {items.map((n) => {
           const target = mobileTarget(n, roles);
           const read = isRead(n);
@@ -99,7 +156,12 @@ export default function NotificationsScreen() {
               ) : (
                 body
               )}
-              {!read && !target ? <View style={{ marginBottom: 8 }}><Button label="Mark read" variant="secondary" onPress={() => void markRead(n)} /></View> : null}
+              <View style={{ marginBottom: 8, flexDirection: 'row' }}>
+                {!read && !target ? <View style={{ flex: 1, marginRight: 8 }}><Button label="Mark read" variant="secondary" onPress={() => void markRead(n)} /></View> : null}
+                <View style={{ flex: 1 }}>
+                  <Button label="Dismiss" variant="secondary" onPress={() => void dismiss(n)} />
+                </View>
+              </View>
             </View>
           );
         })}

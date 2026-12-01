@@ -33,6 +33,7 @@ vi.mock('../lib/api', () => ({
   },
 }));
 
+import { NOTIFICATION_CATEGORIES, NOTIFICATION_CATEGORY_LABELS } from '@bmpl/shared';
 import { ApiError } from '../lib/http';
 import { ALERT_CHANNEL_NOTE } from '../lib/saved-searches';
 import { mobileTarget, relativeTime, unreadForInquiry } from '../lib/notifications';
@@ -190,5 +191,84 @@ describe('what alerts promise', () => {
     expect(ALERT_CHANNEL_NOTE).not.toMatch(/does not show notifications/);
     expect(ALERT_CHANNEL_NOTE).toMatch(/Notifications on Home/);
     expect(ALERT_CHANNEL_NOTE).toMatch(/No email or push is sent/);
+  });
+});
+
+describe('filters and dismissing', () => {
+  const U = '/notifications/unread-count';
+  it('a category chip asks the server for that category only, and All goes back', async () => {
+    routes['GET /notifications?limit=20'] = page([note({ id: 'a', title: 'Anything' })]);
+    routes['GET /notifications?limit=20&category=JOB'] = page([note({ id: 'j', category: 'JOB', title: 'A job one' })]);
+    routes['GET ' + U] = { count: 1 };
+    render(<NotificationsScreen />);
+    await screen.findByText('Anything');
+    fireEvent.click(screen.getByLabelText('Show Jobs'));
+    expect(await screen.findByText('A job one')).toBeTruthy();
+    expect(screen.queryByText('Anything')).toBeNull();
+    fireEvent.click(screen.getByLabelText('Show All'));
+    expect(await screen.findByText('Anything')).toBeTruthy();
+    expect(screen.queryByText('A job one')).toBeNull();
+  });
+  it('offers a chip for every category the shared list names', async () => {
+    routes['GET /notifications?limit=20'] = page([]);
+    routes['GET ' + U] = { count: 0 };
+    render(<NotificationsScreen />);
+    await screen.findByText('No notifications');
+    for (const c of NOTIFICATION_CATEGORIES) expect(screen.getByLabelText('Show ' + NOTIFICATION_CATEGORY_LABELS[c])).toBeTruthy();
+  });
+  it('Unread only asks the server for unread, combines with a category, and says so when nothing matches', async () => {
+    routes['GET /notifications?limit=20'] = page([note({ id: 'a', title: 'Anything' })]);
+    routes['GET /notifications?limit=20&unread=true&category=JOB'] = page([]);
+    routes['GET /notifications?limit=20&unread=true'] = page([note({ id: 'u', title: 'Only unread' })]);
+    routes['GET ' + U] = { count: 1 };
+    render(<NotificationsScreen />);
+    await screen.findByText('Anything');
+    fireEvent.click(screen.getByLabelText('Unread only'));
+    expect(await screen.findByText('Only unread')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Show Jobs'));
+    expect(await screen.findByText('Nothing matches this filter')).toBeTruthy();
+  });
+  it('load more keeps the active filter', async () => {
+    routes['GET /notifications?limit=20&category=JOB'] = page([note({ id: 'j1', category: 'JOB', title: 'J1' })], 1, 'cur1');
+    routes['GET /notifications?limit=20&category=JOB&cursor=cur1'] = page([note({ id: 'j2', category: 'JOB', title: 'J2' })]);
+    routes['GET /notifications?limit=20'] = page([]);
+    routes['GET ' + U] = { count: 2 };
+    render(<NotificationsScreen />);
+    await screen.findByText('No notifications');
+    fireEvent.click(screen.getByLabelText('Show Jobs'));
+    await screen.findByText('J1');
+    fireEvent.click(screen.getByText('Load more'));
+    expect(await screen.findByText('J2')).toBeTruthy();
+  });
+  it('Mark all read says that it covers every category when a filter is on', async () => {
+    routes['GET /notifications?limit=20&category=JOB'] = page([note({ id: 'j1', category: 'JOB' })]);
+    routes['GET /notifications?limit=20'] = page([note()]);
+    routes['GET ' + U] = { count: 1 };
+    render(<NotificationsScreen />);
+    await screen.findByText('Mark all read');
+    fireEvent.click(screen.getByLabelText('Show Jobs'));
+    expect(await screen.findByText('Mark all read (every category)')).toBeTruthy();
+  });
+  it('Dismiss deletes it on the server, removes it from the list and re-reads the unread count', async () => {
+    routes['GET /notifications?limit=20'] = page([note({ id: 'a', title: 'First' }), note({ id: 'b', title: 'Second' })]);
+    routes['GET ' + U] = { count: 2 };
+    routes['DELETE /notifications/a'] = { ok: true };
+    render(<NotificationsScreen />);
+    await screen.findByText('First');
+    fireEvent.click(screen.getAllByText('Dismiss')[0]!);
+    await waitFor(() => expect(screen.queryByText('First')).toBeNull());
+    expect(screen.getByText('Second')).toBeTruthy();
+    expect(of('DELETE', '/notifications/a')).toHaveLength(1);
+    await waitFor(() => expect(of('GET', U).length).toBeGreaterThan(1));
+  });
+  it("a refused dismiss is shown in the server's words and the notification stays", async () => {
+    routes['GET /notifications?limit=20'] = page([note({ id: 'a', title: 'First' })]);
+    routes['GET ' + U] = { count: 1 };
+    routes['DELETE /notifications/a'] = new ApiError('server', 'Not allowed.', 403);
+    render(<NotificationsScreen />);
+    await screen.findByText('First');
+    fireEvent.click(screen.getByText('Dismiss'));
+    expect(await screen.findByText('Not allowed.')).toBeTruthy();
+    expect(screen.getByText('First')).toBeTruthy();
   });
 });
