@@ -1,6 +1,10 @@
+import { useState } from 'react';
 import { useRouter } from 'expo-router';
 import { ScrollView, Text, View } from 'react-native';
-import { Banner, colors, EmptyState, ListRow, SectionLabel } from '../../components/ui';
+import { Banner, Button, Card, colors, EmptyState, ListRow, SectionLabel } from '../../components/ui';
+import { mobileApi } from '../../lib/api';
+import { errorMessage } from '../../lib/http';
+import { BELIZE_CONNECT_OPT_IN_NOTE, DISCOVERY_ENTRIES, canOptInToBelizeConnect, optInToBelizeConnect } from '../../lib/seeker-entry';
 import { useAuth } from '../../lib/auth-context';
 import { visibleSections } from '../../lib/nav';
 
@@ -8,7 +12,23 @@ import { visibleSections } from '../../lib/nav';
 export default function Home() {
   const { me, offline, refreshMe } = useAuth();
   const router = useRouter();
+  const [optBusy, setOptBusy] = useState(false);
+  const [optError, setOptError] = useState<string | null>(null);
   if (!me) return null;
+
+  async function optIn() {
+    if (optBusy) return;
+    setOptBusy(true);
+    setOptError(null);
+    try {
+      await optInToBelizeConnect(mobileApi);
+      await refreshMe();
+    } catch (e) {
+      setOptError(errorMessage(e, 'Could not turn on Belize Connect.'));
+    } finally {
+      setOptBusy(false);
+    }
+  }
   const sections = visibleSections(me);
 
   return (
@@ -20,6 +40,21 @@ export default function Home() {
         <Banner tone="warn" actionLabel="Try again" onAction={() => void refreshMe()}>
           No connection. Showing what was last saved on this phone.
         </Banner>
+      ) : null}
+
+      <SectionLabel>Find and browse</SectionLabel>
+      <View style={{ borderRadius: 12, overflow: 'hidden', marginBottom: 8 }}>
+        {DISCOVERY_ENTRIES.map((e) => (
+          <ListRow key={e.href} title={e.label} onPress={() => router.push(e.href as never)} />
+        ))}
+      </View>
+      {canOptInToBelizeConnect(me) ? (
+        <Card>
+          <Text style={{ color: colors.text, fontWeight: '700' }}>Belize Connect workspace</Text>
+          <Text style={{ color: colors.muted, marginBottom: 8 }}>{BELIZE_CONNECT_OPT_IN_NOTE} No approval is needed.</Text>
+          {optError ? <Banner tone="error">{optError}</Banner> : null}
+          <Button label="Turn on Belize Connect" onPress={() => void optIn()} busy={optBusy} />
+        </Card>
       ) : null}
 
       <SectionLabel>Your areas</SectionLabel>
