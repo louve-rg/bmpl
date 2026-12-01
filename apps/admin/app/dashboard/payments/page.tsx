@@ -80,7 +80,7 @@ export default function AdminPaymentsPage() {
                   </td>
                   <td className="px-4 py-3 text-slate-600">{p.customer}<div className="text-xs text-[color:var(--bmpl-text-muted-strong)]">{p.customerEmail}</div></td>
                   <td className="px-4 py-3 text-slate-600">{p.methodType === 'WALLET' ? 'Wallet' : p.methodType}</td>
-                  <td className="px-4 py-3 font-semibold text-belize-navy">{money(p.amountMinor)}</td>
+                  <td className="px-4 py-3 font-semibold text-belize-navy">{money(p.amountMinor, p.currency)}</td>
                   <td className="px-4 py-3 text-slate-600">{p.holds[0]?.status ?? '—'}</td>
                   <td className="px-4 py-3"><StatusBadge status={p.status} /></td>
                   <td className="px-4 py-3 text-right"><Link href={`/dashboard/payments/${p.id}`} className="font-semibold text-belize-blue hover:underline">View →</Link></td>

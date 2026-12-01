@@ -17,6 +17,7 @@ import {
   type Tone,
 } from '../../../components/ui';
 import { adminCrumbs } from '../../../lib/admin-nav';
+import { moneyOrDash } from '../../../lib/money';
 
 /* --------------------------------------------------------------- types */
 
@@ -108,9 +109,9 @@ interface Exception {
 
 /* --------------------------------------------------------------- helpers */
 
+// Takes the currency each payload carries. The default 'BZD' is used only by the reconciliation tiles, whose payload has no currency field (see PR).
 function money(n: number | null | undefined, currency = 'BZD'): string {
-  if (n == null) return '—';
-  return `${currency === 'USD' ? 'US$' : '$'}${(n / 100).toFixed(2)}`;
+  return moneyOrDash(n, currency);
 }
 function errMessage(e: unknown): string {
   return (e as ApiError)?.message ?? 'Something went wrong.';

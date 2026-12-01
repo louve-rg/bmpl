@@ -69,19 +69,19 @@ export default function AdminPaymentDetailPage() {
       <div className="mt-4 grid gap-4 md:grid-cols-3">
         <Card className="p-4 text-sm">
           <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Amount</p>
-          <p className="mt-1 text-lg font-bold text-belize-navy">{money(p.amountMinor)} {p.currency}</p>
+          <p className="mt-1 text-lg font-bold text-belize-navy">{money(p.amountMinor, p.currency)}</p>
           <p className="text-xs text-slate-500">{p.methodType === 'WALLET' ? 'Platform wallet' : p.methodType}</p>
         </Card>
         <Card className="p-4 text-sm">
           <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Wallet holds</p>
           {p.holds.length === 0 ? <p className="mt-1 text-[color:var(--bmpl-text-muted-strong)]">None</p> : p.holds.map((h) => (
-            <p key={h.id} className="mt-1 text-slate-600">{money(h.amountMinor)} — <span className={h.status === 'HELD' ? 'text-amber-600' : 'text-[color:var(--bmpl-text-muted-strong)]'}>{h.status}</span></p>
+            <p key={h.id} className="mt-1 text-slate-600">{money(h.amountMinor, h.currency)} — <span className={h.status === 'HELD' ? 'text-amber-600' : 'text-[color:var(--bmpl-text-muted-strong)]'}>{h.status}</span></p>
           ))}
         </Card>
         <Card className="p-4 text-sm">
           <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Ledger references</p>
           {p.ledgerReferences.length === 0 ? <p className="mt-1 text-[color:var(--bmpl-text-muted-strong)]">None</p> : p.ledgerReferences.map((l) => (
-            <p key={l.id} className="mt-1 text-slate-600">{l.direction} {money(l.amountMinor)} — <span className="text-[color:var(--bmpl-text-muted-strong)]">{l.status}</span>{l.walletTransactionId ? ` · tx ${l.walletTransactionId}` : ''}</p>
+            <p key={l.id} className="mt-1 text-slate-600">{l.direction} {money(l.amountMinor, p.currency)} — <span className="text-[color:var(--bmpl-text-muted-strong)]">{l.status}</span>{l.walletTransactionId ? ` · tx ${l.walletTransactionId}` : ''}</p>
           ))}
         </Card>
       </div>
@@ -91,7 +91,7 @@ export default function AdminPaymentDetailPage() {
           <header className="border-b border-slate-100 bg-slate-50 px-4 py-3 text-sm font-semibold text-belize-navy">Vendor orders</header>
           <ul className="divide-y divide-slate-100 text-sm">
             {p.order.vendorOrders.map((vo) => (
-              <li key={vo.id} className="flex justify-between px-4 py-2.5"><span className="text-slate-600">{vo.businessName} · {vo.orderNumber}</span><span className="font-medium text-belize-navy">{money(vo.subtotalMinor)}</span></li>
+              <li key={vo.id} className="flex justify-between px-4 py-2.5"><span className="text-slate-600">{vo.businessName} · {vo.orderNumber}</span><span className="font-medium text-belize-navy">{money(vo.subtotalMinor, p.currency)}</span></li>
             ))}
           </ul>
         </Card>

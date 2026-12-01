@@ -1,4 +1,5 @@
-import { money } from './money';
+// Shipment quotes (ShipmentPlan.quotedTotalMinor) have no currency column: BZD-only.
+import { bzd as money } from './money';
 /**
  * Pure decision logic for resolving a shipment leg exception by return or
  * reroute (BMPL-364/375/343/183) — kept out of the panel component so the

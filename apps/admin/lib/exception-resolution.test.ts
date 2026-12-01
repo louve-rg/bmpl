@@ -42,18 +42,18 @@ describe('priceUnavailableMessage', () => {
 describe('confirmLabel — the three required paths (BMPL-364/375 "done means"), now preparing rather than charging', () => {
   it('priced path: a return names the real amount, as a preparation, never a charge', () => {
     const label = confirmLabel('RETURN', { available: true, totalMinor: 4575 });
-    expect(label).toBe('Prepare return — $45.75');
+    expect(label).toBe('Prepare return — BZ$45.75');
     expect(label).not.toMatch(/charge/i);
   });
 
   it('priced path: a reroute that costs more than the original still only ever PREPARES, never charges — BMPL-375 removed the old payment-dialog split entirely', () => {
     const label = confirmLabel('REROUTE', { available: true, totalMinor: 3200, legCostsMoreThanOriginal: true });
-    expect(label).toBe('Prepare reroute — $32.00');
+    expect(label).toBe('Prepare reroute — BZ$32.00');
     expect(label).not.toMatch(/charge/i);
   });
 
   it('a reroute that does NOT cost more than the original prepares identically — legCostsMoreThanOriginal never changes the button', () => {
-    expect(confirmLabel('REROUTE', { available: true, totalMinor: 1800, legCostsMoreThanOriginal: false })).toBe('Prepare reroute — $18.00');
+    expect(confirmLabel('REROUTE', { available: true, totalMinor: 1800, legCostsMoreThanOriginal: false })).toBe('Prepare reroute — BZ$18.00');
   });
 
   it('PENDING_MANUAL path: an unavailable return never offers a button that would charge nothing', () => {

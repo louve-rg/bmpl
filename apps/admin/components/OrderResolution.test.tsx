@@ -37,6 +37,7 @@ async function mount(over: Over = {}) {
         canManage
         resolution={OPEN}
         payment={PAYMENT}
+        currency="BZD"
         reservationsReleasedAt={null}
         vendorReservations={VR}
         onResolved={onResolved}
@@ -92,7 +93,7 @@ describe('OrderResolution (WS6)', () => {
   it('states the money effect before cancelling, and refuses a short reason without calling the API', async () => {
     await mount();
     await click(btn('Cancel this order'));
-    expect(container.textContent).toContain('$55.00 held in escrow returns to the customer');
+    expect(container.textContent).toContain('BZ$55.00 held in escrow returns to the customer');
     await type('no');
     await click(btn('Cancel the order'));
     expect(post).not.toHaveBeenCalled();
@@ -107,7 +108,7 @@ describe('OrderResolution (WS6)', () => {
     await click(btn('Cancel the order'));
     expect(post).toHaveBeenCalledWith('/admin/orders/o1/cancel', { reason: 'Out of stock at vendor' });
     expect(container.querySelector('[role="status"]')?.textContent).toContain('Order cancelled');
-    expect(container.querySelector('[role="status"]')?.textContent).toContain("$20.00 was returned to the customer's wallet.");
+    expect(container.querySelector('[role="status"]')?.textContent).toContain("BZ$20.00 was returned to the customer's wallet.");
     expect(onResolved).toHaveBeenCalledTimes(1);
   });
 

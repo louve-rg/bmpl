@@ -81,7 +81,7 @@ export default function AdminOrdersPage() {
                   </td>
                   <td className="px-4 py-3 text-slate-600">{o.vendors.join(', ')}</td>
                   <td className="px-4 py-3 text-slate-600">{o.itemCount}</td>
-                  <td className="px-4 py-3 font-semibold text-belize-navy">{money(o.totalMinor)}</td>
+                  <td className="px-4 py-3 font-semibold text-belize-navy">{money(o.totalMinor, o.currency)}</td>
                   <td className="px-4 py-3"><StatusBadge status={o.status} /></td>
                   <td className="px-4 py-3 text-right">
                     <Link href={`/dashboard/orders/${o.id}`} className="font-semibold text-belize-blue hover:underline">View →</Link>

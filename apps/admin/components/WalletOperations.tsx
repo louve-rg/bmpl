@@ -6,7 +6,7 @@ import { ADMIN_TEST_CREDIT_MAX_MINOR, type AdminStaleHoldsQuery } from '@bmpl/va
 import { api, type ApiError } from '../lib/api';
 import { Alert, Button, Card } from './ui';
 import { StatusBadge } from './StatusBadge';
-import { money } from '../lib/money';
+import { bzd, money } from '../lib/money';
 
 
 /**
@@ -354,7 +354,7 @@ function TestCreditCard({ onChanged }: { onChanged?: () => void }) {
         amountMinor,
         reason: reason.trim(),
       });
-      setNote(`Posted ${money(amountMinor)} to ${resolved.firstName} ${resolved.lastName}. Their available balance is now ${money(res.availableMinor)}.`);
+      setNote(`Posted ${bzd(amountMinor)} to ${resolved.firstName} ${resolved.lastName}. Their available balance is now ${bzd(res.availableMinor)}.`);
       clearSelection();
       setReason('');
       onChanged?.();
@@ -412,7 +412,7 @@ function TestCreditCard({ onChanged }: { onChanged?: () => void }) {
               {statusBusy && ' Checking current wallet status…'}
               {!statusBusy && account && (
                 <>
-                  {' '}Wallet status <StatusBadge status={account.status} />, balance {money(account.cachedBalanceMinor)} {account.currency}.
+                  {' '}Wallet status <StatusBadge status={account.status} />, balance {money(account.cachedBalanceMinor, account.currency)}.
                 </>
               )}
               {!statusBusy && !account && accounts !== null && ' No wallet account yet -- one will be created when this credit posts.'}
@@ -433,7 +433,7 @@ function TestCreditCard({ onChanged }: { onChanged?: () => void }) {
             This wallet is {account.status.toLowerCase()}; a test credit cannot be posted until that changes.
           </Alert>
         )}
-        <Field label={`Amount (BZ$, up to ${money(ADMIN_TEST_CREDIT_MAX_MINOR)} per credit)`} htmlFor="tc-amount">
+        <Field label={`Amount (BZ$, up to ${bzd(ADMIN_TEST_CREDIT_MAX_MINOR)} per credit)`} htmlFor="tc-amount">
           <input
             id="tc-amount"
             value={amount}
@@ -445,7 +445,7 @@ function TestCreditCard({ onChanged }: { onChanged?: () => void }) {
         </Field>
         {overCeiling && (
           <Alert tone="warning">
-            A single test credit cannot exceed {money(ADMIN_TEST_CREDIT_MAX_MINOR)}. Enter a smaller amount, or post more
+            A single test credit cannot exceed {bzd(ADMIN_TEST_CREDIT_MAX_MINOR)}. Enter a smaller amount, or post more
             than one credit.
           </Alert>
         )}
@@ -463,8 +463,8 @@ function TestCreditCard({ onChanged }: { onChanged?: () => void }) {
           {busy
             ? 'Posting…'
             : resolved
-              ? `Confirm: credit ${money(Number.isFinite(amountMinor) ? amountMinor : 0)} to ${resolved.firstName} ${resolved.lastName}`
-              : `Post ${money(Number.isFinite(amountMinor) ? amountMinor : 0)} test credit`}
+              ? `Confirm: credit ${bzd(Number.isFinite(amountMinor) ? amountMinor : 0)} to ${resolved.firstName} ${resolved.lastName}`
+              : `Post ${bzd(Number.isFinite(amountMinor) ? amountMinor : 0)} test credit`}
         </Button>
       </div>
     </Card>
@@ -676,7 +676,7 @@ function WalletLockCard({ onChanged }: { onChanged?: () => void }) {
             ) : (
               <Alert tone="info" className="flex-1">
                 <strong>{resolved.firstName} {resolved.lastName}</strong> ({resolved.email}) — wallet status{' '}
-                <StatusBadge status={account.status} />, balance {money(account.cachedBalanceMinor)} {account.currency}.
+                <StatusBadge status={account.status} />, balance {money(account.cachedBalanceMinor, account.currency)}.
                 {account.status === 'SUSPENDED' && ' This wallet is suspended; suspension is not managed by the lock control.'}
               </Alert>
             )}
@@ -896,7 +896,7 @@ function StaleHoldPreviewBlock({ state, preview }: { state: PreviewState; previe
       <ul className="mt-2 space-y-1">
         {preview.holds.map((h) => (
           <li key={h.id}>
-            {money(h.amountMinor)} {h.currency} — {h.customer ?? h.customerEmail ?? 'unknown customer'} — {h.ageHours}h old
+            {money(h.amountMinor, h.currency)} — {h.customer ?? h.customerEmail ?? 'unknown customer'} — {h.ageHours}h old
             {h.payment.resourceRef ? ` — ${h.payment.resourceType === 'ORDER' ? 'order' : 'shipment'} ${h.payment.resourceRef}` : ''}
           </li>
         ))}

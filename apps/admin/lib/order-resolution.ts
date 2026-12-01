@@ -47,20 +47,20 @@ export function reasonError(reason: string): string | null {
  * units), as one sentence. The response is the authority for what actually
  * moved — never recomputed from the order. null/absent (e.g. the already-done
  * response, or an API that predates the field) yields NO sentence rather than
- * "$0.00" or "null"; an explicit 0 says no money had moved.
+ * a zero amount or "null"; an explicit 0 says no money had moved.
  */
-export function returnedAmountSentence(escrowReturnedMinor: number | null | undefined): string | null {
+export function returnedAmountSentence(escrowReturnedMinor: number | null | undefined, currency: string): string | null {
   if (typeof escrowReturnedMinor !== 'number' || !Number.isFinite(escrowReturnedMinor)) return null;
-  if (escrowReturnedMinor > 0) return `${money(escrowReturnedMinor)} was returned to the customer's wallet.`;
+  if (escrowReturnedMinor > 0) return `${money(escrowReturnedMinor, currency)} was returned to the customer's wallet.`;
   if (escrowReturnedMinor === 0) return 'No money had moved, so none was returned.';
   return null;
 }
 
 /** What happens to the customer's money, from the holds actually on record. */
-export function moneyEffect(payment: OrderPayment | null | undefined): string {
+export function moneyEffect(payment: OrderPayment | null | undefined, currency: string): string {
   const live = (payment?.holds ?? []).filter((h) => h.status === 'HELD' || h.status === 'AUTHORIZED');
   if (!payment || live.length === 0) return 'No money is currently held for this order, so none moves.';
   const authorized = live.filter((h) => h.status === 'AUTHORIZED').reduce((n, h) => n + h.amountMinor, 0);
-  if (authorized > 0) return `${money(authorized)} held in escrow returns to the customer's wallet. The payment is cancelled.`;
+  if (authorized > 0) return `${money(authorized, currency)} held in escrow returns to the customer's wallet. The payment is cancelled.`;
   return "The customer's wallet hold is released and the payment is cancelled. No money has moved yet, so none moves back.";
 }

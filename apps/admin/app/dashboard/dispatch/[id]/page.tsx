@@ -14,6 +14,7 @@ import {
   canAssign,
   canReassign,
   money,
+  moneyOrDash,
   vehicleSummary,
   type AssignedVehicle,
   type PostalAddress,
@@ -272,7 +273,7 @@ function DetailView({
                 <StatusBadge status={d.payment.status} />
               </Row>
               <Row label="Amount">
-                {money(d.payment.amountMinor)} {d.payment.currency}
+                {moneyOrDash(d.payment.amountMinor, d.payment.currency)}
               </Row>
             </>
           ) : (

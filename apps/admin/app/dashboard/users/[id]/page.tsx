@@ -149,8 +149,7 @@ export default async function UserDetailPage({ params }: { params: { id: string 
             <p className="text-sm text-[color:var(--bmpl-text-muted-strong)]">No wallet account yet.</p>
           ) : (
             <p className="text-sm text-belize-navy">
-              Status <StatusBadge status={walletAccount.status} />, balance {money(walletAccount.cachedBalanceMinor)}{' '}
-              {walletAccount.currency}.
+              Status <StatusBadge status={walletAccount.status} />, balance {money(walletAccount.cachedBalanceMinor, walletAccount.currency)}.
             </p>
           )}
         </Card>

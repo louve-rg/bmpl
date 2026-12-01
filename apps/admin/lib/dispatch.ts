@@ -24,7 +24,8 @@ export interface AssignedVehicle {
 
 const ASSIGNED_STATUSES = new Set(['ASSIGNED', 'DRIVER_ACCEPTED', 'DRIVER_DECLINED']);
 
-export { moneyOrDash as money } from './money';
+// `money` is the BZD form (OrderDelivery.feeMinor has no currency column: BZD-only); `moneyOrDash` takes the currency a payload carries.
+export { moneyOrDash, bzdOrDash as money } from './money';
 
 /** Street lines only — city and district get their own rows. */
 export function addressLines(a: PostalAddress | null): string {

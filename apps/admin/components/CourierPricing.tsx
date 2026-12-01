@@ -3,7 +3,8 @@
 import { useState } from 'react';
 import { api, type ApiError } from '../lib/api';
 import { Alert, Button, Card } from './ui';
-import { money } from '../lib/money';
+// PlatformConfig courier fees have no currency column: BZD-only.
+import { bzd as money } from '../lib/money';
 
 
 /**

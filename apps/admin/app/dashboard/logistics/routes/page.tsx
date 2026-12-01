@@ -280,7 +280,7 @@ export default function RoutesPage() {
                     {r.isTest && <Badge tone="neutral">Simulation</Badge>}
                   </div>
                   <p className="mt-1 text-xs text-[color:var(--bmpl-text-muted)]">
-                    {r.carrierName ?? 'Carrier not named'} · {duration(r.durationMinutes)} · ${(r.priceMinor / 100).toFixed(2)}
+                    {r.carrierName ?? 'Carrier not named'} · {duration(r.durationMinutes)} · BZ${(r.priceMinor / 100).toFixed(2)}
                     {r.scheduleNote ? ` · ${r.scheduleNote}` : ''}
                   </p>
                 </div>

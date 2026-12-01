@@ -7,7 +7,8 @@ import { loadErrorMessage } from '../../../lib/load-error';
 import { StatusBadge } from '../../../components/StatusBadge';
 import { Alert, PageHeader, Spinner } from '../../../components/ui';
 import { adminCrumbs } from '../../../lib/admin-nav';
-import { money } from '../../../lib/money';
+// The /admin/products list payload carries no currency (Product.currency exists but is not selected); BZD-only by the data that exists. See PR.
+import { bzd as money } from '../../../lib/money';
 
 interface ProductRow {
   id: string;

@@ -7,7 +7,7 @@ import { Alert, Badge, Breadcrumbs, Card } from '../../../../components/ui';
 import { adminCrumbs } from '../../../../lib/admin-nav';
 import { formatWeight } from '@bmpl/shared';
 import { ProductModeration } from './ProductModeration';
-import { moneyOrDash as money } from '../../../../lib/money';
+import { moneyOrDash } from '../../../../lib/money';
 
 export const dynamic = 'force-dynamic';
 
@@ -72,8 +72,8 @@ export default async function AdminProductDetail({ params }: { params: { id: str
 
       <Card className="mt-6 p-5">
         <div className="grid gap-3 sm:grid-cols-2">
-          <Row label="Price">{money(p.priceMinor)} {p.currency}</Row>
-          <Row label="Sale price">{money(p.salePriceMinor)}</Row>
+          <Row label="Price">{moneyOrDash(p.priceMinor, p.currency)}</Row>
+          <Row label="Sale price">{moneyOrDash(p.salePriceMinor, p.currency)}</Row>
           <Row label="Brand">{p.brand ?? '—'}</Row>
           <Row label="Barcode">{p.barcode ?? '—'}</Row>
           <Row label="Weight">{formatWeight(p.weightGrams) ?? '—'}</Row>

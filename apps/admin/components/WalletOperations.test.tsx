@@ -265,12 +265,12 @@ describe('TestCreditCard -- confirm-before-credit (SHIPPING-E2E-CLOSE)', () => {
     await flush();
     setValue(document.getElementById('tc-reason') as HTMLInputElement, 'UAT testing');
     await flush();
-    clickButton('Confirm: credit $80.00 to Jane Doe');
+    clickButton('Confirm: credit BZ$80.00 to Jane Doe');
     await flush();
 
     expect(posts).toHaveLength(1);
     expect(posts[0]?.body).toMatchObject({ userId: 'u1', amountMinor: 8000, reason: 'UAT testing' });
-    expect(document.body.textContent).toMatch(/Posted \$80\.00 to Jane Doe/);
+    expect(document.body.textContent).toMatch(/Posted BZ\$80\.00 to Jane Doe/);
   });
 
   it('editing the id after a successful lookup clears the resolution and re-locks the form', async () => {
@@ -340,7 +340,7 @@ describe('TestCreditCard -- profile link and amount ceiling (MDF-499)', () => {
     setValue(document.getElementById('tc-reason') as HTMLInputElement, 'Over the line');
     await flush();
 
-    expect(document.body.textContent).toMatch(/cannot exceed \$1000\.00/);
+    expect(document.body.textContent).toMatch(/cannot exceed BZ\$1000\.00/);
     const confirmBtn = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.includes('Confirm: credit'));
     expect(confirmBtn?.disabled).toBe(true);
   });
@@ -356,7 +356,7 @@ describe('TestCreditCard -- profile link and amount ceiling (MDF-499)', () => {
     setValue(document.getElementById('tc-amount') as HTMLInputElement, '1000.00');
     setValue(document.getElementById('tc-reason') as HTMLInputElement, 'At the line');
     await flush();
-    clickButton('Confirm: credit $1000.00 to Jane Doe');
+    clickButton('Confirm: credit BZ$1000.00 to Jane Doe');
     await flush();
 
     expect(posts).toHaveLength(1);
@@ -389,7 +389,7 @@ describe('WalletLockCard -- confirm-before-lock, direction-aware (SHIPPING-E2E-C
     await flush();
 
     expect(document.body.textContent).toMatch(/Jane Doe/);
-    expect(document.body.textContent).toMatch(/\$15\.00/);
+    expect(document.body.textContent).toMatch(/BZ\$15\.00/);
     expect(reasonInput.disabled).toBe(false);
     expect(buttonTexts().some((t) => t === "Confirm: lock Jane Doe's wallet")).toBe(true);
     expect(buttonTexts().some((t) => t.includes('unlock'))).toBe(false);
@@ -546,7 +546,7 @@ describe('TestCreditCard -- name/email search (ADMIN-WALLET-LOOKUP)', () => {
 
     setValue(document.getElementById('tc-reason') as HTMLInputElement, 'UAT testing');
     await flush();
-    clickButton('Confirm: credit $80.00 to Jane Doe');
+    clickButton('Confirm: credit BZ$80.00 to Jane Doe');
     await flush();
 
     expect(posts).toHaveLength(1);
@@ -605,7 +605,7 @@ describe('WalletLockCard -- name/email search (ADMIN-WALLET-LOOKUP)', () => {
     await flush();
 
     expect((document.getElementById('wl-user') as HTMLInputElement).value).toBe('u1');
-    expect(document.body.textContent).toMatch(/\$15\.00/);
+    expect(document.body.textContent).toMatch(/BZ\$15\.00/);
     expect(buttonTexts().some((t) => t === "Confirm: lock Jane Doe's wallet")).toBe(true);
     expect(buttonTexts().some((t) => t.includes('unlock'))).toBe(false);
 
@@ -642,7 +642,7 @@ describe('TestCreditCard -- wallet status/balance before posting, stale selectio
     await flush();
 
     expect(document.body.textContent).toMatch(/Wallet status\s*ACTIVE/);
-    expect(document.body.textContent).toMatch(/\$15\.00/);
+    expect(document.body.textContent).toMatch(/BZ\$15\.00/);
     expect((document.getElementById('tc-amount') as HTMLInputElement).disabled).toBe(false);
   });
 
@@ -910,7 +910,7 @@ describe('race: a stale status fetch for an abandoned selection must not attach 
     // did, John -- whose own wallet has not been checked at all yet --
     // would be shown as LOCKED and blocked from a credit he is actually
     // eligible for, or worse, shown stale ACTIVE data that is not his.
-    expect(document.body.textContent).not.toMatch(/\$15\.00/);
+    expect(document.body.textContent).not.toMatch(/BZ\$15\.00/);
     expect(document.body.textContent).not.toMatch(/This wallet is locked/);
     expect(document.body.textContent).toMatch(/This will credit\s*John Roe\s*\(john@example\.com\)/);
 
@@ -918,7 +918,7 @@ describe('race: a stale status fetch for an abandoned selection must not attach 
     pending.u2?.([{ id: 'wa2', type: 'USER', status: 'ACTIVE', currency: 'BZD', cachedBalanceMinor: 500 }]);
     await flush();
     expect(document.body.textContent).toMatch(/Wallet status\s*ACTIVE/);
-    expect(document.body.textContent).toMatch(/\$5\.00/);
+    expect(document.body.textContent).toMatch(/BZ\$5\.00/);
   });
 
   it('WalletLockCard: picking a second customer before the first one\'s status arrives derives the lock/unlock DIRECTION from the second customer\'s own status, never the first\'s stale one', async () => {
@@ -937,7 +937,7 @@ describe('race: a stale status fetch for an abandoned selection must not attach 
     // If Jane's stale ACTIVE/$15.00 attached to John's row, the card would
     // offer "Confirm: lock John Roe's wallet" from data that was never
     // actually read for John -- a half-resolved identity completing a write.
-    expect(document.body.textContent).not.toMatch(/\$15\.00/);
+    expect(document.body.textContent).not.toMatch(/BZ\$15\.00/);
     expect(buttonTexts().some((t) => t.includes('John Roe'))).toBe(false);
 
     // John's own (real, LOCKED) status now arrives -- the direction offered
@@ -1012,7 +1012,7 @@ describe('StaleHoldCard -- preview before sweeping (MDF-510)', () => {
     expect(document.body.textContent).toMatch(/Up to 2 holds match this window/);
     expect(document.body.textContent).toMatch(/upper bound, not an exact count/);
     expect(document.body.textContent).toMatch(/Jane Doe/);
-    expect(document.body.textContent).toMatch(/\$25\.00/);
+    expect(document.body.textContent).toMatch(/BZ\$25\.00/);
     expect(document.body.textContent).toMatch(/\+1 more not shown/);
     expect(document.body.querySelector('button[disabled]')).toBeNull();
     // The preview must read status=HELD explicitly, not the endpoint's
