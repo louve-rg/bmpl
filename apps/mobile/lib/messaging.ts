@@ -33,22 +33,21 @@ export interface ConversationThread {
   status: string;
   canSend: boolean;
   messages: ConversationMessage[];
+  /**
+   * Present only when older messages remain. OPAQUE: hand it back as `?cursor=` exactly as received, never
+   * decode, inspect or build one. Its presence is the only signal that more history exists.
+   */
+  nextCursor?: string;
 }
-
-/**
- * GET /conversations/:id returns the NEWEST 500 messages, in ascending order, with no paging
- * (messaging.service.ts `getConversation`: a `desc` + `take: 500` fetch, reversed). A thread that
- * reaches the cap may be missing its OLDEST messages, and the screen says so rather than pretending
- * to be complete. The web reads the same capped endpoint, so there is nowhere else to point at.
- */
-export const THREAD_FETCH_CAP = 500;
 
 export function messagingApi(api: Pick<ApiClient, 'get' | 'post'>) {
   const enc = encodeURIComponent;
   return {
     list: () => api.get<ConversationSummary[]>('/conversations'),
     unreadCount: () => api.get<{ count: number }>('/conversations/unread-count'),
-    thread: (id: string) => api.get<ConversationThread>(`/conversations/${enc(id)}`),
+    /** Without a cursor: the newest page. With the previous page's `nextCursor`: the page of messages just older than it. */
+    thread: (id: string, cursor?: string) =>
+      api.get<ConversationThread>(`/conversations/${enc(id)}${cursor ? `?cursor=${enc(cursor)}` : ''}`),
     send: (id: string, body: string) => api.post<ConversationThread>(`/conversations/${enc(id)}/messages`, { body }),
     markRead: (id: string) => api.post<{ ok: boolean }>(`/conversations/${enc(id)}/read`, {}),
   };

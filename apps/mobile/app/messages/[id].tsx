@@ -4,13 +4,18 @@ import { ScrollView, Text, TextInput, View } from 'react-native';
 import { AsyncView, Banner, Button, colors } from '../../components/ui';
 import { mobileApi } from '../../lib/api';
 import { errorMessage } from '../../lib/http';
-import { THREAD_FETCH_CAP, messagingApi, type ConversationThread } from '../../lib/messaging';
+import { messagingApi, type ConversationMessage, type ConversationThread } from '../../lib/messaging';
 import { useResource } from '../../lib/use-resource';
 
 const api = messagingApi(mobileApi);
 
-export const CAPPED_NOTE = `This conversation is long. Its oldest messages are not shown here; everything recent is.`;
+export const LOAD_OLDER = 'Load older messages';
 export const CLOSED_NOTE = "You can't send messages in this conversation.";
+
+function uniqueById(list: ConversationMessage[]): ConversationMessage[] {
+  const seen = new Set<string>();
+  return list.filter((m) => (seen.has(m.id) ? false : (seen.add(m.id), true)));
+}
 
 /** One conversation: read it, send into it. Opening it marks it read (the same call web makes). */
 export default function Thread() {
@@ -21,8 +26,18 @@ export default function Thread() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const markedFor = useRef<string | null>(null);
+  // Older history, fetched a page at a time. olderCursor is the server's opaque cursor, kept exactly as
+  // received: undefined = no older page fetched yet (use the first page's), null = the server sent none.
+  const [older, setOlder] = useState<ConversationMessage[]>([]);
+  const [olderCursor, setOlderCursor] = useState<string | null | undefined>(undefined);
+  const [tail, setTail] = useState<ConversationMessage[]>([]);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [olderError, setOlderError] = useState<string | null>(null);
 
   const thread = sent ?? res.data;
+  const cursor = olderCursor === undefined ? res.data?.nextCursor : olderCursor ?? undefined;
+  // Oldest first: older pages, then the newest page, then anything sent since. A message is shown once.
+  const messages = res.data ? uniqueById([...older, ...res.data.messages, ...tail]) : [];
 
   // Mark read once per opened thread, after it has loaded; failure leaves it unread and says nothing.
   useEffect(() => {
@@ -38,7 +53,9 @@ export default function Thread() {
     setBusy(true);
     setError(null);
     try {
-      setSent(await api.send(thread.id, body));
+      const result = await api.send(thread.id, body);
+      setSent(result);
+      setTail((t) => [...t, ...result.messages]);
       setText('');
     } catch (e) {
       // The text stays in the box so a refusal (or a throttle) never loses what was written.
@@ -48,15 +65,41 @@ export default function Thread() {
     }
   }
 
+  async function loadOlder() {
+    if (!thread || !cursor || loadingOlder) return;
+    setLoadingOlder(true);
+    setOlderError(null);
+    try {
+      const page = await api.thread(thread.id, cursor);
+      setOlder((o) => [...page.messages, ...o]);
+      setOlderCursor(page.nextCursor ?? null);
+    } catch (e) {
+      // A refusal is shown, never read as "no more history": the cursor stays, so the button stays and can retry.
+      setOlderError(errorMessage(e, 'Could not load older messages.'));
+    } finally {
+      setLoadingOlder(false);
+    }
+  }
+
   return (
-    <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ padding: 16 }}>
+    // maintainVisibleContentPosition keeps the message being read in place when older ones are added above it.
+    <ScrollView
+      style={{ flex: 1, backgroundColor: colors.bg }}
+      contentContainerStyle={{ padding: 16 }}
+      maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+    >
       <Stack.Screen options={{ title: thread?.subject ?? 'Conversation' }} />
       <AsyncView resolved={res} onRetry={() => void res.reload()} empty={{ title: 'Conversation not found' }}>
         {thread ? (
           <>
-            {thread.messages.length >= THREAD_FETCH_CAP ? <Banner tone="warn">{CAPPED_NOTE}</Banner> : null}
-            {thread.messages.length === 0 ? <Text style={{ color: colors.muted }}>No messages yet.</Text> : null}
-            {thread.messages.map((m) => (
+            {cursor ? (
+              <View style={{ marginBottom: 10 }}>
+                {olderError ? <Banner tone="error">{olderError}</Banner> : null}
+                <Button label={LOAD_OLDER} variant="secondary" onPress={() => void loadOlder()} busy={loadingOlder} />
+              </View>
+            ) : null}
+            {messages.length === 0 ? <Text style={{ color: colors.muted }}>No messages yet.</Text> : null}
+            {messages.map((m) => (
               <View key={m.id} style={{ marginBottom: 10, alignItems: m.type === 'SYSTEM' ? 'center' : m.isMine ? 'flex-end' : 'flex-start' }}>
                 {m.type === 'SYSTEM' ? null : (
                   <Text style={{ color: colors.muted, fontSize: 12 }}>
@@ -90,6 +133,10 @@ export default function Thread() {
                 variant="secondary"
                 onPress={() => {
                   setSent(null);
+                  setOlder([]);
+                  setOlderCursor(undefined);
+                  setTail([]);
+                  setOlderError(null);
                   void res.reload();
                 }}
               />
