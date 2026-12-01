@@ -370,3 +370,21 @@ describe('PropertiesPage — four independent permissions (BMPL-281)', () => {
     expect(buttonTexts()).toContain('Suspend');
   });
 });
+
+describe('PropertiesPage - price display', () => {
+  it.each([
+    [25000000, 'BZD 250,000'],
+    [25000050, 'BZD 250,000.5'],
+    [5, 'BZD 0.05'],
+  ])('a listing priced %i minor units reads "%s"', async (priceMinor, expected) => {
+    const original = LISTING_ITEM.priceMinor;
+    LISTING_ITEM.priceMinor = priceMinor;
+    try {
+      stubFetch(['properties.read']);
+      await mount();
+      expect(document.body.textContent).toContain(expected);
+    } finally {
+      LISTING_ITEM.priceMinor = original;
+    }
+  });
+});
