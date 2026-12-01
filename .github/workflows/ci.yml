@@ -1072,7 +1072,10 @@ jobs:
       # answer BUILD: an API outage should over-build (waste a few minutes on
       # an unaffected PR), never silently skip a real image-breaking change
       # the way #620 did. The scoping/cost-saving design itself (god, FLOOR-6)
-      # is unchanged -- this only guards its failure mode.
+      # is unchanged -- this only guards its failure mode. The build below
+      # skips only on an explicit 'false' output, so any unknown state --
+      # empty, missing, or anything a future runner change produces --
+      # over-builds instead of silently skipping.
       - name: Does this change touch the Docker build surface?
         uses: dorny/paths-filter@v4
         id: filter
@@ -1086,5 +1089,5 @@ jobs:
               - 'railway.json'
 
       - name: Docker build (apps/api)
-        if: steps.filter.outcome == 'failure' || steps.filter.outputs.docker == 'true'
+        if: steps.filter.outcome == 'failure' || steps.filter.outputs.docker != 'false'
         run: docker build -f apps/api/Dockerfile -t bmpl-api-ci .
