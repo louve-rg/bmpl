@@ -8,5 +8,5 @@
     "lib": ["ES2022", "dom"],
     "types": []
   },
-  "include": ["app", "lib", "*.ts", "*.tsx", ".expo/types/**/*.ts", "expo-env.d.ts"]
+  "include": ["app", "components", "lib", "*.ts", "*.tsx", ".expo/types/**/*.ts", "expo-env.d.ts"]
 }
