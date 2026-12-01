@@ -295,6 +295,12 @@ test('every tab is reachable and clickable at phone width (375px) -- nothing cli
     await expect(tabBtn, `"${label}" tab did not select at 375px`).toHaveAttribute('aria-selected', 'true');
   }
 
+  // The loop above ends on Lookup, which has no Refresh control by design (refreshAction is null
+  // for it in terminal/page.tsx). Go back to Overview, which does, so this checks Refresh where it exists.
+  const overviewTab = page.getByRole('tab', { name: 'Overview' });
+  await overviewTab.click();
+  await expect(overviewTab, 'Overview tab did not select at 375px').toHaveAttribute('aria-selected', 'true');
+
   const refreshBtn = page.getByRole('button', { name: /^Refresh(ing…)?$/ });
   await refreshBtn.scrollIntoViewIfNeeded();
   await expect(refreshBtn, 'Refresh button not visible at 375px').toBeVisible();
