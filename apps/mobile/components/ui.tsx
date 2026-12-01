@@ -196,7 +196,8 @@ export function AsyncView({
 }: {
   resolved: ResolvedView & { error: unknown };
   onRetry?: () => void;
-  empty: { title: string; body?: string };
+  /** Omit when the caller renders its own empty state (e.g. one with a route elsewhere). */
+  empty?: { title: string; body?: string };
   children: ReactNode;
 }) {
   switch (resolved.view) {
@@ -205,6 +206,7 @@ export function AsyncView({
     case 'error':
       return <ErrorState error={resolved.error} onRetry={onRetry} />;
     case 'empty':
+      if (!empty) return null;
       return <EmptyState title={empty.title} body={empty.body} actionLabel={onRetry ? 'Refresh' : undefined} onAction={onRetry} />;
     case 'ready':
       return (
