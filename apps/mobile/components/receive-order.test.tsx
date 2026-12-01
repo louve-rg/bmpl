@@ -134,16 +134,17 @@ describe('cancel order', () => {
     fireEvent.click(screen.getByText('Yes, cancel order'));
     expect(await screen.findByText('This order can no longer be cancelled because a store has started preparing it.')).toBeTruthy();
   });
-  it('the phone holds no copy of the cancel window: an order the web rule would hide still offers it, and the server decides', async () => {
-    // Web hides cancel unless the order AND every store order are PENDING. The server owns that rule, so the phone offers the
-    // control on anything not already cancelled; here the server says yes, and the order is cancelled.
-    let cancelled = false;
-    routes['GET /orders/o1'] = () => order({ status: cancelled ? 'CANCELLED' : 'CONFIRMED' }, { status: 'CONFIRMED' });
-    routes['POST /orders/o1/cancel'] = () => { cancelled = true; return order({ status: 'CANCELLED' }); };
+  it('offers cancel on an order whose store has started preparing it, and shows the server refusal verbatim', async () => {
+    // OrderStatus is only PENDING | CANCELLED, so the order itself is still PENDING. Web hides cancel once any store order has
+    // left PENDING; the phone holds no copy of that rule, so it still offers the control and the server decides, in its words.
+    const words = 'The store has already started preparing this order, so it can no longer be cancelled.';
+    routes['GET /orders/o1'] = order({ status: 'PENDING' }, { status: 'PREPARING' });
+    routes['POST /orders/o1/cancel'] = refusal(words);
     render(<OrderDetailScreen />);
     fireEvent.click(await screen.findByText('Cancel order'));
     fireEvent.click(screen.getByText('Yes, cancel order'));
-    expect(await screen.findByText('Cancelled')).toBeTruthy();
+    expect(await screen.findByText(words)).toBeTruthy();
+    expect(of('POST', '/orders/o1/cancel')).toHaveLength(1);
   });
   it('an order that is already cancelled offers no cancel', async () => {
     routes['GET /orders/o1'] = order({ status: 'CANCELLED' });
