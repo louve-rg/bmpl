@@ -32,6 +32,19 @@ async function setDriverRole(userId: string, status: 'PENDING' | 'APPROVED' | 'S
     update: { status, approvedAt: status === 'APPROVED' ? new Date() : null },
   });
 }
+/** Module-scoped (used by both the "availability + ONLINE eligibility" and
+ *  "DRIVER-SELF-ELIGIBILITY" describe blocks) — role-approved with an
+ *  admin-approved vehicle, but deliberately left with ZERO service areas
+ *  unless the caller adds them, which is exactly the fixture both need. */
+async function eligibleDriver(email: string) {
+  const { cookies, userId } = await registerCustomer(email);
+  await put(cookies, 'driver/profile', profilePayload());
+  const v = await post(cookies, 'driver/vehicles', vehiclePayload());
+  await setDriverRole(userId, 'APPROVED');
+  // admin approves the vehicle
+  await post(adminCookies, `admin/drivers/vehicles/${v.body.id}/approve`, {}).expect(201);
+  return { cookies, userId, vehicleId: v.body.id };
+}
 
 const FUTURE = new Date(Date.now() + 365 * 24 * 3600 * 1000).toISOString();
 const PAST = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
@@ -323,16 +336,6 @@ describe('selectable cities for narrowing a service area (BMPL-360)', () => {
 });
 
 describe('availability + ONLINE eligibility', () => {
-  async function eligibleDriver(email: string) {
-    const { cookies, userId } = await registerCustomer(email);
-    await put(cookies, 'driver/profile', profilePayload());
-    const v = await post(cookies, 'driver/vehicles', vehiclePayload());
-    await setDriverRole(userId, 'APPROVED');
-    // admin approves the vehicle
-    await post(adminCookies, `admin/drivers/vehicles/${v.body.id}/approve`, {}).expect(201);
-    return { cookies, userId, vehicleId: v.body.id };
-  }
-
   it('a pending (unapproved) driver cannot go ONLINE', async () => {
     const { cookies } = await registerCustomer('drv_pending@example.bz');
     await put(cookies, 'driver/profile', profilePayload());
@@ -386,6 +389,75 @@ describe('availability + ONLINE eligibility', () => {
     // Foundation invariant: no delivery assignment / wallet movement exists for drivers.
     expect(await ctx.prisma.orderDelivery.count()).toBe(0);
     expect(await ctx.prisma.walletLedgerEntry.count()).toBe(0);
+  });
+});
+
+describe('DRIVER-SELF-ELIGIBILITY: GET driver/eligibility — why am I getting nothing', () => {
+  it('a zero-service-area driver who went ONLINE gets NO_SERVICE_AREAS and no other spurious reason', async () => {
+    const { cookies } = await eligibleDriver('drv_noareas@example.bz');
+    // Confirms question 2 of the prior measurement directly: eligibility() has
+    // no service-area check, so this succeeds even with zero DriverServiceArea rows.
+    expect((await patch(cookies, 'driver/availability', { availability: 'ONLINE' })).status).toBe(200);
+    const res = await get(cookies, 'driver/eligibility');
+    expect(res.status).toBe(200);
+    expect(res.body.eligible).toBe(false);
+    expect(res.body.reasonDetails).toEqual([{ code: 'NO_SERVICE_AREAS', message: expect.stringContaining('no active service areas') }]);
+    expect(res.body.reasons).toEqual([expect.stringContaining('no active service areas')]);
+  });
+
+  it('an OFFLINE driver (with service areas, otherwise fully eligible) gets OFFLINE and nothing else', async () => {
+    const { cookies } = await eligibleDriver('drv_offline_elig@example.bz');
+    await put(cookies, 'driver/service-areas', { districts: ['BELIZE'] });
+    // Never went ONLINE — default availability is OFFLINE.
+    const res = await get(cookies, 'driver/eligibility');
+    expect(res.body.eligible).toBe(false);
+    expect(res.body.reasonDetails).toEqual([{ code: 'OFFLINE', message: 'driver is not online' }]);
+  });
+
+  it('a fully eligible, online, configured driver gets an empty reason list, not a composed sentence', async () => {
+    const { cookies } = await eligibleDriver('drv_fully_elig@example.bz');
+    await put(cookies, 'driver/service-areas', { districts: ['CAYO'] });
+    await patch(cookies, 'driver/availability', { availability: 'ONLINE' }).expect(200);
+    const res = await get(cookies, 'driver/eligibility');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ eligible: true, reasons: [], reasonDetails: [] });
+  });
+
+  it('the endpoint reports only the caller — a second driver\'s own distinct state never bleeds across', async () => {
+    const a = await eligibleDriver('drv_elig_a@example.bz'); // left with zero service areas
+    const b = await eligibleDriver('drv_elig_b@example.bz');
+    await put(b.cookies, 'driver/service-areas', { districts: ['TOLEDO'] });
+    await patch(b.cookies, 'driver/availability', { availability: 'ONLINE' }).expect(200);
+
+    const resA = await get(a.cookies, 'driver/eligibility');
+    expect(resA.body.reasonDetails.map((r: { code: string }) => r.code)).toEqual(expect.arrayContaining(['NO_SERVICE_AREAS', 'OFFLINE']));
+
+    const resB = await get(b.cookies, 'driver/eligibility');
+    expect(resB.body).toEqual({ eligible: true, reasons: [], reasonDetails: [] });
+
+    // No id parameter exists on this route to point at anyone else's profile —
+    // each cookie resolves strictly to its own authenticated userId.
+    await request(ctx.server).get('/api/driver/eligibility').expect(401);
+  });
+
+  it('a customer with no driver profile at all gets a plain, honest message rather than a 404 or a false "eligible"', async () => {
+    const { cookies } = await registerCustomer('drv_elig_noprofile@example.bz');
+    const res = await get(cookies, 'driver/eligibility');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ eligible: false, reasons: ['start your driver application first'], reasonDetails: [] });
+  });
+
+  it('MUTATION PROOF: restoring the old eligibility() shape (no service-area awareness) would hide the zero-area case — reverted, not shipped', async () => {
+    // Not a live code mutation (this file cannot import the service's private
+    // method) — this test instead proves the SPECIFIC thing selfEligibility adds
+    // over eligibilityFor/dashboard's eligibility block: the same zero-area
+    // driver who is "eligible" by the old, narrower question is NOT eligible by
+    // this one, which is the entire point of the new endpoint.
+    const { cookies } = await eligibleDriver('drv_noareas_contrast@example.bz');
+    const dash = await get(cookies, 'driver/dashboard');
+    expect(dash.body.eligibility.canGoOnline).toBe(true); // old question: "may I go online" — yes
+    const selfElig = await get(cookies, 'driver/eligibility');
+    expect(selfElig.body.eligible).toBe(false); // new question: "am I getting anything" — no, NO_SERVICE_AREAS
   });
 });
 

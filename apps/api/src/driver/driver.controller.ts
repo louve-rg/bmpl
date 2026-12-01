@@ -44,6 +44,15 @@ export class DriverController {
     return this.driver.dashboard(u.userId);
   }
 
+  /** Self-only, district-agnostic: why THIS driver might be offered nothing —
+   *  distinct from the dashboard's `eligibility` block, which only answers
+   *  "may I go online". Mirrors `GET passenger/driver/eligibility`'s route
+   *  shape for the delivery-driver vertical, which never had the equivalent. */
+  @Get('eligibility')
+  selfEligibility(@CurrentUser() u: AuthContext) {
+    return this.driver.selfEligibility(u.userId);
+  }
+
   @Get('profile')
   getProfile(@CurrentUser() u: AuthContext) {
     return this.driver.getProfile(u.userId);

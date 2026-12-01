@@ -62,7 +62,14 @@ function sameCity(a: string, b: string): boolean {
  *  removes the requester from the pool before a reason is ever needed; the
  *  excluded-drivers admin view (WS-A-EDWARD-DISPATCH) adds that one case by
  *  hand. A consumer that doesn't recognize a code still has the plain-English
- *  message to fall back on. */
+ *  message to fall back on.
+ *
+ *  `NO_SERVICE_AREAS` (DRIVER-SELF-ELIGIBILITY) is new: it can never come out
+ *  of `assignmentEligibility`, because that method is only ever asked about
+ *  ONE target district (`DISTRICT_NOT_SERVED` is "not THIS one"), never about
+ *  whether the driver has configured any at all. `selfEligibility` below is
+ *  the one caller that asks the district-agnostic question, so it is the one
+ *  place this code can fire. */
 export type ExclusionReasonCode =
   | 'SIMULATION_BOUNDARY'
   | 'ROLE_SUSPENDED'
@@ -75,7 +82,8 @@ export type ExclusionReasonCode =
   | 'CITY_NOT_SERVED'
   | 'NO_APPROVED_VEHICLE'
   | 'VEHICLE_INVALID'
-  | 'SENDER_IS_DRIVER';
+  | 'SENDER_IS_DRIVER'
+  | 'NO_SERVICE_AREAS';
 
 @Injectable()
 export class DriverService {
@@ -474,6 +482,59 @@ export class DriverService {
     );
     if (usable.length === 0) reasons.push('no approved active vehicle with valid registration + insurance');
     return { canGoOnline: reasons.length === 0, reasons };
+  }
+
+  /**
+   * Self-only, district-agnostic read of why THIS driver might be receiving no
+   * offers at all (DRIVER-SELF-ELIGIBILITY). Distinct from {@link eligibilityFor}
+   * on purpose: that one answers "may I go online" (role/active/licence/vehicle);
+   * this one answers the wider "why am I getting nothing", which `OFFLINE` and
+   * `NO_SERVICE_AREAS` only make sense inside — a driver who is still OFFLINE or
+   * has configured no districts is never wrong to go online, so neither belongs
+   * in the online-eligibility gate, but both are exactly why dispatch has
+   * nothing to offer.
+   *
+   * Reuses `ExclusionReasonCode` and the same `{ reasons, reasonDetails }` shape
+   * `assignmentEligibility` already returns, because that is the real
+   * computation — it just can't be reused unchanged here: `assignmentEligibility`
+   * needs a target district to evaluate `DISTRICT_NOT_SERVED`/`CITY_NOT_SERVED`
+   * against, and there is no such district when the question is "across all of
+   * dispatch, not just one delivery." `DISTRICT_NOT_SERVED`/`CITY_NOT_SERVED`/
+   * `VEHICLE_INVALID`/`SENDER_IS_DRIVER`/`SIMULATION_BOUNDARY` are deliberately
+   * absent for the same reason — each needs a specific delivery/vehicle/test
+   * context this self-only read never has.
+   *
+   * Computed fresh every call, never cached — same as `eligibility()` above.
+   * Scoped to the caller's own `userId` only; there is no id parameter for a
+   * driver to point at anyone else's profile.
+   */
+  async selfEligibility(userId: string) {
+    const p = await this.prisma.driverProfile.findUnique({ where: { userId } });
+    if (!p) return { eligible: false, reasons: ['start your driver application first'], reasonDetails: [] as { code: ExclusionReasonCode; message: string }[] };
+    const reasonDetails: { code: ExclusionReasonCode; message: string }[] = [];
+    const status = await this.roleStatus(userId);
+    if (status !== 'APPROVED') {
+      reasonDetails.push(
+        status === 'SUSPENDED'
+          ? { code: 'ROLE_SUSPENDED', message: 'driver role suspended' }
+          : status === 'REVOKED'
+            ? { code: 'ROLE_REVOKED', message: 'driver role revoked' }
+            : { code: 'ROLE_NOT_APPROVED', message: 'driver role not approved' },
+      );
+    }
+    if (!p.isActive) reasonDetails.push({ code: 'ACCOUNT_INACTIVE', message: 'driver account inactive' });
+    if (p.availability !== 'ONLINE') reasonDetails.push({ code: 'OFFLINE', message: 'driver is not online' });
+    if (isExpiredOrMissing(p.licenceExpiry)) reasonDetails.push({ code: 'LICENCE_EXPIRED', message: "driver's licence expired" });
+    const activeAreas = await this.prisma.driverServiceArea.count({ where: { driverProfileId: p.id, isActive: true } });
+    if (activeAreas === 0) {
+      reasonDetails.push({ code: 'NO_SERVICE_AREAS', message: 'no active service areas configured — add at least one district you can deliver in' });
+    }
+    const vehicles = await this.prisma.driverVehicle.findMany({ where: { driverProfileId: p.id } });
+    const usable = vehicles.filter(
+      (v) => v.approvalStatus === 'APPROVED' && v.isActive && !isExpiredOrMissing(v.registrationExpiry) && !isExpiredOrMissing(v.insuranceExpiry),
+    );
+    if (usable.length === 0) reasonDetails.push({ code: 'NO_APPROVED_VEHICLE', message: 'no approved active vehicle with valid registration + insurance' });
+    return { eligible: reasonDetails.length === 0, reasons: reasonDetails.map((r) => r.message), reasonDetails };
   }
 
   // ===========================================================================
