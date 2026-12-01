@@ -61,6 +61,12 @@ interface EmailDiagnostics {
   canDeliver: boolean;
 }
 
+/** GET /admin/ops/migrations — exactly what OpsService.migrations() returns. */
+interface MigrationState {
+  latestMigration: string | null;
+  appliedAt: string | null;
+}
+
 type LoadState = 'loading' | 'ready' | 'error' | 'forbidden';
 
 /* --------------------------------------------------------------- helpers */
@@ -176,6 +182,9 @@ export default function OpsPage() {
           </div>
           <div className="mt-6">
             <DiagnosticsSection />
+          </div>
+          <div className="mt-6">
+            <MigrationsSection />
           </div>
         </>
       )}
@@ -519,6 +528,78 @@ function DiagnosticsSection() {
               <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Can deliver</dt>
               <dd className="mt-1">
                 <Badge tone={diag.canDeliver ? 'success' : 'warning'}>{diag.canDeliver ? 'Yes' : 'No'}</Badge>
+              </dd>
+            </div>
+          </dl>
+        </Card>
+      )}
+    </section>
+  );
+}
+
+/* ---------------------------------------------------------- migrations */
+
+/** MDF-100: the latest applied database migration — see OpsService.migrations().
+ *  Read-only, ops.read. Shows only what the endpoint returns: the most recently
+ *  finished migration's name and when it finished. It is not a list of every
+ *  migration and does not compare against the repo. */
+function MigrationsSection() {
+  const [data, setData] = useState<MigrationState | null>(null);
+  const [state, setState] = useState<LoadState>('loading');
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      setState('loading');
+      try {
+        const m = await api.get<MigrationState>('/admin/ops/migrations');
+        if (!active) return;
+        setData(m);
+        setState('ready');
+      } catch (err) {
+        if (!active) return;
+        setState(apiStatus(err) === 403 ? 'forbidden' : 'error');
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  return (
+    <section aria-label="Database migrations" className="space-y-4">
+      <div>
+        <h2 className="text-sm font-semibold text-[color:var(--bmpl-text)]">Database migrations</h2>
+        <p className="mt-1 text-xs text-[color:var(--bmpl-text-muted)]">
+          The most recently applied migration in this environment&apos;s database.
+        </p>
+      </div>
+
+      {state === 'forbidden' ? (
+        <Alert tone="warning" title="Access restricted">
+          You don&apos;t have the <code>ops.read</code> permission.
+        </Alert>
+      ) : state === 'loading' ? (
+        <div className="flex items-center gap-2 text-sm text-slate-500">
+          <Spinner className="h-4 w-4" /> Loading migration state…
+        </div>
+      ) : state === 'error' || !data ? (
+        <Alert tone="error">We couldn&apos;t load the migration state right now. Please try again shortly.</Alert>
+      ) : data.latestMigration === null ? (
+        <Alert tone="warning" title="No applied migration found">
+          The migrations table has no finished entry.
+        </Alert>
+      ) : (
+        <Card className="p-5">
+          <dl className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Latest applied migration</dt>
+              <dd className="mt-1 break-all font-mono text-sm font-medium text-[color:var(--bmpl-text)]">{data.latestMigration}</dd>
+            </div>
+            <div>
+              <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">Applied at</dt>
+              <dd className="mt-1 text-sm font-medium text-[color:var(--bmpl-text)]">
+                {data.appliedAt ? new Date(data.appliedAt).toLocaleString() : '—'}
               </dd>
             </div>
           </dl>

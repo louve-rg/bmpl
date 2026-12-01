@@ -32,11 +32,18 @@ function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 }
 
-function stubFetch(adminPermissions: string[]) {
+const fetchCalls: Array<{ url: string; method: string; body: unknown }> = [];
+
+function stubFetch(adminPermissions: string[], patchResponse: { status: number; body: unknown } = { status: 200, body: { id: 'vendor_1', isTest: true } }) {
+  fetchCalls.length = 0;
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (input: RequestInfo | URL) => {
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if (init?.method === 'PATCH') {
+        fetchCalls.push({ url, method: 'PATCH', body: JSON.parse(String(init.body)) });
+        return jsonResponse(patchResponse.status, patchResponse.body);
+      }
       if (url.includes('/api/me')) return jsonResponse(200, { adminPermissions });
       return jsonResponse(404, { message: 'not mocked: ' + url });
     }),
@@ -94,5 +101,62 @@ describe('VendorModeration — write affordances gated on vendors.moderate (BMPL
 
     expect(document.body.textContent).toMatch(/Awaiting the vendor to revise and resubmit/);
     expect(buttonTexts().length).toBe(0);
+  });
+});
+
+describe('VendorModeration — simulation-mode control gated on vendors.moderate', () => {
+  async function click(label: string) {
+    const btn = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.trim() === label)!;
+    await act(async () => {
+      btn.click();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+  }
+
+  it('a reader sees no simulation controls', async () => {
+    stubFetch(['vendors.read']);
+    await mount('APPROVED');
+
+    expect(buttonTexts().some((t) => /Make (simulation|real)/.test(t))).toBe(false);
+  });
+
+  it('a holder PATCHes exactly { isTest, reason } to the vendors test-mode route and the response sets the shown mode', async () => {
+    stubFetch(['vendors.moderate']);
+    window.prompt = vi.fn(() => 'rehearsal store');
+    await mount('APPROVED');
+    expect(document.body.textContent).toMatch(/Current mode is not shown here/);
+    await click('Make simulation');
+
+    expect(fetchCalls).toHaveLength(1);
+    expect(fetchCalls[0]!.url).toMatch(/\/api\/admin\/vendors\/vendor_1\/test-mode$/);
+    expect(fetchCalls[0]!.body).toEqual({ isTest: true, reason: 'rehearsal store' });
+    expect(document.body.textContent).toMatch(/Current mode: simulation store/);
+  });
+
+  it('available on any approval status, e.g. PENDING', async () => {
+    stubFetch(['vendors.moderate']);
+    await mount('PENDING');
+    expect(buttonTexts()).toContain('Make real');
+  });
+
+  it('a refusal from the API is shown, and the mode is not claimed changed', async () => {
+    stubFetch(['vendors.moderate'], { status: 400, body: { message: 'This store already has 3 order(s) on the other side of the test boundary.' } });
+    window.prompt = vi.fn(() => 'rehearsal store');
+    await mount('APPROVED');
+    await click('Make simulation');
+
+    expect(document.body.textContent).toMatch(/3 order\(s\) on the other side/);
+    expect(document.body.textContent).not.toMatch(/Current mode: simulation store/);
+  });
+
+  it('a too-short reason sends nothing', async () => {
+    stubFetch(['vendors.moderate']);
+    window.prompt = vi.fn(() => 'no');
+    await mount('APPROVED');
+    await click('Make real');
+
+    expect(fetchCalls).toHaveLength(0);
   });
 });

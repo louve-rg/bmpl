@@ -16,6 +16,11 @@ export function VendorModeration({ id, status }: { id: string; status: string })
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [canModerate, setCanModerate] = useState(false);
+  // The vendor read endpoints do not return isTest, so the current mode is
+  // only known after this control has changed it (from the PATCH response).
+  const [mode, setMode] = useState<boolean | null>(null);
+  const [modeBusy, setModeBusy] = useState(false);
+  const [modeError, setModeError] = useState<string | null>(null);
 
   useEffect(() => {
     api
@@ -41,7 +46,29 @@ export function VendorModeration({ id, status }: { id: string; status: string })
     }
   }
 
+  // PATCH /admin/vendors/:id/test-mode takes { isTest, reason? } (testModeSchema).
+  // The API refuses when the store already has orders on the other side of the
+  // test boundary; that message is shown as-is.
+  async function setTestMode(isTest: boolean) {
+    setModeError(null);
+    const reason = window
+      .prompt(`Why is this store ${isTest ? 'entering' : 'leaving'} simulation mode? (recorded in the audit log)`)
+      ?.trim();
+    if (!reason || reason.length < 4) return;
+    setModeBusy(true);
+    try {
+      const res = await api.patch<{ isTest: boolean }>(`/admin/vendors/${id}/test-mode`, { isTest, reason });
+      setMode(res.isTest);
+      router.refresh();
+    } catch (e) {
+      setModeError((e as ApiError).message ?? 'Could not change test mode.');
+    } finally {
+      setModeBusy(false);
+    }
+  }
+
   return (
+    <>
     <div className="mt-4 flex flex-wrap gap-2">
       {canModerate && status === 'PENDING' && (
         <>
@@ -67,5 +94,35 @@ export function VendorModeration({ id, status }: { id: string; status: string })
         <p className="text-sm text-slate-500">Awaiting the vendor to revise and resubmit.</p>
       )}
     </div>
+    {canModerate && (
+      <div className="mt-4 rounded-bmpl-lg border border-slate-200 p-4" aria-label="Simulation mode">
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Simulation mode</h2>
+        <p className="mt-1 text-sm text-slate-600">
+          Orders bought from a simulation store are test orders. A store that already has orders on the other side of
+          the boundary cannot be switched.
+        </p>
+        <p className="mt-1 text-sm text-slate-600">
+          {mode === null
+            ? 'Current mode is not shown here — the API does not return it when reading a vendor. It appears after you change it.'
+            : mode
+              ? 'Current mode: simulation store.'
+              : 'Current mode: real store.'}
+        </p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" disabled={modeBusy} onClick={() => void setTestMode(true)}>
+            {modeBusy ? 'Saving…' : 'Make simulation'}
+          </Button>
+          <Button size="sm" variant="outline" disabled={modeBusy} onClick={() => void setTestMode(false)}>
+            {modeBusy ? 'Saving…' : 'Make real'}
+          </Button>
+        </div>
+        {modeError && (
+          <p role="alert" className="mt-2 text-sm font-medium text-red-600">
+            {modeError}
+          </p>
+        )}
+      </div>
+    )}
+    </>
   );
 }
