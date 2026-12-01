@@ -1,9 +1,16 @@
 import type { ApiClient } from './http';
 import type { JobSummary, JobView, LegAction, LegJob } from './driver-legs';
 
+/** The slice of GET /driver/profile (null when the person has no driver profile) and PATCH /driver/availability that the phone reads. */
+export interface DriverProfileView {
+  availability: string;
+}
+
 /** Thin typed wrappers over the existing driver routes. No new endpoints. */
-export function driverApi(api: Pick<ApiClient, 'get' | 'post'>) {
+export function driverApi(api: Pick<ApiClient, 'get' | 'post' | 'patch'>) {
   return {
+    profile: () => api.get<DriverProfileView | null>('/driver/profile'),
+    setAvailability: (availability: 'ONLINE' | 'OFFLINE') => api.patch<DriverProfileView>('/driver/availability', { availability }),
     list: (view: JobView) => api.get<JobSummary[]>(`/driver/jobs?scope=${view}`),
     counts: () => api.get<Record<JobView, number>>('/driver/jobs/counts'),
     leg: (id: string) => api.get<LegJob>(`/driver/shipping-jobs/${id}`),
