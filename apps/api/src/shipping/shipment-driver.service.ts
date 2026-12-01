@@ -16,6 +16,7 @@ import {
   type DriverJobKind,
   type LegView,
 } from '@bmpl/shared';
+import { MAX_PICKUP_PHOTO_KEYS } from '@bmpl/validation';
 import type { LegExceptionInput, LegHandoffInput, LegPickupInput, LegPickupPhotoInput } from '@bmpl/validation';
 import type { AuditAction, LegStatus, Prisma } from '@bmpl/database';
 import { PrismaService } from '../prisma/prisma.service';
@@ -352,7 +353,7 @@ export class ShipmentDriverService {
    * change.
    *
    * ONE ROW PER LEG (BMPL-189): this can be called any number of times — to
-   * attach the first evidence, or to replace/add photos later — and it can be
+   * attach the first evidence, or to add more photos later — and it can be
    * called before OR after `confirmPickup` (test 2 in
    * shipping-pickup-photo.integration.spec.ts exercises it with no prior
    * `/pickup` call at all, so it must stand on its own as a pickup record).
@@ -361,6 +362,18 @@ export class ShipmentDriverService {
    * The audit row is written only the first time either path (a confirmed
    * pickup, or a previously attached photo) has not yet recorded this leg's
    * pickup; every later call still updates the stored photo keys.
+   *
+   * APPENDS, NEVER REPLACES (MDF-55): a call used to overwrite
+   * `handoffPhotoKeys` wholesale with whatever `photoKeys` it was sent, so a
+   * caller that didn't already know every key from every earlier call (a
+   * different device, a retried request, any future client) silently
+   * destroyed prior evidence a delivery dispute could turn on. This call now
+   * merges `photoKeys` into the leg's existing keys, deduping, capped at
+   * `MAX_PICKUP_PHOTO_KEYS` TOTAL for the leg (not per call — a caller can no
+   * longer bypass the schema's per-call cap by calling repeatedly). There is
+   * no removal path: nothing in this codebase has ever needed to retract a
+   * pickup photo, and inventing one is a product decision, not an
+   * engineering default.
    */
   async confirmPickupPhoto(actor: Actor, legId: string, dto: LegPickupPhotoInput) {
     const { leg } = await this.ownedLeg(actor.userId, legId);
@@ -382,7 +395,11 @@ export class ShipmentDriverService {
       throw new BadRequestException('Accept the job before attaching a pickup photo.');
     }
     const alreadyRecorded = leg.pickedUpAt !== null || leg.handoffPhotoKeys.length > 0;
-    const keys = await this.resolvePickupPhotoKeys(actor.userId, dto.photoKeys);
+    const resolvedKeys = await this.resolvePickupPhotoKeys(actor.userId, dto.photoKeys);
+    const keys = [...leg.handoffPhotoKeys, ...resolvedKeys.filter((k) => !leg.handoffPhotoKeys.includes(k))];
+    if (keys.length > MAX_PICKUP_PHOTO_KEYS) {
+      throw new BadRequestException(`A leg can carry at most ${MAX_PICKUP_PHOTO_KEYS} pickup photos in total.`);
+    }
     await this.prisma.shipmentLeg.update({ where: { id: legId }, data: { handoffPhotoKeys: keys } });
     if (!alreadyRecorded) {
       await this.audit.record({

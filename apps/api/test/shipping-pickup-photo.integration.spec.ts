@@ -37,6 +37,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { bootApp, cookiesOf, resetDb, seedLimitedAdmin, seedRoles, seedBaselineCourierCoverage, seedSuperAdmin, type TestContext } from './helpers';
 import { ShipmentDispatchService } from '../src/shipping/shipment-dispatch.service';
+import { MAX_PICKUP_PHOTO_KEYS } from '@bmpl/validation';
 
 let ctx: TestContext;
 let dispatch: ShipmentDispatchService;
@@ -516,5 +517,52 @@ describe('shipment pickup photo (BMPL-178)', () => {
     expect(pickup.status).toBe(201);
     expect((await legRow(firstMile.id)).courierStatus).toBe('PICKUP_CONFIRMED');
     expect(await pickedUpAudits(firstMile.id)).toHaveLength(1);
+  });
+
+  /**
+   * MDF-55: confirmPickupPhoto used to REPLACE handoffPhotoKeys wholesale with
+   * whatever the call's own photoKeys contained — so a second call that did
+   * not already know the first call's key (a different device, a retry, any
+   * future caller that isn't the one web page that happens to resend
+   * everything it remembers) silently destroyed the first photo. This is
+   * exactly the evidence a delivery dispute would turn on.
+   */
+  it('13 · MDF-55: a second confirm call that sends only its OWN new key still keeps the first photo (append, not replace)', async () => {
+    const sender = await fundedSender();
+    const courier = await makeCourier('STANN_CREEK');
+    const shipment = await book(sender.cookies);
+    const firstMile = await assignedFirstMile(shipment.id, courier);
+
+    const key1 = await uploadPickupPhoto(courier, firstMile.id);
+    expect((await post(courier.cookies, `driver/shipping-jobs/${firstMile.id}/pickup-photo/confirm`, { photoKeys: [key1] })).status).toBe(201);
+    expect((await legRow(firstMile.id)).handoffPhotoKeys).toEqual([key1]);
+
+    // A caller with no memory of key1 at all — e.g. a fresh session, or a
+    // different device — sends ONLY the key it just uploaded.
+    const key2 = await uploadPickupPhoto(courier, firstMile.id);
+    const confirm = await post(courier.cookies, `driver/shipping-jobs/${firstMile.id}/pickup-photo/confirm`, { photoKeys: [key2] });
+    expect(confirm.status).toBe(201);
+
+    // Both keys survive — the replace-wholesale bug would leave only [key2].
+    expect((await legRow(firstMile.id)).handoffPhotoKeys).toEqual([key1, key2]);
+    expect(confirm.body.pickupPhotoUrls).toHaveLength(2);
+  });
+
+  it('14 · a leg cannot accumulate more than MAX_PICKUP_PHOTO_KEYS total, across separate calls', async () => {
+    const sender = await fundedSender();
+    const courier = await makeCourier('STANN_CREEK');
+    const shipment = await book(sender.cookies);
+    const firstMile = await assignedFirstMile(shipment.id, courier);
+
+    for (let i = 0; i < MAX_PICKUP_PHOTO_KEYS; i += 1) {
+      const key = await uploadPickupPhoto(courier, firstMile.id);
+      expect((await post(courier.cookies, `driver/shipping-jobs/${firstMile.id}/pickup-photo/confirm`, { photoKeys: [key] })).status).toBe(201);
+    }
+    expect((await legRow(firstMile.id)).handoffPhotoKeys).toHaveLength(MAX_PICKUP_PHOTO_KEYS);
+
+    const oneMore = await uploadPickupPhoto(courier, firstMile.id);
+    const r = await post(courier.cookies, `driver/shipping-jobs/${firstMile.id}/pickup-photo/confirm`, { photoKeys: [oneMore] });
+    expect(r.status).toBe(400);
+    expect((await legRow(firstMile.id)).handoffPhotoKeys).toHaveLength(MAX_PICKUP_PHOTO_KEYS);
   });
 });

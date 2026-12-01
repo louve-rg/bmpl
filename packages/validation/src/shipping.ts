@@ -496,9 +496,12 @@ export const legExceptionSchema = z.object({
 });
 export type LegExceptionInput = z.infer<typeof legExceptionSchema>;
 
+/** A leg carries at most this many pickup-evidence photos, total — not per call (MDF-55). */
+export const MAX_PICKUP_PHOTO_KEYS = 6;
+
 /** Attach pickup-evidence photo keys (server-side upload) to the courier's own leg. */
 export const legPickupPhotoSchema = z.object({
-  photoKeys: z.array(z.string().trim().min(1).max(512)).min(1).max(6),
+  photoKeys: z.array(z.string().trim().min(1).max(512)).min(1).max(MAX_PICKUP_PHOTO_KEYS),
 });
 export type LegPickupPhotoInput = z.infer<typeof legPickupPhotoSchema>;
 
