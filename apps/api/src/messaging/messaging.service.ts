@@ -652,12 +652,13 @@ export class MessagingService {
   async getConversation(actor: Actor, conversationId: string) {
     const ctx = await this.authorize(actor, conversationId);
     const showInternal = ctx.isSupport;
-    const messages = await this.prisma.message.findMany({
+    const latest = await this.prisma.message.findMany({
       where: { conversationId, ...(showInternal ? {} : { type: { not: 'INTERNAL_NOTE' } }) },
-      orderBy: { createdAt: 'asc' },
+      orderBy: { createdAt: 'desc' },
       include: MESSAGE_INCLUDE,
       take: 500,
     });
+    const messages = latest.reverse();
     const serialized = await Promise.all(messages.map((m) => this.serializeMessage(m, actor.userId)));
     return {
       id: ctx.conv.id,
