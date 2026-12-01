@@ -9,6 +9,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { bootApp, cookiesOf, resetDb, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
+import { NotificationsService } from '../src/notifications/notifications.service';
 
 let ctx: TestContext;
 let seq = 0;
@@ -155,5 +156,37 @@ describe('notification center', () => {
     await del(b.cookies, `notifications/${aId}`);
     expect((await get(a.cookies, 'notifications/unread-count')).body.count).toBe(1);
     expect((await get(a.cookies, 'notifications')).body.items).toHaveLength(1);
+  });
+});
+
+describe('notifyUsers honours the stored inApp preference, except for the never-off set', () => {
+  it('a suppressible category with inApp:false creates no IN_APP recipient for that user', async () => {
+    const a = await registerCustomer(`nc_sup_${uniq()}@example.bz`);
+    await put(a.cookies, 'notifications/preferences', { category: 'PROMOTION', inApp: false });
+    const notifications = ctx.app.get(NotificationsService);
+    await notifications.notifyUsers([a.userId], {
+      type: 'MARKETPLACE',
+      category: 'PROMOTION',
+      event: 'PROMOTION_SUBMITTED',
+      title: 'A promo',
+      body: 'x',
+    });
+    const list = await get(a.cookies, 'notifications?category=PROMOTION');
+    expect(list.body.items).toHaveLength(0);
+  });
+
+  it('a never-off category (SECURITY) still delivers in-app even with inApp:false stored', async () => {
+    const a = await registerCustomer(`nc_never_${uniq()}@example.bz`);
+    await put(a.cookies, 'notifications/preferences', { category: 'SECURITY', inApp: false });
+    const notifications = ctx.app.get(NotificationsService);
+    await notifications.notifyUsers([a.userId], {
+      type: 'SECURITY',
+      category: 'SECURITY',
+      event: 'ADMIN_SECURITY_ALERT',
+      title: 'Security event',
+      body: 'x',
+    });
+    const list = await get(a.cookies, 'notifications?category=SECURITY');
+    expect(list.body.items).toHaveLength(1);
   });
 });

@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { NotificationMessage } from '@bmpl/notifications';
 import {
+  NEVER_SUPPRESSED_CATEGORIES,
   NOTIFICATION_CATEGORIES,
   NOTIFICATION_TYPE_TO_CATEGORY,
   type NotificationCategory,
@@ -57,7 +58,10 @@ export class NotificationsService {
 
   /**
    * Create ONE notification event delivered to MANY recipients (fan-out). De-dupes
-   * userIds and ignores null/undefined. No-op when there are no recipients.
+   * userIds and ignores null/undefined. Drops a recipient whose stored preference
+   * for this category has `inApp: false` — unless the category is in
+   * `NEVER_SUPPRESSED_CATEGORIES`, which ignores the stored preference entirely.
+   * No-op when there are no recipients left to deliver to.
    */
   async notifyUsers(
     userIds: Array<string | null | undefined>,
@@ -67,17 +71,35 @@ export class NotificationsService {
     const unique = [...new Set(userIds.filter((u): u is string => !!u))];
     if (unique.length === 0) return;
     const client = tx ?? this.prisma;
+    const category = this.resolveCategory(params);
+    const recipientIds = await this.filterInAppRecipients(unique, category, client);
+    if (recipientIds.length === 0) return;
     await client.notification.create({
       data: {
         type: params.type,
-        category: this.resolveCategory(params),
+        category,
         event: params.event ?? null,
         title: params.title,
         body: params.body,
         data: (params.data ?? undefined) as Prisma.InputJsonValue | undefined,
-        recipients: { create: unique.map((userId) => ({ userId, channel: 'IN_APP' as const })) },
+        recipients: { create: recipientIds.map((userId) => ({ userId, channel: 'IN_APP' as const })) },
       },
     });
+  }
+
+  /** `userIds` minus whoever has opted this category's in-app channel off. */
+  private async filterInAppRecipients(
+    userIds: string[],
+    category: NotificationCategory,
+    client: PrismaService | Prisma.TransactionClient,
+  ): Promise<string[]> {
+    if ((NEVER_SUPPRESSED_CATEGORIES as readonly string[]).includes(category)) return userIds;
+    const prefs = await client.notificationPreference.findMany({
+      where: { userId: { in: userIds }, category },
+      select: { userId: true, inApp: true },
+    });
+    const suppressed = new Set(prefs.filter((p) => !p.inApp).map((p) => p.userId));
+    return userIds.filter((id) => !suppressed.has(id));
   }
 
   /**
