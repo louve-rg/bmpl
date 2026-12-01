@@ -9,6 +9,7 @@
  * to show and format it for reading; none maps one status to another, derives a
  * stage, or adds up money.
  */
+import { deliveryStatusDisplay } from '@bmpl/shared';
 import type { ApiClient } from './http';
 
 export interface OrderListItem {
@@ -123,18 +124,20 @@ export function statusText(status: string): string {
 }
 
 /**
- * The headline for a delivery: the API's pre-dispatch stage sentence when it
- * names one, otherwise the API's own status label. The same preference the web
- * tracker applies (apps/web/lib/delivery-stage.ts); the phone never works out
- * which party the delivery is waiting on.
+ * The headline for a delivery: which API-supplied text wins is decided by
+ * deliveryStatusDisplay in @bmpl/shared — the same function the web tracker
+ * uses — so the two apps cannot choose different labels. The phone never works
+ * out which party the delivery is waiting on.
  */
-export function deliveryHeadline(d: Pick<DeliveryDetail, 'stage' | 'stageLabel' | 'statusLabel'>): string {
-  return d.stage && d.stageLabel ? d.stageLabel : d.statusLabel;
+export function deliveryHeadline(d: Pick<DeliveryDetail, 'status' | 'stage' | 'stageLabel' | 'statusLabel'>): string {
+  const display = deliveryStatusDisplay(d);
+  return display.kind === 'stage' ? display.label : d.statusLabel;
 }
 
-/** Same preference for the short delivery line on the order screen, where only the raw status is sent. */
+/** Short delivery line on the order screen, where only the raw status is sent (same rule). */
 export function deliveryInlineText(d: Pick<DeliveryInfo, 'status' | 'stage' | 'stageLabel'>): string {
-  return d.stage && d.stageLabel ? d.stageLabel : statusText(d.status);
+  const display = deliveryStatusDisplay(d);
+  return display.kind === 'stage' ? display.label : statusText(display.status);
 }
 
 /** The API's recorded history, newest first (a sort, not a derivation). */

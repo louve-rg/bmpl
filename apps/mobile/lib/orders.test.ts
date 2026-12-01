@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { deliveryStatusDisplay } from '@bmpl/shared';
 import {
   deliveryHeadline,
   deliveryInlineText,
@@ -75,5 +76,26 @@ describe('ordersApi', () => {
     await api.get('o 1');
     await api.delivery('d1');
     expect(calls).toEqual(['/orders', '/orders/o%201', '/deliveries/d1']);
+  });
+});
+
+describe('the delivery label rule is the shared one (cannot diverge from web)', () => {
+  const stages = [undefined, null, 'AWAITING_VENDOR', 'AWAITING_DISPATCH', 'OFFERED'];
+  const labels = [undefined, null, '', 'Being packed by the store'];
+  it('over every stage x label combination, mobile shows what the pre-hoist rule showed', () => {
+    for (const stage of stages) for (const stageLabel of labels) {
+      const d = { status: 'PENDING_ASSIGNMENT', statusLabel: 'Awaiting driver', stage, stageLabel };
+      // Pre-hoist rule, written out as a literal: the server's stage sentence wins only when BOTH are present.
+      const expected = stage && stageLabel ? stageLabel : 'Awaiting driver';
+      expect(deliveryHeadline(d)).toBe(expected);
+      expect(deliveryInlineText({ status: d.status, stage, stageLabel })).toBe(stage && stageLabel ? stageLabel : 'Pending assignment');
+    }
+  });
+  it('and it agrees with the shared function web uses, for the same input', () => {
+    for (const stage of stages) for (const stageLabel of labels) {
+      const d = { status: 'PENDING_ASSIGNMENT', statusLabel: 'Awaiting driver', stage, stageLabel };
+      const shared = deliveryStatusDisplay(d);
+      expect(deliveryHeadline(d)).toBe(shared.kind === 'stage' ? shared.label : 'Awaiting driver');
+    }
   });
 });
