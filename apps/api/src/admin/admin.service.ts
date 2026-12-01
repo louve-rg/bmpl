@@ -357,13 +357,6 @@ export class AdminService {
     if (isSelfAction(actor.userId, userId)) {
       throw new ForbiddenException('You cannot change the status of your own role.');
     }
-    // CUSTOMER is granted to every account at creation and never applied for —
-    // this door moderates a business role, not platform access. Changing it
-    // here would lock someone out of the whole platform through an endpoint
-    // built for stopping a vendor from trading.
-    if (roleCode === 'CUSTOMER') {
-      throw new BadRequestException('CUSTOMER cannot be suspended, revoked or restored through this endpoint.');
-    }
     // Admin roles (ADMIN, SUPER_ADMIN, SUPPORT_AGENT) are a staff-privilege axis,
     // not a customer-facing moderation target — changing one through this door
     // would be a privilege-escalation surface for the same reason the

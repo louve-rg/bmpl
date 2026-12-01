@@ -1,10 +1,11 @@
 /**
  * Admin role status management (`POST admin/roles/{suspend,restore,revoke}`) —
  * already-existing routes (PR #174/#189) that had no integration coverage at
- * all. Covers the two refusals a moderation door for business roles must not
- * allow (CUSTOMER, any admin role), self-action, and — the half people skip —
- * that a suspension actually blocks the guarded route and a restore actually
- * un-blocks it.
+ * all. Covers the one refusal a moderation door for business roles must not
+ * allow (any admin role), that CUSTOMER is deliberately allowed (admin
+ * console's RoleActions.tsx + customerRevokeWarning build on this), self-
+ * action, and — the half people skip — that a suspension actually blocks the
+ * guarded route and a restore actually un-blocks it.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
@@ -95,29 +96,26 @@ describe('admin roles/suspend blocks the guarded route, roles/restore un-blocks 
 });
 
 describe('what this endpoint must refuse', () => {
-  it('refuses to suspend, restore or revoke CUSTOMER — held by every account, not a moderation target', async () => {
-    const { userId } = await makeVendorAccount('role_status_customer_guard@example.bz');
+  it('allows suspending and revoking CUSTOMER — admin console deliberately supports this (RoleActions.tsx, customerRevokeWarning), it only warns the admin first', async () => {
+    const { userId } = await makeVendorAccount('role_status_customer_allowed@example.bz');
 
     const suspend = await request(ctx.server)
       .post('/api/admin/roles/suspend')
       .set('Cookie', adminCookies)
-      .send({ userId, roleCode: 'CUSTOMER', reason: 'Attempted lockout.' });
-    expect(suspend.status).toBe(400);
+      .send({ userId, roleCode: 'CUSTOMER', reason: 'Fraud investigation.' });
+    expect(suspend.status).toBe(201);
+
+    const suspended = await ctx.prisma.userRole.findUniqueOrThrow({ where: { userId_roleCode: { userId, roleCode: 'CUSTOMER' } } });
+    expect(suspended.status).toBe('SUSPENDED');
 
     const revoke = await request(ctx.server)
       .post('/api/admin/roles/revoke')
       .set('Cookie', adminCookies)
-      .send({ userId, roleCode: 'CUSTOMER', reason: 'Attempted lockout.' });
-    expect(revoke.status).toBe(400);
+      .send({ userId, roleCode: 'CUSTOMER', reason: 'Fraud confirmed.' });
+    expect(revoke.status).toBe(201);
 
-    const restore = await request(ctx.server)
-      .post('/api/admin/roles/restore')
-      .set('Cookie', adminCookies)
-      .send({ userId, roleCode: 'CUSTOMER' });
-    expect(restore.status).toBe(400);
-
-    const role = await ctx.prisma.userRole.findUniqueOrThrow({ where: { userId_roleCode: { userId, roleCode: 'CUSTOMER' } } });
-    expect(role.status).toBe('APPROVED');
+    const revoked = await ctx.prisma.userRole.findUniqueOrThrow({ where: { userId_roleCode: { userId, roleCode: 'CUSTOMER' } } });
+    expect(revoked.status).toBe('REVOKED');
   });
 
   it('refuses to suspend, restore or revoke an admin role — a staff-privilege axis, not a business-role moderation target', async () => {
