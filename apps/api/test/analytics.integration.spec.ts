@@ -31,6 +31,14 @@ const bzdSettlement = (body: { settlementByCurrency: Array<{ currency: string; p
 const bzdSalesSeries = (body: { byCurrency: Array<{ currency: string; series: Array<{ date: string; orders: number; grossMinor: number }> }> }) =>
   body.byCurrency.find((c) => c.currency === 'BZD')?.series ?? [];
 
+// MDF-1649: vendorOverview/vendorSales, same per-currency shape, closing the
+// class #1127 fixed for admin. vendorSales reuses bzdSalesSeries above — its
+// byCurrency/series shape is identical to adminSales's.
+const bzdGrossSales = (body: { grossSalesByCurrency: Array<{ currency: string; grossSalesMinor: number; paidOrders: number }> }) =>
+  body.grossSalesByCurrency.find((c) => c.currency === 'BZD') ?? { currency: 'BZD', grossSalesMinor: 0, paidOrders: 0 };
+const bzdVendorSettlement = (body: { settlementByCurrency: Array<{ currency: string; netRevenueMinor: number; commissionPaidMinor: number; settledGrossMinor: number }> }) =>
+  body.settlementByCurrency.find((c) => c.currency === 'BZD') ?? { currency: 'BZD', netRevenueMinor: 0, commissionPaidMinor: 0, settledGrossMinor: 0 };
+
 async function login(email: string, password: string) {
   const r = await request(ctx.server).post('/api/auth/login').send({ email, password });
   expect(r.status).toBe(201);
@@ -469,16 +477,16 @@ describe('vendor own-storefront analytics (ownership-scoped)', () => {
     const ov1 = await get(v1.vendorCookies, 'vendor/analytics/overview');
     expect(ov1.status).toBe(200);
     expect(ov1.body.paidOrders).toBe(1);
-    expect(ov1.body.grossSalesMinor).toBe(s1.subtotal);
+    expect(bzdGrossSales(ov1.body).grossSalesMinor).toBe(s1.subtotal);
     expect(ov1.body.unitsSold).toBe(s1.qty);
-    expect(ov1.body.netRevenueMinor).toBe(s1.net);
-    expect(ov1.body.commissionPaidMinor).toBe(s1.commission);
+    expect(bzdVendorSettlement(ov1.body).netRevenueMinor).toBe(s1.net);
+    expect(bzdVendorSettlement(ov1.body).commissionPaidMinor).toBe(s1.commission);
 
     // v2 has no sales → all zeros (isolation)
     const ov2 = await get(v2.vendorCookies, 'vendor/analytics/overview');
     expect(ov2.body.paidOrders).toBe(0);
-    expect(ov2.body.grossSalesMinor).toBe(0);
-    expect(ov2.body.netRevenueMinor).toBe(0);
+    expect(bzdGrossSales(ov2.body).grossSalesMinor).toBe(0);
+    expect(bzdVendorSettlement(ov2.body).netRevenueMinor).toBe(0);
 
     const topP = await get(v1.vendorCookies, 'vendor/analytics/top-products');
     expect(topP.body[0]).toMatchObject({ productId: v1.productId, unitsSold: s1.qty });
@@ -487,6 +495,46 @@ describe('vendor own-storefront analytics (ownership-scoped)', () => {
     expect(csv.headers['content-type']).toContain('text/csv');
     expect(csv.headers['content-disposition']).toContain('my-orders-report.csv');
     expect(csv.text.split('\r\n')[0]).toContain('vendorOrderNumber');
+  });
+
+  /**
+   * MDF-1649: vendorOverview/vendorSales/vendorTopProducts must group by
+   * currency too — the same class #1127 fixed for the admin reads. Before
+   * this fix, a USD order's cents would be added directly into
+   * grossSalesMinor/netRevenueMinor/the sales series/top-products revenue as
+   * if they were BZD cents. A brand-new vendor starts at absolute zero (same
+   * isolation the MDF-777 tests below already establish), so this seeds BOTH
+   * currencies directly rather than a before/after delta.
+   */
+  it('MDF-1649: a USD order/payment/settlement gets its own currency entry, never blended into BZD', async () => {
+    const v = await makeVendor();
+    const bzd = await seedPaidOrder(v, 2, { currency: 'BZD' });
+    const usd = await seedPaidOrder(v, 5, { currency: 'USD' });
+
+    const ov = await get(v.vendorCookies, 'vendor/analytics/overview');
+    expect(ov.status).toBe(200);
+    expect(ov.body.paidOrders).toBe(2); // currency-agnostic count, both orders
+    expect(ov.body.unitsSold).toBe(bzd.qty + usd.qty); // also currency-agnostic
+    expect(bzdGrossSales(ov.body)).toMatchObject({ grossSalesMinor: bzd.subtotal, paidOrders: 1 });
+    expect(bzdVendorSettlement(ov.body)).toMatchObject({ netRevenueMinor: bzd.net, commissionPaidMinor: bzd.commission });
+    const usdGross = ov.body.grossSalesByCurrency.find((c: { currency: string }) => c.currency === 'USD');
+    expect(usdGross).toMatchObject({ currency: 'USD', grossSalesMinor: usd.subtotal, paidOrders: 1 });
+    const usdSettlement = ov.body.settlementByCurrency.find((c: { currency: string }) => c.currency === 'USD');
+    expect(usdSettlement).toMatchObject({ currency: 'USD', netRevenueMinor: usd.net, commissionPaidMinor: usd.commission });
+
+    const sales = await get(v.vendorCookies, 'vendor/analytics/sales?days=7');
+    const bzdSeries = bzdSalesSeries(sales.body);
+    const bzdToday = bzdSeries[bzdSeries.length - 1]!;
+    expect(bzdToday.grossMinor).toBe(bzd.subtotal); // not bzd.subtotal + usd.subtotal
+    const usdSeries = sales.body.byCurrency.find((c: { currency: string }) => c.currency === 'USD');
+    const usdToday = usdSeries.series[usdSeries.series.length - 1];
+    expect(usdToday.grossMinor).toBe(usd.subtotal);
+
+    const topP = await get(v.vendorCookies, 'vendor/analytics/top-products');
+    const bzdProduct = topP.body.find((p: { productId: string; currency: string }) => p.productId === v.productId && p.currency === 'BZD');
+    const usdProduct = topP.body.find((p: { productId: string; currency: string }) => p.productId === v.productId && p.currency === 'USD');
+    expect(bzdProduct).toMatchObject({ unitsSold: bzd.qty, revenueMinor: bzd.subtotal });
+    expect(usdProduct).toMatchObject({ unitsSold: usd.qty, revenueMinor: usd.subtotal });
   });
 
   /**
@@ -503,9 +551,9 @@ describe('vendor own-storefront analytics (ownership-scoped)', () => {
     const real = await seedPaidOrder(v, 3, { isTest: false });
 
     const ov = await get(v.vendorCookies, 'vendor/analytics/overview');
-    expect(ov.body.netRevenueMinor).toBe(real.net);
-    expect(ov.body.commissionPaidMinor).toBe(real.commission);
-    expect(ov.body.settledGrossMinor).toBe(real.total);
+    expect(bzdVendorSettlement(ov.body).netRevenueMinor).toBe(real.net);
+    expect(bzdVendorSettlement(ov.body).commissionPaidMinor).toBe(real.commission);
+    expect(bzdVendorSettlement(ov.body).settledGrossMinor).toBe(real.total);
   });
 
   /**
@@ -524,7 +572,7 @@ describe('vendor own-storefront analytics (ownership-scoped)', () => {
 
     const ov = await get(v.vendorCookies, 'vendor/analytics/overview');
     expect(ov.body.paidOrders).toBe(1);
-    expect(ov.body.grossSalesMinor).toBe(real.subtotal);
+    expect(bzdGrossSales(ov.body).grossSalesMinor).toBe(real.subtotal);
   });
 
   /**
@@ -554,7 +602,8 @@ describe('vendor own-storefront analytics (ownership-scoped)', () => {
     const real = await seedPaidOrder(v, 3, { isTest: false });
 
     const sales = await get(v.vendorCookies, 'vendor/analytics/sales?days=7');
-    const today = sales.body.series[sales.body.series.length - 1];
+    const series = bzdSalesSeries(sales.body);
+    const today = series[series.length - 1]!;
     expect(today.orders).toBe(1);
     expect(today.grossMinor).toBe(real.subtotal);
   });
