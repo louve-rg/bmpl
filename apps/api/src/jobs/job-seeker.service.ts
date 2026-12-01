@@ -99,6 +99,66 @@ export class JobSeekerService {
   }
 
   /**
+   * Employer-facing projection (EMPLOYER-PROFILE-PROJECTION). An ALLOWLIST,
+   * never a reuse of `getOwn()`: `getOwn()` is OWNER-shaped — it spreads every
+   * column and lists every résumé, which is correct for the seeker looking at
+   * their own data and was the whole bug when reused for an employer. A field
+   * reaches an employer only because it is named below; a field added to
+   * `JobSeekerProfile` next month is NOT shared until someone deliberately
+   * adds it here — the unsafe direction (shared) must never be the default.
+   *
+   * Two separate consents gate two separate things:
+   * - `visibility` (checked by the caller, `ApplicationsService.applicantProfileFor`,
+   *   before this ever runs) gates the profile as a whole.
+   * - `salaryExpectPublic` gates ONLY the salary figure and its two
+   *   companions (currency, period) — a narrower consent the seeker gave
+   *   about money specifically, independent of the profile-wide visibility
+   *   choice. A `false` default means most profiles withhold it.
+   *
+   * Résumés are deliberately absent — an employer's access to a résumé FILE
+   * is `ApplicationsService.employerResumeUrl`, scoped to the one résumé
+   * attached to THEIR application, never this profile-wide list.
+   *
+   * `legalName`, `contactEmail`, `contactPhone`, `photoKey` and `visibility`
+   * itself are left out pending an owner ruling (see PR description for the
+   * per-field reasoning) — the safe default while undecided is NOT shared.
+   */
+  async getForEmployer(userId: string) {
+    const p = await this.prisma.jobSeekerProfile.findUnique({
+      where: { userId },
+      select: {
+        preferredName: true,
+        headline: true,
+        summary: true,
+        district: true,
+        employmentStatus: true,
+        preferredTypes: true,
+        preferredDistricts: true,
+        remotePreference: true,
+        availabilityDate: true,
+        salaryExpectMinor: true,
+        salaryCurrency: true,
+        salaryPeriod: true,
+        salaryExpectPublic: true,
+        skills: { select: { id: true, name: true }, orderBy: { name: 'asc' } },
+        education: { select: { id: true, institution: true, level: true, fieldOfStudy: true, startYear: true, endYear: true, current: true }, orderBy: { startYear: 'desc' } },
+        experience: { select: { id: true, title: true, company: true, district: true, startDate: true, endDate: true, current: true, description: true }, orderBy: { startDate: 'desc' } },
+        certifications: { select: { id: true, name: true, issuer: true, issuedYear: true }, orderBy: { issuedYear: 'desc' } },
+        languages: { select: { id: true, name: true, proficiency: true }, orderBy: { name: 'asc' } },
+        workCategories: { select: { jobCategory: { select: { id: true, name: true, slug: true } } }, orderBy: { jobCategory: { name: 'asc' } } },
+      },
+    });
+    if (!p) return null;
+    const { salaryExpectPublic, salaryExpectMinor, salaryCurrency, salaryPeriod, ...rest } = p;
+    return {
+      ...rest,
+      salaryExpectMinor: salaryExpectPublic && salaryExpectMinor != null ? Number(salaryExpectMinor) : null,
+      salaryCurrency: salaryExpectPublic ? salaryCurrency : null,
+      salaryPeriod: salaryExpectPublic ? salaryPeriod : null,
+    };
+  }
+
+  /**
    * Replace the seeker's whole set of work categories. Only VISIBLE JobCategory
    * rows are accepted, so a hidden or unknown id is refused as a whole and the
    * previous set is kept. Self-declared: this records what the person says they
