@@ -1,5 +1,5 @@
-import { SectionScreen } from '../../components/section-screen';
+import { PropertiesScreen } from '../../components/properties-screen';
 
 export default function Screen() {
-  return <SectionScreen id="realestate" />;
+  return <PropertiesScreen />;
 }

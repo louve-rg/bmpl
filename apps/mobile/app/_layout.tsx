@@ -16,6 +16,7 @@ export default function RootLayout() {
           <Stack.Screen name="cart" options={{ title: 'Cart' }} />
           <Stack.Screen name="jobs/index" options={{ title: 'My deliveries' }} />
           <Stack.Screen name="jobs/[id]" options={{ title: 'Job' }} />
+          <Stack.Screen name="realestate/[slug]" options={{ title: 'Property' }} />
         </Stack>
       </AuthProvider>
     </SafeAreaProvider>
