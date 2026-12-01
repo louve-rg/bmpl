@@ -22,6 +22,7 @@ import {
   type PropertyReportReason,
   type PropertyReportStatus,
   type PropertyDocumentKind,
+  formatBZD,
 } from '@bmpl/shared';
 import { api, type ApiError } from '../../../lib/api';
 import { relativeTime } from '../../../lib/notifications';
@@ -282,14 +283,9 @@ function num(n: number): string {
   return Math.round(n).toLocaleString();
 }
 
-/** Minor units (cents) → BZD dollars string. */
-function moneyMinor(minor: number): string {
-  return `BZD ${(minor / 100).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
-}
-
 function formatPrice(item: { priceMinor: number | null; purpose: ListingPurpose; rentalPeriod: RentalPeriod | null }): string | null {
   if (item.priceMinor == null) return null;
-  const base = moneyMinor(item.priceMinor);
+  const base = formatBZD(item.priceMinor);
   if (item.purpose === 'FOR_RENT' && item.rentalPeriod) return `${base} ${RENTAL_PERIOD_LABELS[item.rentalPeriod]}`;
   return base;
 }
