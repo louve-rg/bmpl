@@ -26,7 +26,7 @@ import ResetPassword, { MISSING_TOKEN, RESET_DONE } from '../app/reset-password'
 import VerifyEmail, { VERIFIED, VERIFY_FAILED } from '../app/verify-email';
 import { TRY_AGAIN_SHORTLY } from './account-email-request';
 
-const TOKEN = 'tok-1234567890';
+const TOKEN = 'test-token-test-token';
 const submit = (pw: string) => {
   fireEvent.change(screen.getByLabelText('New password'), { target: { value: pw } });
   fireEvent.click(screen.getByText('Update password'));
