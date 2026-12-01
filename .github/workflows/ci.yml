@@ -172,7 +172,15 @@ jobs:
       - name: Build web
         run: pnpm --filter @bmpl/web build
 
-      - name: Install Playwright's Chromium
+      # MDF-1634: one install covers both apps' browser-test steps below --
+      # @bmpl/web and @bmpl/admin pin the identical @playwright/test version
+      # (confirmed against pnpm-lock.yaml), and `playwright install` writes
+      # Chromium + its OS deps to a shared, non-package-scoped cache
+      # (~/.cache/ms-playwright; this repo sets no PLAYWRIGHT_BROWSERS_PATH
+      # override). A second `--with-deps` call later in this job for admin
+      # was a no-op for the browser itself but still re-ran `apt-get` against
+      # the Ubuntu mirrors on every PR -- removed.
+      - name: Install Playwright's Chromium (web + admin share this cache)
         run: pnpm --filter @bmpl/web exec playwright install --with-deps chromium
 
       # REQUIRED AS OF MDF-906's gate: eleven consecutive clean main-branch
@@ -248,9 +256,6 @@ jobs:
 
       - name: Build admin
         run: pnpm --filter @bmpl/admin build
-
-      - name: Install Playwright's Chromium (admin)
-        run: pnpm --filter @bmpl/admin exec playwright install --with-deps chromium
 
       # Same shape and same reasoning as "Browser tests" above for
       # @bmpl/web: informational via continue-on-error, no services: block
@@ -626,7 +631,13 @@ jobs:
       - name: Seed UAT role fixtures (needs the live API)
         run: pnpm --filter @bmpl/database exec tsx prisma/seed-uat-roles.ts
 
-      - name: Install Playwright's Chromium (web)
+      # MDF-1634: one install covers both apps' Playwright steps in this job
+      # (visual-web/visual-admin/contrast-web/contrast-admin/term-nav below)
+      # -- same shared-cache, same-pinned-version reasoning as the
+      # build-and-test job's own MDF-1634 comment above. The admin-specific
+      # install that used to sit before "Visual regression baseline (admin)"
+      # was a no-op for the browser itself but still re-ran `apt-get` -- removed.
+      - name: Install Playwright's Chromium (web + admin share this cache)
         run: pnpm --filter @bmpl/web exec playwright install --with-deps chromium
 
       - name: Visual regression baseline (web)
@@ -641,9 +652,6 @@ jobs:
           name: visual-diff-report-web
           path: apps/web/playwright-report
           retention-days: 7
-
-      - name: Install Playwright's Chromium (admin)
-        run: pnpm --filter @bmpl/admin exec playwright install --with-deps chromium
 
       # apps/admin/e2e/visual/ holds only a README in Phase 1 (infra only --
       # Priority 6, owner directive 2026-10-16, PR #460): Phase 2 baselines
@@ -1053,9 +1061,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # MDF-1634: continue-on-error here, paired with the `if` below treating
+      # a FAILED filter step the same as a 'true' output. This step calls the
+      # GitHub REST API for the changed-file list (see the SCOPED FOR COST
+      # comment above) -- when that API 500s, the old behaviour let this step
+      # hard-fail the job, which reports the required check as failed/blocked
+      # rather than skipped, but still means the cost-scoping question
+      # ("does this PR touch the Docker build surface?") went unanswered and
+      # the image went unbuilt. A failed question about whether to build must
+      # answer BUILD: an API outage should over-build (waste a few minutes on
+      # an unaffected PR), never silently skip a real image-breaking change
+      # the way #620 did. The scoping/cost-saving design itself (god, FLOOR-6)
+      # is unchanged -- this only guards its failure mode. The build below
+      # skips only on an explicit 'false' output, so any unknown state --
+      # empty, missing, or anything a future runner change produces --
+      # over-builds instead of silently skipping.
       - name: Does this change touch the Docker build surface?
         uses: dorny/paths-filter@v4
         id: filter
+        continue-on-error: true
         with:
           filters: |
             docker:
@@ -1065,5 +1089,5 @@ jobs:
               - 'railway.json'
 
       - name: Docker build (apps/api)
-        if: steps.filter.outputs.docker == 'true'
+        if: steps.filter.outcome == 'failure' || steps.filter.outputs.docker != 'false'
         run: docker build -f apps/api/Dockerfile -t bmpl-api-ci .
