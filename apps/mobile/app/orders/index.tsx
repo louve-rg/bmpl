@@ -3,7 +3,8 @@ import { Stack, useFocusEffect, useRouter } from 'expo-router';
 import { ScrollView } from 'react-native';
 import { AsyncView, colors, ListRow } from '../../components/ui';
 import { mobileApi } from '../../lib/api';
-import { formatMinor, isNoOrders, ordersApi, statusText } from '../../lib/orders';
+import { isNoOrders, ordersApi, statusText, ordersErrorMessage } from '../../lib/orders';
+import { formatPrice } from '../../lib/marketplace';
 import { useResource } from '../../lib/use-resource';
 
 const api = ordersApi(mobileApi);
@@ -26,6 +27,7 @@ export default function OrdersScreen() {
       <AsyncView
         resolved={res}
         onRetry={() => void res.reload()}
+        describeError={ordersErrorMessage}
         empty={{ title: 'You have no orders yet', body: 'When you place an order, it shows up here.' }}
       >
         {res.data?.map((o) => (
@@ -33,7 +35,7 @@ export default function OrdersScreen() {
             key={o.id}
             title={o.orderNumber}
             subtitle={`${statusText(o.status)} · ${new Date(o.placedAt).toLocaleDateString()} · ${o.vendors.join(', ')}`}
-            right={formatMinor(o.totalMinor, o.currency)}
+            right={formatPrice(o.totalMinor, o.currency)}
             onPress={() => router.push({ pathname: '/orders/[id]', params: { id: o.id } })}
           />
         ))}

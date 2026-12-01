@@ -10,6 +10,7 @@
  * stage, or adds up money.
  */
 import { deliveryStatusDisplay } from '@bmpl/shared';
+import { isNotCustomerError } from './cart';
 import type { ApiClient } from './http';
 
 export interface OrderListItem {
@@ -152,8 +153,7 @@ export function estimateText(e: DeliveryInfo['estimate']): string | null {
   return null;
 }
 
-/** Plain amount with the currency the API sent; integer minor units, no conversion. */
-export function formatMinor(minor: number, currency: string): string {
-  const prefix = currency === 'BZD' ? 'BZ$' : currency === 'USD' ? 'US$' : `${currency} `;
-  return `${prefix}${(minor / 100).toFixed(2)}`;
-}
+
+/** The words for an orders failure that has a known cause: a non-customer is told so. Null = use the default. */
+export const ordersErrorMessage = (e: unknown): string | null =>
+  isNotCustomerError(e) ? 'A customer account is required to see orders.' : null;

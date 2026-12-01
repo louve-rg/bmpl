@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { deliveryStatusDisplay } from '@bmpl/shared';
+import { ApiError } from './http';
+import { formatPrice } from './marketplace';
 import {
   deliveryHeadline,
   deliveryInlineText,
   estimateText,
-  formatMinor,
+  ordersErrorMessage,
   ordersApi,
   statusText,
   timelineNewestFirst,
@@ -45,15 +47,23 @@ describe('the screen shows the API status, never one worked out on the phone', (
   });
   it('the order total is the API total even when the lines add up to something else', () => {
     const order = { totalMinor: 5000, currency: 'BZD', vendorOrders: [{ subtotalMinor: 1000 }, { subtotalMinor: 1000 }] };
-    expect(formatMinor(order.totalMinor, order.currency)).toBe('BZ$50.00');
+    expect(formatPrice(order.totalMinor, order.currency)).toBe('BZ$50.00');
+  });
+});
+
+describe('orders errors', () => {
+  it('a non-customer is told a customer account is required; other failures use the default', () => {
+    expect(ordersErrorMessage(new ApiError('server', 'You do not have an approved role for this action.', 403))).toBe('A customer account is required to see orders.');
+    expect(ordersErrorMessage(new ApiError('server', 'Account is suspended or deactivated.', 403))).toBeNull();
+    expect(ordersErrorMessage('boom')).toBeNull();
   });
 });
 
 describe('formatting only', () => {
   it('formats integer minor units with the sent currency, no conversion', () => {
-    expect(formatMinor(1250, 'BZD')).toBe('BZ$12.50');
-    expect(formatMinor(1250, 'USD')).toBe('US$12.50');
-    expect(formatMinor(1250, 'EUR')).toBe('EUR 12.50');
+    expect(formatPrice(1250, 'BZD')).toBe('BZ$12.50');
+    expect(formatPrice(1250, 'USD')).toBe('US$12.50');
+    expect(formatPrice(1250, 'EUR')).toBe('EUR 12.50');
   });
   it('estimate text prefers the API label, then the hours range, else nothing', () => {
     expect(estimateText({ minHours: 1, maxHours: 2, label: 'Same day' })).toBe('Same day');

@@ -4,7 +4,8 @@ import { ScrollView, Text, View } from 'react-native';
 import { DeliveryTracking } from '../../components/delivery-tracking';
 import { AsyncView, Card, colors, SectionLabel } from '../../components/ui';
 import { mobileApi } from '../../lib/api';
-import { deliveryInlineText, estimateText, formatMinor, ordersApi, statusText, type VendorOrderView } from '../../lib/orders';
+import { deliveryInlineText, estimateText, ordersApi, statusText, type VendorOrderView, ordersErrorMessage } from '../../lib/orders';
+import { formatPrice } from '../../lib/marketplace';
 import { useResource } from '../../lib/use-resource';
 
 const api = ordersApi(mobileApi);
@@ -25,7 +26,8 @@ export default function OrderDetailScreen() {
   return (
     <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ padding: 16 }}>
       <Stack.Screen options={{ title: o?.orderNumber ?? 'Order' }} />
-      <AsyncView resolved={res} onRetry={() => void res.reload()} empty={{ title: 'Order not found' }}>
+      <AsyncView resolved={res} onRetry={() => void res.reload()}
+        describeError={ordersErrorMessage} empty={{ title: 'Order not found' }}>
         {o ? (
           <>
             <Card>
@@ -51,11 +53,11 @@ export default function OrderDetailScreen() {
             ))}
 
             <Card>
-              <Row label="Subtotal" value={formatMinor(o.subtotalMinor, o.currency)} />
+              <Row label="Subtotal" value={formatPrice(o.subtotalMinor, o.currency)} />
               {o.vendorOrders.some((v) => v.deliveryMethod === 'DELIVERY') ? (
-                <Row label="Delivery" value={o.deliveryFeeMinor === 0 ? 'Free' : formatMinor(o.deliveryFeeMinor, o.currency)} />
+                <Row label="Delivery" value={o.deliveryFeeMinor === 0 ? 'Free' : formatPrice(o.deliveryFeeMinor, o.currency)} />
               ) : null}
-              <Row label="Total" value={formatMinor(o.totalMinor, o.currency)} bold />
+              <Row label="Total" value={formatPrice(o.totalMinor, o.currency)} bold />
             </Card>
           </>
         ) : null}
@@ -79,20 +81,20 @@ function StoreOrder({ vo }: { vo: VendorOrderView }) {
               <Text style={{ color: colors.text }}>{it.productTitle}</Text>
               {it.variantTitle ? <Text style={{ color: colors.muted }}>{it.variantTitle}</Text> : null}
               <Text style={{ color: colors.muted }}>
-                {formatMinor(it.unitPriceMinor, it.currency)} × {it.quantity}
+                {formatPrice(it.unitPriceMinor, it.currency)} × {it.quantity}
               </Text>
             </View>
-            <Text style={{ color: colors.text, fontWeight: '600' }}>{formatMinor(it.subtotalMinor, it.currency)}</Text>
+            <Text style={{ color: colors.text, fontWeight: '600' }}>{formatPrice(it.subtotalMinor, it.currency)}</Text>
           </View>
         ))}
         {vo.delivery ? (
           <Text style={{ color: colors.muted, marginTop: 8 }}>
-            {deliveryInlineText(vo.delivery)} · {vo.delivery.freeApplied ? 'Free delivery' : formatMinor(vo.delivery.feeMinor, vo.currency)}
+            {deliveryInlineText(vo.delivery)} · {vo.delivery.freeApplied ? 'Free delivery' : formatPrice(vo.delivery.feeMinor, vo.currency)}
             {est ? ` · Est. ${est}` : ''}
           </Text>
         ) : null}
         {vo.customerNotes ? <Text style={{ color: colors.muted, marginTop: 4 }}>Notes: {vo.customerNotes}</Text> : null}
-        <Row label="Store subtotal" value={formatMinor(vo.subtotalMinor, vo.currency)} />
+        <Row label="Store subtotal" value={formatPrice(vo.subtotalMinor, vo.currency)} />
       </Card>
       {vo.deliveryMethod === 'DELIVERY' && vo.delivery?.id ? <DeliveryTracking deliveryId={vo.delivery.id} /> : null}
     </View>
