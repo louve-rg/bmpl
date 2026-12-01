@@ -5,7 +5,11 @@ const routes: Record<string, unknown> = {};
 const puts: { path: string; body: unknown }[] = [];
 let putError: Error | null = null;
 
-vi.mock('expo-router', () => ({ Stack: { Screen: () => null } }));
+vi.mock('expo-router', () => ({
+  Stack: { Screen: () => null },
+  useRouter: () => ({ push: () => {} }),
+  useFocusEffect: () => {},
+}));
 vi.mock('../lib/api', () => ({
   mobileApi: {
     get: async (path: string) => {
@@ -90,8 +94,8 @@ describe('work categories screen', () => {
   it('with no profile, says so in words and offers no save', async () => {
     routes['/job-seeker/profile'] = null;
     render(<Screen />);
-    await screen.findByText(/complete your job-seeker profile first/);
-    expect(document.body.textContent).toMatch(/web app/);
+    await screen.findByText(/create your job-seeker profile first/);
+    expect(screen.getByText('Create your profile')).toBeTruthy();
     expect(screen.queryByText('Save kinds of work')).toBeNull();
     expect(puts).toHaveLength(0);
   });
