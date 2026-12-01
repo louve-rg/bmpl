@@ -8,6 +8,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { bootApp, cookiesOf, putToPresigned, resetDb, seedLimitedAdmin, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
 import request from 'supertest';
+import { belizeCalendarDateKey } from '@bmpl/shared';
 
 let ctx: TestContext;
 let admin: string[];
@@ -178,6 +179,53 @@ describe('seeker: save / enquiry / viewing + guest denial', () => {
     expect((await get(seeker.cookies, 'notifications?category=PROPERTY')).body.items.length).toBeGreaterThan(0);
     // context-scoped messaging opens for both parties
     expect((await post(seeker.cookies, `property-seeker/enquiries/${enqId}/conversation`)).status).toBe(201);
+  });
+});
+
+describe('seeker: viewing request date guard', () => {
+  it('refuses a viewing request for a date already in the past, attached to the requestedDate field', async () => {
+    const owner = await makeOwner();
+    const { id } = await publishListing(owner);
+    const seeker = await register(`past_${uniq()}@ex.bz`);
+    const twoDaysAgo = new Date(Date.now() - 2 * 86400000).toISOString();
+    const r = await post(seeker.cookies, 'property-seeker/viewing-requests', { listingId: id, requestedDate: twoDaysAgo, requestedTime: '10:00' });
+    expect(r.status).toBe(400);
+    expect(r.body.errors.some((e: { path: string }) => e.path === 'requestedDate')).toBe(true);
+  });
+
+  it('accepts a viewing request for today, Belize calendar day — the boundary a naive UTC-instant check would miss for part of every day', async () => {
+    const owner = await makeOwner();
+    const { id } = await publishListing(owner);
+    const seeker = await register(`today_${uniq()}@ex.bz`);
+    // Sent as a bare YYYY-MM-DD (today in Belize), same shape a real
+    // <input type=date> submits — not as "right now"'s full UTC instant,
+    // which can sit hours into yesterday-UTC before 6am Belize time.
+    const todayBelize = belizeCalendarDateKey(new Date());
+    const r = await post(seeker.cookies, 'property-seeker/viewing-requests', { listingId: id, requestedDate: todayBelize, requestedTime: '14:00' });
+    expect(r.status).toBe(201);
+  });
+
+  it('refuses a past ALTERNATE date too, even when requestedDate is fine, attached to the alternateDate field', async () => {
+    const owner = await makeOwner();
+    const { id } = await publishListing(owner);
+    const seeker = await register(`altpast_${uniq()}@ex.bz`);
+    const tomorrow = new Date(Date.now() + 86400000).toISOString();
+    const twoDaysAgo = new Date(Date.now() - 2 * 86400000).toISOString();
+    const r = await post(seeker.cookies, 'property-seeker/viewing-requests', { listingId: id, requestedDate: tomorrow, alternateDate: twoDaysAgo, requestedTime: '10:00' });
+    expect(r.status).toBe(400);
+    expect(r.body.errors.some((e: { path: string }) => e.path === 'alternateDate')).toBe(true);
+  });
+
+  it('a null or a future alternateDate both stay legal — alternateDate is optional and nullable, not a second required field', async () => {
+    const owner = await makeOwner();
+    const { id } = await publishListing(owner);
+    const seeker = await register(`altok_${uniq()}@ex.bz`);
+    const tomorrow = new Date(Date.now() + 86400000).toISOString();
+    const dayAfter = new Date(Date.now() + 2 * 86400000).toISOString();
+    const withNull = await post(seeker.cookies, 'property-seeker/viewing-requests', { listingId: id, requestedDate: tomorrow, alternateDate: null, requestedTime: '10:00' });
+    expect(withNull.status).toBe(201);
+    const withFuture = await post(seeker.cookies, 'property-seeker/viewing-requests', { listingId: id, requestedDate: tomorrow, alternateDate: dayAfter, requestedTime: '10:00' });
+    expect(withFuture.status).toBe(201);
   });
 });
 

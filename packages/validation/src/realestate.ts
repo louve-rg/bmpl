@@ -13,6 +13,7 @@ import {
   PROPERTY_ENQUIRY_TYPES,
   VIEWING_REQUEST_STATUSES,
   PROPERTY_REPORT_REASONS,
+  belizeCalendarDate,
 } from '@bmpl/shared';
 
 // eslint-disable-next-line no-control-regex
@@ -191,15 +192,47 @@ export type CreateEnquiryInput = z.infer<typeof createEnquirySchema>;
 export const enquiryReplySchema = z.object({ message: text(1, 4000) });
 export type EnquiryReplyInput = z.infer<typeof enquiryReplySchema>;
 
-export const createViewingRequestSchema = z.object({
-  listingId: cuid,
-  requestedDate: z.coerce.date(),
-  requestedTime: optText(40),
-  timezone: z.string().trim().max(64).optional(),
-  alternateDate: z.coerce.date().nullable().optional(),
-  alternateTime: optText(40),
-  message: optText(2000),
-});
+// requestedDate is a CALENDAR DATE (a real client always sends a bare
+// YYYY-MM-DD, which z.coerce.date() turns into a UTC-midnight-normalized
+// value — the time-of-day lives separately in requestedTime), compared
+// directly against belizeCalendarDate(now): the one other side of this file's
+// pair of helpers, already shaped to compare against. Deliberately NOT run
+// through belizeCalendarDateKey/toBelizeLocal, which assume a real INSTANT
+// and would shift a UTC-midnight calendar date onto the PREVIOUS Belize day —
+// exactly the trap belize-time.ts's own `belizeMidday` comment warns about,
+// and exactly what rejected today's own date in this fix's first draft.
+// A bare `>= new Date()` check would separately be wrong in the other
+// direction: Belize is fixed UTC-6, so it would reject a legitimate same-day
+// request for part of every day (any request made before 06:00 UTC). The
+// optional `timezone` field is a display/record hint, not a second clock to
+// boundary against — every other "is this in the past" check in this
+// codebase (driver day-start, analytics, shipping dates) already boundaries
+// on the one real Belize calendar day, and a requester or agent sitting
+// outside Belize doesn't change what day it is where the property and the
+// viewing are. alternateDate is the same kind of date (a second choice, not a
+// second kind of thing) so it gets the identical boundary — but it's optional
+// AND nullable, so it's only checked when a value is actually present; null
+// and omitted both stay legal. Each refine carries its own `path` so a
+// field-level error (web and mobile both render those) lands on the date that
+// actually caused it rather than on the request object as a whole.
+export const createViewingRequestSchema = z
+  .object({
+    listingId: cuid,
+    requestedDate: z.coerce.date(),
+    requestedTime: optText(40),
+    timezone: z.string().trim().max(64).optional(),
+    alternateDate: z.coerce.date().nullable().optional(),
+    alternateTime: optText(40),
+    message: optText(2000),
+  })
+  .refine((v) => v.requestedDate.getTime() >= belizeCalendarDate(new Date()).getTime(), {
+    message: 'Choose a viewing date that has not already passed.',
+    path: ['requestedDate'],
+  })
+  .refine((v) => !v.alternateDate || v.alternateDate.getTime() >= belizeCalendarDate(new Date()).getTime(), {
+    message: 'Choose an alternate date that has not already passed.',
+    path: ['alternateDate'],
+  });
 export type CreateViewingRequestInput = z.infer<typeof createViewingRequestSchema>;
 
 /** Owner/agent (or requester cancel) viewing transition — validated against the map. */
