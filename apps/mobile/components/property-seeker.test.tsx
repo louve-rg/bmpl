@@ -64,8 +64,8 @@ describe('send an enquiry', () => {
   it('posts the body and goes to the enquiry, where the replies will be', async () => {
     routes['POST /property-seeker/enquiries'] = { id: 'e9' };
     render(<EnquiryPanel listingId="l1" />);
-    fireEvent.change(screen.getByLabelText('Enquiry message'), { target: { value: 'Is it available?' } });
-    fireEvent.click(screen.getByText('Send enquiry'));
+    fireEvent.change(screen.getByLabelText('Inquiry message'), { target: { value: 'Is it available?' } });
+    fireEvent.click(screen.getByText('Send inquiry'));
     await waitFor(() => expect(pushed).toEqual(['/property-seeker/enquiries/e9']));
     expect(posts('/property-seeker/enquiries')[0]!.body).toEqual({ listingId: 'l1', type: 'GENERAL', message: 'Is it available?' });
   });
@@ -73,16 +73,16 @@ describe('send an enquiry', () => {
   it("an enquiry on the person's OWN listing shows the server's own refusal, and goes nowhere", async () => {
     routes['POST /property-seeker/enquiries'] = refusal('You cannot inquire about your own listing.');
     render(<EnquiryPanel listingId="l1" />);
-    fireEvent.change(screen.getByLabelText('Enquiry message'), { target: { value: 'Hello there' } });
-    fireEvent.click(screen.getByText('Send enquiry'));
+    fireEvent.change(screen.getByLabelText('Inquiry message'), { target: { value: 'Hello there' } });
+    fireEvent.click(screen.getByText('Send inquiry'));
     expect(await screen.findByText('You cannot inquire about your own listing.')).toBeTruthy();
     expect(pushed).toEqual([]);
   });
 
   it('a message that is too short is not sent', async () => {
     render(<EnquiryPanel listingId="l1" />);
-    fireEvent.change(screen.getByLabelText('Enquiry message'), { target: { value: 'a' } });
-    fireEvent.click(screen.getByText('Send enquiry'));
+    fireEvent.change(screen.getByLabelText('Inquiry message'), { target: { value: 'a' } });
+    fireEvent.click(screen.getByText('Send inquiry'));
     await screen.findByText('Please write a short message.');
     expect(calls).toHaveLength(0);
   });

@@ -13,7 +13,7 @@ export default function MyEnquiriesScreen() {
   const res = useResource<EnquiryCard[]>(() => api.enquiries(), (d) => d.length === 0);
   return (
     <ScrollView style={{ flex: 1, backgroundColor: colors.bg }}>
-      <AsyncView resolved={res} onRetry={() => void res.reload()} empty={{ title: 'No enquiries yet', body: 'Enquiries you send about a property appear here, with the replies.' }}>
+      <AsyncView resolved={res} onRetry={() => void res.reload()} empty={{ title: 'No inquiries yet', body: 'Inquiries you send about a property appear here, with the replies.' }}>
         {(res.data ?? []).map((e) => (
           <ListRow
             key={e.id}

@@ -80,7 +80,7 @@ export function SaveToggle({ listingId }: { listingId: string }) {
   );
 }
 
-/** Send an enquiry. A refusal (your own listing, a listing that is gone, an account that cannot enquire) is the server's words. */
+/** Send an inquiry. A refusal (your own listing, a listing that is gone, an account that cannot enquire) is the server's words. */
 export function EnquiryPanel({ listingId }: { listingId: string }) {
   const router = useRouter();
   const [form, setForm] = useState<EnquiryForm>({ type: 'GENERAL', message: '', preferredContact: null, contactPhone: '' });
@@ -104,7 +104,7 @@ export function EnquiryPanel({ listingId }: { listingId: string }) {
       set({ message: '' });
       router.push(`/property-seeker/enquiries/${created.id}` as never);
     } catch (e) {
-      setError(errorMessage(e, 'Unable to send your enquiry.'));
+      setError(errorMessage(e, 'Unable to send your inquiry.'));
     } finally {
       sending.current = false;
       setBusy(false);
@@ -113,13 +113,13 @@ export function EnquiryPanel({ listingId }: { listingId: string }) {
 
   return (
     <Card>
-      <Text style={{ color: colors.text, fontWeight: '700', marginBottom: 4 }}>Send an enquiry</Text>
+      <Text style={{ color: colors.text, fontWeight: '700', marginBottom: 4 }}>Send an inquiry</Text>
       {error ? <Banner tone="error">{error}</Banner> : null}
-      <Chips label="Enquiry type" options={ENQUIRY_TYPES} value={form.type} onChange={(t) => set({ type: t ?? 'GENERAL' })} text={(t) => ENQUIRY_TYPE_LABELS[t]} />
-      <TextInput value={form.message} onChangeText={(message) => set({ message })} multiline placeholder="Your message" accessibilityLabel="Enquiry message" style={{ ...input, minHeight: 90, textAlignVertical: 'top' }} />
+      <Chips label="Inquiry type" options={ENQUIRY_TYPES} value={form.type} onChange={(t) => set({ type: t ?? 'GENERAL' })} text={(t) => ENQUIRY_TYPE_LABELS[t]} />
+      <TextInput value={form.message} onChangeText={(message) => set({ message })} multiline placeholder="Your message" accessibilityLabel="Inquiry message" style={{ ...input, minHeight: 90, textAlignVertical: 'top' }} />
       <Chips label="Preferred contact" options={['EMAIL', 'PHONE', 'MESSAGE'] as ContactPreference[]} value={form.preferredContact} onChange={(preferredContact) => set({ preferredContact })} text={(c) => c.charAt(0) + c.slice(1).toLowerCase()} />
       <TextInput value={form.contactPhone} onChangeText={(contactPhone) => set({ contactPhone })} keyboardType="phone-pad" placeholder="Phone (optional)" accessibilityLabel="Contact phone" style={{ ...input, marginBottom: 10 }} />
-      <Button label="Send enquiry" onPress={() => void send()} busy={busy} />
+      <Button label="Send inquiry" onPress={() => void send()} busy={busy} />
     </Card>
   );
 }

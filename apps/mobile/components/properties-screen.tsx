@@ -146,7 +146,7 @@ export function PropertiesScreen() {
       <ScrollView style={{ flexGrow: 0, maxHeight: 380, backgroundColor: '#fff' }} contentContainerStyle={{ padding: 12 }}>
         <View style={{ flexDirection: 'row', marginBottom: 8 }}>
           <View style={{ flex: 1, marginRight: 6 }}><Button label="Saved" variant="secondary" onPress={() => router.push('/property-seeker/saved' as never)} /></View>
-          <View style={{ flex: 1, marginRight: 6 }}><Button label="Enquiries" variant="secondary" onPress={() => router.push('/property-seeker/enquiries' as never)} /></View>
+          <View style={{ flex: 1, marginRight: 6 }}><Button label="Inquiries" variant="secondary" onPress={() => router.push('/property-seeker/enquiries' as never)} /></View>
           <View style={{ flex: 1 }}><Button label="Viewings" variant="secondary" onPress={() => router.push('/property-seeker/viewings' as never)} /></View>
         </View>
         <TextInput placeholder="Search properties" value={text} onChangeText={setText} autoCapitalize="none" returnKeyType="search" accessibilityLabel="Search properties" style={{ ...field, flex: 0 }} />

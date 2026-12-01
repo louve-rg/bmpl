@@ -84,7 +84,7 @@ export interface SavedProperty extends PropertyCard {
 export const ENQUIRY_TYPES = PROPERTY_ENQUIRY_TYPES;
 /** Restates web's PROPERTY_ENQUIRY_TYPE_LABELS / _STATUS_LABELS (web-only tables). */
 export const ENQUIRY_TYPE_LABELS: Record<PropertyEnquiryType, string> = {
-  GENERAL: 'General enquiry',
+  GENERAL: 'General inquiry',
   PRICE: 'Price',
   AVAILABILITY: 'Availability',
   FINANCING: 'Financing',

@@ -101,8 +101,8 @@ export default function EnquiryDetailScreen() {
   const e = res.data;
   return (
     <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ padding: 16 }}>
-      <Stack.Screen options={{ title: 'Enquiry' }} />
-      <AsyncView resolved={res} onRetry={() => void res.reload()} empty={{ title: 'Enquiry not found' }}>
+      <Stack.Screen options={{ title: 'Inquiry' }} />
+      <AsyncView resolved={res} onRetry={() => void res.reload()} empty={{ title: 'Inquiry not found' }}>
         {e ? (
           <>
             <Card>

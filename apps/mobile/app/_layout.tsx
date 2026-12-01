@@ -18,8 +18,8 @@ export default function RootLayout() {
           <Stack.Screen name="jobs/[id]" options={{ title: 'Job' }} />
           <Stack.Screen name="realestate/[slug]" options={{ title: 'Property' }} />
           <Stack.Screen name="property-seeker/saved" options={{ title: 'Saved properties' }} />
-          <Stack.Screen name="property-seeker/enquiries/index" options={{ title: 'My enquiries' }} />
-          <Stack.Screen name="property-seeker/enquiries/[id]" options={{ title: 'Enquiry' }} />
+          <Stack.Screen name="property-seeker/enquiries/index" options={{ title: 'My inquiries' }} />
+          <Stack.Screen name="property-seeker/enquiries/[id]" options={{ title: 'Inquiry' }} />
           <Stack.Screen name="property-seeker/viewings/index" options={{ title: 'My viewings' }} />
           <Stack.Screen name="property-seeker/viewings/[id]" options={{ title: 'Viewing' }} />
         </Stack>

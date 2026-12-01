@@ -109,7 +109,7 @@ describe('property detail', () => {
     routes['/properties/x'] = detail({ agent: null });
     render(<PropertyDetailScreen />);
     expect(await screen.findByText('This listing shows no agent contact.')).toBeTruthy();
-    expect(screen.getByText('Send an enquiry')).toBeTruthy();
+    expect(screen.getByText('Send an inquiry')).toBeTruthy();
     expect(screen.getByText('Request a viewing')).toBeTruthy();
   });
 
