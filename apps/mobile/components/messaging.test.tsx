@@ -111,10 +111,13 @@ describe('thread', () => {
     expect(screen.getByText('This message was removed.')).toBeTruthy();
     expect(screen.getByText('Sent an attachment. Attachments are not shown in the app.')).toBeTruthy();
   });
-  it('says plainly when the server has hit its 500-message cap, and not before', async () => {
+  it('says plainly that the oldest are not shown when the server has hit its 500-message cap, and not before', async () => {
     routes['GET /conversations/c1'] = thread(Array.from({ length: THREAD_FETCH_CAP }, (_, i) => msg(`m${i}`)));
     render(<Thread />);
     expect(await screen.findByText(CAPPED_NOTE)).toBeTruthy();
+    // The wording itself: the OLDEST are missing, the newest are shown, and no other surface is promised.
+    expect(CAPPED_NOTE).toBe('This conversation is long. Its oldest messages are not shown here; everything recent is.');
+    expect(CAPPED_NOTE).not.toMatch(/newest|first|website|web/i);
     cleanup();
     routes['GET /conversations/c1'] = thread(Array.from({ length: THREAD_FETCH_CAP - 1 }, (_, i) => msg(`m${i}`)));
     render(<Thread />);

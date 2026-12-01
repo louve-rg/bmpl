@@ -9,7 +9,7 @@ import { useResource } from '../../lib/use-resource';
 
 const api = messagingApi(mobileApi);
 
-export const CAPPED_NOTE = `This conversation is long. Only its first ${THREAD_FETCH_CAP} messages can be shown here, so the newest may be missing. The website shows the whole conversation.`;
+export const CAPPED_NOTE = `This conversation is long. Its oldest messages are not shown here; everything recent is.`;
 export const CLOSED_NOTE = "You can't send messages in this conversation.";
 
 /** One conversation: read it, send into it. Opening it marks it read (the same call web makes). */
