@@ -1,20 +1,22 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { ScrollView, Text, TextInput, View } from 'react-native';
 import { AsyncView, Banner, Button, Card, colors, SectionLabel } from '../../../components/ui';
 import { mobileApi } from '../../../lib/api';
 import { errorMessage } from '../../../lib/http';
 import { ENQUIRY_STATUS_LABELS, ENQUIRY_TYPE_LABELS, dayText, seekerApi, type EnquiryDetail, type Thread } from '../../../lib/property-seeker';
+import { notificationsApi, unreadForInquiry, type NotificationItem } from '../../../lib/notifications';
 import { useResource } from '../../../lib/use-resource';
 
 const api = seekerApi(mobileApi);
+const notifications = notificationsApi(mobileApi);
 
 /**
  * One enquiry, and the conversation about it: the lister's replies are shown here and the
  * person can answer. Opening the conversation is the same call web makes
  * (POST /property-seeker/enquiries/:id/conversation); messages are the server's.
  */
-function ThreadPanel({ enquiryId }: { enquiryId: string }) {
+function ThreadPanel({ enquiryId, onOpened }: { enquiryId: string; onOpened: () => void }) {
   const [thread, setThread] = useState<Thread | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -26,6 +28,7 @@ function ThreadPanel({ enquiryId }: { enquiryId: string }) {
     try {
       const { id } = await api.openConversation(enquiryId);
       setThread(await api.thread(id));
+      onOpened();
     } catch (e) {
       setError(errorMessage(e, 'Could not open the conversation.'));
     } finally {
@@ -99,6 +102,24 @@ export default function EnquiryDetailScreen() {
   const router = useRouter();
   const res = useResource<EnquiryDetail>(() => api.enquiry(String(id)));
   const e = res.data;
+  // Unread notifications about THIS inquiry (the API files the lister's reply under its enquiryId). Best-effort: if the
+  // feed cannot be read there is simply no cue, and the Refresh button still works.
+  const [fresh, setFresh] = useState<NotificationItem[]>([]);
+  useEffect(() => {
+    let live = true;
+    notifications
+      .list(undefined, { unread: true, category: 'PROPERTY', limit: 50 })
+      .then((p) => live && setFresh(unreadForInquiry(p.items, String(id))))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [id]);
+  function seen() {
+    const mine = fresh;
+    setFresh([]);
+    for (const n of mine) void notifications.markRead(n.id).catch(() => {});
+  }
   return (
     <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ padding: 16 }}>
       <Stack.Screen options={{ title: 'Inquiry' }} />
@@ -118,7 +139,10 @@ export default function EnquiryDetailScreen() {
             <Card>
               <Text style={{ color: colors.text }}>{e.message}</Text>
             </Card>
-            <ThreadPanel enquiryId={e.id} />
+            {fresh.length ? (
+              <Banner tone="info">{fresh.length === 1 ? 'You have an unread notification about this inquiry. A reply may be waiting.' : `You have ${fresh.length} unread notifications about this inquiry. A reply may be waiting.`}</Banner>
+            ) : null}
+            <ThreadPanel enquiryId={e.id} onOpened={seen} />
             <View style={{ marginTop: 12 }}>
               <Button label="View property" variant="secondary" onPress={() => router.push(`/realestate/${e.listing.slug}` as never)} />
             </View>
