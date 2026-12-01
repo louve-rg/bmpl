@@ -9,7 +9,7 @@ import {
   EDUCATION_LEVEL_LABELS,
   JOB_STATUS_LABELS,
   JOB_STATUSES,
-  SALARY_PERIOD_LABELS,
+  formatJobSalary,
   type District,
   type EmploymentType,
   type WorkArrangement,
@@ -37,7 +37,7 @@ type ListState = 'loading' | 'ready' | 'error' | 'forbidden';
 interface JobSalary {
   minMinor: number | null;
   maxMinor: number | null;
-  period: string | null;
+  period: SalaryPeriod | null;
   visibility: string;
 }
 
@@ -160,22 +160,6 @@ function apiStatus(err: unknown): number | undefined {
 
 function num(n: number): string {
   return Math.round(n).toLocaleString();
-}
-
-/** Minor units (cents) → BZD dollars string. */
-function moneyMinor(minor: number): string {
-  return `BZD ${(minor / 100).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
-}
-
-function formatSalary(s: JobSalary | null): string | null {
-  if (!s || s.visibility === 'HIDDEN') return null;
-  const period = s.period ? ` ${SALARY_PERIOD_LABELS[s.period as SalaryPeriod] ?? ''}`.trimEnd() : '';
-  if (s.minMinor != null && s.maxMinor != null && s.maxMinor !== s.minMinor) {
-    return `${moneyMinor(s.minMinor)} – ${moneyMinor(s.maxMinor)}${period}`;
-  }
-  const single = s.minMinor ?? s.maxMinor;
-  if (single == null) return null;
-  return `${moneyMinor(single)}${period}`;
 }
 
 function jobStatusLabel(s: string): string {
@@ -543,7 +527,7 @@ function JobDetailPanel({ id, onModerated, canModerate }: { id: string; onModera
     );
   }
 
-  const salary = formatSalary(detail.salary);
+  const salary = formatJobSalary(detail.salary);
   const actions = availableActions(detail.status);
 
   return (

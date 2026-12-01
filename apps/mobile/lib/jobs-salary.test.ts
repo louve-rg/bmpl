@@ -8,7 +8,7 @@ import { locationText, salaryText } from './jobs';
  */
 type S = { minMinor: number | null; maxMinor: number | null; period: 'HOUR' | 'MONTH' | null; visibility: string };
 const PERIOD = { HOUR: 'per hour', MONTH: 'per month' };
-const d = (m: number) => `$${(m / 100).toFixed(2)}`;
+const d = (m: number) => { const x = m / 100; return `BZ$${x.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: x % 1 === 0 ? 0 : 2 })}`; };
 
 const preHoistWeb = (s: S | null): string | null => {
   if (!s || s.visibility === 'HIDDEN') return null;
@@ -53,7 +53,7 @@ describe('salary reads the same on mobile as on web (pre-hoist oracles)', () => 
         }
     // HIDDEN: mobile showed a figure web hides. EXACT with differing bounds: mobile showed a range, web the minimum.
     expect(diverged).toEqual(new Set(['HIDDEN', 'EXACT']));
-    expect(salaryText({ minMinor: 100000, maxMinor: 150000, period: null, visibility: 'EXACT' })).toBe('$1000.00');
+    expect(salaryText({ minMinor: 100000, maxMinor: 150000, period: null, visibility: 'EXACT' })).toBe('BZ$1,000');
     expect(salaryText({ minMinor: 100000, maxMinor: 150000, period: null, visibility: 'HIDDEN' })).toBeNull();
   });
 

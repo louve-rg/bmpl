@@ -39,6 +39,7 @@ export * from './analytics';
 export * from './ops';
 export * from './jobs';
 export * from './job-display';
+export * from './money-display';
 export * from './realestate';
 export * from './marketing';
 export * from './slug';
