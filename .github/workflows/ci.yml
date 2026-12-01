@@ -955,6 +955,28 @@ jobs:
       # §6, which names the 2026-09-28 incident this was written to prevent a
       # repeat of and says exactly when to run it.
 
+  openapi-response-shape-drift:
+    # CI-WIRE-SHAPE-DRIFT-JOB. Does a documented 200/201 response's top-level keys still match what
+    # the code returns? (The route-drift checkers in "Repo drift checks" only compare which routes
+    # exist, never a response body.) NOT a required check: it is informational until it has run on
+    # real pull requests; making it required is a branch-protection decision, not made here.
+    # No `pnpm install`, no database, no build: scripts/detect-openapi-response-shape-drift.mjs
+    # imports only node:fs, node:path and node:url, and reads docs/openapi/*.yaml and apps/api/src.
+    # No continue-on-error and no wrapper: the script's own exit code is the contract
+    # (1 on a real mismatch, 0 otherwise; "uncheckable" alone never fails it).
+    name: OpenAPI response shape drift
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Compare documented response shapes with the code
+        run: node scripts/detect-openapi-response-shape-drift.mjs
+
   secret-scan:
     name: Secret scan
     runs-on: ubuntu-latest
