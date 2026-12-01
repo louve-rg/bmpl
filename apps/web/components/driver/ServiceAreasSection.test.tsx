@@ -63,6 +63,18 @@ async function mount(serviceAreas: ServiceArea[]) {
 }
 
 describe('ServiceAreasSection', () => {
+  // DRIVER-SELF-ELIGIBILITY: this component used to show its own "no service
+  // areas selected" warning directly -- a pure client-side check of the same
+  // form state, covering exactly this one reason out of eight real ones
+  // dispatch can have nothing for a driver. Replaced by the shared
+  // DriverEligibilityPanel reading the server's own `GET /driver/eligibility`
+  // (see DriverEligibilityPanel.test.tsx), never a second implementation here.
+  it('no longer shows its own client-side "no service areas" warning', async () => {
+    apiGet.mockResolvedValue({ cities: [] });
+    await mount([]);
+    expect(container!.textContent).not.toContain('You have no service areas selected');
+  });
+
   it('renders the existing district picker checked for active areas', async () => {
     apiGet.mockResolvedValue({ cities: [] });
     await mount([{ district: 'BELIZE', isActive: true, cities: [] }]);
