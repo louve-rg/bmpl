@@ -1283,6 +1283,8 @@ paths:
   /job-seeker/profile:
     get: { tags: [Jobs], summary: "Own job-seeker profile", security: [{ cookieAuth: [] }], responses: { "200": { description: OK } } }
     put: { tags: [Jobs], summary: "Upsert job-seeker profile (grants JOB_SEEKER)", security: [{ cookieAuth: [], csrfToken: [] }], responses: { "200": { description: OK } } }
+  /job-seeker/profile/work-categories:
+    put: { tags: [Jobs], summary: "Replace own work-category selections", security: [{ cookieAuth: [], csrfToken: [] }], responses: { "200": { description: OK }, "400": { description: "Unknown or hidden category id" } }, description: "body { categoryIds: string[] } (max 30, dedup'd); replaces the whole set with VISIBLE JobCategory ids only, or clears it with []; self-declared, not a licence check" }
   /job-seeker/skills:
     post: { tags: [Jobs], summary: "Add a skill", security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: OK } }, description: "body { name }" }
   /job-seeker/education:
