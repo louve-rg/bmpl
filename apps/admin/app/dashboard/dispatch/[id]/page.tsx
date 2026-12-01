@@ -108,6 +108,14 @@ interface EligibleDriver {
   vehicles: DetailVehicle[];
 }
 
+/** GET /admin/deliveries/:id/auto-assign-preview — rendered as returned, never re-derived. */
+interface AutoAssignPreview {
+  implemented: boolean;
+  message: string;
+  candidateCount: number;
+  candidates: EligibleDriver[];
+}
+
 interface Pins {
   pickupPin: string;
   deliveryPin: string;
@@ -463,6 +471,8 @@ function AssignModal({
   // null = not known (still loading or failed): say nothing rather than guess.
   const [excluded, setExcluded] = useState<ExcludedDriver[] | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
+  // Automatic-matcher preview: loading / failed / loaded, each shown distinctly.
+  const [preview, setPreview] = useState<{ state: 'loading' } | { state: 'error'; message: string } | { state: 'ok'; data: AutoAssignPreview }>({ state: 'loading' });
   const [driverId, setDriverId] = useState('');
   const [vehicleId, setVehicleId] = useState('');
   const [reason, setReason] = useState('');
@@ -482,6 +492,21 @@ function AssignModal({
             if (active && Array.isArray(ex)) setExcluded(ex);
           })
           .catch(() => {});
+        // Also additive: assignment works without it.
+        api
+          .get<AutoAssignPreview>(`/admin/deliveries/${id}/auto-assign-preview`)
+          .then((p) => {
+            if (!active) return;
+            // A reply that is not the documented shape is an error, never a guess.
+            if (!p || !Array.isArray(p.candidates) || typeof p.message !== 'string') {
+              setPreview({ state: 'error', message: 'The automatic-dispatch preview returned an unexpected response.' });
+              return;
+            }
+            setPreview({ state: 'ok', data: p });
+          })
+          .catch((e) => {
+            if (active) setPreview({ state: 'error', message: (e as ApiError).message ?? 'Could not load the automatic-dispatch preview.' });
+          });
       } catch (e) {
         const ex = e as ApiError;
         if (active) setLoadErr(ex.status === 403 ? 'You do not have permission to assign drivers.' : ex.message ?? 'Failed to load drivers.');
@@ -536,10 +561,14 @@ function AssignModal({
             <ExcludedList excluded={excluded} />
           </div>
         ) : (
-          <p className="text-sm text-slate-500">No eligible drivers available for this delivery.</p>
+          <div className="space-y-3">
+            <p className="text-sm text-slate-500">No eligible drivers available for this delivery.</p>
+            <AutoAssignPreviewPanel preview={preview} />
+          </div>
         )
       ) : (
         <div className="space-y-4">
+          <AutoAssignPreviewPanel preview={preview} />
           <Field label="Driver">
             <Select
               value={driverId}
@@ -619,6 +648,50 @@ function AssignModal({
         </div>
       )}
     </Modal>
+  );
+}
+
+/**
+ * What the AUTOMATIC matcher would do for this delivery, exactly as the API
+ * reports it. The message, the count and the candidate order are the server's:
+ * nothing here re-ranks, filters or recomputes, and the order is shown without
+ * claiming it is a ranking beyond the server's own message.
+ */
+function AutoAssignPreviewPanel({
+  preview,
+}: {
+  preview: { state: 'loading' } | { state: 'error'; message: string } | { state: 'ok'; data: AutoAssignPreview };
+}) {
+  return (
+    <div className="rounded-bmpl-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm" data-testid="auto-assign-preview">
+      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Automatic dispatch preview</p>
+      {preview.state === 'loading' ? (
+        <p className="mt-1 text-slate-500">Loading automatic-dispatch preview…</p>
+      ) : preview.state === 'error' ? (
+        <p className="mt-1 text-red-700">{preview.message}</p>
+      ) : (
+        <div className="mt-1 space-y-1.5">
+          <p className="text-slate-700">{preview.data.message}</p>
+          {preview.data.candidates.length === 0 ? (
+            <p className="text-xs text-slate-500">No candidates: the automatic matcher has nobody to offer this delivery to.</p>
+          ) : (
+            <>
+              <p className="text-xs text-slate-500">
+                {preview.data.candidateCount} candidate{preview.data.candidateCount === 1 ? '' : 's'}, in the order the matcher returned them:
+              </p>
+              <ol className="list-decimal space-y-0.5 pl-5 text-slate-700">
+                {preview.data.candidates.map((c) => (
+                  <li key={c.driverProfileId}>
+                    {c.displayName || c.name}
+                    {` · ${c.activeJobs ?? 0} live job${(c.activeJobs ?? 0) === 1 ? '' : 's'}`}
+                  </li>
+                ))}
+              </ol>
+            </>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 

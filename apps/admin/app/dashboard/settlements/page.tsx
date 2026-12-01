@@ -81,6 +81,15 @@ interface DriverEarning {
   status: string;
 }
 
+/** One row of GET /admin/settlements/driver-earnings — every figure is the API's own. */
+interface AdminDriverEarning extends DriverEarning {
+  driver: string | null;
+  orderDeliveryId: string | null;
+  shipmentReference: string | null;
+  calculatedAt: string;
+  postedAt: string | null;
+}
+
 interface Snapshot {
   config?: { commissionBps?: number; driverEarningMethod?: string; driverFlatMinor?: number; driverDeliveryFeeBps?: number };
   inputs?: { merchandiseSubtotalMinor?: number; deliveryFeeMinor?: number; hasDelivery?: boolean };
@@ -162,6 +171,7 @@ export default function AdminSettlementsPage() {
       <AccountsSection />
       <FeeConfigSection canManage={canManage} />
       <SettlementsSection />
+      <DriverEarningsSection />
       <ExceptionsSection canManage={canManage} />
     </div>
   );
@@ -695,6 +705,80 @@ function DRow({ label, children, strong }: { label: string; children: React.Reac
       <dt className="text-slate-600">{label}</dt>
       <dd className={strong ? 'font-semibold text-belize-navy' : 'text-slate-700'}>{children}</dd>
     </div>
+  );
+}
+
+/* ------------------------------------------------------ driver earnings */
+
+// Read-only report of what the API returns (newest first, capped server-side).
+// Gated by the API on settlements.read, the same permission as every other
+// section here; a 403 shows the same inline message. No totals are computed
+// in the browser — a figure appears only if the API returned it.
+function DriverEarningsSection() {
+  const [rows, setRows] = useState<AdminDriverEarning[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const d = await api.get<AdminDriverEarning[]>('/admin/settlements/driver-earnings');
+        if (active) setRows(d);
+      } catch (e) {
+        if (active) setError(isForbidden(e) ? 'You do not have permission to view driver earnings.' : errMessage(e));
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  return (
+    <section>
+      <h2 className="mb-3 text-sm font-semibold text-[color:var(--bmpl-text)]">Driver earnings</h2>
+      {error ? (
+        <Alert tone="error">{error}</Alert>
+      ) : !rows ? (
+        <div className="flex items-center gap-2 text-sm text-[color:var(--bmpl-text-muted)]">
+          <Spinner className="h-4 w-4" /> Loading driver earnings…
+        </div>
+      ) : rows.length === 0 ? (
+        <EmptyState title="No driver earnings yet" description="Earnings appear here once a driver completes a delivery or courier leg and it settles." />
+      ) : (
+        <div className="overflow-x-auto rounded-bmpl-xl border border-slate-200 bg-white">
+          <table className="w-full text-left text-sm">
+            <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
+              <tr>
+                <th className="px-4 py-3">Driver</th>
+                <th className="px-4 py-3">Source</th>
+                <th className="px-4 py-3">Method</th>
+                <th className="px-4 py-3 text-right">Gross</th>
+                <th className="px-4 py-3 text-right">Adjustments</th>
+                <th className="px-4 py-3 text-right">Net</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3">Date</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id} className="border-t border-slate-100">
+                  <td className="px-4 py-3 font-medium text-belize-navy">{r.driver ?? '—'}</td>
+                  <td className="px-4 py-3 text-xs text-slate-600">{r.shipmentReference ?? 'Marketplace delivery'}</td>
+                  <td className="px-4 py-3 text-xs text-slate-600">{methodLabel(r.method)}</td>
+                  <td className="px-4 py-3 text-right text-slate-600">{money(r.grossMinor, r.currency)}</td>
+                  <td className="px-4 py-3 text-right text-slate-600">{money(r.adjustmentsMinor, r.currency)}</td>
+                  <td className="px-4 py-3 text-right font-semibold text-belize-navy">{money(r.netMinor, r.currency)}</td>
+                  <td className="px-4 py-3">
+                    <StatusBadge status={r.status} />
+                  </td>
+                  <td className="px-4 py-3 text-xs text-slate-500">{fmtDate(r.postedAt ?? r.calculatedAt)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   );
 }
 

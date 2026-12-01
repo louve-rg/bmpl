@@ -232,3 +232,63 @@ describe('DispatchDetailPage - excluded drivers beside the assign flow (deliveri
     expect(document.body.textContent).not.toContain('Sam Cho');
   });
 });
+
+describe('DispatchDetailPage - automatic-matcher preview in the assign modal (deliveries.assign, MDF-1575)', () => {
+  const ELIGIBLE = [
+    { driverProfileId: 'dp_1', displayName: 'Ana Pop', name: 'Ana Pop', homeDistrict: 'COROZAL', availability: 'ONLINE', completedDeliveries: 3, activeJobs: 2, ratingAverage: null, vehicles: [] },
+    { driverProfileId: 'dp_2', displayName: 'Zed Cho', name: 'Zed Cho', homeDistrict: 'COROZAL', availability: 'ONLINE', completedDeliveries: 9, activeJobs: 0, ratingAverage: null, vehicles: [] },
+  ];
+  const PREVIEW = {
+    implemented: true,
+    message: 'Automatic dispatch will offer this delivery to the highest-ranked driver.',
+    candidateCount: 2,
+    candidates: ELIGIBLE,
+  };
+
+  async function openReassign() {
+    const btn = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Reassign');
+    await act(async () => { btn!.click(); });
+    await tick();
+  }
+
+  it('renders the server message and candidates in the API order, without re-sorting', async () => {
+    stubFetch(['deliveries.assign'], { '/eligible-drivers': ELIGIBLE, '/excluded-drivers': [], '/auto-assign-preview': PREVIEW });
+    await mount();
+    await openReassign();
+    expect(requested.some((u) => u.endsWith('/api/admin/deliveries/delivery_1/auto-assign-preview'))).toBe(true);
+    const panel = document.body.querySelector('[data-testid="auto-assign-preview"]')!;
+    expect(panel.textContent).toContain('Automatic dispatch will offer this delivery to the highest-ranked driver.');
+    expect(panel.textContent).toContain('2 candidates');
+    const items = Array.from(panel.querySelectorAll('li')).map((li) => li.textContent);
+    expect(items).toEqual(['Ana Pop · 2 live jobs', 'Zed Cho · 0 live jobs']); // API order, not fewest-jobs order
+  });
+
+  it('shows the server message and an explicit empty line when there are no candidates', async () => {
+    stubFetch(['deliveries.assign'], {
+      '/eligible-drivers': [],
+      '/excluded-drivers': [],
+      '/auto-assign-preview': { implemented: true, message: 'No eligible driver is online for this district right now.', candidateCount: 0, candidates: [] },
+    });
+    await mount();
+    await openReassign();
+    const panel = document.body.querySelector('[data-testid="auto-assign-preview"]')!;
+    expect(panel.textContent).toContain('No eligible driver is online for this district right now.');
+    expect(panel.textContent).toContain('No candidates');
+  });
+
+  it('a failed preview shows its error and the assign flow still works', async () => {
+    stubFetch(['deliveries.assign'], { '/eligible-drivers': ELIGIBLE, '/excluded-drivers': [] });
+    await mount();
+    await openReassign();
+    const panel = document.body.querySelector('[data-testid="auto-assign-preview"]')!;
+    expect(panel.textContent).toMatch(/unexpected response|Could not load/);
+    expect(document.body.textContent).toContain('Select a driver');
+  });
+
+  it('without deliveries.assign the preview is never requested', async () => {
+    stubFetch(['deliveries.read'], { '/auto-assign-preview': PREVIEW });
+    await mount();
+    expect(requested.some((u) => u.includes('auto-assign-preview'))).toBe(false);
+    expect(document.body.textContent).not.toContain('Automatic dispatch preview');
+  });
+});
