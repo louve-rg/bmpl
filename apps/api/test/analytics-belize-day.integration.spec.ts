@@ -140,9 +140,10 @@ describe('AnalyticsService.vendorSales day bucket', () => {
 
     const service = new AnalyticsService(ctx.prisma as unknown as PrismaService, new OwnershipService(ctx.prisma as unknown as PrismaService));
     const result = await service.vendorSales(vendorUser.id, 3);
+    const series = result.byCurrency.find((c) => c.currency === 'BZD')!.series;
 
-    const day26 = result.series.find((p) => p.date === '2026-09-26');
-    const day27 = result.series.find((p) => p.date === '2026-09-27');
+    const day26 = series.find((p) => p.date === '2026-09-26');
+    const day27 = series.find((p) => p.date === '2026-09-27');
     expect(day26?.orders).toBe(1);
     expect(day26?.grossMinor).toBe(1000);
     expect(day27?.orders).toBe(1);

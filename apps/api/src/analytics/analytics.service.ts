@@ -248,11 +248,23 @@ export class AnalyticsService {
   // ===========================================================================
   async vendorOverview(userId: string) {
     const vp = await this.ownership.vendorProfileId(userId); // throws if not a vendor
-    const [paidAgg, unitsAgg, settlementAgg, pendingSettlements, publishedProducts, profile] = await Promise.all([
-      this.prisma.vendorOrder.aggregate({ where: { vendorProfileId: vp, order: { ...NOT_TEST, payment: { status: { in: ['AUTHORIZED', 'SETTLING', 'SETTLED'] } } } }, _sum: { subtotalMinor: true }, _count: true }),
+    // MDF-1649: grouped by currency, same reasoning and shape as adminOverview's
+    // gmvByCurrency/settlementByCurrency — a plain aggregate/sum here added BZD
+    // cents to USD cents as if they were the same unit, exactly the bug #1127
+    // fixed for the admin reads. The per-currency array is built unconditionally;
+    // whether a vendor with only one currency sees a flat figure or a breakdown
+    // is a presentation choice for the consumer, not this method's concern.
+    const [paidRows, unitsAgg, settlementRows, pendingSettlements, publishedProducts, profile] = await Promise.all([
+      this.prisma.vendorOrder.groupBy({
+        by: ['currency'],
+        where: { vendorProfileId: vp, order: { ...NOT_TEST, payment: { status: { in: ['AUTHORIZED', 'SETTLING', 'SETTLED'] } } } },
+        _sum: { subtotalMinor: true },
+        _count: true,
+      }),
       this.prisma.orderItem.aggregate({ where: { vendorOrder: { vendorProfileId: vp, order: { ...NOT_TEST, payment: { status: { in: ['AUTHORIZED', 'SETTLING', 'SETTLED'] } } } } }, _sum: { quantity: true } }),
       // MDF-777 exclusion #3: same one-hop filter as adminOverview above.
-      this.prisma.vendorSettlement.aggregate({
+      this.prisma.vendorSettlement.groupBy({
+        by: ['currency'],
         where: { vendorProfileId: vp, status: 'POSTED', vendorOrder: { order: NOT_TEST } },
         _sum: { netMinor: true, commissionMinor: true, grossMinor: true },
       }),
@@ -262,13 +274,21 @@ export class AnalyticsService {
       this.prisma.product.count({ where: { vendorProfileId: vp, status: 'PUBLISHED' } }),
       this.prisma.vendorProfile.findUniqueOrThrow({ where: { id: vp }, select: { ratingAverage: true, ratingCount: true } }),
     ]);
+    // A count is currency-agnostic — summing it across currencies is not the
+    // blind-aggregation bug, same reasoning as adminOverview's paidOrders.
+    const paidOrders = paidRows.reduce((s, r) => s + r._count, 0);
+    const grossSalesByCurrency = paidRows.map((r) => ({ currency: r.currency, grossSalesMinor: n(r._sum.subtotalMinor), paidOrders: r._count }));
+    const settlementByCurrency = settlementRows.map((r) => ({
+      currency: r.currency,
+      netRevenueMinor: n(r._sum.netMinor),
+      commissionPaidMinor: n(r._sum.commissionMinor),
+      settledGrossMinor: n(r._sum.grossMinor),
+    }));
     return {
-      paidOrders: paidAgg._count,
-      grossSalesMinor: n(paidAgg._sum.subtotalMinor),
+      paidOrders,
+      grossSalesByCurrency,
       unitsSold: n(unitsAgg._sum.quantity),
-      netRevenueMinor: n(settlementAgg._sum.netMinor),
-      commissionPaidMinor: n(settlementAgg._sum.commissionMinor),
-      settledGrossMinor: n(settlementAgg._sum.grossMinor),
+      settlementByCurrency,
       pendingSettlements,
       publishedProducts,
       ratingAverage: profile.ratingAverage,
@@ -281,27 +301,45 @@ export class AnalyticsService {
     const d = this.clampDays(days);
     const since = this.windowStart(d);
     // Belize calendar day, same reasoning as adminSales above (BMPL-197).
-    const rows = await this.prisma.$queryRaw<Array<{ day: Date; orders: bigint; gross: bigint }>>`
-      SELECT date_trunc('day', vo."createdAt" - interval '6 hours') AS day, COUNT(DISTINCT vo.id)::bigint AS orders, COALESCE(SUM(vo."subtotalMinor"),0)::bigint AS gross
+    // MDF-1649: also grouped by vo.currency, same reasoning and shape as
+    // adminSales's byCurrency — a day's gross summed every currency as if it
+    // were the same unit.
+    const rows = await this.prisma.$queryRaw<Array<{ day: Date; currency: Currency; orders: bigint; gross: bigint }>>`
+      SELECT date_trunc('day', vo."createdAt" - interval '6 hours') AS day, vo.currency AS currency, COUNT(DISTINCT vo.id)::bigint AS orders, COALESCE(SUM(vo."subtotalMinor"),0)::bigint AS gross
       FROM vendor_orders vo
       JOIN orders o ON o.id = vo."orderId"
       JOIN payments p ON p."orderId" = o.id
       WHERE vo."vendorProfileId" = ${vp} AND p.status IN ${PAID} AND vo."createdAt" >= ${since} AND o."isTest" = false
-      GROUP BY day ORDER BY day`;
-    return { days: d, series: this.fillSeries(rows, d) };
+      GROUP BY day, vo.currency ORDER BY day`;
+    const byCurrencyRows = new Map<Currency, typeof rows>();
+    for (const r of rows) {
+      const list = byCurrencyRows.get(r.currency) ?? [];
+      list.push(r);
+      byCurrencyRows.set(r.currency, list);
+    }
+    // Same zero-filled BZD baseline as adminSales — a vendor with no sales at
+    // all in the window still sees today's flat BZD chart, not an empty list.
+    if (byCurrencyRows.size === 0) byCurrencyRows.set('BZD', []);
+    return {
+      days: d,
+      byCurrency: [...byCurrencyRows.entries()].map(([currency, currencyRows]) => ({ currency, series: this.fillSeries(currencyRows, d) })),
+    };
   }
 
   async vendorTopProducts(userId: string, limit = 10) {
     const vp = await this.ownership.vendorProfileId(userId);
-    const rows = await this.prisma.$queryRaw<Array<{ id: string; title: string; sold: bigint; revenue: bigint }>>`
-      SELECT oi."productId" AS id, MAX(oi."productTitle") AS title, SUM(oi.quantity)::bigint AS sold, SUM(oi."subtotalMinor")::bigint AS revenue
+    // MDF-1649: grouped by oi.currency too, same reasoning as adminTopProducts
+    // — a product sold in two currencies would otherwise have its revenue
+    // blended into one meaningless minor-unit total.
+    const rows = await this.prisma.$queryRaw<Array<{ id: string; title: string; currency: Currency; sold: bigint; revenue: bigint }>>`
+      SELECT oi."productId" AS id, MAX(oi."productTitle") AS title, oi.currency AS currency, SUM(oi.quantity)::bigint AS sold, SUM(oi."subtotalMinor")::bigint AS revenue
       FROM order_items oi
       JOIN vendor_orders vo ON vo.id = oi."vendorOrderId"
       JOIN orders o ON o.id = vo."orderId"
       JOIN payments p ON p."orderId" = o.id
       WHERE vo."vendorProfileId" = ${vp} AND oi."productId" IS NOT NULL AND p.status IN ${PAID} AND o."isTest" = false
-      GROUP BY oi."productId" ORDER BY sold DESC LIMIT ${limit}`;
-    return rows.map((r) => ({ productId: r.id, title: r.title, unitsSold: n(r.sold), revenueMinor: n(r.revenue) }));
+      GROUP BY oi."productId", oi.currency ORDER BY sold DESC LIMIT ${limit}`;
+    return rows.map((r) => ({ productId: r.id, title: r.title, currency: r.currency, unitsSold: n(r.sold), revenueMinor: n(r.revenue) }));
   }
 
   async vendorOrdersCsv(userId: string) {

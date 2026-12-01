@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from 'react';
 import { api, type ApiError } from '../../../lib/api';
-import { money } from '../../../lib/cart';
 import {
   Alert,
   Card,
@@ -14,13 +13,32 @@ import {
 
 /* --------------------------------------------------------------- types */
 
-interface Overview {
-  paidOrders: number;
+/**
+ * MDF-1649: these three payloads are now grouped by currency (same class
+ * #1127 fixed on the admin side) — the API always returns the full
+ * per-currency array; this page decides whether a vendor sees today's flat,
+ * single-figure KPIs (one currency, the overwhelmingly common case) or a
+ * per-currency breakdown (a second currency actually present). That split is
+ * a presentation choice, not something the API decides.
+ */
+interface CurrencyGrossSales {
+  currency: string;
   grossSalesMinor: number;
-  unitsSold: number;
+  paidOrders: number;
+}
+
+interface CurrencySettlement {
+  currency: string;
   netRevenueMinor: number;
   commissionPaidMinor: number;
   settledGrossMinor: number;
+}
+
+interface Overview {
+  paidOrders: number; // currency-agnostic count, all currencies combined
+  grossSalesByCurrency: CurrencyGrossSales[];
+  unitsSold: number; // also currency-agnostic
+  settlementByCurrency: CurrencySettlement[];
   pendingSettlements: number;
   publishedProducts: number;
   ratingAverage: number;
@@ -33,14 +51,20 @@ interface SalesPoint {
   grossMinor: number;
 }
 
+interface CurrencySales {
+  currency: string;
+  series: SalesPoint[];
+}
+
 interface SalesResponse {
   days: number;
-  series: SalesPoint[];
+  byCurrency: CurrencySales[];
 }
 
 interface TopProduct {
   productId: string;
   title: string;
+  currency: string;
   unitsSold: number;
   revenueMinor: number;
 }
@@ -56,6 +80,19 @@ function intFmt(n: number): string {
 function shortDate(iso: string): string {
   const d = new Date(`${iso}T00:00:00`);
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+/**
+ * HOUSE MONEY CONVENTION, no exceptions: `BZ$` for BZD, `US$` for USD, never
+ * a bare dollar sign and never a converted total — there is no exchange rate
+ * in this product. Independently written for this app (not imported from
+ * apps/admin's own lib/money.ts — separate Next apps, and MDF-1649 asks for
+ * no shared helper extracted across the admin and vendor surfaces).
+ */
+const CURRENCY_PREFIX: Record<string, string> = { BZD: 'BZ$', USD: 'US$' };
+function currencyMoney(minor: number, currency: string): string {
+  const prefix = CURRENCY_PREFIX[currency] ?? `${currency} `;
+  return `${prefix}${(minor / 100).toFixed(2)}`;
 }
 
 const RANGE_OPTIONS = [7, 30, 90] as const;
@@ -149,16 +186,43 @@ function KpiGrid({ o }: { o: Overview }) {
       : 'No ratings';
   const ratingHint = o.ratingCount > 0 ? `${intFmt(o.ratingCount)} review${o.ratingCount === 1 ? '' : 's'}` : 'Not rated yet';
 
-  return (
-    <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
-      <KpiCard label="Gross sales" value={money(o.grossSalesMinor)} hint="From paid orders" />
-      <KpiCard label="Net revenue" value={money(o.netRevenueMinor)} hint="After commission" />
-      <KpiCard label="Commission paid" value={money(o.commissionPaidMinor)} hint="Platform fees" />
+  const otherCards = (
+    <>
       <KpiCard label="Paid orders" value={intFmt(o.paidOrders)} hint="Orders you were paid for" />
       <KpiCard label="Units sold" value={intFmt(o.unitsSold)} hint="Items across paid orders" />
       <KpiCard label="Pending settlements" value={intFmt(o.pendingSettlements)} hint="Awaiting payout" />
       <KpiCard label="Published products" value={intFmt(o.publishedProducts)} hint="Live listings" />
       <KpiCard label="Rating" value={rating} hint={ratingHint} />
+    </>
+  );
+
+  // A vendor who has only ever dealt in one currency sees exactly today's
+  // flat KPI grid, just with the currency correctly named instead of a bare
+  // $. The breakdown below only appears once a second currency is actually
+  // present (MDF-1649) — a presentation choice; the API always returns the
+  // full per-currency arrays regardless.
+  const currencies = [...new Set([...o.grossSalesByCurrency.map((c) => c.currency), ...o.settlementByCurrency.map((c) => c.currency)])];
+  const moneyRows = currencies.length > 0 ? currencies : ['BZD'];
+  const multi = moneyRows.length > 1;
+
+  return (
+    <div className="space-y-4">
+      {moneyRows.map((currency) => {
+        const gross = o.grossSalesByCurrency.find((c) => c.currency === currency) ?? { grossSalesMinor: 0, paidOrders: 0 };
+        const settlement = o.settlementByCurrency.find((c) => c.currency === currency) ?? { netRevenueMinor: 0, commissionPaidMinor: 0 };
+        return (
+          <div key={currency} className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
+            {multi && (
+              <p className="col-span-full text-xs font-semibold uppercase tracking-wide text-[color:var(--bmpl-text-muted)]">{currency}</p>
+            )}
+            <KpiCard label="Gross sales" value={currencyMoney(gross.grossSalesMinor, currency)} hint="From paid orders" />
+            <KpiCard label="Net revenue" value={currencyMoney(settlement.netRevenueMinor, currency)} hint="After commission" />
+            <KpiCard label="Commission paid" value={currencyMoney(settlement.commissionPaidMinor, currency)} hint="Platform fees" />
+            {!multi && otherCards}
+          </div>
+        );
+      })}
+      {multi && <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">{otherCards}</div>}
     </div>
   );
 }
@@ -211,18 +275,26 @@ function SalesSection() {
     };
   }, [range]);
 
-  const series = data?.series ?? [];
-  const totalGross = series.reduce((s, p) => s + p.grossMinor, 0);
-  const totalOrders = series.reduce((s, p) => s + p.orders, 0);
+  // A vendor with sales in only one currency sees exactly today's single
+  // chart + summary line, currency correctly named. A second currency
+  // (MDF-1649) gets its own labeled chart below the first, rather than being
+  // blended into one meaningless total.
+  const byCurrency = data?.byCurrency ?? [];
+  const multi = byCurrency.length > 1;
+  const sole = byCurrency[0] ?? { currency: 'BZD', series: [] };
+  const soleTotalGross = sole.series.reduce((s, p) => s + p.grossMinor, 0);
+  const soleTotalOrders = sole.series.reduce((s, p) => s + p.orders, 0);
 
   return (
     <Card className="p-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold text-[color:var(--bmpl-text)]">Daily sales</h2>
-          <p className="text-xs text-[color:var(--bmpl-text-muted)]">
-            Gross sales per day{series.length > 0 ? ` — ${money(totalGross)} across ${intFmt(totalOrders)} order${totalOrders === 1 ? '' : 's'}` : ''}.
-          </p>
+          {!multi && (
+            <p className="text-xs text-[color:var(--bmpl-text-muted)]">
+              Gross sales per day{sole.series.length > 0 ? ` — ${currencyMoney(soleTotalGross, sole.currency)} across ${intFmt(soleTotalOrders)} order${soleTotalOrders === 1 ? '' : 's'}` : ''}.
+            </p>
+          )}
         </div>
         <div>
           <label htmlFor="range" className="sr-only">
@@ -236,22 +308,36 @@ function SalesSection() {
         </div>
       </div>
 
-      <div className="mt-5">
+      <div className="mt-5 space-y-6">
         {loading ? (
           <div className="flex h-48 items-center justify-center gap-2 text-sm text-[color:var(--bmpl-text-muted)]">
             <Spinner className="h-4 w-4" /> Loading…
           </div>
         ) : error ? (
           <Alert tone="error">{error}</Alert>
+        ) : multi ? (
+          byCurrency.map((c) => {
+            const totalGross = c.series.reduce((s, p) => s + p.grossMinor, 0);
+            const totalOrders = c.series.reduce((s, p) => s + p.orders, 0);
+            return (
+              <div key={c.currency}>
+                <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-[color:var(--bmpl-text-muted)]">
+                  {c.currency}
+                  {c.series.length > 0 ? ` — ${currencyMoney(totalGross, c.currency)} across ${intFmt(totalOrders)} order${totalOrders === 1 ? '' : 's'}` : ''}
+                </p>
+                <BarChart series={c.series} currency={c.currency} />
+              </div>
+            );
+          })
         ) : (
-          <BarChart series={series} />
+          <BarChart series={sole.series} currency={sole.currency} />
         )}
       </div>
     </Card>
   );
 }
 
-function BarChart({ series }: { series: SalesPoint[] }) {
+function BarChart({ series, currency }: { series: SalesPoint[]; currency: string }) {
   const max = series.reduce((m, p) => Math.max(m, p.grossMinor), 0);
 
   if (series.length === 0 || max === 0) {
@@ -274,7 +360,7 @@ function BarChart({ series }: { series: SalesPoint[] }) {
   return (
     <figure
       role="img"
-      aria-label={`Bar chart of daily gross sales over ${series.length} days. Peak day ${money(max)}.`}
+      aria-label={`Bar chart of daily gross sales over ${series.length} days. Peak day ${currencyMoney(max, currency)}.`}
       className="overflow-x-auto"
     >
       <div className="min-w-[320px]">
@@ -286,11 +372,11 @@ function BarChart({ series }: { series: SalesPoint[] }) {
                 <div
                   className="w-full rounded-t bg-belize-blue/85 transition group-hover:bg-belize-blue"
                   style={{ height: `${pct}%` }}
-                  title={`${shortDate(p.date)}: ${money(p.grossMinor)} · ${intFmt(p.orders)} order${p.orders === 1 ? '' : 's'}`}
+                  title={`${shortDate(p.date)}: ${currencyMoney(p.grossMinor, currency)} · ${intFmt(p.orders)} order${p.orders === 1 ? '' : 's'}`}
                 />
                 <div className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-1 hidden -translate-x-1/2 whitespace-nowrap rounded-bmpl-md bg-belize-navy px-2 py-1 text-[11px] font-medium text-white shadow-bmpl-md group-hover:block">
                   <span className="block font-semibold">{shortDate(p.date)}</span>
-                  {money(p.grossMinor)} · {intFmt(p.orders)} order{p.orders === 1 ? '' : 's'}
+                  {currencyMoney(p.grossMinor, currency)} · {intFmt(p.orders)} order{p.orders === 1 ? '' : 's'}
                 </div>
               </div>
             );
@@ -362,10 +448,10 @@ function TopProductsSection() {
             </thead>
             <tbody>
               {items.map((p) => (
-                <tr key={p.productId} className="border-t border-[color:var(--bmpl-border-soft)] hover:bg-[color:var(--bmpl-surface-muted)]">
+                <tr key={`${p.productId}-${p.currency}`} className="border-t border-[color:var(--bmpl-border-soft)] hover:bg-[color:var(--bmpl-surface-muted)]">
                   <td className="px-4 py-3 font-medium text-[color:var(--bmpl-text)]">{p.title}</td>
                   <td className="px-4 py-3 text-right text-[color:var(--bmpl-text-muted)]">{intFmt(p.unitsSold)}</td>
-                  <td className="px-4 py-3 text-right font-semibold text-[color:var(--bmpl-text)]">{money(p.revenueMinor)}</td>
+                  <td className="px-4 py-3 text-right font-semibold text-[color:var(--bmpl-text)]">{currencyMoney(p.revenueMinor, p.currency)}</td>
                 </tr>
               ))}
             </tbody>
