@@ -122,10 +122,19 @@ export class PropertyEnquiriesService {
     const e = await this.requireListerEnquiry(actor, enquiryId);
     await this.prisma.propertyEnquiry.update({ where: { id: enquiryId }, data: { status: e.status === 'CLOSED' ? e.status : 'RESPONDED', respondedAt: new Date() } });
     // Post the reply as a real message on the enquiry thread (authorizes the lister).
+    // MDF-1626: sendMessage's own notifyOthers is now the ONLY emit for this —
+    // it already recognizes a PROPERTY_ENQUIRY conversation and sends the exact
+    // enquiry-shaped notification (data.enquiryId, "Reply to your enquiry")
+    // this method used to also send by hand. Sending both was never two
+    // different notifications for two different things, it was the same
+    // "your enquiry got a reply" told twice, once in the thin generic shape
+    // and once in this richer one — removed, not merely deduplicated, since
+    // the generic path (any lister using the shared Messages dashboard
+    // instead of this dedicated endpoint) was the one left with ONLY the
+    // thin shape, and that asymmetry was the actual bug.
     const conv = await this.messaging.openPropertyEnquiry({ userId: actor.userId, status: actor.status }, enquiryId);
     await this.messaging.sendMessage({ userId: actor.userId, status: actor.status }, conv.id, { body: dto.message });
     await this.audit.record({ action: 'PROPERTY_ENQUIRY_UPDATED', actorId: actor.userId, newValue: { enquiryId, action: 'REPLY' } });
-    await this.notifications.createInApp({ userId: e.enquirerId, type: 'MARKETPLACE', category: 'PROPERTY', event: 'MESSAGE_RECEIVED', title: 'Reply to your enquiry', body: `You received a reply about "${e.listing.title}".`, data: { enquiryId } });
     return this.listerGetEnquiry(actor, enquiryId);
   }
 
