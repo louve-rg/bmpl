@@ -29,6 +29,7 @@ import {
   type SeekerProfile,
   type SeekerProfileInput,
   type SeekerChildKind,
+  type JobCategory,
   type SeekerResume,
 } from '../../../../lib/jobs';
 import { formatBytes } from '../../../../lib/messaging';
@@ -145,6 +146,7 @@ export default function JobSeekerProfilePage() {
           {profile && (
             <>
               <ResumeManager profile={profile} onChanged={load} />
+              <WorkCategoriesCard profile={profile} onChanged={load} />
               <SkillsCollection profile={profile} onChanged={load} />
               <ExperienceCollection profile={profile} onChanged={load} />
               <EducationCollection profile={profile} onChanged={load} />
@@ -442,6 +444,89 @@ async function addChild(
   } catch (e) {
     setError((e as ApiError).message ?? 'Could not add.');
   }
+}
+
+/* ---- kinds of work (self-declared) ---- */
+const SELF_DECLARED_WORK =
+  'The kinds of work you say you are willing to do. This is your own statement: BML does not check it, and it is not a qualification, licence or certificate.';
+
+function WorkCategoriesCard({ profile, onChanged }: { profile: SeekerProfile; onChanged: () => void }) {
+  const savedRefs = (profile.workCategories ?? []).map((w) => w.jobCategory);
+  const [options, setOptions] = useState<JobCategory[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string[]>(savedRefs.map((c) => c.id));
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    jobsApi
+      .categories()
+      .then((c) => live && setOptions(c))
+      .catch((e) => live && setLoadError((e as ApiError).message ?? 'Could not load the list of kinds of work.'));
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  // A category saved earlier may since have been hidden: keep it listed (and
+  // removable) so the saved set is never silently invisible to the person.
+  const listed = options ? [...options, ...savedRefs.filter((s) => !options.some((o) => o.id === s.id))] : [];
+
+  function toggleId(id: string) {
+    setMsg(null);
+    setSelected((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]));
+  }
+
+  async function save() {
+    setMsg(null);
+    setBusy(true);
+    try {
+      // Replace-the-set: always send the COMPLETE selection ([] clears it).
+      await jobsApi.setWorkCategories(selected);
+      setMsg({ kind: 'ok', text: selected.length ? 'Kinds of work saved.' : 'Kinds of work cleared.' });
+      onChanged();
+    } catch (e) {
+      const m = (e as ApiError).message;
+      setMsg({
+        kind: 'err',
+        text: /unknown or hidden/i.test(m ?? '')
+          ? 'One of the kinds of work you picked is no longer available. Reload the page, check your choices and save again. Nothing was changed.'
+          : (m ?? 'Could not save your kinds of work.'),
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <CollectionCard title="Kinds of work I'm willing to do" description={SELF_DECLARED_WORK}>
+      {msg && <Alert tone={msg.kind === 'ok' ? 'success' : 'error'}>{msg.text}</Alert>}
+      {loadError ? (
+        <Alert tone="error">{loadError}</Alert>
+      ) : !options ? (
+        <div className="flex items-center gap-2 text-sm text-[color:var(--bmpl-text-muted)]">
+          <Spinner className="h-4 w-4" /> Loading kinds of workâ€¦
+        </div>
+      ) : (
+        <>
+          {savedRefs.length === 0 && (
+            <p className="text-sm text-[color:var(--bmpl-text-muted-strong)]">
+              You haven&rsquo;t chosen any kinds of work yet. Pick the ones you are willing to do, then save.
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {listed.map((c) => (
+              <CheckChip key={c.id} label={c.name} checked={selected.includes(c.id)} onChange={() => toggleId(c.id)} />
+            ))}
+          </div>
+          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={save}>
+            {busy ? 'Savingâ€¦' : 'Save kinds of work'}
+          </Button>
+        </>
+      )}
+    </CollectionCard>
+  );
 }
 
 /* ---- skills ---- */

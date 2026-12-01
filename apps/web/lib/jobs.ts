@@ -175,6 +175,11 @@ export interface SeekerResume {
   downloadUrl: string;
 }
 
+/** One self-declared "kind of work I'm willing to do" row on GET /job-seeker/profile. */
+export interface SeekerWorkCategory {
+  jobCategory: JobCategory;
+}
+
 export interface SeekerProfile {
   preferredName: string;
   legalName: string | null;
@@ -198,6 +203,8 @@ export interface SeekerProfile {
   certifications: SeekerCertification[];
   languages: SeekerLanguage[];
   resumes: SeekerResume[];
+  /** Optional: absent from older responses and test fixtures. */
+  workCategories?: SeekerWorkCategory[];
 }
 
 /** Scalar body accepted by PUT /job-seeker/profile. */
@@ -596,6 +603,9 @@ export const jobsApi = {
   /* ---- job seeker ---- */
   getProfile: () => api.get<SeekerProfile>('/job-seeker/profile'),
   updateProfile: (body: SeekerProfileInput) => api.put<SeekerProfile>('/job-seeker/profile', body),
+  /** Replace-the-whole-set: the ids sent become the complete set; [] clears it. */
+  setWorkCategories: (categoryIds: string[]) =>
+    api.put<unknown>('/job-seeker/profile/work-categories', { categoryIds }),
   addChild: (kind: SeekerChildKind, body: unknown) => api.post(`/job-seeker/${kind}`, body),
   removeChild: (kind: SeekerChildKind, id: string) => api.del(`/job-seeker/${kind}/${id}`),
 
