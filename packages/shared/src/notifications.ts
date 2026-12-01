@@ -199,5 +199,9 @@ export const NOTIFICATION_EVENTS = [
   // assigned to a driver — distinct from the existing SHIPMENT_LEG_OFFERED
   // (that one is driver-facing, before anyone has taken the leg).
   'SHIPMENT_LEG_DRIVER_ASSIGNED',
+  // MDF-718: a terminal company's own MANAGER asked an admin to unlock a
+  // locked collection — routed through notifyAdmins('logistics.operate', ...)
+  // the same way SHIPMENT_EXCEPTION already reaches logistics.read.
+  'SHIPMENT_COLLECTION_UNLOCK_REQUESTED',
 ] as const;
 export type NotificationEvent = (typeof NOTIFICATION_EVENTS)[number];

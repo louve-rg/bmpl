@@ -4351,6 +4351,28 @@ export class ShipmentService {
   }
 
   /**
+   * TERM-12 / MDF-645 follow-up, and MDF-718 (TERM-UNLOCK-REQ): the one
+   * read both `unlockCollection` and `requestCollectionUnlock` below need —
+   * a shipment that exists, is not already closed out, and is actually
+   * locked. Extracted once both calls needed the identical four checks
+   * (apps/api `CLAUDE.md` §3: a second caller means extract, not copy) —
+   * MDF-718 added the second caller.
+   */
+  private async loadLockedShipmentOrThrow(id: string) {
+    const s = await this.prisma.shipment.findUnique({
+      where: { id },
+      select: { id: true, reference: true, collectedAt: true, cancelledAt: true, collectionVerificationStatus: true },
+    });
+    if (!s) throw new NotFoundException('Shipment not found.');
+    if (s.collectedAt) throw new BadRequestException('That shipment has already been collected.');
+    if (s.cancelledAt) throw new BadRequestException('That shipment was cancelled.');
+    if (s.collectionVerificationStatus !== 'FAILED') {
+      throw new BadRequestException('This collection code is not locked, so there is nothing to unlock.');
+    }
+    return s;
+  }
+
+  /**
    * TERM-12 / MDF-645 follow-up: the way back out of a locked collection
    * code. Without this, five wrong guesses bricked a parcel at the counter
    * permanently — `verifyCollectionPinOrThrow`'s own error message promises
@@ -4364,18 +4386,15 @@ export class ShipmentService {
    * Conditional update, not an update by id: two operators looking at the
    * same locked shipment, exactly one unlock may land — same shape
    * `resolveException`'s own claim does.
+   *
+   * Still admin-only (`ShippingController.unlockCollection`,
+   * `logistics.operate`) — MDF-718 adds a terminal-facing REQUEST for this,
+   * below, and deliberately does not touch who may perform the unlock
+   * itself. The owner's own reading to avoid: a MANAGER requesting is not a
+   * MANAGER unlocking.
    */
   async unlockCollection(id: string, note: string, actor: { userId: string }) {
-    const s = await this.prisma.shipment.findUnique({
-      where: { id },
-      select: { id: true, reference: true, collectedAt: true, cancelledAt: true, collectionVerificationStatus: true },
-    });
-    if (!s) throw new NotFoundException('Shipment not found.');
-    if (s.collectedAt) throw new BadRequestException('That shipment has already been collected.');
-    if (s.cancelledAt) throw new BadRequestException('That shipment was cancelled.');
-    if (s.collectionVerificationStatus !== 'FAILED') {
-      throw new BadRequestException('This collection code is not locked, so there is nothing to unlock.');
-    }
+    const s = await this.loadLockedShipmentOrThrow(id);
     const claimed = await this.prisma.shipment.updateMany({
       where: { id: s.id, collectionVerificationStatus: 'FAILED' },
       data: { collectionPinAttempts: 0, collectionVerificationStatus: 'PENDING' },
@@ -4392,6 +4411,70 @@ export class ShipmentService {
       newValue: { shipmentId: s.id, reference: s.reference, kind: 'collection', collectionPinAttemptsReset: true },
     });
     return { shipmentId: s.id, reference: s.reference, collectionVerificationStatus: 'PENDING' as const };
+  }
+
+  /**
+   * MDF-718 (TERM-UNLOCK-REQ): the gap the card names — a locked collection
+   * could only ever be unlocked by an admin holding `logistics.operate`,
+   * and a terminal company's own staff had no way to ask for that except
+   * out of band (a phone call, an email, nothing this system can see).
+   *
+   * This is a REQUEST, not the unlock itself: it changes nothing about
+   * `collectionVerificationStatus`/`collectionPinAttempts` — only
+   * `unlockCollection` above does that, and still only for a
+   * `logistics.operate` admin. Keeping the two separate is the owner's own
+   * explicit line: a MANAGER-INITIATED request is the gap; a MANAGER
+   * PERFORMING the unlock is the one reading of this card the owner ruled
+   * out. Reuses `loadLockedShipmentOrThrow` so a MANAGER sees the identical,
+   * already-proven refusals (not found / already collected / cancelled /
+   * not actually locked) `unlockCollection` gives an admin — one check, not
+   * two drifting copies of it.
+   *
+   * Authorization is layered the same way every other terminal write is
+   * (`TerminalShipmentsController.collect`'s own precedent): the controller
+   * proves the caller is an ACTIVE MANAGER (`assertActiveMemberRole`, the
+   * one mechanism TERM-ROLE/MDF-698 already built for a MANAGER-only
+   * terminal capability — not a new permission, not a widened one, exactly
+   * per the owner's instruction) AND holds a location grant for the
+   * specific hub this shipment is actually waiting at
+   * (`shipmentHubForLocationCheck` + `assertStaffLocationAccess`) — a
+   * manager at one company's San Pedro counter must not be able to request
+   * an unlock for a shipment sitting at a different counter, company or
+   * hub.
+   *
+   * Audited as its own action (`SHIPMENT_COLLECTION_UNLOCK_REQUESTED`) —
+   * not reused from `unlockCollection`'s `SHIPMENT_LEG_EXCEPTION_RESOLVED`,
+   * because this does not resolve anything; "who asked and why" must stay
+   * distinguishable from "who actually unlocked it and why", or an audit
+   * query could never again tell a request from the grant it led to. Then
+   * routed through `NotificationsService.notifyAdmins`, the exact admin-
+   * alert path `flagException` already uses to reach every holder of a
+   * permission — here, `logistics.operate`, the same tier that can act on
+   * the request, not the wider `logistics.read` `flagException` notifies.
+   * `notifyAdmins` always stamps `category: 'ADMIN_ALERT'`
+   * (`NotificationsService.notifyAdmins`), already one of
+   * `NEVER_SUPPRESSED_CATEGORIES` — a deliberate choice, not an oversight:
+   * an operational escalation on a held shipment is exactly the kind of
+   * thing a preference must not be able to silence, the same reasoning that
+   * put `ADMIN_ALERT` in that set for #1131. No further change there.
+   */
+  async requestCollectionUnlock(id: string, note: string, actor: { userId: string; terminalCompanyId: string }) {
+    const s = await this.loadLockedShipmentOrThrow(id);
+    await this.audit.record({
+      action: 'SHIPMENT_COLLECTION_UNLOCK_REQUESTED',
+      actorId: actor.userId,
+      reason: note,
+      newValue: { shipmentId: s.id, reference: s.reference, kind: 'collection', terminalCompanyId: actor.terminalCompanyId },
+    });
+    await this.notifications.notifyAdmins('logistics.operate', {
+      type: 'SECURITY',
+      category: 'ADMIN_ALERT',
+      event: 'SHIPMENT_COLLECTION_UNLOCK_REQUESTED',
+      title: `Collection unlock requested for ${s.reference}`,
+      body: note,
+      data: { shipmentId: s.id, reference: s.reference },
+    });
+    return { shipmentId: s.id, reference: s.reference, requested: true as const };
   }
 
   /**

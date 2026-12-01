@@ -634,6 +634,19 @@ export const unlockShipmentCollectionSchema = z.object({
 export type UnlockShipmentCollectionInput = z.infer<typeof unlockShipmentCollectionSchema>;
 
 /**
+ * MDF-718 (TERM-UNLOCK-REQ): the terminal-facing REQUEST counterpart to
+ * `unlockShipmentCollectionSchema` above — same shape, because the one
+ * thing a MANAGER must state is identical to what an admin must state
+ * (why), not because the two actions are the same action. Kept as its own
+ * schema, not a reuse of `unlockShipmentCollectionSchema`, so the two can
+ * diverge later without one silently constraining the other.
+ */
+export const requestCollectionUnlockSchema = z.object({
+  note: z.string().trim().min(4, 'Say why this unlock is being requested.').max(500),
+});
+export type RequestCollectionUnlockInput = z.infer<typeof requestCollectionUnlockSchema>;
+
+/**
  * EDW-P2 (MDF-1173): the "lead with the code" lookup — a terminal clerk has
  * a courier standing at the counter holding a code and nothing else (no
  * reference, no shipment id). Same shape check as `legHandoffSchema`'s own
