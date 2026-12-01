@@ -4,21 +4,34 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, type ApiError } from '../../../lib/api';
 import { Alert, Badge, Card, EmptyState, PageHeader, Select, Spinner } from '../../../components/ui';
 import { adminCrumbs } from '../../../lib/admin-nav';
-// Analytics payloads carry no currency; the API sums Payment/VendorOrder minor units unfiltered by currency. BZD-only by the data that exists (no writer creates USD); see PR.
-import { bzd as money } from '../../../lib/money';
+import { money } from '../../../lib/money';
 
 /* --------------------------------------------------------------- types */
 
-interface Overview {
+// Every money figure is grouped by currency rather than assumed BZD (see PR).
+// With real data that is exactly one BZD entry — a count (paidOrders,
+// totalOrders, unitsSold) is not money, so those stay single totals.
+interface GmvByCurrency {
+  currency: string;
   gmvMinor: number;
   paidOrders: number;
-  totalOrders: number;
-  cancelledOrders: number;
   aovMinor: number;
-  unitsSold: number;
+}
+
+interface SettlementByCurrency {
+  currency: string;
   platformRevenueMinor: number;
   vendorNetMinor: number;
   settledGrossMinor: number;
+}
+
+interface Overview {
+  gmvByCurrency: GmvByCurrency[];
+  paidOrders: number;
+  totalOrders: number;
+  cancelledOrders: number;
+  unitsSold: number;
+  settlementByCurrency: SettlementByCurrency[];
   approvedVendors: number;
   approvedDrivers: number;
   totalCustomers: number;
@@ -33,14 +46,20 @@ interface SalesPoint {
   grossMinor: number;
 }
 
+interface SalesSeriesByCurrency {
+  currency: string;
+  series: SalesPoint[];
+}
+
 interface SalesResponse {
   days: number;
-  series: SalesPoint[];
+  byCurrency: SalesSeriesByCurrency[];
 }
 
 interface TopProduct {
   productId: string;
   title: string;
+  currency: string;
   unitsSold: number;
   revenueMinor: number;
 }
@@ -48,6 +67,7 @@ interface TopProduct {
 interface TopVendor {
   vendorProfileId: string;
   businessName: string;
+  currency: string;
   orders: number;
   revenueMinor: number;
 }
@@ -157,11 +177,16 @@ export default function AnalyticsPage() {
 /* ------------------------------------------------------------- KPI cards */
 
 function KpiGrid({ o }: { o: Overview }) {
+  // One tile per currency the API actually returns — with real data that is
+  // exactly one BZD entry, so this renders the same single GMV/platform-
+  // revenue/avg-order-value tiles as before, in the same order. A second
+  // currency (none exists today) would add its own extra tiles rather than
+  // being blended into or replacing the first.
   const cards: Array<{ label: string; value: string; sub?: string }> = [
-    { label: 'GMV', value: money(o.gmvMinor), sub: `${int(o.totalOrders)} orders total` },
-    { label: 'Platform revenue', value: money(o.platformRevenueMinor) },
+    ...o.gmvByCurrency.map((g) => ({ label: 'GMV', value: money(g.gmvMinor, g.currency), sub: `${int(o.totalOrders)} orders total` })),
+    ...o.settlementByCurrency.map((s) => ({ label: 'Platform revenue', value: money(s.platformRevenueMinor, s.currency) })),
     { label: 'Paid orders', value: int(o.paidOrders), sub: o.cancelledOrders ? `${int(o.cancelledOrders)} cancelled` : undefined },
-    { label: 'Avg order value', value: money(o.aovMinor) },
+    ...o.gmvByCurrency.map((g) => ({ label: 'Avg order value', value: money(g.aovMinor, g.currency) })),
     { label: 'Units sold', value: int(o.unitsSold) },
     { label: 'Approved vendors', value: int(o.approvedVendors) },
     { label: 'Approved drivers', value: int(o.approvedDrivers) },
@@ -177,8 +202,8 @@ function KpiGrid({ o }: { o: Overview }) {
   return (
     <section aria-label="Key metrics">
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
-        {cards.map((c) => (
-          <Card key={c.label} className="p-4">
+        {cards.map((c, i) => (
+          <Card key={`${c.label}-${i}`} className="p-4">
             <p className="text-xs font-semibold uppercase tracking-wide text-[color:var(--bmpl-text-muted)]">{c.label}</p>
             <p className="mt-1.5 text-2xl font-bold text-[color:var(--bmpl-text)]">{c.value}</p>
             {c.sub && <p className="mt-1 text-xs text-[color:var(--bmpl-text-faint)]">{c.sub}</p>}
@@ -234,28 +259,45 @@ function SalesSection() {
         </div>
       </div>
 
-      <Card className="p-5">
-        {state === 'loading' ? (
+      {state === 'loading' ? (
+        <Card className="p-5">
           <div className="flex h-56 items-center justify-center gap-2 text-sm text-[color:var(--bmpl-text-muted)]">
             <Spinner className="h-4 w-4" /> Loading sales…
           </div>
-        ) : state === 'forbidden' ? (
+        </Card>
+      ) : state === 'forbidden' ? (
+        <Card className="p-5">
           <Alert tone="warning">
             You don&apos;t have the <code>analytics.read</code> permission.
           </Alert>
-        ) : state === 'error' || !data ? (
+        </Card>
+      ) : state === 'error' || !data ? (
+        <Card className="p-5">
           <Alert tone="error">Could not load sales data.</Alert>
-        ) : data.series.length === 0 ? (
+        </Card>
+      ) : data.byCurrency.length === 0 ? (
+        <Card className="p-5">
           <EmptyState title="No sales data" description="There is no order activity for this period yet." />
-        ) : (
-          <BarChart series={data.series} />
-        )}
-      </Card>
+        </Card>
+      ) : (
+        // One chart per currency the API returns — with real data that is
+        // exactly one BZD entry, so this renders the same single chart as
+        // before. A currency label only appears when there is more than one,
+        // so the single-currency screen is unchanged.
+        data.byCurrency.map((c) => (
+          <Card key={c.currency} className="p-5 mb-4 last:mb-0">
+            {data.byCurrency.length > 1 && (
+              <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-[color:var(--bmpl-text-muted)]">{c.currency}</p>
+            )}
+            <BarChart series={c.series} currency={c.currency} />
+          </Card>
+        ))
+      )}
     </section>
   );
 }
 
-function BarChart({ series }: { series: SalesPoint[] }) {
+function BarChart({ series, currency }: { series: SalesPoint[]; currency: string }) {
   const [hover, setHover] = useState<number | null>(null);
 
   const maxGross = useMemo(() => Math.max(...series.map((p) => p.grossMinor), 0), [series]);
@@ -273,13 +315,13 @@ function BarChart({ series }: { series: SalesPoint[] }) {
     allZero || !first || !last
       ? `No sales in this period across ${series.length} days.`
       : `Daily gross sales from ${fmtDay(first.date)} to ${fmtDay(last.date)}. ` +
-        `Total ${money(totalGross)} across ${int(totalOrders)} orders. Peak day ${money(maxGross)}.`;
+        `Total ${money(totalGross, currency)} across ${int(totalOrders)} orders. Peak day ${money(maxGross, currency)}.`;
 
   return (
     <div>
       <div className="mb-4 flex flex-wrap items-center gap-x-6 gap-y-1 text-xs text-[color:var(--bmpl-text-muted)]">
         <span>
-          Total gross <span className="font-semibold text-[color:var(--bmpl-text)]">{money(totalGross)}</span>
+          Total gross <span className="font-semibold text-[color:var(--bmpl-text)]">{money(totalGross, currency)}</span>
         </span>
         <span>
           Orders <span className="font-semibold text-[color:var(--bmpl-text)]">{int(totalOrders)}</span>
@@ -313,7 +355,7 @@ function BarChart({ series }: { series: SalesPoint[] }) {
                   {active && (
                     <div className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-1 -translate-x-1/2 whitespace-nowrap rounded-bmpl-md bg-belize-navy px-2.5 py-1.5 text-xs text-white shadow-bmpl-md">
                       <div className="font-semibold">{fmtDay(p.date)}</div>
-                      <div>{money(p.grossMinor)}</div>
+                      <div>{money(p.grossMinor, currency)}</div>
                       <div className="text-blue-100/80">
                         {int(p.orders)} order{p.orders === 1 ? '' : 's'}
                       </div>
@@ -398,7 +440,7 @@ function TopProductsTable({ rows }: { rows: TopProduct[] }) {
                   <tr key={r.productId} className="border-t border-slate-100 hover:bg-slate-50">
                     <td className="px-4 py-3 font-medium text-belize-navy">{r.title}</td>
                     <td className="px-4 py-3 text-right text-slate-600">{int(r.unitsSold)}</td>
-                    <td className="px-4 py-3 text-right font-semibold text-belize-navy">{money(r.revenueMinor)}</td>
+                    <td className="px-4 py-3 text-right font-semibold text-belize-navy">{money(r.revenueMinor, r.currency)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -437,7 +479,7 @@ function TopVendorsTable({ rows }: { rows: TopVendor[] }) {
                   <tr key={r.vendorProfileId} className="border-t border-slate-100 hover:bg-slate-50">
                     <td className="px-4 py-3 font-medium text-belize-navy">{r.businessName}</td>
                     <td className="px-4 py-3 text-right text-slate-600">{int(r.orders)}</td>
-                    <td className="px-4 py-3 text-right font-semibold text-belize-navy">{money(r.revenueMinor)}</td>
+                    <td className="px-4 py-3 text-right font-semibold text-belize-navy">{money(r.revenueMinor, r.currency)}</td>
                   </tr>
                 ))}
               </tbody>

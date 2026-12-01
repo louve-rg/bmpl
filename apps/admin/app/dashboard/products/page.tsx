@@ -7,8 +7,7 @@ import { loadErrorMessage } from '../../../lib/load-error';
 import { StatusBadge } from '../../../components/StatusBadge';
 import { Alert, PageHeader, Spinner } from '../../../components/ui';
 import { adminCrumbs } from '../../../lib/admin-nav';
-// The /admin/products list payload carries no currency (Product.currency exists but is not selected); BZD-only by the data that exists. See PR.
-import { bzd as money } from '../../../lib/money';
+import { money } from '../../../lib/money';
 
 interface ProductRow {
   id: string;
@@ -16,6 +15,7 @@ interface ProductRow {
   sku: string;
   status: string;
   priceMinor: number;
+  currency: string;
   featured: boolean;
   category: string;
   vendor: string;
@@ -94,7 +94,7 @@ export default function AdminProductsPage() {
                     <p className="text-xs text-slate-500">{p.sku} · {p.category}</p>
                   </td>
                   <td className="px-4 py-3 text-sm text-slate-600">{p.vendor}</td>
-                  <td className="px-4 py-3 text-sm text-slate-600">{money(p.priceMinor)}</td>
+                  <td className="px-4 py-3 text-sm text-slate-600">{money(p.priceMinor, p.currency)}</td>
                   <td className="px-4 py-3"><StatusBadge status={p.status} /></td>
                   <td className="px-4 py-3 text-right">
                     <Link href={`/dashboard/products/${p.id}`} className="font-semibold text-belize-blue hover:underline">

@@ -8,24 +8,25 @@ import AnalyticsPage from './page';
 
 /**
  * Characterization ("oracle") test: pins the EXACT money strings the analytics
- * screen prints today (bare "$12.34", via lib/money.ts money()). Nothing here
- * is a statement of what the output SHOULD be -- it records what it IS, so a
- * later change to the shared formatter can be reviewed output by output.
+ * screen prints today (via lib/money.ts money()). Nothing here is a statement
+ * of what the output SHOULD be -- it records what it IS, so a later change to
+ * the shared formatter can be reviewed output by output.
  *
- * The analytics API responses carry NO currency field at all, so there is no
- * USD fixture; every amount is printed as a bare dollar figure.
+ * MDF-1626-follow-up (ADMIN-ANALYTICS-SETTLEMENTS-CURRENCY-BLIND-AGGREGATION):
+ * the API now groups every money figure by currency instead of assuming BZD.
+ * With real data that is exactly one BZD entry, so the rendered output below
+ * is UNCHANGED from before this fix — same labels, same "BZ$" values, same
+ * card count. A second test further down adds a USD entry alongside the BZD
+ * one and proves it renders as its own tile/row, never blended into BZD.
  */
 
 const OVERVIEW = {
-  gmvMinor: 123456, // -> $1234.56
+  gmvByCurrency: [{ currency: 'BZD', gmvMinor: 123456, paidOrders: 7, aovMinor: 5 }], // -> $1234.56 / $0.05
   paidOrders: 7,
   totalOrders: 9,
   cancelledOrders: 1,
-  aovMinor: 5, // -> $0.05
   unitsSold: 40,
-  platformRevenueMinor: 250000, // -> $2500.00
-  vendorNetMinor: 111111, // not rendered
-  settledGrossMinor: 222222, // not rendered
+  settlementByCurrency: [{ currency: 'BZD', platformRevenueMinor: 250000, vendorNetMinor: 111111, settledGrossMinor: 222222 }], // -> $2500.00; vendorNet/settledGross not rendered
   approvedVendors: 3,
   approvedDrivers: 2,
   totalCustomers: 11,
@@ -36,22 +37,27 @@ const OVERVIEW = {
 
 const SALES = {
   days: 30,
-  series: [
-    { date: '2026-11-01', orders: 3, grossMinor: 123456 },
-    { date: '2026-11-02', orders: 0, grossMinor: 0 },
-    { date: '2026-11-03', orders: 1, grossMinor: 5 },
+  byCurrency: [
+    {
+      currency: 'BZD',
+      series: [
+        { date: '2026-11-01', orders: 3, grossMinor: 123456 },
+        { date: '2026-11-02', orders: 0, grossMinor: 0 },
+        { date: '2026-11-03', orders: 1, grossMinor: 5 },
+      ],
+    },
   ],
 };
 // total gross = 123461 -> $1234.61 ; peak = 123456 -> $1234.56
 
 const TOP_PRODUCTS = [
-  { productId: 'p1', title: 'Conch Fritters', unitsSold: 4, revenueMinor: 777700 }, // BZ$7777.00
-  { productId: 'p2', title: 'Free Sample', unitsSold: 1, revenueMinor: 0 }, // BZ$0.00
+  { productId: 'p1', title: 'Conch Fritters', currency: 'BZD', unitsSold: 4, revenueMinor: 777700 }, // BZ$7777.00
+  { productId: 'p2', title: 'Free Sample', currency: 'BZD', unitsSold: 1, revenueMinor: 0 }, // BZ$0.00
 ];
 
 const TOP_VENDORS = [
-  { vendorProfileId: 'v1', businessName: 'Ambergris Grill', orders: 5, revenueMinor: 654321 }, // BZ$6543.21
-  { vendorProfileId: 'v2', businessName: 'Tiny Stall', orders: 1, revenueMinor: 9 }, // BZ$0.09
+  { vendorProfileId: 'v1', businessName: 'Ambergris Grill', currency: 'BZD', orders: 5, revenueMinor: 654321 }, // BZ$6543.21
+  { vendorProfileId: 'v2', businessName: 'Tiny Stall', currency: 'BZD', orders: 1, revenueMinor: 9 }, // BZ$0.09
 ];
 
 let root: Root | null = null;
@@ -158,7 +164,7 @@ describe('analytics page money output today (bare "$")', () => {
   });
 
   it('all-zero sales period still prints "$0.00" as Total gross, and the aria-label has no money', async () => {
-    stubFetch({ days: 30, series: [{ date: '2026-11-01', orders: 0, grossMinor: 0 }, { date: '2026-11-02', orders: 0, grossMinor: 0 }] });
+    stubFetch({ days: 30, byCurrency: [{ currency: 'BZD', series: [{ date: '2026-11-01', orders: 0, grossMinor: 0 }, { date: '2026-11-02', orders: 0, grossMinor: 0 }] }] });
     await mount();
     const totalGross = Array.from(document.body.querySelectorAll('span')).find((s) => s.textContent?.startsWith('Total gross'));
     expect(totalGross?.textContent).toBe('Total gross BZ$0.00');
@@ -180,6 +186,74 @@ describe('analytics page money output today (bare "$")', () => {
     expect(sectionRows('Top vendors')).toEqual([
       ['Ambergris Grill', '5', 'BZ$6543.21'],
       ['Tiny Stall', '1', 'BZ$0.09'],
+    ]);
+  });
+});
+
+describe('a USD entry renders as its own tile/row, never blended into BZD', () => {
+  const OVERVIEW_USD = {
+    ...OVERVIEW,
+    gmvByCurrency: [...OVERVIEW.gmvByCurrency, { currency: 'USD', gmvMinor: 50000, paidOrders: 2, aovMinor: 25000 }],
+    settlementByCurrency: [...OVERVIEW.settlementByCurrency, { currency: 'USD', platformRevenueMinor: 1000, vendorNetMinor: 0, settledGrossMinor: 0 }],
+  };
+  const SALES_USD = {
+    days: 30,
+    byCurrency: [...SALES.byCurrency, { currency: 'USD', series: [{ date: '2026-11-01', orders: 1, grossMinor: 50000 }] }],
+  };
+  const TOP_PRODUCTS_USD = [...TOP_PRODUCTS, { productId: 'p3', title: 'Lobster Plate', currency: 'USD', unitsSold: 1, revenueMinor: 50000 }];
+  const TOP_VENDORS_USD = [...TOP_VENDORS, { vendorProfileId: 'v3', businessName: 'Reef Dive Shop', currency: 'USD', orders: 1, revenueMinor: 50000 }];
+
+  function stubFetchUsd() {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/admin/analytics/overview')) return jsonResponse(200, OVERVIEW_USD);
+        if (url.includes('/api/admin/analytics/top-products')) return jsonResponse(200, TOP_PRODUCTS_USD);
+        if (url.includes('/api/admin/analytics/top-vendors')) return jsonResponse(200, TOP_VENDORS_USD);
+        if (url.includes('/api/admin/analytics/sales')) return jsonResponse(200, SALES_USD);
+        return jsonResponse(404, { message: 'not mocked: ' + url });
+      }),
+    );
+  }
+
+  it('KPI cards: BZD tiles unchanged, a second US$ tile appears for GMV/platform revenue/avg order value', async () => {
+    stubFetchUsd();
+    await mount();
+    const gmvValues = Array.from(document.body.querySelectorAll('p'))
+      .filter((p) => p.textContent === 'GMV')
+      .map((p) => p.nextElementSibling?.textContent);
+    expect(gmvValues).toEqual(['BZ$1234.56', 'US$500.00']);
+    const platformValues = Array.from(document.body.querySelectorAll('p'))
+      .filter((p) => p.textContent === 'Platform revenue')
+      .map((p) => p.nextElementSibling?.textContent);
+    expect(platformValues).toEqual(['BZ$2500.00', 'US$10.00']);
+    const aovValues = Array.from(document.body.querySelectorAll('p'))
+      .filter((p) => p.textContent === 'Avg order value')
+      .map((p) => p.nextElementSibling?.textContent);
+    expect(aovValues).toEqual(['BZ$0.05', 'US$250.00']);
+  });
+
+  it('sales chart: a separate US$ chart appears, labelled with its currency, BZD chart unaffected', async () => {
+    stubFetchUsd();
+    await mount();
+    const totals = Array.from(document.body.querySelectorAll('span')).filter((s) => s.textContent?.startsWith('Total gross'));
+    expect(totals.map((s) => s.textContent)).toEqual(['Total gross BZ$1234.61', 'Total gross US$500.00']);
+    expect(document.body.textContent).toContain('USD');
+  });
+
+  it('Top products/vendors: a USD row appears alongside the BZD rows, each priced in its own currency', async () => {
+    stubFetchUsd();
+    await mount();
+    expect(sectionRows('Top products')).toEqual([
+      ['Conch Fritters', '4', 'BZ$7777.00'],
+      ['Free Sample', '1', 'BZ$0.00'],
+      ['Lobster Plate', '1', 'US$500.00'],
+    ]);
+    expect(sectionRows('Top vendors')).toEqual([
+      ['Ambergris Grill', '5', 'BZ$6543.21'],
+      ['Tiny Stall', '1', 'BZ$0.09'],
+      ['Reef Dive Shop', '1', 'US$500.00'],
     ]);
   });
 });
