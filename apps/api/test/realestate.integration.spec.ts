@@ -182,6 +182,53 @@ describe('seeker: save / enquiry / viewing + guest denial', () => {
   });
 });
 
+describe('MDF-1626: a lister reply gets the same notification shape through either path', () => {
+  type NotificationRow = { event: string; category: string; title: string; data: Record<string, unknown> | null };
+
+  async function freshEnquiry() {
+    const owner = await makeOwner();
+    const { id: listingId } = await publishListing(owner, { title: `Reply-Shape Villa ${uniq()}` });
+    const seeker = await register(`mdf1626_${uniq()}@ex.bz`);
+    const enq = await post(seeker.cookies, 'property-seeker/enquiries', { listingId, type: 'GENERAL', message: 'Still available?' });
+    expect(enq.status).toBe(201);
+    return { owner, seeker, enqId: enq.body.id as string, listingId };
+  }
+  async function messageReceivedRows(cookies: string[]): Promise<NotificationRow[]> {
+    const res = await get(cookies, 'notifications?category=PROPERTY');
+    return res.body.items.filter((n: NotificationRow) => n.event === 'MESSAGE_RECEIVED');
+  }
+
+  it('the dedicated reply endpoint sends exactly one notification, carrying enquiryId — not the old generic+specific pair', async () => {
+    const { owner, seeker, enqId } = await freshEnquiry();
+    expect((await post(owner.cookies, `property-owner/enquiries/${enqId}/reply`, { message: 'Yes, still on the market.' })).status).toBe(201);
+    const rows = await messageReceivedRows(seeker.cookies);
+    expect(rows).toHaveLength(1);
+    const [row] = rows;
+    expect(row).toMatchObject({ category: 'PROPERTY', title: 'Reply to your enquiry', data: { enquiryId: enqId } });
+    // The field the old generic emit carried (conversationId) is deliberately
+    // absent here — notificationHref checks it before enquiryId, so adding it
+    // back would silently redirect this notification's click target away
+    // from the enquiry page (packages/shared/src/notification-links.ts:76).
+    expect(row!.data).not.toHaveProperty('conversationId');
+  });
+
+  it('a lister replying through the generic conversations API — bypassing the dedicated endpoint entirely — gets the SAME shape', async () => {
+    const { owner, seeker, enqId } = await freshEnquiry();
+    // No call to property-owner/enquiries/:id/reply anywhere in this test —
+    // this is the other of the two paths MDF-1626 names: the shared Messages
+    // dashboard (apps/web/app/dashboard/messages/page.tsx) posts here directly
+    // on whatever conversation is open, with no idea it is a property enquiry.
+    const list = await get(owner.cookies, 'conversations');
+    const conv = list.body.find((c: { contextType: string; id: string }) => c.contextType === 'PROPERTY_ENQUIRY');
+    expect(conv).toBeTruthy(); // the enquiry's own creation already seeded the owner as a participant
+    expect((await post(owner.cookies, `conversations/${conv.id}/messages`, { body: 'Replying from the generic inbox.' })).status).toBe(201);
+    const rows = await messageReceivedRows(seeker.cookies);
+    expect(rows).toHaveLength(1);
+    const [row] = rows;
+    expect(row).toMatchObject({ category: 'PROPERTY', title: 'Reply to your enquiry', data: { enquiryId: enqId } });
+  });
+});
+
 describe('seeker: viewing request date guard', () => {
   it('refuses a viewing request for a date already in the past, attached to the requestedDate field', async () => {
     const owner = await makeOwner();

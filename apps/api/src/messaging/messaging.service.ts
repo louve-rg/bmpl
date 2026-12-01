@@ -39,6 +39,7 @@ interface ContextParties {
   // Real Estate (M25) — lister↔enquirer thread parties.
   listerUserId?: string | null;
   enquirerUserId?: string | null;
+  listingTitle?: string | null;
   label: string;
   orderNumber?: string | null;
 }
@@ -165,7 +166,12 @@ export class MessagingService {
       if (!enq) throw new NotFoundException('Inquiry not found.');
       // The lister is the assigned agent when present, otherwise the owner.
       const listerUserId = enq.listing.agentProfile?.userId ?? enq.listing.ownerProfile.userId;
-      return { enquirerUserId: enq.enquirerId, listerUserId, label: `Inquiry · ${enq.listing.title}` };
+      // listingTitle is its own field, not parsed back out of `label`
+      // ("Inquiry · {title}") — MDF-1626 needs the bare title for the
+      // enquiry-reply notification body, and parsing a display string back
+      // into data is the kind of thing that breaks the next time the label
+      // format changes for an unrelated reason.
+      return { enquirerUserId: enq.enquirerId, listerUserId, label: `Inquiry · ${enq.listing.title}`, listingTitle: enq.listing.title };
     }
     // SUPPORT_CASE / ORDER — parties are recorded as participants directly.
     return { label: 'Support' };
@@ -825,15 +831,47 @@ export class MessagingService {
     });
   }
 
-  private async notifyOthers(ctx: { conv: ConversationRow }, senderId: string, kind: 'message' | 'attachment') {
+  /**
+   * MDF-1626: a PROPERTY_ENQUIRY message gets the enquiry-specific shape here,
+   * the ONE place every message in such a thread passes through — whether sent
+   * via the dedicated `PropertyEnquiriesService.replyEnquiry` or directly
+   * through this generic conversation API (e.g. the shared Messages dashboard,
+   * which treats every conversation the same way). Before this, only the
+   * dedicated path's own second, explicit notification carried `enquiryId`; a
+   * reply sent the other way carried only `conversationId` and read as a
+   * plain "New message" — on mobile, `mobileTarget` has no mapping for the
+   * generic messages link at all, so that notification was not even tappable,
+   * and `unreadForInquiry` (apps/mobile/lib/notifications.ts), which matches
+   * on `data.enquiryId`, never saw it either.
+   *
+   * Deliberately NOT `{ conversationId, enquiryId }` together:
+   * `notificationHref` (packages/shared/src/notification-links.ts:76) checks
+   * `conversationId` FIRST, unconditionally, ahead of the audience-specific
+   * `enquiryId` branches — adding `conversationId` here would silently
+   * redirect every property-enquiry reply notification, including the ones
+   * already correct today, to the generic `/dashboard/messages` inbox instead
+   * of the enquiry page `notification-links.test.ts` already pins this shape
+   * against (`"the property-reply notification that used to double-fire"`).
+   * `category: 'PROPERTY'`, not the generic `'MESSAGE'`, for the same
+   * cross-consumer reason: the property-seeker mobile screen's own unread
+   * fetch filters on `category: 'PROPERTY'` before it ever looks at `data`.
+   */
+  private async notifyOthers(ctx: { conv: ConversationRow; parties: ContextParties }, senderId: string, kind: 'message' | 'attachment') {
     const recipients = ctx.conv.participants.filter((p) => p.userId !== senderId).map((p) => p.userId);
+    const isEnquiryReply = ctx.conv.contextType === 'PROPERTY_ENQUIRY';
     await this.notifications.notifyUsers(recipients, {
       type: 'MARKETPLACE',
-      category: 'MESSAGE',
+      category: isEnquiryReply ? 'PROPERTY' : 'MESSAGE',
       event: kind === 'attachment' ? 'MESSAGE_ATTACHMENT' : 'MESSAGE_RECEIVED',
-      title: 'New message',
-      body: kind === 'attachment' ? 'You received a new message with an attachment.' : 'You received a new message.',
-      data: { conversationId: ctx.conv.id },
+      title: isEnquiryReply ? 'Reply to your enquiry' : 'New message',
+      body: isEnquiryReply
+        ? kind === 'attachment'
+          ? `You received a reply with an attachment about "${ctx.parties.listingTitle}".`
+          : `You received a reply about "${ctx.parties.listingTitle}".`
+        : kind === 'attachment'
+          ? 'You received a new message with an attachment.'
+          : 'You received a new message.',
+      data: isEnquiryReply ? { enquiryId: ctx.conv.contextId } : { conversationId: ctx.conv.id },
     });
   }
 
