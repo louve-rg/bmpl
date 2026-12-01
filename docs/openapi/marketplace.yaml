@@ -1569,11 +1569,110 @@ paths:
   /admin/analytics/reports/orders.csv:
     get: { tags: [Analytics], summary: "Orders CSV export", security: [{ cookieAuth: [] }], responses: { "200": { description: "text/csv attachment" } }, description: "Requires analytics.read; RFC-4180 quoted" }
   /vendor/analytics/overview:
-    get: { tags: [Analytics], summary: "Vendor's OWN storefront KPI overview", security: [{ cookieAuth: [] }], responses: { "200": { description: "{ paidOrders, grossSalesMinor, unitsSold, netRevenueMinor, commissionPaidMinor, settledGrossMinor, pendingSettlements, publishedProducts, ratingAverage, ratingCount }" }, "403": { $ref: "#/components/responses/Forbidden" } }, description: "Requires VENDOR role; ownership-scoped" }
+    get:
+      tags: [Analytics]
+      summary: Vendor's OWN storefront KPI overview
+      security: [{ cookieAuth: [] }]
+      description: >-
+        Requires VENDOR role; ownership-scoped. MDF-1649: money is grouped
+        by currency (one entry per currency actually present), same
+        reasoning as admin/analytics/overview — a plain aggregate would add
+        BZD cents to USD cents as if they were the same unit
+        (`AnalyticsService.vendorOverview`).
+      responses:
+        "200":
+          description: This vendor's own-storefront KPIs, money grouped per currency
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  paidOrders: { type: integer, description: Total across every currency }
+                  grossSalesByCurrency:
+                    type: array
+                    description: One entry per currency with at least one collected (AUTHORIZED/SETTLING/SETTLED) payment.
+                    items:
+                      type: object
+                      properties:
+                        currency: { type: string }
+                        grossSalesMinor: { type: integer }
+                        paidOrders: { type: integer, description: Count for this currency only }
+                  unitsSold: { type: integer }
+                  settlementByCurrency:
+                    type: array
+                    description: One entry per currency with at least one POSTED settlement for this vendor.
+                    items:
+                      type: object
+                      properties:
+                        currency: { type: string }
+                        netRevenueMinor: { type: integer }
+                        commissionPaidMinor: { type: integer }
+                        settledGrossMinor: { type: integer }
+                  pendingSettlements: { type: integer }
+                  publishedProducts: { type: integer }
+                  ratingAverage: { type: number, nullable: true }
+                  ratingCount: { type: integer }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /vendor/analytics/sales:
-    get: { tags: [Analytics], summary: "Vendor's own daily sales time-series", parameters: [ { name: days, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 365 } } ], security: [{ cookieAuth: [] }], responses: { "200": { description: "{ days, series: [{ date, orders, grossMinor }] }" } } }
+    get:
+      tags: [Analytics]
+      summary: Vendor's own daily sales time-series
+      parameters:
+        - { name: days, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 365 } }
+      security: [{ cookieAuth: [] }]
+      description: >-
+        MDF-1649: also grouped by currency, same reasoning as
+        admin/analytics/sales — a day's gross summed every currency as if it
+        were the same unit (`AnalyticsService.vendorSales`). BZD alone,
+        zero-filled, if this vendor has no order at all in the window.
+      responses:
+        "200":
+          description: Gap-filled daily series, one per currency with activity in the window
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  days: { type: integer, description: The clamped window size actually used (1-365) }
+                  byCurrency:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        currency: { type: string }
+                        series:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              date: { type: string, description: "Belize calendar day, YYYY-MM-DD" }
+                              orders: { type: integer }
+                              grossMinor: { type: integer }
   /vendor/analytics/top-products:
-    get: { tags: [Analytics], summary: "Vendor's own best sellers", parameters: [ { name: limit, in: query, required: false, schema: { type: integer } } ], security: [{ cookieAuth: [] }], responses: { "200": { description: "[{ productId, title, unitsSold, revenueMinor }]" } } }
+    get:
+      tags: [Analytics]
+      summary: Vendor's own best sellers
+      parameters:
+        - { name: limit, in: query, required: false, schema: { type: integer } }
+      security: [{ cookieAuth: [] }]
+      description: >-
+        MDF-1649: grouped by currency — a product sold in two currencies
+        produces two rows (`AnalyticsService.vendorTopProducts`).
+      responses:
+        "200":
+          description: Best sellers by units sold, one row per product per currency
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    productId: { type: string }
+                    title: { type: string }
+                    currency: { type: string }
+                    unitsSold: { type: integer }
+                    revenueMinor: { type: integer }
   /vendor/analytics/reports/orders.csv:
     get: { tags: [Analytics], summary: "Vendor's own orders CSV export", security: [{ cookieAuth: [] }], responses: { "200": { description: "text/csv attachment" } } }
   # ---- Platform Operations (Phase 4 · M23) ----
