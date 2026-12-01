@@ -38,7 +38,7 @@ describe('locationLabel: how much of a seller location may be shown', () => {
 describe('formatPrice edges (beside web\'s currency oracle)', () => {
   it('no price is "Price on request"; cents show only when present; a rent without a period has no suffix', () => {
     expect(formatPrice(null, { purpose: 'FOR_SALE', currency: 'USD' })).toBe('Price on request');
-    expect(formatPrice(150050, { purpose: 'FOR_SALE', currency: 'USD' })).toBe('US$1,500.5');
+    expect(formatPrice(150050, { purpose: 'FOR_SALE', currency: 'USD' })).toBe('US$1,500.50');
     expect(formatPrice(120000, { purpose: 'FOR_RENT', rentalPeriod: null, currency: 'BZD' })).toBe('BZ$1,200');
     expect(formatPrice(120000, { purpose: 'FOR_SALE', rentalPeriod: 'MONTH', currency: 'BZD' })).toBe('BZ$1,200');
   });

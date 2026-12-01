@@ -31,7 +31,7 @@ export function formatPropertyPrice(
   if (minor == null) return 'Price on request';
   const dollars = minor / 100;
   const amount = dollars.toLocaleString('en-US', {
-    minimumFractionDigits: 0,
+    minimumFractionDigits: dollars % 1 === 0 ? 0 : 2,
     maximumFractionDigits: dollars % 1 === 0 ? 0 : 2,
   });
   // BZD vs USD must never be ambiguous: labelled BZ$ / US$, never converted.
