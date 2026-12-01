@@ -74,12 +74,6 @@ export function ServiceAreasSection({ serviceAreas, onDone }: { serviceAreas: Se
         </Alert>
       )}
 
-      {selected.length === 0 && (
-        <Alert tone="warning" className="mb-4">
-          You have no service areas selected, so no deliveries can be offered to you. Choose at least one district.
-        </Alert>
-      )}
-
       <fieldset>
         <legend className="bmpl-label mb-1.5">Districts you can deliver in</legend>
         {/* Full-width rows on a phone rather than a wrapped inline list: a 16px

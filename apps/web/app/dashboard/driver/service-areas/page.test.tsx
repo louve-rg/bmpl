@@ -71,9 +71,17 @@ async function mount() {
  * which has always repeated the full eligibility reason list. This page now
  * matches that exact shape.
  */
+// The page's own `/driver/dashboard` read and the shared `DriverEligibilityPanel`'s
+// independent `/driver/eligibility` read are different endpoints with different
+// shapes -- branch on the path rather than one `mockResolvedValue` for both, or
+// the panel receives the dashboard payload and crashes on a missing field.
+function mockApi(dashboard: unknown, eligibility: unknown = { eligible: true, reasons: [], reasonDetails: [] }) {
+  apiGet.mockImplementation((path: unknown) => Promise.resolve(path === '/driver/eligibility' ? eligibility : dashboard));
+}
+
 describe('DriverServiceAreasPage -- same eligibility-reasons treatment as vehicles/page.tsx', () => {
   it('shows the full "You can’t go online yet" reason list, same as the vehicle page, even for a reason that has nothing to do with service areas', async () => {
-    apiGet.mockResolvedValue({
+    mockApi({
       ...BASE_DASHBOARD,
       eligibility: { canGoOnline: false, reasons: ['Your primary vehicle is not yet approved.'] },
     });
@@ -84,7 +92,7 @@ describe('DriverServiceAreasPage -- same eligibility-reasons treatment as vehicl
   });
 
   it('shows no eligibility banner once the driver can go online', async () => {
-    apiGet.mockResolvedValue({
+    mockApi({
       ...BASE_DASHBOARD,
       serviceAreas: [{ district: 'BELIZE', isActive: true }],
       eligibility: { canGoOnline: true, reasons: [] },

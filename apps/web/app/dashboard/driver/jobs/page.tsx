@@ -16,6 +16,7 @@ import { formatWindow } from '../../../../lib/availability-window';
 import { Alert, Button, Card, EmptyState, PageHeader, Spinner, StatusBadge } from '../../../../components/ui';
 import { DeliveryQueue } from '../../../../components/driver/DeliveryQueue';
 import { DriverBreadcrumb } from '../../../../components/driver/DriverBreadcrumb';
+import { DriverEligibilityPanel } from '../../../../components/driver/DriverEligibilityPanel';
 
 /* --------------------------------------------------------------- helpers */
 
@@ -264,6 +265,12 @@ export default function DriverJobsPage() {
     <div className="mx-auto max-w-3xl space-y-5">
       <DriverBreadcrumb current="My Deliveries" />
       <PageHeader title="My Deliveries" description="Everything offered to you, assigned to you, and on the road." />
+
+      {/* Every reason dispatch currently has nothing for this driver — role
+          status, account state, offline, licence, service areas, vehicle —
+          read live from the server, shown here first because this is where
+          that emptiness is actually felt. */}
+      <DriverEligibilityPanel />
 
       {/* The route across all open work — shown only when there is more than one
           job to sequence (the component returns null otherwise). */}
