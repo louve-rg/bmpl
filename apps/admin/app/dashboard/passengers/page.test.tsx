@@ -197,6 +197,20 @@ describe('PassengersPage — write affordances gated on passengers.moderate (BMP
     expect(texts).toContain('Confirm');
     expect(texts).toContain('Cancel booking');
   });
+
+  it('route/departure authoring controls follow the same gate', async () => {
+    stubFetch(['passengers.read']);
+    await mountOnTab('Departures');
+    expect(buttonTexts().some((t) => t.includes('Cancel departure'))).toBe(false);
+    await mountOnTab('Routes');
+    expect(document.body.textContent).not.toMatch(/New route/);
+
+    stubFetch(['passengers.moderate']);
+    await mountOnTab('Departures');
+    expect(buttonTexts().some((t) => t.includes('Cancel departure'))).toBe(true);
+    await mountOnTab('Routes');
+    expect(Array.from(document.body.querySelectorAll('a')).some((a) => a.getAttribute('href') === '/dashboard/passengers/routes/new')).toBe(true);
+  });
 });
 
 describe('PassengersPage — Bookings tab links to the booking detail route (MDF-549)', () => {

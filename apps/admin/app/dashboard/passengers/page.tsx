@@ -5,8 +5,9 @@ import Link from 'next/link';
 import { api, type ApiError } from '../../../lib/api';
 import { vehiclesUsableWith, vehicleOptionLabel, type AssignableVehicle } from '../../../lib/assignable-vehicles';
 import { StatusBadge } from '../../../components/StatusBadge';
-import { Alert, Badge, Button, EmptyState, Field, PageHeader, Select, Spinner } from '../../../components/ui';
+import { Alert, Badge, Button, ButtonLink, EmptyState, Field, PageHeader, Select, Spinner } from '../../../components/ui';
 import { adminCrumbs } from '../../../lib/admin-nav';
+import { CancelTripModal } from './routes/_components/CancelTripModal';
 
 /**
  * Passenger transportation oversight.
@@ -243,7 +244,7 @@ export default function PassengersPage() {
       {tab === 'drivers' && <DriversTab />}
       {tab === 'providers' && <ProvidersTab canModerate={canModerate} />}
       {tab === 'affiliations' && <AffiliationsTab />}
-      {tab === 'routes' && <RoutesTab />}
+      {tab === 'routes' && <RoutesTab canModerate={canModerate} />}
       {tab === 'departures' && <DeparturesTab canModerate={canModerate} />}
       {tab === 'bookings' && <BookingsTab canModerate={canModerate} />}
     </div>
@@ -575,7 +576,7 @@ function AffiliationsTab() {
 
 /* -------------------------------------------------------------- routes */
 
-function RoutesTab() {
+function RoutesTab({ canModerate }: { canModerate: boolean }) {
   const [rows, setRows] = useState<RouteRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
@@ -607,24 +608,40 @@ function RoutesTab() {
 
   return (
     <div>
-      <label className="mb-4 flex min-h-[40px] items-center gap-2 text-sm text-slate-600">
-        <input type="checkbox" checked={includeTest} onChange={(e) => setIncludeTest(e.target.checked)} />
-        Include simulation routes
-      </label>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <label className="flex min-h-[40px] items-center gap-2 text-sm text-slate-600">
+          <input type="checkbox" checked={includeTest} onChange={(e) => setIncludeTest(e.target.checked)} />
+          Include simulation routes
+        </label>
+        {canModerate && (
+          <ButtonLink href="/dashboard/passengers/routes/new" size="sm">
+            New route
+          </ButtonLink>
+        )}
+      </div>
       {err && <Alert tone="warning" className="mb-4">{err}</Alert>}
       {loading ? (
         <Loading />
       ) : rows.length === 0 && !err ? (
         <EmptyState
           title="No routes declared"
-          description="Routes are declared by providers (or entered by admin on their behalf). None exist yet."
+          description={
+            canModerate
+              ? 'Routes are declared by providers, or entered here on their behalf with “New route”. None exist yet.'
+              : 'Routes are declared by providers (or entered by admin on their behalf). None exist yet.'
+          }
         />
       ) : (
         <div className="space-y-3">
           {rows.map((r) => (
             <div key={r.id} className="rounded-bmpl-xl border border-slate-200 bg-white p-4">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="font-medium text-belize-navy">{r.name}</span>
+                <Link
+                  href={`/dashboard/passengers/routes/${r.id}`}
+                  className="font-medium text-belize-navy hover:underline"
+                >
+                  {r.name}
+                </Link>
                 <Badge tone={r.isActive ? 'success' : 'neutral'}>{r.isActive ? 'Active' : 'Inactive'}</Badge>
                 {r.isTest && <Badge tone="neutral">Simulation</Badge>}
                 {r.provider && <span className="text-xs text-slate-500">{r.provider.businessName}</span>}
@@ -673,6 +690,7 @@ function DeparturesTab({ canModerate }: { canModerate: boolean }) {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [assigning, setAssigning] = useState<TripRow | null>(null);
+  const [cancelling, setCancelling] = useState<TripRow | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -733,6 +751,16 @@ function DeparturesTab({ canModerate }: { canModerate: boolean }) {
                     Assign driver &amp; vehicle
                   </button>
                 )}
+                {/* The same set the API accepts for cancel: not begun yet. */}
+                {canModerate && (t.status === 'SCHEDULED' || t.status === 'ASSIGNED') && (
+                  <button
+                    type="button"
+                    onClick={() => setCancelling(t)}
+                    className="text-xs font-medium text-red-700 hover:underline"
+                  >
+                    Cancel departure
+                  </button>
+                )}
               </div>
               <p className="mt-1 text-sm text-slate-600">
                 {t.routeName ?? '—'}
@@ -750,6 +778,17 @@ function DeparturesTab({ canModerate }: { canModerate: boolean }) {
             </div>
           ))}
         </div>
+      )}
+
+      {cancelling && (
+        <CancelTripModal
+          trip={cancelling}
+          onClose={() => setCancelling(null)}
+          onDone={() => {
+            setCancelling(null);
+            void load();
+          }}
+        />
       )}
 
       {assigning && (
