@@ -687,55 +687,7 @@ export const enquiryTypeLabel = (t: PropertyEnquiryType): string => PROPERTY_ENQ
 export const enquiryStatusLabel = (s: PropertyEnquiryStatus): string =>
   PROPERTY_ENQUIRY_STATUS_LABELS[s];
 
-const RENTAL_PERIOD_SUFFIX: Record<RentalPeriod, string> = {
-  DAY: '/day',
-  WEEK: '/wk',
-  MONTH: '/mo',
-  YEAR: '/yr',
-};
-
-/**
- * Price for display. Money is in MINOR units. Sale → "BZ$250,000"; rent →
- * "BZ$1,200/mo" (period suffix from the rentalPeriod). Whole amounts drop cents.
- */
-export function formatPrice(
-  minor: number | null | undefined,
-  opts: { purpose: ListingPurpose; rentalPeriod?: RentalPeriod | null; currency?: string | null },
-): string {
-  if (minor == null) return 'Price on request';
-  const dollars = minor / 100;
-  const amount = dollars.toLocaleString('en-US', {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: dollars % 1 === 0 ? 0 : 2,
-  });
-  // BZD vs USD must never be ambiguous: labelled BZ$ / US$, never converted.
-  const base = `${opts.currency === 'USD' ? 'US$' : 'BZ$'}${amount}`;
-  if (opts.purpose === 'FOR_RENT' && opts.rentalPeriod) {
-    return `${base}${RENTAL_PERIOD_SUFFIX[opts.rentalPeriod]}`;
-  }
-  return base;
-}
-
-/**
- * Location string respecting visibility. DISTRICT_ONLY → district; LOCALITY_ONLY →
- * "locality, district"; APPROXIMATE_MAP/EXACT_ADDRESS → generalAddress when present,
- * otherwise "locality, district". The exact address is NEVER returned by the API.
- */
-export function locationLabel(location: PropertyLocation | null | undefined): string {
-  if (!location) return 'Belize';
-  const districtName = location.district ? DISTRICT_LABELS[location.district] : null;
-  if (location.visibility === 'DISTRICT_ONLY') {
-    return districtName ?? 'Belize';
-  }
-  if (
-    (location.visibility === 'APPROXIMATE_MAP' || location.visibility === 'EXACT_ADDRESS') &&
-    location.generalAddress
-  ) {
-    return location.generalAddress;
-  }
-  const parts = [location.locality, districtName].filter(Boolean);
-  return parts.length ? parts.join(', ') : 'Belize';
-}
+export { formatPropertyPrice as formatPrice, propertyLocationLabel as locationLabel } from '@bmpl/shared';
 
 export function fmtDate(iso: string | null | undefined): string {
   if (!iso) return '—';
