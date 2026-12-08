@@ -131,11 +131,11 @@ function cancelOrder(overrides: Record<string, unknown> = {}) {
 
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
-let confirmSpy: { mockRestore: () => void; mock: { calls: unknown[][] } } | null = null;
 
 afterEach(() => {
   if (root) act(() => root!.unmount());
   if (container) container.remove();
+  document.body.innerHTML = '';
   root = null;
   container = null;
   getOwn.mockReset();
@@ -143,8 +143,6 @@ afterEach(() => {
   pickupPin.mockReset();
   forOrder.mockReset();
   forOrder.mockResolvedValue(null);
-  confirmSpy?.mockRestore();
-  confirmSpy = null;
   mockSearch = new URLSearchParams();
 });
 
@@ -243,26 +241,39 @@ describe('order detail page — cancel affordance', () => {
     expect(el.textContent).not.toContain('Cancel order');
   });
 
-  it('the confirmation prompt names the BML wallet, and only conditionally -- the owner release condition this PR shipped under', async () => {
-    confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  function openCancelDialog(el: HTMLElement) {
+    const trigger = Array.from(el.querySelectorAll('button')).find((b) => b.textContent === 'Cancel order')!;
+    trigger.click();
+  }
+
+  function dialog() {
+    return document.querySelector('[role="alertdialog"]') as HTMLElement | null;
+  }
+
+  function dialogConfirmButton() {
+    return Array.from(dialog()!.querySelectorAll('button')).find((b) => b.textContent === 'Cancel order')!;
+  }
+
+  function dialogKeepButton() {
+    return Array.from(dialog()!.querySelectorAll('button')).find((b) => b.textContent === 'Keep order')!;
+  }
+
+  it('clicking "Cancel order" opens a confirmation pop-up naming the BML wallet, conditionally -- the owner release condition this PR shipped under', async () => {
     getOwn.mockResolvedValue(cancelOrder());
 
     const el = await mount();
-    const button = Array.from(el.querySelectorAll('button')).find((b) => b.textContent === 'Cancel order')!;
-    await act(async () => {
-      button.click();
-    });
+    await act(async () => openCancelDialog(el));
 
-    expect(confirmSpy).toHaveBeenCalledTimes(1);
-    const message = confirmSpy.mock.calls[0]![0] as string;
-    expect(message).toContain('BML wallet');
+    const d = dialog();
+    expect(d).not.toBeNull();
+    expect(cancel).not.toHaveBeenCalled();
+    expect(d!.textContent).toContain('BML wallet');
     // Conditional, not an unconditional promise -- a never-authorized
     // payment has nothing to return, and the copy must not claim it does.
-    expect(message).toContain('If payment was already authorized');
+    expect(d!.textContent).toContain('If payment was already authorized');
   });
 
-  it('asks for confirmation, calls the API, and reflects the new state without a manual reload', async () => {
-    confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  it('confirming in the pop-up calls the API, and reflects the new state without a manual reload', async () => {
     getOwn.mockResolvedValueOnce(cancelOrder());
     cancel.mockResolvedValue(undefined);
     // The real cancelOwn() returns the fresh order; the page reloads via
@@ -272,47 +283,62 @@ describe('order detail page — cancel affordance', () => {
 
     const el = await mount();
     expect(el.textContent).toContain('Cancel order');
+    await act(async () => openCancelDialog(el));
 
-    const button = Array.from(el.querySelectorAll('button')).find((b) => b.textContent === 'Cancel order')!;
     await act(async () => {
-      button.click();
+      dialogConfirmButton().click();
       await Promise.resolve();
       await Promise.resolve();
     });
 
-    expect(confirmSpy).toHaveBeenCalled();
     expect(cancel).toHaveBeenCalledWith('order1');
     expect(getOwn).toHaveBeenCalledTimes(2);
     expect(el.textContent).not.toContain('Cancel order');
   });
 
-  it('declining the confirmation prompt never calls the API', async () => {
-    confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  it('dismissing the pop-up with "Keep order" never calls the API and leaves the order unchanged', async () => {
     getOwn.mockResolvedValue(cancelOrder());
 
     const el = await mount();
-    const button = Array.from(el.querySelectorAll('button')).find((b) => b.textContent === 'Cancel order')!;
+    await act(async () => openCancelDialog(el));
     await act(async () => {
-      button.click();
+      dialogKeepButton().click();
     });
 
     expect(cancel).not.toHaveBeenCalled();
+    expect(dialog()).toBeNull();
+    // The trigger is back, unchanged -- the order was never touched.
+    expect(el.textContent).toContain('Cancel order');
+  });
+
+  it('dismissing the pop-up with Escape never calls the API', async () => {
+    getOwn.mockResolvedValue(cancelOrder());
+
+    const el = await mount();
+    await act(async () => openCancelDialog(el));
+    expect(dialog()).not.toBeNull();
+
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+
+    expect(cancel).not.toHaveBeenCalled();
+    expect(dialog()).toBeNull();
   });
 
   it('surfaces the server\'s real refusal message (the vendor-started-preparing race) instead of a generic error', async () => {
-    confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
     getOwn.mockResolvedValue(cancelOrder());
     cancel.mockRejectedValue({ status: 409, message: 'The store has already started preparing this order, so it can no longer be cancelled.' });
 
     const el = await mount();
-    const button = Array.from(el.querySelectorAll('button')).find((b) => b.textContent === 'Cancel order')!;
+    await act(async () => openCancelDialog(el));
     await act(async () => {
-      button.click();
+      dialogConfirmButton().click();
       await Promise.resolve();
       await Promise.resolve();
     });
 
-    expect(el.textContent).toContain('The store has already started preparing this order, so it can no longer be cancelled.');
+    expect(dialog()!.textContent).toContain('The store has already started preparing this order, so it can no longer be cancelled.');
   });
 
   it('a 409 refusal still re-fetches, so the stale button and PENDING vendor-order correct themselves without a manual reload', async () => {
@@ -321,15 +347,14 @@ describe('order detail page — cancel affordance', () => {
     // the view must stop claiming the order is still cancellable once the
     // server has said otherwise -- that claim is only true if THIS path
     // re-fetches too, not only the success path.
-    confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
     getOwn.mockResolvedValueOnce(cancelOrder());
     cancel.mockRejectedValue({ status: 409, message: 'The store has already started preparing this order, so it can no longer be cancelled.' });
     getOwn.mockResolvedValueOnce(cancelOrder({ vendorOrders: [{ ...cancelOrder().vendorOrders[0], status: 'PREPARING' }] }));
 
     const el = await mount();
-    const button = Array.from(el.querySelectorAll('button')).find((b) => b.textContent === 'Cancel order')!;
+    await act(async () => openCancelDialog(el));
     await act(async () => {
-      button.click();
+      dialogConfirmButton().click();
       await Promise.resolve();
       await Promise.resolve();
       await Promise.resolve();
@@ -337,7 +362,7 @@ describe('order detail page — cancel affordance', () => {
 
     expect(getOwn).toHaveBeenCalledTimes(2);
     expect(el.textContent).not.toContain('Cancel order');
-    expect(el.textContent).toContain('The store has already started preparing this order, so it can no longer be cancelled.');
+    expect(dialog()!.textContent).toContain('The store has already started preparing this order, so it can no longer be cancelled.');
   });
 });
 

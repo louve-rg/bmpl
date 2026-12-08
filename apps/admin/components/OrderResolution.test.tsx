@@ -47,6 +47,9 @@ async function mount(over: Over = {}) {
   });
 }
 const btn = (label: string) => Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.trim() === label);
+// The confirmation pop-up is portaled to document.body, outside `container`.
+const dialog = () => document.querySelector('[role="alertdialog"]') as HTMLElement | null;
+const dialogBtn = (label: string) => Array.from(dialog()!.querySelectorAll('button')).find((b) => b.textContent?.trim() === label);
 async function click(el: Element | undefined) {
   await act(async () => {
     el!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
@@ -90,7 +93,7 @@ describe('OrderResolution (WS6)', () => {
     expect(btn('Cancel this order')).toBeUndefined();
   });
 
-  it('states the money effect before cancelling, and refuses a short reason without calling the API', async () => {
+  it('states the money effect before cancelling, and refuses a short reason without calling the API or opening the confirmation pop-up', async () => {
     await mount();
     await click(btn('Cancel this order'));
     expect(container.textContent).toContain('BZ$55.00 held in escrow returns to the customer');
@@ -98,18 +101,42 @@ describe('OrderResolution (WS6)', () => {
     await click(btn('Cancel the order'));
     expect(post).not.toHaveBeenCalled();
     expect(container.textContent).toContain('at least 4 characters');
+    expect(dialog()).toBeNull();
   });
 
-  it('cancels with the trimmed reason, confirms, and reloads the order', async () => {
+  it('clicking "Cancel the order" opens a confirmation pop-up first and does not call the API by itself', async () => {
+    await mount();
+    await click(btn('Cancel this order'));
+    await type('Out of stock at vendor');
+    await click(btn('Cancel the order'));
+    expect(post).not.toHaveBeenCalled();
+    const d = dialog();
+    expect(d).not.toBeNull();
+    expect(d!.textContent).toContain('This cannot be undone');
+  });
+
+  it('dismissing the pop-up ("No, keep it open") never calls the API', async () => {
+    await mount();
+    await click(btn('Cancel this order'));
+    await type('Out of stock at vendor');
+    await click(btn('Cancel the order'));
+    await click(dialogBtn('No, keep it open'));
+    expect(post).not.toHaveBeenCalled();
+    expect(dialog()).toBeNull();
+  });
+
+  it('cancels with the trimmed reason only after confirming in the pop-up, and reloads the order', async () => {
     post.mockResolvedValue({ already: false, holdsReleased: 1, escrowReturnedMinor: 2000 });
     await mount();
     await click(btn('Cancel this order'));
     await type('  Out of stock at vendor  ');
     await click(btn('Cancel the order'));
+    await click(dialogBtn('Yes, cancel this order'));
     expect(post).toHaveBeenCalledWith('/admin/orders/o1/cancel', { reason: 'Out of stock at vendor' });
     expect(container.querySelector('[role="status"]')?.textContent).toContain('Order cancelled');
     expect(container.querySelector('[role="status"]')?.textContent).toContain("BZ$20.00 was returned to the customer's wallet.");
     expect(onResolved).toHaveBeenCalledTimes(1);
+    expect(dialog()).toBeNull();
   });
 
   it('second click (already:true, amount null): the unchanged message, no amount, no null/NaN', async () => {
@@ -118,6 +145,7 @@ describe('OrderResolution (WS6)', () => {
     await click(btn('Cancel this order'));
     await type('Second click here');
     await click(btn('Cancel the order'));
+    await click(dialogBtn('Yes, cancel this order'));
     const msg = container.querySelector('[role="status"]')?.textContent ?? '';
     expect(msg).toBe('Nothing changed: this had already been done.');
     expect(msg).not.toMatch(/\$|null|NaN|returned/);
@@ -129,6 +157,7 @@ describe('OrderResolution (WS6)', () => {
     await click(btn('Cancel this order'));
     await type('Customer asked us to');
     await click(btn('Cancel the order'));
+    await click(dialogBtn('Yes, cancel this order'));
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('Cannot cancel this order: vendor-order v1 has already been picked up');
     expect(container.querySelector('[role="status"]')).toBeNull();
     expect(onResolved).not.toHaveBeenCalled();
