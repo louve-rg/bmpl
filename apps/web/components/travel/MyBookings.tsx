@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type ApiError } from '../../lib/api';
 import { Alert, Badge, Button, Card as UiCard, EmptyState, Field, Input, Spinner } from '../ui';
+import { ConfirmDialog } from '../ConfirmDialog';
 import { errMessage } from '../driver/dashboard-data';
 import { riderAccessView, riderBookingView, type RiderBooking } from '../../lib/passenger-travel';
 import { tripBookingEndLine } from '../../lib/passenger-driver';
@@ -135,34 +136,32 @@ function BookingRow({ booking: b, onChanged }: { booking: RiderBooking; onChange
               )
             )}
           </div>
-          {view.cancellable && !cancelOpen && (
+          {view.cancellable && (
             <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setCancelOpen(true)}>
               {b.status === 'REQUESTED' ? 'Withdraw request' : 'Cancel booking'}
             </Button>
           )}
         </div>
-
-        {cancelOpen && (
-          <div className="mt-3 space-y-2 rounded-bmpl-md border border-slate-200 p-3">
-            <Field label="Reason" htmlFor={`${b.id}-reason`} hint="Optional — the operator sees this.">
-              <Input id={`${b.id}-reason`} value={reason} onChange={(e) => setReason(e.target.value)} />
-            </Field>
-            <div className="flex gap-2">
-              <Button type="button" size="sm" variant="destructive" disabled={busy} onClick={cancel}>
-                {b.status === 'REQUESTED' ? 'Withdraw it' : 'Cancel this booking'}
-              </Button>
-              <Button type="button" size="sm" variant="outline" onClick={() => setCancelOpen(false)}>
-                Keep it
-              </Button>
-            </div>
-          </div>
-        )}
-        {err && (
-          <Alert tone="error" className="mt-3">
-            {err}
-          </Alert>
-        )}
       </UiCard>
+
+      <ConfirmDialog
+        open={cancelOpen}
+        title={b.status === 'REQUESTED' ? 'Withdraw this request?' : 'Cancel this booking?'}
+        description="This cannot be undone. The operator sees this."
+        confirmLabel={b.status === 'REQUESTED' ? 'Withdraw it' : 'Cancel this booking'}
+        cancelLabel="Keep it"
+        busy={busy}
+        error={err}
+        onConfirm={cancel}
+        onClose={() => {
+          setCancelOpen(false);
+          setErr(null);
+        }}
+      >
+        <Field label="Reason" htmlFor={`${b.id}-reason`} hint="Optional — the operator sees this.">
+          <Input id={`${b.id}-reason`} value={reason} onChange={(e) => setReason(e.target.value)} />
+        </Field>
+      </ConfirmDialog>
     </li>
   );
 }

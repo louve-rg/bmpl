@@ -101,14 +101,24 @@ function jsonResponse(status: number, body: unknown): Response {
  * old shape is worse than no fixture (god's ruling, same lesson as the
  * admin booking-detail defect this same inventory already surfaced once).
  */
-function stubFetch(adminPermissions: string[], bookingsTotal = 1) {
-  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+type Call = { method: string; url: string; body?: unknown };
+
+function stubFetch(adminPermissions: string[], bookingsTotal = 1, writes: Record<string, Response> = {}) {
+  const calls: Call[] = [];
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
+    const method = (init?.method ?? 'GET').toUpperCase();
+    calls.push({ method, url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     if (url.includes('/api/me')) return jsonResponse(200, { adminPermissions });
     if (url.includes('/api/admin/passengers/drivers')) return jsonResponse(200, []);
     if (url.includes('/api/admin/passengers/providers')) return jsonResponse(200, [PROVIDER]);
     if (url.includes('/api/admin/passengers/affiliations')) return jsonResponse(200, [AFFILIATION]);
     if (url.includes('/api/admin/passengers/trips')) return jsonResponse(200, [TRIP]);
+    if (method === 'POST') {
+      const key = url.replace(/^.*\/api/, '');
+      if (writes[key]) return writes[key]!;
+      return jsonResponse(200, {});
+    }
     if (url.includes('/api/admin/passengers/bookings')) {
       const params = new URL(url, 'http://localhost').searchParams;
       const page = Number(params.get('page') ?? '1');
@@ -117,7 +127,7 @@ function stubFetch(adminPermissions: string[], bookingsTotal = 1) {
     return jsonResponse(404, { message: 'not mocked: ' + url });
   });
   vi.stubGlobal('fetch', fetchMock);
-  return fetchMock;
+  return { fetchMock, calls };
 }
 
 async function mountOnTab(label: string) {
@@ -228,7 +238,7 @@ describe('PassengersPage — Bookings tab links to the booking detail route (MDF
 
 describe('PassengersPage — Bookings tab reads the paginated envelope (MDF-554)', () => {
   it('shows the total and fetches the next page on "Next"', async () => {
-    const fetchMock = stubFetch(['passengers.read'], 25);
+    const { fetchMock } = stubFetch(['passengers.read'], 25);
     await mountOnTab('Bookings');
 
     expect(document.body.textContent).toMatch(/Showing 1–20 of 25/);
@@ -278,5 +288,85 @@ describe('PassengersPage — Affiliations tab (MDF-554)', () => {
     expect(document.body.textContent).toMatch(/accepted/i);
     const texts = buttonTexts();
     expect(texts.some((t) => ['Accept', 'Approve', 'Decline', 'Withdraw invitation', 'Remove', 'End'].includes(t))).toBe(false);
+  });
+});
+
+function dialog() {
+  return document.body.querySelector('[role="alertdialog"]') as HTMLElement | null;
+}
+function dialogBtn(label: string) {
+  return Array.from(dialog()!.querySelectorAll('button')).find((b) => b.textContent === label)!;
+}
+
+/**
+ * MDF sprint — "Cancel booking" used `window.prompt()` with no separate
+ * confirm step: dismissing the native prompt and leaving it blank looked
+ * identical. Converted to the shared ConfirmDialog, same as the rest of
+ * passenger transportation. "Confirm" is untouched -- not a cancellation.
+ */
+describe('PassengersPage — Bookings tab cancel pop-up', () => {
+  it('clicking "Cancel booking" opens the pop-up without posting', async () => {
+    const { calls } = stubFetch(['passengers.moderate']);
+    await mountOnTab('Bookings');
+
+    const trigger = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Cancel booking')!;
+    await act(async () => trigger.click());
+
+    expect(dialog()).not.toBeNull();
+    expect(calls.some((c) => c.method === 'POST')).toBe(false);
+  });
+
+  it('dismissing with "Keep booking" never posts', async () => {
+    const { calls } = stubFetch(['passengers.moderate']);
+    await mountOnTab('Bookings');
+    const trigger = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Cancel booking')!;
+    await act(async () => trigger.click());
+
+    await act(async () => dialogBtn('No, keep it').click());
+
+    expect(calls.some((c) => c.method === 'POST')).toBe(false);
+    expect(dialog()).toBeNull();
+  });
+
+  it('confirming posts the cancel with the typed reason and closes the pop-up', async () => {
+    const { calls } = stubFetch(['passengers.moderate']);
+    await mountOnTab('Bookings');
+    const trigger = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Cancel booking')!;
+    await act(async () => trigger.click());
+
+    const textarea = dialog()!.querySelector('textarea')!;
+    await act(async () => {
+      const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+      set.call(textarea, 'Vehicle broke down');
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      dialogBtn('Yes, cancel this booking').click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const post = calls.find((c) => c.method === 'POST');
+    expect(post?.url).toMatch(/\/admin\/passengers\/bookings\/book_1\/cancel$/);
+    expect(post?.body).toEqual({ reason: 'Vehicle broke down' });
+    expect(dialog()).toBeNull();
+  });
+
+  it('a server refusal is shown inside the pop-up, which stays open', async () => {
+    stubFetch(['passengers.moderate'], 1, {
+      '/admin/passengers/bookings/book_1/cancel': jsonResponse(409, { message: 'This booking is already completed.' }),
+    });
+    await mountOnTab('Bookings');
+    const trigger = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Cancel booking')!;
+    await act(async () => trigger.click());
+
+    await act(async () => {
+      dialogBtn('Yes, cancel this booking').click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(dialog()).not.toBeNull();
+    expect(dialog()!.textContent).toContain('This booking is already completed.');
   });
 });
