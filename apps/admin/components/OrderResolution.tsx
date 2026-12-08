@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { api } from '../lib/api';
 import type { ApiError } from '../lib/api';
 import { Alert, Badge, Button, Card, Field, Textarea } from './ui';
+import { ConfirmDialog } from './ConfirmDialog';
 import { StatusBadge } from './StatusBadge';
 import { money } from '../lib/money';
 import { moneyEffect, reasonError, returnedAmountSentence, REASON_MAX, type OrderPayment, type OrderResolutionState } from '../lib/order-resolution';
@@ -52,6 +53,11 @@ export function OrderResolution({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  // Cancelling an order is the one destructive, irreversible action on this
+  // panel (release-reservations is not — the order stays open) — it is the
+  // only one of the two that gets the platform-wide cancellation pop-up on
+  // top of the existing reason entry, which stays as-is.
+  const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
 
   const rErr = touched ? reasonError(reason) : null;
 
@@ -61,6 +67,13 @@ export function OrderResolution({
     setTouched(false);
     setError(null);
     setDone(null);
+  }
+
+  function openCancelConfirm() {
+    setTouched(true);
+    if (reasonError(reason)) return;
+    setError(null);
+    setConfirmCancelOpen(true);
   }
 
   async function submit(kind: Kind) {
@@ -84,6 +97,7 @@ export function OrderResolution({
       setOpen(null);
       setReason('');
       setTouched(false);
+      setConfirmCancelOpen(false);
       await onResolved();
     } catch (e) {
       setError((e as ApiError).message ?? 'The request failed. Nothing was confirmed; reload the order to see its real state.');
@@ -168,7 +182,7 @@ export function OrderResolution({
               onBlur={() => setTouched(true)}
               reasonErr={rErr}
               busy={busy}
-              onSubmit={() => void submit('cancel')}
+              onSubmit={openCancelConfirm}
             />
             <ActionBlock
               kind="release"
@@ -195,6 +209,18 @@ export function OrderResolution({
           </Alert>
         )}
       </Card>
+
+      <ConfirmDialog
+        open={confirmCancelOpen}
+        title="Cancel this order?"
+        description={`Ends the whole order: every vendor order is cancelled, any delivery not yet picked up is cancelled, stock returns to the shelf and the payment is cancelled. ${moneyEffect(payment, currency)} This cannot be undone.`}
+        confirmLabel="Yes, cancel this order"
+        cancelLabel="No, keep it open"
+        busy={busy}
+        error={error}
+        onConfirm={() => void submit('cancel')}
+        onClose={() => setConfirmCancelOpen(false)}
+      />
     </section>
   );
 }
