@@ -37,9 +37,9 @@ export interface Actor {
 }
 
 /** Statuses a lister may still edit. */
-const EDITABLE: string[] = ['DRAFT', 'REJECTED', 'MORE_INFO_REQUIRED'];
+const EDITABLE: string[] = ['DRAFT', 'REJECTED', 'MORE_INFO_REQUIRED', 'WITHDRAWN'];
 /** Statuses eligible for (re)submission to moderation. */
-const SUBMITTABLE: string[] = ['DRAFT', 'REJECTED', 'MORE_INFO_REQUIRED'];
+const SUBMITTABLE: string[] = ['DRAFT', 'REJECTED', 'MORE_INFO_REQUIRED', 'WITHDRAWN'];
 const n = (v: bigint | null) => (v == null ? null : Number(v));
 const round2 = (v: number | null | undefined) => (v == null ? null : Math.round(v * 100) / 100);
 
@@ -170,7 +170,7 @@ export class PropertiesService {
 
   async update(actor: Actor, listingId: string, dto: UpdatePropertyInput) {
     const ctx = await this.requireManageable(actor, listingId);
-    if (!EDITABLE.includes(ctx.listing.status)) throw new BadRequestException('Only draft, rejected, or more-info listings can be edited.');
+    if (!EDITABLE.includes(ctx.listing.status)) throw new BadRequestException('Only draft, withdrawn, rejected, or more-info listings can be edited.');
     const priceChanged = dto.priceMinor !== undefined && BigInt(dto.priceMinor) !== ctx.listing.priceMinor;
     await this.prisma.$transaction(async (tx) => {
       await tx.propertyListing.update({

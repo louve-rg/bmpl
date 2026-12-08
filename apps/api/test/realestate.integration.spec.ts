@@ -304,6 +304,32 @@ describe('listing lifecycle depth', () => {
     expect((await post(owner.cookies, `property-owner/listings/${rental.id}/status`, { action: 'RENTED' })).body.status).toBe('RENTED');
   });
 
+  it('edits a withdrawn listing and resubmits it through moderation, same record, owner only', async () => {
+    const owner = await makeOwner();
+    const stranger = await makeOwner();
+    const { id, slug } = await publishListing(owner);
+    const status = (cookies: string[], action: string) => post(cookies, `property-owner/listings/${id}/status`, { action });
+    const edit = (cookies: string[], body: object) => patch(cookies, `property-owner/listings/${id}`, body);
+    expect((await status(owner.cookies, 'WITHDRAW')).body.status).toBe('WITHDRAWN');
+
+    // Another owner can neither edit nor resubmit it.
+    expect((await edit(stranger.cookies, { title: 'Taken over' })).status).toBe(404);
+    expect((await post(stranger.cookies, `property-owner/listings/${id}/submit`)).status).toBe(404);
+
+    const edited = await edit(owner.cookies, { title: 'Relisted fixture home', priceMinor: 12345600 });
+    expect(edited.status).toBe(200);
+    expect(edited.body.status).toBe('WITHDRAWN');
+    expect((await guest(`properties/${slug}`)).status).toBe(404);
+
+    // Resubmitting queues it for review; it is NOT public until an admin approves.
+    expect((await post(owner.cookies, `property-owner/listings/${id}/submit`)).body.status).toBe('SUBMITTED');
+    expect((await guest(`properties/${slug}`)).status).toBe(404);
+    expect((await post(admin, `admin/properties/${id}/moderate`, { action: 'APPROVE' })).body.status).toBe('PUBLISHED');
+    const live = await guest(`properties/${slug}`);
+    expect(live.body.id).toBe(id);
+    expect(live.body.title).toBe('Relisted fixture home');
+  });
+
   it('withdraws a live listing off the public site, archives it, and refuses archiving live stock', async () => {
     const owner = await makeOwner();
     const { id, slug } = await publishListing(owner);
@@ -313,8 +339,7 @@ describe('listing lifecycle depth', () => {
     // Gone from the public site, detail and search both.
     expect((await guest(`properties/${slug}`)).status).toBe(404);
     expect((await guest('properties')).body.items.some((p: { id: string }) => p.id === id)).toBe(false);
-    // A withdrawn listing can be archived; owner relisting does not exist —
-    // the way back to PUBLISHED is the admin RESTORE action, by design.
+    // A withdrawn listing can be archived.
     expect((await post(owner.cookies, `property-owner/listings/${id}/status`, { action: 'ARCHIVE' })).body.status).toBe('ARCHIVED');
   });
 
