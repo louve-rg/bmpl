@@ -41,7 +41,14 @@ import { uploadFile } from './uploads';
 /* ------------------------------------------------------------------ types */
 
 export type ContactPreference = 'EMAIL' | 'PHONE' | 'MESSAGE';
-export type OwnerStatusAction = 'WITHDRAW' | 'UNDER_OFFER' | 'SOLD' | 'RENTED' | 'ARCHIVE';
+export type OwnerStatusAction =
+  | 'WITHDRAW'
+  | 'UNDER_OFFER'
+  | 'SOLD'
+  | 'RENTED'
+  | 'ARCHIVE'
+  | 'RESTORE_TO_DRAFT'
+  | 'REQUEST_REVIEW';
 
 /** Location fields respecting the listing's visibility. Exact address is never present. */
 export interface PropertyLocation {
@@ -800,8 +807,8 @@ function listerListingApi(base: ListerBase) {
     updateListing: (id: string, body: Partial<PropertyInput>) =>
       api.patch<ManagedProperty>(`/${base}/listings/${id}`, body),
     submitListing: (id: string) => api.post<ManagedProperty>(`/${base}/listings/${id}/submit`),
-    setStatus: (id: string, action: OwnerStatusAction) =>
-      api.post<ManagedProperty>(`/${base}/listings/${id}/status`, { action }),
+    setStatus: (id: string, action: OwnerStatusAction, note?: string) =>
+      api.post<ManagedProperty>(`/${base}/listings/${id}/status`, { action, note }),
 
     // images
     uploadImage: (

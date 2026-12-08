@@ -400,6 +400,75 @@ describe('listing lifecycle depth', () => {
     expect((await guest('properties')).body.items.some((p: { id: string }) => p.id === id)).toBe(false);
   });
 
+  const ownerStatus = (cookies: string[], id: string, action: string, note?: string) => post(cookies, `property-owner/listings/${id}/status`, { action, note });
+  const moderate = (id: string, action: string, reason?: string) => post(admin, `admin/properties/${id}/moderate`, { action, reason });
+  const edit = (cookies: string[], id: string, body: object) => patch(cookies, `property-owner/listings/${id}`, body);
+
+  it('an edit to a live listing takes it off the public site until it is approved again', async () => {
+    const owner = await makeOwner();
+    const stranger = await makeOwner();
+    const { id, slug } = await publishListing(owner);
+    expect((await edit(stranger.cookies, id, { title: 'Taken over' })).status).toBe(404);
+    expect((await guest(`properties/${slug}`)).status).toBe(200);
+
+    const edited = await edit(owner.cookies, id, { title: 'Edited while live' });
+    expect(edited.body.status).toBe('SUBMITTED');
+    expect((await guest(`properties/${slug}`)).status).toBe(404);
+    expect((await moderate(id, 'APPROVE')).body.status).toBe('PUBLISHED');
+    expect((await guest(`properties/${slug}`)).body.title).toBe('Edited while live');
+  });
+
+  it('an archived listing restores to a draft, and an edit does the same, never straight to public', async () => {
+    const owner = await makeOwner();
+    const stranger = await makeOwner();
+    const { id, slug } = await publishListing(owner);
+    await ownerStatus(owner.cookies, id, 'WITHDRAW');
+    expect((await ownerStatus(owner.cookies, id, 'ARCHIVE')).body.status).toBe('ARCHIVED');
+    expect((await ownerStatus(stranger.cookies, id, 'RESTORE_TO_DRAFT')).status).toBe(404);
+
+    expect((await ownerStatus(owner.cookies, id, 'RESTORE_TO_DRAFT')).body.status).toBe('DRAFT');
+    expect((await guest(`properties/${slug}`)).status).toBe(404);
+    expect((await post(owner.cookies, `property-owner/listings/${id}/submit`)).body.status).toBe('SUBMITTED');
+    expect((await moderate(id, 'APPROVE')).body.status).toBe('PUBLISHED');
+
+    await ownerStatus(owner.cookies, id, 'WITHDRAW');
+    await ownerStatus(owner.cookies, id, 'ARCHIVE');
+    expect((await edit(owner.cookies, id, { title: 'Back from the archive' })).body.status).toBe('DRAFT');
+    expect((await ownerStatus(owner.cookies, id, 'RESTORE_TO_DRAFT')).status).toBe(400);
+  });
+
+  it('refuses to archive a suspended listing, so the suspension cannot be shed through the archive', async () => {
+    const owner = await makeOwner();
+    const { id } = await publishListing(owner);
+    await moderate(id, 'SUSPEND', 'Misleading price.');
+    expect((await ownerStatus(owner.cookies, id, 'ARCHIVE')).status).toBe(400);
+    for (const action of ['RESTORE_TO_DRAFT', 'WITHDRAW']) {
+      expect((await ownerStatus(owner.cookies, id, action)).status).toBe(400);
+    }
+    expect((await post(owner.cookies, `property-owner/listings/${id}/submit`)).status).toBe(400);
+    expect((await ctx.prisma.propertyListing.findUniqueOrThrow({ where: { id } })).status).toBe('SUSPENDED');
+  });
+
+  it('a suspended listing can be corrected and sent for review, and stays suspended and unseen', async () => {
+    const owner = await makeOwner();
+    const { id, slug } = await publishListing(owner);
+    await moderate(id, 'SUSPEND', 'Misleading price.');
+    const detail = await request(ctx.server).get(`/api/property-owner/listings/${id}`).set('Cookie', owner.cookies);
+    expect(detail.body.moderationReason).toBe('Misleading price.');
+
+    expect((await edit(owner.cookies, id, { priceMinor: 12300000 })).body.status).toBe('SUSPENDED');
+    expect((await ownerStatus(owner.cookies, id, 'REQUEST_REVIEW')).status).toBe(400);
+    const asked = await ownerStatus(owner.cookies, id, 'REQUEST_REVIEW', 'Price corrected.');
+    expect(asked.body.status).toBe('SUSPENDED');
+    expect(asked.body.moderationReason).toBe('Misleading price.');
+    expect((await guest(`properties/${slug}`)).status).toBe(404);
+
+    // Lifting it queues the corrected listing for approval rather than publishing it.
+    expect((await moderate(id, 'RESTORE')).body.status).toBe('SUBMITTED');
+    expect((await guest(`properties/${slug}`)).status).toBe(404);
+    expect((await moderate(id, 'APPROVE')).body.status).toBe('PUBLISHED');
+  });
+
   it('withdraws a live listing off the public site, archives it, and refuses archiving live stock', async () => {
     const owner = await makeOwner();
     const { id, slug } = await publishListing(owner);
@@ -456,8 +525,8 @@ describe('listing lifecycle depth', () => {
     // ...and resubmittable, and approvable on the second pass.
     expect((await post(owner.cookies, `property-owner/listings/${id}/submit`)).body.status).toBe('SUBMITTED');
     expect((await post(admin, `admin/properties/${id}/moderate`, { action: 'APPROVE' })).body.status).toBe('PUBLISHED');
-    // Published means no longer editable — the loop is closed at both ends.
-    expect((await patch(owner.cookies, `property-owner/listings/${id}`, { description: 'Rewriting a live listing without review must not be possible now.' })).status).toBe(400);
+    // A live listing is never rewritten in public: an edit sends it back to review.
+    expect((await patch(owner.cookies, `property-owner/listings/${id}`, { description: 'Rewriting a live listing without review must not be possible now.' })).body.status).toBe('SUBMITTED');
   });
 
   it('suspending an owner takes their live listings offline; restoring the owner does NOT republish them', async () => {
