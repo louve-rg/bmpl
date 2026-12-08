@@ -74,6 +74,7 @@ uploads/
 # MDF-728: the dev-only captured-email mailbox, persisted so it survives an
 # API restart. Local, throwaway, per-worktree — never committed.
 apps/api/.dev-mailbox.json
+packages/database/.dev-mailbox.json
 
 # TERM-STAFF-INFRA: cached login cookies for the local-only Playwright
 # runner's shared SUPER_ADMIN/UAT_CUSTOMER auth state. Rebuilt every run by

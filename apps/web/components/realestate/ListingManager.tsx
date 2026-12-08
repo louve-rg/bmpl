@@ -17,12 +17,22 @@ import { Alert, Badge, Button, Card, Field, Input, PageHeader, Spinner } from '.
 import { StatusBadge } from './StatusBadge';
 import { PropertyForm } from './PropertyForm';
 import { ImageManager } from './ImageManager';
+import { ConfirmDialog } from '../ConfirmDialog';
 import { ListingPreview } from './ListingPreview';
 import { DocumentManager } from './DocumentManager';
 import { RevokeAgentControl } from './RevokeAgentControl';
 import { AgencyListingControl, type AgentAgencyContext } from './AgencyListingControl';
 
-const EDITABLE: PropertyStatus[] = ['DRAFT', 'REJECTED', 'MORE_INFO_REQUIRED', 'WITHDRAWN'];
+const EDITABLE: PropertyStatus[] = [
+  'DRAFT',
+  'REJECTED',
+  'MORE_INFO_REQUIRED',
+  'WITHDRAWN',
+  'PUBLISHED',
+  'UNDER_OFFER',
+  'ARCHIVED',
+  'SUSPENDED',
+];
 const SUBMITTABLE: PropertyStatus[] = ['DRAFT', 'REJECTED', 'MORE_INFO_REQUIRED', 'WITHDRAWN'];
 
 /** The subset of the lister API the manager needs (owner and agent both provide it). */
@@ -30,7 +40,7 @@ export interface ManagerApi {
   listing: (id: string) => Promise<ManagedProperty>;
   updateListing: (id: string, body: Partial<PropertyInput>) => Promise<ManagedProperty>;
   submitListing: (id: string) => Promise<ManagedProperty>;
-  setStatus: (id: string, action: OwnerStatusAction) => Promise<ManagedProperty>;
+  setStatus: (id: string, action: OwnerStatusAction, note?: string) => Promise<ManagedProperty>;
   uploadImage: (
     id: string,
     file: File,
@@ -58,6 +68,7 @@ export function ListingManager({
   assignAgent,
   revokeAssignment,
   agentAgency,
+  deleteListing,
 }: {
   api: ManagerApi;
   listingId: string;
@@ -70,6 +81,8 @@ export function ListingManager({
   revokeAssignment?: (assignmentId: string, reason?: string) => Promise<ManagedProperty>;
   /** Agent-only: put this listing under the agent's own agency, or take it out. */
   agentAgency?: AgentAgencyContext;
+  /** Owner-only: delete this listing. */
+  deleteListing?: (id: string) => Promise<unknown>;
 }) {
   const [listing, setListing] = useState<ManagedProperty | null>(null);
   const [loading, setLoading] = useState(true);
@@ -78,6 +91,13 @@ export function ListingManager({
   const [revokedNote, setRevokedNote] = useState<string | null>(null);
   const [preview, setPreview] = useState(false);
   const [justCreated, setJustCreated] = useState(false);
+  // Editing a live listing waits on this: resolve(true) saves, resolve(false) backs out.
+  const [pendingEdit, setPendingEdit] = useState<{ resolve: (go: boolean) => void } | null>(null);
+  const [reviewNote, setReviewNote] = useState('');
+  const [reviewSent, setReviewSent] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -113,6 +133,18 @@ export function ListingManager({
     }
   }
 
+  async function remove(id: string) {
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await deleteListing!(id);
+      window.location.assign(listPath);
+    } catch (e) {
+      setDeleteError((e as ApiError).message ?? 'Could not delete the listing.');
+      setDeleting(false);
+    }
+  }
+
   if (loading) {
     return (
       <div className="flex items-center gap-2 text-sm text-slate-500">
@@ -129,7 +161,8 @@ export function ListingManager({
   const canUnderOffer = l.status === 'PUBLISHED';
   const canSold = ['PUBLISHED', 'UNDER_OFFER'].includes(l.status) && l.purpose === 'FOR_SALE';
   const canRented = ['PUBLISHED', 'UNDER_OFFER'].includes(l.status) && l.purpose === 'FOR_RENT';
-  const canArchive = !['SUBMITTED', 'UNDER_REVIEW', 'PUBLISHED', 'UNDER_OFFER'].includes(l.status);
+  const canArchive = !['SUBMITTED', 'UNDER_REVIEW', 'PUBLISHED', 'UNDER_OFFER', 'SUSPENDED', 'ARCHIVED'].includes(l.status);
+  const live = l.status === 'PUBLISHED' || l.status === 'UNDER_OFFER';
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
@@ -179,6 +212,11 @@ export function ListingManager({
             Withdraw
           </Button>
         )}
+        {l.status === 'ARCHIVED' && (
+          <Button size="sm" onClick={() => runAction(() => api.setStatus(l.id, 'RESTORE_TO_DRAFT'))}>
+            Restore to draft
+          </Button>
+        )}
         {canArchive && (
           <Button size="sm" variant="ghost" onClick={() => runAction(() => api.setStatus(l.id, 'ARCHIVE'))}>
             Archive
@@ -186,10 +224,61 @@ export function ListingManager({
         )}
       </div>
       {action && <Alert tone="error">{action}</Alert>}
+      {deleteListing && (
+        <ConfirmDialog
+          open={confirmDelete}
+          title="Delete this listing?"
+          description={`"${l.title}" will be removed from the public site and from your listings. You cannot restore it yourself. Past enquiries, viewing requests and history are kept on record.`}
+          confirmLabel="Delete listing"
+          busy={deleting}
+          error={deleteError}
+          onConfirm={() => void remove(l.id)}
+          onClose={() => {
+            setConfirmDelete(false);
+            setDeleteError(null);
+          }}
+        />
+      )}
       {l.status === 'WITHDRAWN' && (
         <Alert tone="info">
           This listing is withdrawn and not public. Edit it if you need to, then resubmit it for review.
         </Alert>
+      )}
+      {l.status === 'ARCHIVED' && (
+        <Alert tone="info">
+          This listing is archived and not public. Restoring it, or saving an edit, makes it a draft that
+          you can submit for review.
+        </Alert>
+      )}
+      {l.status === 'SUSPENDED' && (
+        <Card className="space-y-3 p-5">
+          <Alert tone="error" title="Listing suspended">
+            {l.moderationReason ?? 'No reason was recorded.'}
+          </Alert>
+          <p className="text-sm text-[color:var(--bmpl-text-secondary)]">
+            You can correct the details below and ask for a review. The listing stays suspended until an
+            administrator decides.
+          </p>
+          {reviewSent && <Alert tone="success">Review requested. The listing is still suspended.</Alert>}
+          <Field label="What did you correct?">
+            <textarea className="bmpl-input" rows={3} value={reviewNote} onChange={(e) => setReviewNote(e.target.value)} />
+          </Field>
+          <Button
+            size="sm"
+            disabled={!reviewNote.trim()}
+            onClick={() =>
+              runAction(async () => {
+                setReviewSent(false);
+                const updated = await api.setStatus(l.id, 'REQUEST_REVIEW', reviewNote.trim());
+                setReviewSent(true);
+                setReviewNote('');
+                return updated;
+              })
+            }
+          >
+            Request review
+          </Button>
+        </Card>
       )}
       {l.moderationReason && l.status === 'MORE_INFO_REQUIRED' && (
         <Alert tone="warning" title="More information requested">
@@ -225,15 +314,31 @@ export function ListingManager({
           initial={l}
           submitLabel="Save changes"
           onSubmit={async (body) => {
+            if (live) {
+              const go = await new Promise<boolean>((resolve) => setPendingEdit({ resolve }));
+              setPendingEdit(null);
+              if (!go) return false;
+            }
             setListing(await api.updateListing(l.id, body));
           }}
         />
       ) : (
         <Alert tone="info">
-          This listing can only be edited while it is a draft, withdrawn, rejected, or when more
-          information is requested.
+          This listing cannot be edited in its current status.
         </Alert>
       )}
+
+      <ConfirmDialog
+        open={pendingEdit !== null}
+        title="Take this listing off the public site?"
+        description="Saving these changes removes the listing from the public site until an administrator approves it again."
+        confirmLabel="Save and send for review"
+        cancelLabel="Keep it public"
+        destructive={false}
+        busy={false}
+        onConfirm={() => pendingEdit?.resolve(true)}
+        onClose={() => pendingEdit?.resolve(false)}
+      />
 
       <ImageManager
         lister={api}
@@ -272,6 +377,14 @@ export function ListingManager({
             </div>
           ))}
         </Card>
+      )}
+
+      {deleteListing && l.status !== 'SUSPENDED' && (
+        <div>
+          <Button size="sm" variant="destructive" onClick={() => setConfirmDelete(true)}>
+            Delete listing
+          </Button>
+        </div>
       )}
 
       <Card className="space-y-3 p-5">

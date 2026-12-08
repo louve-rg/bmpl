@@ -54,7 +54,7 @@ export class PropertyAnalyticsService {
 
   async ownerOverview(userId: string) {
     const owner = await this.owners.requireOwnerProfile(userId);
-    const scope = { ownerProfileId: owner.id };
+    const scope = { ownerProfileId: owner.id, deletedAt: null };
     const [total, active, views, saves, enquiries, viewings, byStatusRaw] = await Promise.all([
       this.prisma.propertyListing.count({ where: scope }),
       this.prisma.propertyListing.count({ where: { ...scope, status: { in: ['PUBLISHED', 'UNDER_OFFER'] } } }),
@@ -77,7 +77,7 @@ export class PropertyAnalyticsService {
 
   async agentOverview(userId: string) {
     const agent = await this.agents.requireAgentProfile(userId);
-    const scope = { agentProfileId: agent.id };
+    const scope = { agentProfileId: agent.id, deletedAt: null };
     const [assigned, active, views, enquiries, viewings, pendingAssignments, byStatusRaw] = await Promise.all([
       this.prisma.propertyListing.count({ where: scope }),
       this.prisma.propertyListing.count({ where: { ...scope, status: { in: ['PUBLISHED', 'UNDER_OFFER'] } } }),

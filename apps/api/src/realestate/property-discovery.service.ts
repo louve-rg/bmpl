@@ -296,7 +296,7 @@ export class PropertyDiscoveryService {
   }
   async listSaved(userId: string) {
     const rows = await this.prisma.savedProperty.findMany({
-      where: { userId },
+      where: { userId, listing: { deletedAt: null } },
       orderBy: { createdAt: 'desc' },
       take: 200,
       include: { listing: { include: { images: true, agentProfile: { select: { displayName: true, slug: true } }, agency: { select: { name: true, slug: true } } } } },

@@ -201,7 +201,7 @@ export class AgencyMembersService {
     if (!agent.agencyId) throw new ConflictException('You do not belong to an agency.');
     const agency = await this.prisma.agencyProfile.findUniqueOrThrow({ where: { id: agent.agencyId }, select: { id: true, name: true, approvalStatus: true } });
     if (agency.approvalStatus !== 'APPROVED') throw new ConflictException('Your agency is not currently approved.');
-    const listing = await this.prisma.propertyListing.findFirst({ where: { id: listingId, agentProfileId: agent.id }, select: { id: true, title: true, agencyId: true, ownerProfile: { select: { userId: true } } } });
+    const listing = await this.prisma.propertyListing.findFirst({ where: { id: listingId, agentProfileId: agent.id, deletedAt: null }, select: { id: true, title: true, agencyId: true, ownerProfile: { select: { userId: true } } } });
     if (!listing) throw new NotFoundException('Listing not found.');
     if (listing.agencyId === agency.id) return { listingId, agencyId: agency.id, assigned: true as const }; // idempotent
     const { count } = await this.prisma.propertyListing.updateMany({
@@ -218,7 +218,7 @@ export class AgencyMembersService {
   /** The agent takes the listing back out of the agency (the owner is told). */
   async unassignListing(agentUserId: string, listingId: string) {
     const agent = await this.agents.requireAgentProfile(agentUserId);
-    const listing = await this.prisma.propertyListing.findFirst({ where: { id: listingId, agentProfileId: agent.id }, select: { id: true, title: true, agencyId: true, agency: { select: { name: true } }, ownerProfile: { select: { userId: true } } } });
+    const listing = await this.prisma.propertyListing.findFirst({ where: { id: listingId, agentProfileId: agent.id, deletedAt: null }, select: { id: true, title: true, agencyId: true, agency: { select: { name: true } }, ownerProfile: { select: { userId: true } } } });
     if (!listing) throw new NotFoundException('Listing not found.');
     if (!listing.agencyId) return { listingId, assigned: false as const }; // idempotent
     const { count } = await this.prisma.propertyListing.updateMany({ where: { id: listingId, agentProfileId: agent.id, agencyId: listing.agencyId }, data: { agencyId: null } });

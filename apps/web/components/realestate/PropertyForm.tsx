@@ -130,7 +130,8 @@ export function PropertyForm({
   submitLabel: string;
   /** Set when a successful save leaves this page: the button stays busy with this label until it does. */
   continuingLabel?: string;
-  onSubmit: (body: PropertyInput) => Promise<void>;
+  /** Resolve `false` when nothing was saved (the user backed out). */
+  onSubmit: (body: PropertyInput) => Promise<void | false>;
 }) {
   const [v, setV] = useState<FormState>(fromDetail(initial));
   const [amenities, setAmenities] = useState<string[]>(initial?.amenities ?? []);
@@ -196,7 +197,10 @@ export function PropertyForm({
     }
     setBusy(true);
     try {
-      await onSubmit(buildBody());
+      if ((await onSubmit(buildBody())) === false) {
+        setBusy(false);
+        return;
+      }
       // The next page can take seconds to appear; re-enabling the button here would look
       // like nothing happened and invite a second, duplicate save.
       if (continuingLabel) {

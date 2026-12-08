@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import {
   isAllowedDocumentMime,
   isAllowedProductImageMime,
@@ -36,8 +36,11 @@ export interface Actor {
   permissions?: string[];
 }
 
-/** Statuses a lister may still edit. */
-const EDITABLE: string[] = ['DRAFT', 'REJECTED', 'MORE_INFO_REQUIRED', 'WITHDRAWN'];
+/** Statuses a lister may still edit. What an edit does to the status differs: see update(). */
+const EDITABLE: string[] = ['DRAFT', 'REJECTED', 'MORE_INFO_REQUIRED', 'WITHDRAWN', 'PUBLISHED', 'UNDER_OFFER', 'ARCHIVED', 'SUSPENDED'];
+/** Publicly visible: an edit takes these back to review. */
+const LIVE: string[] = ['PUBLISHED', 'UNDER_OFFER'];
+const LISTER_CORRECTION_NOTE = 'Corrected by the lister while suspended.';
 /** Statuses eligible for (re)submission to moderation. */
 const SUBMITTABLE: string[] = ['DRAFT', 'REJECTED', 'MORE_INFO_REQUIRED', 'WITHDRAWN'];
 const n = (v: bigint | null) => (v == null ? null : Number(v));
@@ -47,8 +50,8 @@ const round2 = (v: number | null | undefined) => (v == null ? null : Math.round(
  * Property listings (M25). Owner-authored. Moderation gates whether a listing becomes
  * PUBLICLY DISCOVERABLE (submit → admin approve → PUBLISHED) — a lister cannot put an
  * unapproved listing in front of a public search. That gate does NOT extend to every
- * later write on an already-published listing: TEXT edits (update()) are locked back to
- * EDITABLE statuses and need a fresh submission, but the image methods below
+ * later write on an already-published listing: TEXT edits (update()) send it back to
+ * SUBMITTED for a fresh review, but the image methods below
  * (upload/replace/reorder/delete) go through requireManageable() only — ownership, not
  * status — so a lister CAN add, swap or remove a published listing's photos with no
  * re-review (MDF-22 audit, 2026-10-10). Every write is ownership-scoped — an owner
@@ -99,7 +102,7 @@ export class PropertiesService {
       where: { id: listingId },
       include: { ownerProfile: true, agentProfile: true },
     });
-    if (!listing) throw new NotFoundException('Listing not found.');
+    if (!listing || listing.deletedAt) throw new NotFoundException('Listing not found.');
     if (listing.ownerProfile.userId === actor.userId) return { listing, role: 'OWNER' as const };
     // A suspended / deactivated agent keeps no manage rights over the listings they were assigned.
     if (listing.agentProfile && listing.agentProfile.userId === actor.userId && listing.agentProfile.approvalStatus === 'APPROVED' && listing.agentProfile.isActive) return { listing, role: 'AGENT' as const };
@@ -170,9 +173,27 @@ export class PropertiesService {
 
   async update(actor: Actor, listingId: string, dto: UpdatePropertyInput) {
     const ctx = await this.requireManageable(actor, listingId);
-    if (!EDITABLE.includes(ctx.listing.status)) throw new BadRequestException('Only draft, withdrawn, rejected, or more-info listings can be edited.');
+    if (!EDITABLE.includes(ctx.listing.status)) throw new BadRequestException('This listing cannot be edited in its current status.');
+    const from = ctx.listing.status;
+    // A live listing goes back to review (never edited in public unseen); an archived one
+    // comes back as a draft; a suspended one stays suspended.
+    const to = LIVE.includes(from) ? 'SUBMITTED' : from === 'ARCHIVED' ? 'DRAFT' : from;
+    if (to !== from) {
+      this.assertPublishable(ctx);
+      if (to === 'SUBMITTED' && dto.district === null) throw new BadRequestException('Add the property district before submitting.');
+    }
     const priceChanged = dto.priceMinor !== undefined && BigInt(dto.priceMinor) !== ctx.listing.priceMinor;
     await this.prisma.$transaction(async (tx) => {
+      // Conditional on the status just checked, so an edit racing an admin suspension
+      // cannot move the listing out of SUSPENDED.
+      const claimed = await tx.propertyListing.updateMany({
+        where: { id: listingId, status: from },
+        data: { status: to as never, ...(from === 'ARCHIVED' ? { archivedAt: null } : {}) },
+      });
+      if (!claimed.count) throw new ConflictException('This listing changed while you were editing it. Reload and try again.');
+      if (to !== from || from === 'SUSPENDED') {
+        await tx.propertyStatusHistory.create({ data: { listingId, fromStatus: from, toStatus: to as never, actorId: actor.userId, note: from === 'SUSPENDED' ? LISTER_CORRECTION_NOTE : 'Edited by the lister.' } });
+      }
       await tx.propertyListing.update({
         where: { id: listingId },
         data: {
@@ -219,7 +240,10 @@ export class PropertiesService {
       }
       if (priceChanged) await tx.propertyPriceHistory.create({ data: { listingId, priceMinor: BigInt(dto.priceMinor!) } });
     });
-    await this.audit.record({ action: 'PROPERTY_UPDATED', actorId: actor.userId, newValue: { listingId, priceChanged } });
+    await this.audit.record({ action: 'PROPERTY_UPDATED', actorId: actor.userId, newValue: { listingId, priceChanged, from, to } });
+    if (to === 'SUBMITTED') {
+      await this.notifications.notifyAdmins('properties.read', { type: 'MARKETPLACE', event: 'ADMIN_PROPERTY_LISTING_SUBMITTED', title: 'Edited listing awaiting review', body: `"${ctx.listing.title}" was edited while live and needs review.`, data: { listingId } });
+    }
     return this.managedDetail(actor, listingId);
   }
 
@@ -261,15 +285,55 @@ export class PropertiesService {
         extra.rentedAt = new Date();
         break;
       case 'ARCHIVE':
+        // Archived listings can be restored to draft, so archiving a suspended one would shed the suspension.
+        if (s === 'SUSPENDED') throw new BadRequestException('A suspended listing cannot be archived. Request a review instead.');
         if (['SUBMITTED', 'UNDER_REVIEW', 'PUBLISHED', 'UNDER_OFFER'].includes(s)) throw new BadRequestException('Withdraw or wait for review before archiving.');
         to = 'ARCHIVED';
         extra.archivedAt = new Date();
         break;
+      case 'RESTORE_TO_DRAFT':
+        if (s !== 'ARCHIVED') throw new BadRequestException('Only an archived listing can be restored to draft.');
+        this.assertPublishable(ctx);
+        to = 'DRAFT';
+        extra.archivedAt = null;
+        break;
+      case 'REQUEST_REVIEW':
+        // Asks an admin to look; the status does not move.
+        if (s !== 'SUSPENDED') throw new BadRequestException('Only a suspended listing can be sent for review this way.');
+        if (!dto.note) throw new BadRequestException('Say what you corrected or why it should be reviewed.');
+        this.assertPublishable(ctx);
+        break;
     }
-    await this.transition(listingId, s, to, actor.userId, null, extra);
+    await this.transition(listingId, s, to, actor.userId, dto.action === 'REQUEST_REVIEW' ? `Review requested: ${dto.note}` : null, extra);
+    if (dto.action === 'REQUEST_REVIEW') {
+      await this.audit.record({ action: 'PROPERTY_STATUS_CHANGED', actorId: actor.userId, newValue: { listingId, reviewRequested: true } });
+      await this.notifications.notifyAdmins('properties.read', { type: 'MARKETPLACE', event: 'ADMIN_PROPERTY_LISTING_SUBMITTED', title: 'Review requested for a suspended listing', body: `"${ctx.listing.title}": ${dto.note}`, data: { listingId } });
+      return this.managedDetail(actor, listingId);
+    }
     await this.audit.record({ action: 'PROPERTY_STATUS_CHANGED', actorId: actor.userId, newValue: { listingId, from: s, to } });
     await this.notifyListers(listingId, { title: 'Listing status updated', body: `"${ctx.listing.title}" is now ${to.replace(/_/g, ' ').toLowerCase()}.`, data: { listingId, status: to } }, actor.userId);
     return this.managedDetail(actor, listingId);
+  }
+
+  /**
+   * Soft delete, owner only. The listing leaves every lister and public read; its row,
+   * enquiries, viewing requests and history stay for admins. It is parked as ARCHIVED so
+   * every public status filter already excludes it.
+   */
+  async remove(actor: Actor, listingId: string) {
+    const ctx = await this.requireManageable(actor, listingId);
+    if (ctx.role !== 'OWNER') throw new ForbiddenException('Only the listing owner can delete a listing.');
+    const from = ctx.listing.status;
+    // Deleting would take a suspended listing out of moderation's reach.
+    if (from === 'SUSPENDED') throw new BadRequestException('A suspended listing cannot be deleted. Request a review instead.');
+    await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.propertyListing.updateMany({ where: { id: listingId, status: from, deletedAt: null }, data: { status: 'ARCHIVED', deletedAt: new Date() } });
+      if (!claimed.count) throw new ConflictException('This listing changed. Reload and try again.');
+      await tx.propertyStatusHistory.create({ data: { listingId, fromStatus: from, toStatus: 'ARCHIVED', actorId: actor.userId, note: 'Deleted by the owner.' } });
+    });
+    await this.audit.record({ action: 'PROPERTY_STATUS_CHANGED', actorId: actor.userId, newValue: { listingId, from, deleted: true } });
+    await this.notifyListers(listingId, { title: 'Listing deleted', body: `"${ctx.listing.title}" was deleted by its owner.`, data: { listingId } }, actor.userId);
+    return { id: listingId };
   }
 
   // ===========================================================================
@@ -278,6 +342,7 @@ export class PropertiesService {
   async moderate(actor: Actor, listingId: string, dto: PropertyModerateInput) {
     const listing = await this.prisma.propertyListing.findUnique({ where: { id: listingId } });
     if (!listing) throw new NotFoundException('Listing not found.');
+    if (listing.deletedAt) throw new BadRequestException('This listing was deleted by its owner.');
     const reviewable = ['SUBMITTED', 'UNDER_REVIEW'];
     let to: string = listing.status;
     const extra: Prisma.PropertyListingUpdateInput = {};
@@ -318,6 +383,12 @@ export class PropertiesService {
         // A withdrawn listing is editable by its lister, so restoring it must not publish
         // content no admin has seen: it goes back into the review queue instead.
         if (listing.status === 'WITHDRAWN') {
+          to = 'SUBMITTED';
+          title = 'Your listing was restored and is awaiting review';
+          break;
+        }
+        // The same for a suspended listing its lister has touched since the suspension.
+        if (listing.status === 'SUSPENDED' && (await this.listerActedWhileSuspended(listingId))) {
           to = 'SUBMITTED';
           title = 'Your listing was restored and is awaiting review';
           break;
@@ -611,7 +682,7 @@ export class PropertiesService {
   async agentAssignments(actor: Actor, status?: string) {
     const agent = await this.agents.requireAgentProfile(actor.userId);
     const rows = await this.prisma.propertyListingAssignment.findMany({
-      where: { agentProfileId: agent.id, ...(status ? { status: status as never } : {}) },
+      where: { agentProfileId: agent.id, listing: { deletedAt: null }, ...(status ? { status: status as never } : {}) },
       orderBy: { assignedAt: 'desc' },
       take: 200,
       include: { listing: { select: { id: true, title: true, slug: true, reference: true, status: true } } },
@@ -625,7 +696,7 @@ export class PropertiesService {
   async ownerList(userId: string, status?: string) {
     const owner = await this.owners.requireOwnerProfile(userId);
     const rows = await this.prisma.propertyListing.findMany({
-      where: { ownerProfileId: owner.id, ...(status ? { status: status as never } : {}) },
+      where: { ownerProfileId: owner.id, deletedAt: null, ...(status ? { status: status as never } : {}) },
       orderBy: { updatedAt: 'desc' },
       take: 200,
       include: { images: true, _count: { select: { enquiries: true, viewingRequests: true } } },
@@ -636,7 +707,7 @@ export class PropertiesService {
   async agentList(userId: string, status?: string) {
     const agent = await this.agents.requireAgentProfile(userId);
     const rows = await this.prisma.propertyListing.findMany({
-      where: { agentProfileId: agent.id, ...(status ? { status: status as never } : {}) },
+      where: { agentProfileId: agent.id, deletedAt: null, ...(status ? { status: status as never } : {}) },
       orderBy: { updatedAt: 'desc' },
       take: 200,
       include: { images: true, _count: { select: { enquiries: true, viewingRequests: true } } },
@@ -665,6 +736,7 @@ export class PropertiesService {
       rows.map(async (l) => ({
         ...(await this.card(l)),
         status: l.status,
+        deletedAt: l.deletedAt,
         moderationReason: l.moderationReason,
         owner: l.ownerProfile.displayName ?? l.ownerProfile.legalName,
         agent: l.agentProfile ? { displayName: l.agentProfile.displayName, slug: l.agentProfile.slug } : null,
@@ -675,9 +747,9 @@ export class PropertiesService {
   }
 
   async adminDetail(listingId: string) {
-    const listing = await this.prisma.propertyListing.findUnique({ where: { id: listingId }, select: { id: true } });
+    const listing = await this.prisma.propertyListing.findUnique({ where: { id: listingId }, select: { id: true, deletedAt: true } });
     if (!listing) throw new NotFoundException('Listing not found.');
-    return this.privateDetail(listingId);
+    return { ...(await this.privateDetail(listingId)), deletedAt: listing.deletedAt };
   }
 
   // ===========================================================================
@@ -831,6 +903,12 @@ export class PropertiesService {
     } catch {
       return null;
     }
+  }
+
+  /** Nothing else writes a SUSPENDED → SUSPENDED history row: corrections and review requests only. */
+  private async listerActedWhileSuspended(listingId: string) {
+    const last = await this.prisma.propertyStatusHistory.findFirst({ where: { listingId }, orderBy: { createdAt: 'desc' } });
+    return last?.fromStatus === 'SUSPENDED' && last.toStatus === 'SUSPENDED';
   }
 
   private async transition(listingId: string, from: string, to: string, actorId: string, note: string | null, extra: Prisma.PropertyListingUpdateInput = {}) {

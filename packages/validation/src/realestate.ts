@@ -141,7 +141,9 @@ export type PropertyModerateInput = z.infer<typeof propertyModerateSchema>;
 
 /** Owner-driven status changes (withdraw / under-offer / sold / rented). */
 export const propertyOwnerStatusSchema = z.object({
-  action: z.enum(['WITHDRAW', 'UNDER_OFFER', 'SOLD', 'RENTED', 'ARCHIVE']),
+  action: z.enum(['WITHDRAW', 'UNDER_OFFER', 'SOLD', 'RENTED', 'ARCHIVE', 'RESTORE_TO_DRAFT', 'REQUEST_REVIEW']),
+  /** What was corrected, for REQUEST_REVIEW. */
+  note: optText(1000),
 });
 export type PropertyOwnerStatusInput = z.infer<typeof propertyOwnerStatusSchema>;
 
