@@ -142,6 +142,60 @@ describe('employer + job lifecycle + public', () => {
     // employer cannot self-approve via the admin route (no permission)
     expect((await post(empA.cookies, `admin/jobs/${jobId}/moderate`, { action: 'SUSPEND' })).status).toBe(403);
   });
+
+  it('accepts the real jobcat_<slug> category id shape through the whole employer journey (MDF jobCategoryId cuid mismatch)', async () => {
+    // Deliberately NOT seedJobCategories() — that upserts and, on an empty
+    // table, takes the CREATE path, which stamps a fresh Prisma-generated
+    // cuid. That would hide this exact bug by construction. The real
+    // JobCategory rows in every environment were seeded by raw SQL
+    // (packages/database/prisma/migrations/20260915120000_seed_job_categories)
+    // with an explicit `jobcat_<slug>` id, bypassing the `@default(cuid())`.
+    // Reproduce that shape here instead of a Prisma-driven insert.
+    await ctx.prisma.$executeRaw`
+      INSERT INTO "job_categories" ("id", "name", "slug", "isVisible", "sortOrder", "createdAt", "updatedAt")
+      VALUES ('jobcat_accounting-finance', 'Accounting & Finance', 'accounting-finance', true, 10, now(), now()),
+             ('jobcat_other', 'Other', 'other', true, 200, now(), now())
+      ON CONFLICT ("slug") DO NOTHING`;
+
+    const emp = await makeEmployer();
+    // Create a draft with a real seeded category id.
+    const create = await post(emp.cookies, 'employer/jobs', {
+      title: `Accountant ${uniq()}`,
+      jobCategoryId: 'jobcat_accounting-finance',
+      employmentType: 'FULL_TIME',
+      description: 'Keep the books straight. '.repeat(3),
+    });
+    expect(create.status).toBe(201);
+    const jobId = create.body.id;
+    // State, not just status: the DB-side jobCategoryId actually landed as
+    // the real seeded id, not rejected or silently dropped.
+    expect((await ctx.prisma.jobListing.findUniqueOrThrow({ where: { id: jobId } })).jobCategoryId).toBe('jobcat_accounting-finance');
+
+    // Edit the draft to a different real seeded category id.
+    const edit = await patch(emp.cookies, `employer/jobs/${jobId}`, { jobCategoryId: 'jobcat_other' });
+    expect(edit.status).toBe(200);
+    expect((await ctx.prisma.jobListing.findUniqueOrThrow({ where: { id: jobId } })).jobCategoryId).toBe('jobcat_other');
+
+    // Submit + admin-publish, same as any other job.
+    const q = await post(emp.cookies, `employer/jobs/${jobId}/questions`, { prompt: 'Why you?', type: 'SHORT_TEXT', required: true });
+    expect(q.status).toBe(201);
+    expect((await post(emp.cookies, `employer/jobs/${jobId}/submit`)).body.status).toBe('SUBMITTED');
+    const mod = await post(adminCookies, `admin/jobs/${jobId}/moderate`, { action: 'APPROVE' });
+    expect(mod.status).toBe(201);
+    expect(mod.body.status).toBe('PUBLISHED');
+
+    // Published job is publicly visible with its category intact.
+    const detail = await guest(`jobs/${create.body.slug}`);
+    expect(detail.status).toBe(200);
+    expect(detail.body.category?.slug).toBe('other');
+
+    // Manage: employer can still close it.
+    expect((await post(emp.cookies, `employer/jobs/${jobId}/close`)).status).toBe(201);
+
+    // A bogus category id is still rejected (the validator is widened, not removed).
+    const bad = await post(emp.cookies, 'employer/jobs', { title: `Bogus ${uniq()}`, jobCategoryId: 'not-a-real-id', employmentType: 'FULL_TIME', description: 'x'.repeat(30) });
+    expect(bad.status).toBe(400);
+  });
 });
 
 describe('applications: submit rules + pipeline + privacy', () => {

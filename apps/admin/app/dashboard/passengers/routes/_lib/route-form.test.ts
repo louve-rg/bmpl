@@ -109,12 +109,25 @@ describe('stops (PUT replaces the whole list)', () => {
   ];
 
   it('round-trips loaded stops into the payload without losing or reordering any', () => {
-    const payload = stopsToPayload(stopsToDrafts(loaded));
+    const drafts = stopsToDrafts(loaded);
+    expect(drafts[0]!.coordinates).toEqual({ latitude: 17.1, longitude: -88.9 });
+    expect(drafts[1]!.coordinates).toBeNull();
+    const payload = stopsToPayload(drafts);
     expect(payload).toEqual([
-      { district: 'CAYO', city: 'Stop One', name: 'First', latitude: '17.1', longitude: '-88.9' },
+      { district: 'CAYO', city: 'Stop One', name: 'First', latitude: 17.1, longitude: -88.9 },
       { district: 'BELIZE', city: 'Stop Two' },
     ]);
-    expect(validateStops(stopsToDrafts(loaded)).ok).toBe(true);
+    expect(validateStops(drafts).ok).toBe(true);
+  });
+
+  it('a pin placed on the map survives the round trip to the API payload (MDF-admin-pins)', () => {
+    const drafts = stopsToDrafts([{ district: 'TOLEDO', city: 'Pinned Stop', name: null }]);
+    drafts[0]!.coordinates = { latitude: 16.1, longitude: -88.8 };
+    expect(stopsToPayload(drafts)).toEqual([{ district: 'TOLEDO', city: 'Pinned Stop', latitude: 16.1, longitude: -88.8 }]);
+    // Removing the pin and re-saving genuinely clears it: unlike a hub's
+    // PATCH, PUT resends the whole list, so an omitted pin IS "no pin".
+    drafts[0]!.coordinates = null;
+    expect(stopsToPayload(drafts)).toEqual([{ district: 'TOLEDO', city: 'Pinned Stop' }]);
   });
 
   it('keys errors as <index>.<field>', () => {
