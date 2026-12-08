@@ -12,12 +12,16 @@ import {
 } from '../../../../lib/realestate';
 import { VIEWING_STATUS_TONE } from '../../../../components/realestate/status';
 import { Alert, Badge, Button, ButtonLink, EmptyState, PageHeader, Spinner } from '../../../../components/ui';
+import { ConfirmDialog } from '../../../../components/ConfirmDialog';
 
 export default function MyViewingsPage() {
   const [items, setItems] = useState<ViewingCard[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [action, setAction] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  // The viewing a cancel confirmation is open for, and the property title
+  // to name it by — never just an id in the pop-up's own copy.
+  const [confirming, setConfirming] = useState<{ id: string; title: string } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -31,11 +35,14 @@ export default function MyViewingsPage() {
     void load();
   }, [load]);
 
-  async function cancel(id: string) {
+  async function cancel() {
+    if (!confirming) return;
+    const id = confirming.id;
     setAction(null);
     setBusy(id);
     try {
       await realEstateApi.seeker.cancelViewing(id);
+      setConfirming(null);
       await load();
     } catch (e) {
       setAction((e as ApiError).message ?? 'Could not cancel.');
@@ -49,7 +56,6 @@ export default function MyViewingsPage() {
       <PageHeader eyebrow="Real Estate" title="My viewings" description="Viewing requests you've made and their status." />
 
       {error && <Alert tone="error">{error}</Alert>}
-      {action && <Alert tone="error">{action}</Alert>}
 
       {items === null && !error ? (
         <div className="flex items-center gap-2 text-sm text-slate-500">
@@ -95,7 +101,12 @@ export default function MyViewingsPage() {
                     </td>
                     <td className="px-4 py-3 text-right">
                       {!terminal && (
-                        <Button size="sm" variant="ghost" disabled={busy === v.id} onClick={() => cancel(v.id)}>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={busy === v.id}
+                          onClick={() => setConfirming({ id: v.id, title: v.listing.title })}
+                        >
                           {busy === v.id ? 'Cancelling…' : 'Cancel'}
                         </Button>
                       )}
@@ -107,6 +118,21 @@ export default function MyViewingsPage() {
           </table>
         </div>
       )}
+
+      <ConfirmDialog
+        open={confirming != null}
+        title={confirming ? `Cancel your viewing request for ${confirming.title}?` : 'Cancel this viewing request?'}
+        description="This cannot be undone. You can request another viewing at any time."
+        confirmLabel="Cancel viewing request"
+        cancelLabel="Keep request"
+        busy={busy === confirming?.id}
+        error={action}
+        onConfirm={cancel}
+        onClose={() => {
+          setConfirming(null);
+          setAction(null);
+        }}
+      />
     </div>
   );
 }
