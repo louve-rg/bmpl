@@ -68,6 +68,7 @@ export function ListingManager({
   assignAgent,
   revokeAssignment,
   agentAgency,
+  deleteListing,
 }: {
   api: ManagerApi;
   listingId: string;
@@ -80,6 +81,8 @@ export function ListingManager({
   revokeAssignment?: (assignmentId: string, reason?: string) => Promise<ManagedProperty>;
   /** Agent-only: put this listing under the agent's own agency, or take it out. */
   agentAgency?: AgentAgencyContext;
+  /** Owner-only: delete this listing. */
+  deleteListing?: (id: string) => Promise<unknown>;
 }) {
   const [listing, setListing] = useState<ManagedProperty | null>(null);
   const [loading, setLoading] = useState(true);
@@ -92,6 +95,9 @@ export function ListingManager({
   const [pendingEdit, setPendingEdit] = useState<{ resolve: (go: boolean) => void } | null>(null);
   const [reviewNote, setReviewNote] = useState('');
   const [reviewSent, setReviewSent] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -124,6 +130,18 @@ export function ListingManager({
       setListing(await fn());
     } catch (e) {
       setAction((e as ApiError).message ?? 'Action failed.');
+    }
+  }
+
+  async function remove(id: string) {
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await deleteListing!(id);
+      window.location.assign(listPath);
+    } catch (e) {
+      setDeleteError((e as ApiError).message ?? 'Could not delete the listing.');
+      setDeleting(false);
     }
   }
 
@@ -206,6 +224,21 @@ export function ListingManager({
         )}
       </div>
       {action && <Alert tone="error">{action}</Alert>}
+      {deleteListing && (
+        <ConfirmDialog
+          open={confirmDelete}
+          title="Delete this listing?"
+          description={`"${l.title}" will be removed from the public site and from your listings. You cannot restore it yourself. Past enquiries, viewing requests and history are kept on record.`}
+          confirmLabel="Delete listing"
+          busy={deleting}
+          error={deleteError}
+          onConfirm={() => void remove(l.id)}
+          onClose={() => {
+            setConfirmDelete(false);
+            setDeleteError(null);
+          }}
+        />
+      )}
       {l.status === 'WITHDRAWN' && (
         <Alert tone="info">
           This listing is withdrawn and not public. Edit it if you need to, then resubmit it for review.
@@ -344,6 +377,14 @@ export function ListingManager({
             </div>
           ))}
         </Card>
+      )}
+
+      {deleteListing && l.status !== 'SUSPENDED' && (
+        <div>
+          <Button size="sm" variant="destructive" onClick={() => setConfirmDelete(true)}>
+            Delete listing
+          </Button>
+        </div>
       )}
 
       <Card className="space-y-3 p-5">

@@ -906,6 +906,7 @@ export const realEstateApi = {
   /* ---- property owner (PROPERTY_OWNER) ---- */
   owner: {
     ...listerListingApi('property-owner'),
+    deleteListing: (id: string) => api.del<{ id: string }>(`/property-owner/listings/${id}`),
     getProfile: () => api.get<OwnerProfile | null>('/property-owner/profile'),
     updateProfile: (body: OwnerProfileInput) =>
       api.put<OwnerProfile>('/property-owner/profile', body),

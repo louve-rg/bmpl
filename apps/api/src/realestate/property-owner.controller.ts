@@ -78,6 +78,10 @@ export class PropertyOwnerController {
   updateListing(@CurrentUser() u: AuthContext, @Param('id') id: string, @Body(ZodBody(updatePropertySchema)) b: UpdatePropertyInput) {
     return this.properties.update(this.actor(u), id, b);
   }
+  @Delete('listings/:id')
+  deleteListing(@CurrentUser() u: AuthContext, @Param('id') id: string) {
+    return this.properties.remove(this.actor(u), id);
+  }
   @Post('listings/:id/submit')
   submitListing(@CurrentUser() u: AuthContext, @Param('id') id: string) {
     return this.properties.submit(this.actor(u), id);

@@ -469,6 +469,41 @@ describe('listing lifecycle depth', () => {
     expect((await moderate(id, 'APPROVE')).body.status).toBe('PUBLISHED');
   });
 
+  it('deletes a listing out of every lister and public read while keeping its records for admins', async () => {
+    const owner = await makeOwner();
+    const stranger = await makeOwner();
+    const seeker = await register(`s_${uniq()}@ex.bz`);
+    const { id, slug } = await publishListing(owner);
+    const del = (cookies: string[]) => request(ctx.server).delete(`/api/property-owner/listings/${id}`).set('Cookie', cookies);
+    const get = (cookies: string[], p: string) => request(ctx.server).get(`/api/${p}`).set('Cookie', cookies);
+    expect((await post(seeker.cookies, `property-seeker/saved/${id}`)).status).toBeLessThan(300);
+    await ctx.prisma.propertyEnquiry.create({ data: { listingId: id, enquirerId: seeker.userId, message: 'Synthetic enquiry.' } });
+
+    expect((await del(stranger.cookies)).status).toBe(404);
+    expect((await del(owner.cookies)).status).toBe(200);
+
+    expect((await guest(`properties/${slug}`)).status).toBe(404);
+    expect((await get(owner.cookies, `property-owner/listings/${id}`)).status).toBe(404);
+    expect((await get(owner.cookies, 'property-owner/listings')).body.some((l: { id: string }) => l.id === id)).toBe(false);
+    expect((await get(seeker.cookies, 'property-seeker/saved')).body.items.some((l: { id: string }) => l.id === id)).toBe(false);
+    expect((await ownerStatus(owner.cookies, id, 'RESTORE_TO_DRAFT')).status).toBe(404);
+
+    expect(await ctx.prisma.propertyEnquiry.count({ where: { listingId: id } })).toBe(1);
+    expect(await ctx.prisma.propertyStatusHistory.count({ where: { listingId: id } })).toBeGreaterThan(2);
+    const adminView = await get(admin, `admin/properties/${id}`);
+    expect(adminView.status).toBe(200);
+    expect(adminView.body.deletedAt).toBeTruthy();
+    expect((await moderate(id, 'RESTORE')).status).toBe(400);
+  });
+
+  it('refuses to delete a suspended listing', async () => {
+    const owner = await makeOwner();
+    const { id } = await publishListing(owner);
+    await moderate(id, 'SUSPEND', 'Complaint.');
+    expect((await request(ctx.server).delete(`/api/property-owner/listings/${id}`).set('Cookie', owner.cookies)).status).toBe(400);
+    expect((await ctx.prisma.propertyListing.findUniqueOrThrow({ where: { id } })).deletedAt).toBeNull();
+  });
+
   it('withdraws a live listing off the public site, archives it, and refuses archiving live stock', async () => {
     const owner = await makeOwner();
     const { id, slug } = await publishListing(owner);

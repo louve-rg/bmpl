@@ -102,7 +102,7 @@ export class PropertiesService {
       where: { id: listingId },
       include: { ownerProfile: true, agentProfile: true },
     });
-    if (!listing) throw new NotFoundException('Listing not found.');
+    if (!listing || listing.deletedAt) throw new NotFoundException('Listing not found.');
     if (listing.ownerProfile.userId === actor.userId) return { listing, role: 'OWNER' as const };
     // A suspended / deactivated agent keeps no manage rights over the listings they were assigned.
     if (listing.agentProfile && listing.agentProfile.userId === actor.userId && listing.agentProfile.approvalStatus === 'APPROVED' && listing.agentProfile.isActive) return { listing, role: 'AGENT' as const };
@@ -315,12 +315,34 @@ export class PropertiesService {
     return this.managedDetail(actor, listingId);
   }
 
+  /**
+   * Soft delete, owner only. The listing leaves every lister and public read; its row,
+   * enquiries, viewing requests and history stay for admins. It is parked as ARCHIVED so
+   * every public status filter already excludes it.
+   */
+  async remove(actor: Actor, listingId: string) {
+    const ctx = await this.requireManageable(actor, listingId);
+    if (ctx.role !== 'OWNER') throw new ForbiddenException('Only the listing owner can delete a listing.');
+    const from = ctx.listing.status;
+    // Deleting would take a suspended listing out of moderation's reach.
+    if (from === 'SUSPENDED') throw new BadRequestException('A suspended listing cannot be deleted. Request a review instead.');
+    await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.propertyListing.updateMany({ where: { id: listingId, status: from, deletedAt: null }, data: { status: 'ARCHIVED', deletedAt: new Date() } });
+      if (!claimed.count) throw new ConflictException('This listing changed. Reload and try again.');
+      await tx.propertyStatusHistory.create({ data: { listingId, fromStatus: from, toStatus: 'ARCHIVED', actorId: actor.userId, note: 'Deleted by the owner.' } });
+    });
+    await this.audit.record({ action: 'PROPERTY_STATUS_CHANGED', actorId: actor.userId, newValue: { listingId, from, deleted: true } });
+    await this.notifyListers(listingId, { title: 'Listing deleted', body: `"${ctx.listing.title}" was deleted by its owner.`, data: { listingId } }, actor.userId);
+    return { id: listingId };
+  }
+
   // ===========================================================================
   // Admin moderation
   // ===========================================================================
   async moderate(actor: Actor, listingId: string, dto: PropertyModerateInput) {
     const listing = await this.prisma.propertyListing.findUnique({ where: { id: listingId } });
     if (!listing) throw new NotFoundException('Listing not found.');
+    if (listing.deletedAt) throw new BadRequestException('This listing was deleted by its owner.');
     const reviewable = ['SUBMITTED', 'UNDER_REVIEW'];
     let to: string = listing.status;
     const extra: Prisma.PropertyListingUpdateInput = {};
@@ -660,7 +682,7 @@ export class PropertiesService {
   async agentAssignments(actor: Actor, status?: string) {
     const agent = await this.agents.requireAgentProfile(actor.userId);
     const rows = await this.prisma.propertyListingAssignment.findMany({
-      where: { agentProfileId: agent.id, ...(status ? { status: status as never } : {}) },
+      where: { agentProfileId: agent.id, listing: { deletedAt: null }, ...(status ? { status: status as never } : {}) },
       orderBy: { assignedAt: 'desc' },
       take: 200,
       include: { listing: { select: { id: true, title: true, slug: true, reference: true, status: true } } },
@@ -674,7 +696,7 @@ export class PropertiesService {
   async ownerList(userId: string, status?: string) {
     const owner = await this.owners.requireOwnerProfile(userId);
     const rows = await this.prisma.propertyListing.findMany({
-      where: { ownerProfileId: owner.id, ...(status ? { status: status as never } : {}) },
+      where: { ownerProfileId: owner.id, deletedAt: null, ...(status ? { status: status as never } : {}) },
       orderBy: { updatedAt: 'desc' },
       take: 200,
       include: { images: true, _count: { select: { enquiries: true, viewingRequests: true } } },
@@ -685,7 +707,7 @@ export class PropertiesService {
   async agentList(userId: string, status?: string) {
     const agent = await this.agents.requireAgentProfile(userId);
     const rows = await this.prisma.propertyListing.findMany({
-      where: { agentProfileId: agent.id, ...(status ? { status: status as never } : {}) },
+      where: { agentProfileId: agent.id, deletedAt: null, ...(status ? { status: status as never } : {}) },
       orderBy: { updatedAt: 'desc' },
       take: 200,
       include: { images: true, _count: { select: { enquiries: true, viewingRequests: true } } },
@@ -714,6 +736,7 @@ export class PropertiesService {
       rows.map(async (l) => ({
         ...(await this.card(l)),
         status: l.status,
+        deletedAt: l.deletedAt,
         moderationReason: l.moderationReason,
         owner: l.ownerProfile.displayName ?? l.ownerProfile.legalName,
         agent: l.agentProfile ? { displayName: l.agentProfile.displayName, slug: l.agentProfile.slug } : null,
@@ -724,9 +747,9 @@ export class PropertiesService {
   }
 
   async adminDetail(listingId: string) {
-    const listing = await this.prisma.propertyListing.findUnique({ where: { id: listingId }, select: { id: true } });
+    const listing = await this.prisma.propertyListing.findUnique({ where: { id: listingId }, select: { id: true, deletedAt: true } });
     if (!listing) throw new NotFoundException('Listing not found.');
-    return this.privateDetail(listingId);
+    return { ...(await this.privateDetail(listingId)), deletedAt: listing.deletedAt };
   }
 
   // ===========================================================================

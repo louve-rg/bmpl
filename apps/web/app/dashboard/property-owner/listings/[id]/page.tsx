@@ -13,6 +13,7 @@ export default function OwnerListingDetailPage() {
   return (
     <ListingManager
       api={realEstateApi.owner}
+      deleteListing={realEstateApi.owner.deleteListing}
       listingId={id}
       listPath="/dashboard/property-owner/listings"
       eyebrow="Property owner"

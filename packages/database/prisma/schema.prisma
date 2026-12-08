@@ -4142,6 +4142,8 @@ model PropertyListing {
   soldAt             DateTime?
   rentedAt           DateTime?
   archivedAt         DateTime?
+  /// Set by the owner's delete. The row and its enquiries, viewings and history are kept.
+  deletedAt          DateTime?
   viewCount          Int                     @default(0)
   createdAt          DateTime                @default(now())
   updatedAt          DateTime                @updatedAt

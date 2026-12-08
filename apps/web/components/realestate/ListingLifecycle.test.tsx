@@ -22,7 +22,7 @@ const listing = (status: string, over: object = {}) =>
     amenities: [], utilities: [], images: [], documents: [], statusHistory: [], assignments: [], ...over,
   }) as unknown as ManagedProperty;
 
-async function mount(l: ManagedProperty) {
+async function mount(l: ManagedProperty, deleteListing?: (id: string) => Promise<unknown>) {
   const api = {
     listing: vi.fn(async () => l),
     updateListing: vi.fn(async () => ({ ...l, status: 'SUBMITTED' })),
@@ -32,7 +32,7 @@ async function mount(l: ManagedProperty) {
   document.body.appendChild(el);
   root = createRoot(el);
   await act(async () =>
-    root.render(<ListingManager api={api} listingId="p1" listPath="/x" eyebrow="Owner" onForbidden={() => {}} />),
+    root.render(<ListingManager api={api} listingId="p1" listPath="/x" eyebrow="Owner" onForbidden={() => {}} deleteListing={deleteListing} />),
   );
   return api;
 }
@@ -91,5 +91,36 @@ describe('archived and suspended listings', () => {
     await click('Request review');
     expect(api.setStatus).toHaveBeenCalledWith('p1', 'REQUEST_REVIEW', 'Price corrected.');
     expect(el.textContent).toContain('still suspended');
+  });
+});
+
+describe('deleting a listing', () => {
+  it('asks first, and does nothing if the owner keeps it', async () => {
+    const del = vi.fn(async () => ({}));
+    await mount(listing('DRAFT'), del);
+    await click('Delete listing');
+    expect(dialog()!.textContent).toContain('You cannot restore it yourself');
+    await click('Keep it');
+    expect(dialog()).toBeNull();
+    expect(del).not.toHaveBeenCalled();
+  });
+
+  it('keeps the dialog open with the reason when the server refuses', async () => {
+    const del = vi.fn(async () => Promise.reject({ message: 'Refused.' }));
+    await mount(listing('DRAFT'), del);
+    await click('Delete listing');
+    await act(async () => (dialog()!.querySelectorAll('button')[1] as HTMLButtonElement).click());
+    expect(del).toHaveBeenCalledWith('p1');
+    expect(dialog()!.textContent).toContain('Refused.');
+  });
+
+  it('is not offered without a delete handler (agents)', async () => {
+    await mount(listing('DRAFT'));
+    expect(button('Delete listing')).toBeUndefined();
+  });
+
+  it('is not offered on a suspended listing', async () => {
+    await mount(listing('SUSPENDED'), vi.fn(async () => ({})));
+    expect(button('Delete listing')).toBeUndefined();
   });
 });
