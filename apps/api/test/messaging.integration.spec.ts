@@ -560,3 +560,60 @@ describe('ATT-2: a real attachment round-trips the uploader\'s filename', () => 
     expect(withAtt.attachments[0].fileName).toBeNull();
   });
 });
+
+async function makeListing(): Promise<{ listingId: string; ownerUserId: string }> {
+  const s = uniq();
+  const { userId: ownerUserId } = await registerCustomer(`req7own_${s}@example.bz`);
+  await ctx.prisma.userRole.upsert({
+    where: { userId_roleCode: { userId: ownerUserId, roleCode: 'PROPERTY_OWNER' } },
+    create: { userId: ownerUserId, roleCode: 'PROPERTY_OWNER', status: 'APPROVED', approvedAt: new Date() },
+    update: { status: 'APPROVED' },
+  });
+  const owner = await ctx.prisma.propertyOwnerProfile.create({ data: { userId: ownerUserId, legalName: `Owner ${s}` } });
+  const listing = await ctx.prisma.propertyListing.create({
+    data: { ownerProfileId: owner.id, purpose: 'FOR_SALE', propertyType: 'HOUSE', title: `House ${s}`, slug: `house-${s}`, reference: `REF-${s}`, description: 'A house', priceMinor: 100000n, status: 'PUBLISHED' },
+  });
+  return { listingId: listing.id, ownerUserId };
+}
+
+describe('REQ7: one unresolvable conversation degrades its own row, never the whole list', () => {
+  it('a broken DELIVERY row does not blank a healthy PROPERTY_ENQUIRY conversation for the same user', async () => {
+    const { userId: customerId, cookies: customerCookies } = await registerCustomer(`req7_${uniq()}@example.bz`);
+
+    // A healthy PROPERTY_ENQUIRY conversation, created the ordinary way —
+    // proves Real Estate messaging itself is unaffected by this fix.
+    const { listingId } = await makeListing();
+    const enq = await post(customerCookies, 'property-seeker/enquiries', { listingId, message: 'Is this still available?' });
+    expect(enq.status).toBe(201);
+
+    // The precondition REQ7 names directly: a DELIVERY conversation whose
+    // contextId resolves to nothing. `orderDelivery.delete*` has zero matches
+    // across apps/api/src, so no product path produces this — built by hand
+    // to reproduce the shape Edward's account hit.
+    const orphan = await ctx.prisma.conversation.create({
+      data: {
+        contextType: 'DELIVERY',
+        contextId: `missing-${uniq()}`,
+        pairing: 'CUSTOMER_DRIVER',
+        lastMessageAt: new Date(),
+        createdById: customerId,
+        participants: { create: { userId: customerId, role: 'CUSTOMER' } },
+      },
+    });
+
+    const list = await get(customerCookies, 'conversations');
+    expect(list.status).toBe(200);
+    expect(Array.isArray(list.body)).toBe(true);
+
+    const propertyRow = list.body.find((c: { contextType: string }) => c.contextType === 'PROPERTY_ENQUIRY');
+    expect(propertyRow).toBeTruthy();
+    expect(propertyRow.contextLabel).toContain('Inquiry');
+    expect(propertyRow.degraded).toBe(false);
+
+    const brokenRow = list.body.find((c: { id: string }) => c.id === orphan.id);
+    expect(brokenRow).toBeTruthy();
+    expect(brokenRow.degraded).toBe(true);
+    expect(brokenRow.contextLabel).toBe('Conversation unavailable');
+    expect(brokenRow.lastMessage).toBeNull();
+  });
+});

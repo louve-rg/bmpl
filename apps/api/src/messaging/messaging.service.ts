@@ -656,7 +656,33 @@ export class MessagingService {
     return Promise.all(
       parts.map(async (p) => {
         const conv = p.conversation;
-        const parties = await this.resolveParties(conv.contextType, conv.contextId);
+        // REQ7: one conversation whose context row no longer resolves (e.g. an
+        // orphaned DELIVERY/VENDOR_ORDER/etc id) must degrade only ITS OWN row,
+        // never the caller's whole list — resolveParties's NotFoundException is
+        // the one failure mode isolated here. Any other error (a real bug, a DB
+        // outage) is deliberately NOT caught, so it still fails loudly instead
+        // of silently vanishing the next time something actually breaks.
+        let parties: ContextParties;
+        try {
+          parties = await this.resolveParties(conv.contextType, conv.contextId);
+        } catch (err) {
+          if (!(err instanceof NotFoundException)) throw err;
+          this.logger.error(
+            `listForUser: conversation ${conv.id} (contextType=${conv.contextType}, contextId=${conv.contextId}) has an unresolvable context — degrading this row instead of failing the whole list: ${err.message}`,
+          );
+          return {
+            id: conv.id,
+            contextType: conv.contextType,
+            pairing: conv.pairing,
+            subject: conv.subject ?? 'Conversation unavailable',
+            status: conv.status,
+            contextLabel: 'Conversation unavailable',
+            lastMessage: null,
+            lastMessageAt: conv.lastMessageAt,
+            unreadCount: 0,
+            degraded: true,
+          };
+        }
         const last = await this.prisma.message.findFirst({ where: { conversationId: conv.id, deletedAt: null, ...(isSupport ? {} : { type: { not: 'INTERNAL_NOTE' } }) }, orderBy: { createdAt: 'desc' }, select: { body: true, type: true, createdAt: true } });
         return {
           id: conv.id,
@@ -668,6 +694,7 @@ export class MessagingService {
           lastMessage: last ? { preview: last.type === 'SYSTEM' ? last.body : last.body.slice(0, 120), type: last.type, createdAt: last.createdAt } : null,
           lastMessageAt: conv.lastMessageAt,
           unreadCount: await this.countUnread(conv.id, actor.userId, p.lastReadAt, isSupport),
+          degraded: false,
         };
       }),
     );
