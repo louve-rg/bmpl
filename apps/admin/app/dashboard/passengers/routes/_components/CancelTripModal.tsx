@@ -2,7 +2,8 @@
 
 import { useState } from 'react';
 import { api, type ApiError } from '../../../../../lib/api';
-import { Button, Field, Textarea } from '../../../../../components/ui';
+import { Field, Textarea } from '../../../../../components/ui';
+import { ConfirmDialog } from '../../../../../components/ConfirmDialog';
 
 /**
  * Cancel one departure (POST /admin/passengers/trips/:id/cancel). The server
@@ -38,35 +39,20 @@ export function CancelTripModal({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label={`Cancel departure ${trip.reference}`}
+    <ConfirmDialog
+      open
+      title={`Cancel ${trip.reference}?`}
+      description="Riders with a requested or confirmed seat on this departure are cancelled with it, and any driver and vehicle assigned to it are released. This cannot be undone."
+      confirmLabel="Cancel departure"
+      cancelLabel="Keep departure"
+      busy={busy}
+      error={err}
+      onConfirm={() => void submit()}
+      onClose={onClose}
     >
-      <div data-theme="light" className="w-full max-w-md rounded-bmpl-xl border border-slate-200 bg-white p-5 shadow-bmpl-lg">
-        <h2 className="mb-2 text-base font-semibold text-belize-navy">Cancel {trip.reference}?</h2>
-        <p className="mb-4 text-sm text-slate-600">
-          Riders with a requested or confirmed seat on this departure are cancelled with it, and any driver and vehicle
-          assigned to it are released. This cannot be undone.
-        </p>
-        <Field label="Reason (optional)" htmlFor="cancel-trip-reason" hint="Recorded on the departure. Up to 500 characters.">
-          <Textarea id="cancel-trip-reason" rows={3} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
-        </Field>
-        {err && (
-          <p className="mt-3 text-sm font-medium text-red-600" role="alert">
-            {err}
-          </p>
-        )}
-        <div className="mt-4 flex justify-end gap-2">
-          <Button size="sm" variant="outline" onClick={onClose} disabled={busy}>
-            Keep departure
-          </Button>
-          <Button size="sm" variant="primary" onClick={() => void submit()} disabled={busy}>
-            {busy ? 'Cancelling…' : 'Cancel departure'}
-          </Button>
-        </div>
-      </div>
-    </div>
+      <Field label="Reason (optional)" htmlFor="cancel-trip-reason" hint="Recorded on the departure. Up to 500 characters.">
+        <Textarea id="cancel-trip-reason" rows={3} maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} />
+      </Field>
+    </ConfirmDialog>
   );
 }

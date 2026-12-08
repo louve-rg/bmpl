@@ -9,6 +9,7 @@ import {
   shipmentListSchema,
   shipmentQuoteSchema,
   updateHubSchema,
+  updateRecipientContactSchema,
   updateRouteSchema,
 } from './shipping';
 
@@ -262,5 +263,38 @@ describe('createShipmentSchema — a door end is written OR pinned', () => {
         destination: { hubId: 'clh1111111111111111111111', ...recipient },
       }).success,
     ).toBe(true);
+  });
+});
+
+describe('updateRecipientContactSchema (Edward-reported dead end: the sender\'s recovery path)', () => {
+  it('accepts an email alone — the one field the no-channel case actually needs', () => {
+    const r = updateRecipientContactSchema.safeParse({ email: 'recipient@example.bz' });
+    expect(r.success).toBe(true);
+  });
+
+  it('accepts name and/or phone alone too — any one field is enough', () => {
+    expect(updateRecipientContactSchema.safeParse({ name: 'Jane Doe' }).success).toBe(true);
+    expect(updateRecipientContactSchema.safeParse({ phone: '501-222-3333' }).success).toBe(true);
+  });
+
+  it('refuses an empty object — a caller cannot submit a no-op update', () => {
+    const r = updateRecipientContactSchema.safeParse({});
+    expect(r.success).toBe(false);
+  });
+
+  it('refuses a malformed email the same way every other email field in this schema file does', () => {
+    const r = updateRecipientContactSchema.safeParse({ email: 'not-an-email' });
+    expect(r.success).toBe(false);
+  });
+
+  it('never accepts address, district, coordinates or any endpoint field — this is contact-only, not a reroute', () => {
+    const r = updateRecipientContactSchema.safeParse({ email: 'recipient@example.bz', district: 'BELIZE', address: '1 Front St' });
+    expect(r.success).toBe(true);
+    if (r.success) {
+      // z.object() with no .passthrough() strips unknown keys rather than
+      // erroring — asserting the parsed value, not just `.success`, is what
+      // actually proves district/address never reach the caller.
+      expect(r.data).toEqual({ email: 'recipient@example.bz' });
+    }
   });
 });

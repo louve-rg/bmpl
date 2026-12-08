@@ -39,6 +39,7 @@ import {
   unlockShipmentCollectionSchema,
   updateCourierLaneSchema,
   updateHubSchema,
+  updateRecipientContactSchema,
   updateRouteSchema,
   type AssignShipmentLegInput,
   type CancelShipmentInput,
@@ -78,6 +79,7 @@ import {
   type UnlockShipmentCollectionInput,
   type UpdateCourierLaneInput,
   type UpdateHubInput,
+  type UpdateRecipientContactInput,
   type UpdateRouteInput,
 } from '@bmpl/validation';
 import { ZodBody } from '../common/zod-validation.pipe';
@@ -393,6 +395,22 @@ export class ShippingController {
   @Get(':reference')
   track(@CurrentUser() u: AuthContext, @Param('reference') reference: string) {
     return this.shipments.track(reference, { userId: u.userId, isStaff: false });
+  }
+
+  /**
+   * Edward-reported dead end, recovery path: the sender's own way to add or
+   * correct the recipient's name/phone/email on an existing shipment — see
+   * ShipmentService.updateRecipientContact for the full reasoning, the
+   * self-redirect guard and why this never widens what the sender can see.
+   * Reached by reference, like `track` above, not the internal id.
+   */
+  @Patch(':reference/recipient-contact')
+  updateRecipientContact(
+    @CurrentUser() u: AuthContext,
+    @Param('reference') reference: string,
+    @Body(ZodBody(updateRecipientContactSchema)) dto: UpdateRecipientContactInput,
+  ) {
+    return this.shipments.updateRecipientContact(reference, u.userId, dto);
   }
 
   @Post(':id/cancel')

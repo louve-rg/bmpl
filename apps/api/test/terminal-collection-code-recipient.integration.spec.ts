@@ -199,6 +199,19 @@ describe('MDF-709 piece 2: the unlinked recipient, token-gated request/reveal', 
 
     const row = await ctx.prisma.shipment.findUniqueOrThrow({ where: { id: shipment.id }, select: { collectionCodeRevealToken: true } });
     expect(row.collectionCodeRevealToken).toBeNull();
+
+    // Edward-reported dead end: before the fix, this exact case (no
+    // destinationEmail, so the request can never be fulfilled) recorded
+    // NOTHING — the neutral response above hid it from the caller by
+    // design, but nothing hid it from an entitled admin either, because
+    // nothing was ever written to look at. Now it is: the SAME action the
+    // real-send branch writes, with `delivered: false` and an outcome that
+    // distinguishes "no channel" from an actual send failure.
+    const audit = await ctx.prisma.auditLog.findFirst({
+      where: { action: 'SHIPMENT_COLLECTION_CODE_EMAIL_REQUESTED', newValue: { path: ['shipmentId'], equals: shipment.id } },
+      orderBy: { createdAt: 'desc' },
+    });
+    expect(audit?.newValue).toMatchObject({ delivered: false, outcome: 'no_email_on_file' });
   });
 
   it('with a destinationEmail on file, the request emails a working reveal token that is single-use', async () => {

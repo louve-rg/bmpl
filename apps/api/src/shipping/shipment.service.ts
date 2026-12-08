@@ -56,6 +56,7 @@ import type {
   ReturnToSenderInput,
   SetAvailabilityWindowsInput,
   ShipmentQuoteInput,
+  UpdateRecipientContactInput,
 } from '@bmpl/validation';
 import { Prisma } from '@bmpl/database';
 import type { CustodyHolder, LegStatus, ShipmentStatus } from '@bmpl/database';
@@ -405,6 +406,29 @@ export const SCHEDULABLE_LEG_STATUSES: LegStatus[] = ['PENDING', 'READY', 'IN_PR
  * for its own reason.
  */
 const LEG_NEVER_NEEDS_DRIVER_STATUSES: LegStatus[] = ['CANCELLED', 'COMPLETED'];
+
+/**
+ * Edward-reported dead end: the statuses where a shipment's recipient
+ * contact details (name/phone/email) are still meaningfully correctable —
+ * a POSITIVE allow-list, not "not yet one of the terminal ones" (apps/api
+ * CLAUDE.md §6's own warning against that exact shape), so a status added
+ * to `ShipmentStatus` later is excluded by default rather than silently
+ * included. Shared by `updateRecipientContact` (gates the write) and
+ * `listForOps`'s `noDeliverableCodeChannel` (gates whether the ops board
+ * still flags it) — one list, so the two cannot drift apart about what
+ * "still relevant" means.
+ */
+const RECIPIENT_CONTACT_EDITABLE_STATUSES: ShipmentStatus[] = [
+  'DRAFT',
+  'AWAITING_PICKUP',
+  'FIRST_MILE',
+  'AT_ORIGIN_HUB',
+  'IN_TRANSIT',
+  'AT_DESTINATION_HUB',
+  'OUT_FOR_DELIVERY',
+  'AWAITING_COLLECTION',
+  'EXCEPTION',
+];
 
 @Injectable()
 export class ShipmentService {
@@ -841,6 +865,25 @@ export class ShipmentService {
     // own escalation (ShipmentDispatchService.recordUnavailableIfNew) is
     // what tells the customer AGAIN if it is still unfulfilled later.
     const fulfilmentNotices: string[] = [];
+    // Edward-reported dead end, cheapest half of the fix: the ONLY automatic
+    // channel a recipient with no BML account has for retrieving their
+    // delivery/collection code is an emailed reveal link
+    // (requestDeliveryCodeEmail/requestCollectionCodeEmail) — there is no
+    // SMS channel (owner ruling), and the phone number alone cannot receive
+    // it. Booking ANY shipment (door-ending or hub-ending — both reveal
+    // flows depend on the same `destinationEmail` column) with no recipient
+    // email on file used to silently accept that request anyway; the
+    // recipient discovered the dead end only after asking and nothing ever
+    // arriving. Warn here instead, while the sender is still looking at the
+    // form and can add it — or fix it later via `updateRecipientContact`.
+    // Non-blocking, same shape as the driver-coverage notices just below:
+    // never refuses an otherwise-valid booking, only tells the sender
+    // plainly.
+    if (!input.destination.email) {
+      fulfilmentNotices.push(
+        'The recipient has no email on file, so they will not be able to request their delivery or collection code by email if they need to. Add a recipient email now, or add one later from this shipment, so they have a way to retrieve it.',
+      );
+    }
     for (const leg of plan.legs) {
       if (leg.kind === 'LINE_HAUL') continue; // carrier-worked; assertOperableProvider below is that leg's own gate.
       const district =
@@ -1736,6 +1779,15 @@ export class ShipmentService {
         needsDriver: s.legs.some(
           (l) => !LEG_NEVER_NEEDS_DRIVER_STATUSES.includes(l.status) && (l.dispatchExhaustedAt != null || l.dispatchUnavailableAt != null),
         ),
+        // Edward-reported dead end: before this, nobody — not an admin, not
+        // support — could tell a shipment had no email on file for its
+        // recipient without opening Prisma Studio, because `destination`
+        // just below has never carried email at all (CUSTOMER never sees it
+        // either, so it was never added there to leak it). True only while
+        // still relevant (RECIPIENT_CONTACT_EDITABLE_STATUSES) — a finished
+        // shipment's missing email is history, not something an operator
+        // still needs to scan for.
+        noDeliverableCodeChannel: !s.destinationEmail && RECIPIENT_CONTACT_EDITABLE_STATUSES.includes(s.status),
         createdAt: s.createdAt,
         legs: s.legs.map((l) => ({
           id: l.id,
@@ -4819,6 +4871,85 @@ export class ShipmentService {
    * courier. That is custody and pricing territory this card does not
    * decide.
    */
+  /**
+   * Edward-reported dead end, recovery-path half: the sender's own way to
+   * add or correct the recipient's name/phone/email already on file for an
+   * EXISTING shipment — in particular, the email
+   * `requestDeliveryCodeEmail`/`requestCollectionCodeEmail` depend on to
+   * give an unlinked recipient (no BML account) any automatic way to
+   * retrieve their code at all. `runCreate`'s own `fulfilmentNotices` catch
+   * this at booking time when the sender is still filling in the form; this
+   * is the one place it can still be fixed afterward.
+   *
+   * Authorized on `customerUserId`, the authenticated caller's own user id
+   * (apps/api CLAUDE.md §2) — never the recipientToken, and never a value
+   * from the request body. Ownership is checked inline, the permitted
+   * single-call-site form (apps/api CLAUDE.md §3): this is the only caller.
+   *
+   * ADDITIVE ONLY, by construction: this writes `destinationName` /
+   * `destinationPhone` / `destinationEmail` and nothing else. It never
+   * reads `handoffPin`/`collectionPin`, and the `serialize()` call at the
+   * end goes through the SAME `audience: 'CUSTOMER'` redaction every other
+   * sender-facing read already uses — a sender who corrects the recipient's
+   * email here is exactly as blind to the code afterward as before.
+   *
+   * SELF-REDIRECT GUARD: a sender who learns the recipientToken (already
+   * returned to them as `recipientTrackingToken`) and sets the recipient's
+   * email to their OWN account email could otherwise use the unlinked-
+   * recipient email flow (`requestDeliveryCodeEmail`/`revealDeliveryCode`)
+   * to read the code themselves, defeating the entire point of a recipient-
+   * held code. This refuses that one case explicitly. It is NOT a new risk
+   * this endpoint invents — a sender could already set the recipient's
+   * email to their own at the ORIGINAL booking (`create()`), where no
+   * equivalent check exists today; closing that pre-existing booking-time
+   * version of the same gap is a separate, larger decision (the booking
+   * form has no account-email comparison to make at that point for a
+   * not-yet-registered sender in every case) and is out of scope here. This
+   * guard narrows the specific channel this card adds, nothing wider.
+   */
+  async updateRecipientContact(reference: string, userId: string, input: UpdateRecipientContactInput) {
+    const shipment = await this.prisma.shipment.findUnique({ where: { reference }, include: SHIPMENT_INCLUDE });
+    if (!shipment || shipment.customerUserId !== userId) throw new NotFoundException('No shipment with that reference.');
+    if (!RECIPIENT_CONTACT_EDITABLE_STATUSES.includes(shipment.status)) {
+      throw new BadRequestException('This shipment is already finished, so its recipient contact details can no longer be changed.');
+    }
+
+    if (input.email !== undefined) {
+      const me = await this.prisma.user.findUnique({ where: { id: userId }, select: { email: true } });
+      if (me && normalizeEmail(me.email) === normalizeEmail(input.email)) {
+        throw new BadRequestException(
+          "The recipient's email cannot be your own account email — the delivery code is for whoever receives the parcel, not the sender.",
+        );
+      }
+    }
+
+    const updated = await this.prisma.shipment.update({
+      where: { id: shipment.id },
+      data: {
+        ...(input.name !== undefined ? { destinationName: input.name } : {}),
+        ...(input.phone !== undefined ? { destinationPhone: input.phone } : {}),
+        ...(input.email !== undefined ? { destinationEmail: input.email } : {}),
+      },
+      include: SHIPMENT_INCLUDE,
+    });
+
+    await this.audit.record({
+      action: 'SHIPMENT_RECIPIENT_CONTACT_UPDATED',
+      actorId: userId,
+      newValue: {
+        shipmentId: shipment.id,
+        reference: shipment.reference,
+        fieldsChanged: Object.keys(input),
+        // Specifically callable out: this is the one fact that matters for
+        // the gap this card closes — did a shipment that had no delivery-
+        // code email channel just get one.
+        emailChannelAdded: input.email !== undefined && !shipment.destinationEmail && !!input.email,
+      },
+    });
+
+    return this.serialize(updated, { audience: 'CUSTOMER' });
+  }
+
   async setAvailabilityWindows(id: string, input: SetAvailabilityWindowsInput, actor: { userId: string }) {
     const shipment = await this.prisma.shipment.findUnique({ where: { id }, include: { legs: true } });
     if (!shipment) throw new NotFoundException('Shipment not found.');
@@ -5118,6 +5249,22 @@ export class ShipmentService {
       // case by timing either — same neutral response, same side effect
       // shape, whether or not there was anything to send.
       await this.prisma.shipment.update({ where: { id: s.id }, data: { deliveryCodeRevealRequestedAt: new Date() } });
+      // Edward-reported dead end: this branch used to record NOTHING — the
+      // one case where the request can never be fulfilled (no email to send
+      // to) was the one case nobody, not an admin, not the sender, could
+      // later tell had ever happened. This method's own doc comment above
+      // already claimed the record "fires on the request alone, whether or
+      // not an email was actually on file" — the code just never did it.
+      // Reuses the SAME action the real-send branch writes, exactly as that
+      // comment always said: a null channel is simply another reason
+      // `delivered` came out false, same as `missing_credential` or
+      // `provider_error` below, not a materially different event needing
+      // its own action. Never a recovery path by itself — see
+      // `updateRecipientContact` for the one a sender can actually act on.
+      await this.audit.record({
+        action: 'SHIPMENT_DELIVERY_CODE_EMAIL_REQUESTED',
+        newValue: { shipmentId: s.id, reference: s.reference, delivered: false, outcome: 'no_email_on_file' },
+      });
     }
     return { requested: true };
   }
@@ -5240,6 +5387,13 @@ export class ShipmentService {
       });
     } else {
       await this.prisma.shipment.update({ where: { id: s.id }, data: { collectionCodeRevealRequestedAt: new Date() } });
+      // Edward-reported dead end, collection-code counterpart: same hole,
+      // same fix as requestDeliveryCodeEmail's own `else` branch above —
+      // a no-email request used to leave no trace at all.
+      await this.audit.record({
+        action: 'SHIPMENT_COLLECTION_CODE_EMAIL_REQUESTED',
+        newValue: { shipmentId: s.id, reference: s.reference, delivered: false, outcome: 'no_email_on_file' },
+      });
     }
     return { requested: true };
   }

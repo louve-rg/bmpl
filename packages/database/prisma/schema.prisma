@@ -567,6 +567,15 @@ enum AuditAction {
   // is the whole point: collapsing it into the resolution action would make
   // a request indistinguishable from the grant it led to.
   SHIPMENT_COLLECTION_UNLOCK_REQUESTED
+  // ---- Recipient-contact self-service recovery (Edward: delivery-code dead end) ----
+  // The sender corrected or added the recipient's name/phone/email on an
+  // EXISTING shipment — in particular, the only fix available for a
+  // shipment booked with no destinationEmail, the field
+  // SHIPMENT_DELIVERY_CODE_EMAIL_REQUESTED/SHIPMENT_COLLECTION_CODE_EMAIL_REQUESTED
+  // depend on to reach an unlinked recipient at all. Never carries the
+  // handoffPin/collectionPin — this action never reads either, only writes
+  // destinationName/destinationPhone/destinationEmail.
+  SHIPMENT_RECIPIENT_CONTACT_UPDATED
 }
 
 // ---- Reviews & Ratings (Phase 4 · M19) --------------------------------------
