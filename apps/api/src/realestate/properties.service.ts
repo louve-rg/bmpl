@@ -400,6 +400,8 @@ export class PropertiesService {
       case 'ARCHIVE':
         // The same rule the owner path enforces: a live listing comes down via
         // UNPUBLISH/SUSPEND first, and one still in review gets a decision.
+        // A suspended one stays suspended: archived listings can be restored to draft.
+        if (listing.status === 'SUSPENDED') throw new BadRequestException('A suspended listing cannot be archived.');
         if (['SUBMITTED', 'UNDER_REVIEW', 'PUBLISHED', 'UNDER_OFFER'].includes(listing.status)) throw new BadRequestException('Withdraw or wait for review before archiving.');
         to = 'ARCHIVED';
         title = 'Your listing was archived';

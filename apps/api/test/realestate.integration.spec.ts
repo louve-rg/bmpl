@@ -449,6 +449,16 @@ describe('listing lifecycle depth', () => {
     expect((await ctx.prisma.propertyListing.findUniqueOrThrow({ where: { id } })).status).toBe('SUSPENDED');
   });
 
+  it('refuses an admin archive of a suspended listing too', async () => {
+    const owner = await makeOwner();
+    const { id } = await publishListing(owner);
+    await moderate(id, 'SUSPEND', 'Misleading price.');
+    const res = await post(admin, `admin/properties/${id}/moderate`, { action: 'ARCHIVE' });
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/suspended listing cannot be archived/i);
+    expect((await ctx.prisma.propertyListing.findUniqueOrThrow({ where: { id } })).status).toBe('SUSPENDED');
+  });
+
   it('a suspended listing can be corrected and sent for review, and stays suspended and unseen', async () => {
     const owner = await makeOwner();
     const { id, slug } = await publishListing(owner);

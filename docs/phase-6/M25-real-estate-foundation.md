@@ -57,7 +57,7 @@ assignments). Strict lifecycle: `DRAFT → SUBMITTED → (admin) PUBLISHED | REJ
 MORE_INFO_REQUIRED`; owner/agent `WITHDRAWN`/`UNDER_OFFER`/`SOLD`/`RENTED`/`ARCHIVED`;
 admin `UNPUBLISH`/`SUSPEND`/`RESTORE`/`ARCHIVE`. **Owners/agents cannot self-publish** —
 admin approval publishes. Only PUBLISHED/UNDER_OFFER listings of approved, non-suspended
-owners/agents are public. Editable: DRAFT/REJECTED/MORE_INFO_REQUIRED/WITHDRAWN (status unchanged); PUBLISHED/UNDER_OFFER (back to SUBMITTED); ARCHIVED (to DRAFT); SUSPENDED (stays suspended). WITHDRAWN can be resubmitted. Listers may restore ARCHIVED to DRAFT and request review of SUSPENDED, but cannot archive a SUSPENDED listing. Admin RESTORE lands on SUBMITTED for a WITHDRAWN listing, and for a SUSPENDED one its lister has since corrected or sent for review. Every
+owners/agents are public. Editable: DRAFT/REJECTED/MORE_INFO_REQUIRED/WITHDRAWN (status unchanged); PUBLISHED/UNDER_OFFER (back to SUBMITTED); ARCHIVED (to DRAFT); SUSPENDED (stays suspended). WITHDRAWN can be resubmitted. Listers may restore ARCHIVED to DRAFT and request review of SUSPENDED, but neither they nor admins can archive a SUSPENDED listing. Admin RESTORE lands on SUBMITTED for a WITHDRAWN listing, and for a SUSPENDED one its lister has since corrected or sent for review. Every
 moderation/status transition writes `PropertyStatusHistory` + audit + notifications.
 
 ## 8. Ownership & authority
