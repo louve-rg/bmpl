@@ -14,6 +14,7 @@ import { Alert, Card, PageHeader, Spinner } from '../../../components/ui';
 import { DeliveryTracker } from '../../../components/DeliveryTracker';
 import { CustomerPickupCode } from '../../../components/CustomerPickupCode';
 import { MessageButton } from '../../../components/messaging/MessageButton';
+import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { addressLines } from '@bmpl/shared';
 
 export default function OrderDetailPage() {
@@ -33,6 +34,7 @@ export default function OrderDetailPage() {
   const [state, setState] = useState<'loading' | 'ready' | 'notfound' | 'error'>('loading');
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
+  const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
 
   function load() {
     return ordersApi
@@ -63,16 +65,11 @@ export default function OrderDetailPage() {
   const cancellable = order?.status === 'PENDING' && order.vendorOrders.every((vo) => vo.status === 'PENDING');
 
   async function cancelOrder() {
-    if (
-      !window.confirm(
-        'Cancel this order? If payment was already authorized, the amount will be returned to your BML wallet balance. This cannot be undone.',
-      )
-    )
-      return;
     setCancelError(null);
     setCancelling(true);
     try {
       await ordersApi.cancel(params.id);
+      setCancelDialogOpen(false);
       await load();
     } catch (err) {
       setCancelError((err as ApiError).message ?? 'We could not cancel this order.');
@@ -141,7 +138,7 @@ export default function OrderDetailPage() {
                     {cancellable && (
                       <button
                         type="button"
-                        onClick={cancelOrder}
+                        onClick={() => setCancelDialogOpen(true)}
                         disabled={cancelling}
                         className="rounded-bmpl-md border border-red-200 px-3 py-1.5 text-sm font-medium text-red-600 transition hover:bg-red-50 disabled:opacity-50"
                       >
@@ -154,7 +151,17 @@ export default function OrderDetailPage() {
               />
             </div>
 
-            {cancelError && <Alert tone="error" title="We couldn’t cancel this order." className="mt-4">{cancelError}</Alert>}
+            <ConfirmDialog
+              open={cancelDialogOpen}
+              title="Cancel this order?"
+              description="If payment was already authorized, the amount will be returned to your BML wallet balance. This cannot be undone."
+              confirmLabel={cancelling ? 'Cancelling…' : 'Cancel order'}
+              cancelLabel="Keep order"
+              busy={cancelling}
+              error={cancelError}
+              onConfirm={cancelOrder}
+              onClose={() => setCancelDialogOpen(false)}
+            />
 
             {order.deliveryAddress && (
               <Card className="p-4 text-sm">

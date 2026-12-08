@@ -169,6 +169,78 @@ describe('DispatchDetailPage — three independent permissions (BMPL-280)', () =
   });
 });
 
+/**
+ * MDF sprint — every cancellation gets a confirmation pop-up. The "Cancel
+ * delivery" trigger used to open a page-local `Modal` with no focus trap,
+ * no Escape handling and no body scroll lock; it now opens the shared,
+ * accessible `ConfirmDialog` (same `/admin/deliveries/:id/cancel` call).
+ */
+describe('DispatchDetailPage — cancel pop-up', () => {
+  function dialog() {
+    return document.body.querySelector('[role="alertdialog"]') as HTMLElement | null;
+  }
+  function dialogBtn(label: string) {
+    return Array.from(dialog()!.querySelectorAll('button')).find((b) => b.textContent === label)!;
+  }
+
+  it('clicking "Cancel delivery" opens the pop-up without calling the API', async () => {
+    stubFetch(['deliveries.manage']);
+    await mount();
+
+    const trigger = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent === 'Cancel delivery')!;
+    await act(async () => trigger.click());
+
+    expect(dialog()).not.toBeNull();
+    expect(requested.some((u) => u.includes('/cancel'))).toBe(false);
+  });
+
+  it('"Back" dismisses the pop-up and never calls the API', async () => {
+    stubFetch(['deliveries.manage']);
+    await mount();
+    const trigger = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent === 'Cancel delivery')!;
+    await act(async () => trigger.click());
+
+    await act(async () => dialogBtn('Back').click());
+
+    expect(dialog()).toBeNull();
+    expect(requested.some((u) => u.includes('/cancel'))).toBe(false);
+  });
+
+  it('confirming with no reason shows an error and never calls the API', async () => {
+    stubFetch(['deliveries.manage']);
+    await mount();
+    const trigger = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent === 'Cancel delivery')!;
+    await act(async () => trigger.click());
+
+    await act(async () => dialogBtn('Cancel delivery').click());
+
+    expect(requested.some((u) => u.includes('/cancel'))).toBe(false);
+    expect(dialog()!.textContent).toContain('A reason is required to cancel.');
+  });
+
+  it('confirming with a reason calls the cancel API and closes the pop-up', async () => {
+    stubFetch(['deliveries.manage'], { '/cancel': { ok: true } });
+    await mount();
+    const trigger = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent === 'Cancel delivery')!;
+    await act(async () => trigger.click());
+
+    const textarea = dialog()!.querySelector('textarea')!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+      setter.call(textarea, 'Customer called to cancel');
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      dialogBtn('Cancel delivery').click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(requested.some((u) => u.includes('/api/admin/deliveries/delivery_1/cancel'))).toBe(true);
+    expect(dialog()).toBeNull();
+  });
+});
+
 const tick = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 
 describe('DispatchDetailPage - the drivers delivery note (proof_of_delivery.read)', () => {
