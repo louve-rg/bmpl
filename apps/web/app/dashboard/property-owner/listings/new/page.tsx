@@ -21,14 +21,14 @@ export default function NewListingPage() {
         ← Listings
       </Link>
       <div className="mt-2">
-        <PageHeader eyebrow="Property owner" title="New listing" description="Create a draft, then add photos and submit for review." />
+        <PageHeader eyebrow="Property owner" title="New listing" description="Save the details, then add photos and submit for review." />
       </div>
       <PropertyForm
-        submitLabel="Create draft"
+        submitLabel="Save and Continue"
         onSubmit={async (body) => {
           try {
             const created = await realEstateApi.owner.createListing(body);
-            router.push(`/dashboard/property-owner/listings/${created.id}`);
+            router.push(`/dashboard/property-owner/listings/${created.id}?saved=1`);
           } catch (e) {
             if ((e as ApiError).status === 403) {
               setForbidden(true);

@@ -136,8 +136,10 @@ export function PropertyForm({
   const [utility, setUtility] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
 
   function set<K extends keyof FormState>(k: K, val: FormState[K]) {
+    setSaved(false);
     setV((prev) => ({ ...prev, [k]: val }));
   }
 
@@ -179,6 +181,7 @@ export function PropertyForm({
   async function save(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
+    setSaved(false);
     if (v.title.trim().length < 4 || v.description.trim().length < 20) {
       setError('A title (min 4 chars) and a description (min 20 chars) are required.');
       return;
@@ -190,6 +193,7 @@ export function PropertyForm({
     setBusy(true);
     try {
       await onSubmit(buildBody());
+      setSaved(true);
     } catch (e2) {
       setError((e2 as ApiError).message ?? 'Save failed.');
     } finally {
@@ -403,6 +407,11 @@ export function PropertyForm({
         <Button disabled={busy} size="lg">
           {busy ? 'Saving…' : submitLabel}
         </Button>
+        {saved && (
+          <span role="status" className="ml-3 text-sm font-medium text-[color:var(--bmpl-text-secondary)]">
+            Saved.
+          </span>
+        )}
       </div>
     </form>
   );

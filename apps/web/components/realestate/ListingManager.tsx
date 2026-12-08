@@ -17,6 +17,7 @@ import { Alert, Badge, Button, Card, Field, Input, PageHeader, Spinner } from '.
 import { StatusBadge } from './StatusBadge';
 import { PropertyForm } from './PropertyForm';
 import { ImageManager } from './ImageManager';
+import { ListingPreview } from './ListingPreview';
 import { DocumentManager } from './DocumentManager';
 import { RevokeAgentControl } from './RevokeAgentControl';
 import { AgencyListingControl, type AgentAgencyContext } from './AgencyListingControl';
@@ -75,6 +76,8 @@ export function ListingManager({
   const [error, setError] = useState<string | null>(null);
   const [action, setAction] = useState<string | null>(null);
   const [revokedNote, setRevokedNote] = useState<string | null>(null);
+  const [preview, setPreview] = useState(false);
+  const [justCreated, setJustCreated] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -92,6 +95,14 @@ export function ListingManager({
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Arriving from "Save and Continue": say it saved, and bring the photo step into view.
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('saved') === '1') setJustCreated(true);
+  }, []);
+  useEffect(() => {
+    if (justCreated && !loading) document.getElementById('photos')?.scrollIntoView?.({ block: 'start' });
+  }, [justCreated, loading]);
 
   async function runAction(fn: () => Promise<ManagedProperty>) {
     setAction(null);
@@ -140,6 +151,9 @@ export function ListingManager({
 
       <div className="flex flex-wrap items-center gap-2">
         <StatusBadge status={l.status} />
+        <Button size="sm" variant="outline" aria-expanded={preview} onClick={() => setPreview((v) => !v)}>
+          {preview ? 'Hide preview' : 'Preview listing'}
+        </Button>
         {canSubmit && (
           <Button size="sm" onClick={() => runAction(() => api.submitListing(l.id))}>
             Submit for review
@@ -183,6 +197,24 @@ export function ListingManager({
         </Alert>
       )}
 
+      {l.status === 'DRAFT' && (
+        <Card className="space-y-2 p-5">
+          <h2 className="bmpl-eyebrow">Next steps</h2>
+          <ol className="list-decimal space-y-1 pl-5 text-sm text-[color:var(--bmpl-text-secondary)]">
+            <li>
+              <a href="#photos" className="font-medium text-[color:var(--bmpl-link)] hover:underline">
+                Add photos
+              </a>{' '}
+              ({l.images.length} added)
+            </li>
+            <li>Choose the cover photo and put the photos in order.</li>
+            <li>Use Preview listing to check how it reads.</li>
+            <li>Submit for review. It becomes public only after approval.</li>
+          </ol>
+        </Card>
+      )}
+      {preview && <ListingPreview listing={l} />}
+
       {editable ? (
         <PropertyForm
           initial={l}
@@ -198,7 +230,12 @@ export function ListingManager({
         </Alert>
       )}
 
-      <ImageManager lister={api} listing={l} onChanged={setListing} />
+      <ImageManager
+        lister={api}
+        listing={l}
+        onChanged={setListing}
+        notice={justCreated && l.status === 'DRAFT' ? 'Draft saved. Next: add photos here.' : undefined}
+      />
       <DocumentManager lister={api} listing={l} onChanged={setListing} />
 
       {agentAgency && <AgencyListingControl listing={l} ctx={agentAgency} reload={load} />}
