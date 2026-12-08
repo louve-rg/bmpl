@@ -1,0 +1,40 @@
+-- WS-F2-TERMINAL-HOURS: give the "dispatch deferred (terminal hours /
+-- availability window)" state a persistent marker, the same way dispatch
+-- exhaustion (dispatchExhaustedAt) and dispatch unavailability
+-- (dispatchUnavailableAt, 20261106173000) already have one.
+--
+-- WHAT WAS MISSING. When ShipmentDispatchService.dispatchLeg defers a leg
+-- because a terminal it needs is outside its configured hours (BMPL-273) or
+-- the sender/recipient is outside their own availability window
+-- (BMPL-284/285/287), recordDeferralIfNew already writes a
+-- SHIPMENT_LEG_DISPATCH_DEFERRED audit row — but sets no column on the leg
+-- itself. The ops board (ShipmentService.listForOps) and the shipment detail
+-- page both read dispatchExhaustedAt/dispatchUnavailableAt into
+-- needsDriver/needsDriverReason; neither has anything to read for this
+-- state, so a deferred leg looks identical to one simply waiting its turn.
+-- The 20s sweeper already re-evaluates and self-corrects the moment the
+-- terminal reopens (apps/api/test/shipment-hub-hours-dispatch.integration.spec.ts
+-- proves this) — the defect was pure visibility, not the dispatch rule.
+--
+-- THE FIX. dispatchDeferredAt, same shape as dispatchUnavailableAt: set once
+-- per episode (ShipmentDispatchService.recordDeferralIfNew, only when
+-- currently null), read into the shipment detail page's new
+-- `awaitingReopening` field so a customer/admin sees "awaiting terminal
+-- reopening" instead of nothing.
+--
+-- CLEARING, the half that actually matters: cleared the moment an offer is
+-- actually created for the leg (ShipmentDispatchService.dispatchLeg's own
+-- offer transaction) and the moment the leg is assigned by hand
+-- (assignManual/reassign), alongside the existing dispatchExhaustedAt/
+-- dispatchUnavailableAt clears. Never on a timer, never retried in place —
+-- a leg left here is retried by the existing sweep cadence exactly as
+-- before; only the recording changed.
+--
+-- No AuditAction value needed: SHIPMENT_LEG_DISPATCH_DEFERRED already exists
+-- and already fires at exactly the point this column is now set.
+--
+-- ROLLBACK (verified against a scratch database):
+--   ALTER TABLE "shipment_legs" DROP COLUMN "dispatchDeferredAt";
+
+-- AlterTable
+ALTER TABLE "shipment_legs" ADD COLUMN "dispatchDeferredAt" TIMESTAMP(3);

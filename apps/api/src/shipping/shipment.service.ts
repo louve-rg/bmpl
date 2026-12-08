@@ -1729,6 +1729,15 @@ export class ShipmentService {
               id: true, sequence: true, kind: true, mode: true, status: true, courierStatus: true,
               dispatchExhaustedAt: true,
               dispatchUnavailableAt: true,
+              // WS-F2-TERMINAL-HOURS: NOT folded into needsDriver/needsDriverReason
+              // below — unlike EXHAUSTED/UNAVAILABLE, a deferred leg does not need
+              // an operator to assign one by hand; the sweeper is already
+              // re-evaluating it every 20s and will dispatch it the instant the
+              // terminal reopens (dispatchLeg's own hub-hours check). Surfaced
+              // separately so the board can say "waiting, will self-correct"
+              // rather than implying the same "assign one by hand" action the
+              // other two markers call for.
+              dispatchDeferredAt: true,
               // DISPATCH-2: assignedAt + offerExpiresAt + acceptedAt together
               // identify a human assignment still waiting on the driver to
               // accept — see manualAssignmentPendingSince below.
@@ -1822,6 +1831,15 @@ export class ShipmentService {
               : l.dispatchUnavailableAt != null
                 ? ('UNAVAILABLE' as const)
                 : null,
+          // WS-F2-TERMINAL-HOURS: deliberately NOT part of needsDriver/
+          // needsDriverReason above — see the comment on the select for
+          // dispatchDeferredAt. True only while this leg is waiting on a
+          // terminal's operating hours or a party's own availability
+          // window; the sweeper is already retrying it automatically, so
+          // this reads as "waiting, no action needed yet" rather than
+          // "assign one by hand". Same CLOSE-22 read-time-against-status
+          // rule as needsDriver: null on a closed leg's stale marker.
+          awaitingReopening: !LEG_NEVER_NEEDS_DRIVER_STATUSES.includes(l.status) && l.dispatchDeferredAt != null,
           // DISPATCH-2 (god's ruling): `assignManual` deliberately sets
           // `offerExpiresAt: null` so a human assignment never lapses — "a
           // human assignment does not lapse" is a product decision, not a
@@ -5699,6 +5717,35 @@ export class ShipmentService {
                   ? ('UNAVAILABLE' as const)
                   : null
             : null,
+        // WS-F2-TERMINAL-HOURS: raw marker, staff-only like the two above —
+        // see the select comment on listForOps's dispatchDeferredAt for why
+        // this is NOT folded into needsDriverReason.
+        dispatchDeferredAt: opts.audience === 'STAFF' ? l.dispatchDeferredAt : null,
+        // The customer-safe fact a reader needs: this leg is waiting, and
+        // (if the resolver can say so) when it is expected to proceed. Shown
+        // to EVERY audience, unlike dispatchDeferredAt above — structured
+        // data only, never a rendered sentence, and carrying no hub id, hub
+        // name, operator note or address, per the owner's explicit ruling
+        // that the customer-facing state names no internal identifiers. The
+        // relevant hub is the SAME one dispatchLeg's own hub-hours check
+        // reads for this leg kind (destinationHub for FIRST_MILE,
+        // originHub for LAST_MILE — see shipment-dispatch.service.ts), and
+        // `hours` here is the identical resolution that check uses, never a
+        // re-derivation — display/report only, same HUB-HOURS-NO-CONSUMER
+        // discipline as originHub/destinationHub's own `hours` field above.
+        // Null nextOpenDate/nextOpenTime means either the deferral is not a
+        // hub-hours one (e.g. an availability-window cause) or the resolver
+        // has no open window configured within its own two-week horizon —
+        // either way, "say only that it is waiting" is the honest fallback.
+        awaitingReopening: (() => {
+          if (LEG_NEVER_NEEDS_DRIVER_STATUSES.includes(l.status) || l.dispatchDeferredAt == null) return null;
+          const relevantHub = l.kind === 'FIRST_MILE' ? l.destinationHub : l.kind === 'LAST_MILE' ? l.originHub : null;
+          const relevantHours = relevantHub ? (hubHours.get(relevantHub.id) ?? null) : null;
+          return {
+            nextOpenDate: relevantHours?.nextOpen?.date ?? null,
+            nextOpenTime: relevantHours?.nextOpen?.openTime ?? null,
+          };
+        })(),
         // The carrier org operating this LINE_HAUL leg, staff-only — see the
         // batched resolution just above `legs` for why operatorName always
         // travels with the id rather than the admin console showing a bare one.

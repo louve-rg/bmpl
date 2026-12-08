@@ -5664,6 +5664,23 @@ model ShipmentLeg {
   /// the moment an offer is actually created for this leg, or the leg is
   /// assigned by hand — never on a timer, and never retried in place.
   dispatchUnavailableAt   DateTime?
+  /// WS-F2-TERMINAL-HOURS: the durable counterpart to
+  /// SHIPMENT_LEG_DISPATCH_DEFERRED — set the first time a sweep defers this
+  /// leg because a terminal it needs is outside its configured hours (or the
+  /// sender/recipient is outside their own availability window), same shape
+  /// as dispatchExhaustedAt/dispatchUnavailableAt above. Before this column
+  /// existed, ShipmentDispatchService.recordDeferralIfNew wrote only an
+  /// audit row — correctly self-correcting on the next sweep tick the
+  /// instant the terminal reopens, but invisible everywhere a human looks
+  /// (the ops board, the shipment detail page): a deferred leg read
+  /// identically to one simply waiting its turn, so it silently vanished
+  /// from view instead of saying it was waiting on a terminal to reopen.
+  /// Cleared the same two places dispatchUnavailableAt is: the moment an
+  /// offer is actually created for this leg, or the leg is assigned by
+  /// hand — never on a timer, and never retried in place; the leg's
+  /// underlying state is retried by the existing sweep cadence exactly as
+  /// before, only the recording changed.
+  dispatchDeferredAt      DateTime?
   /// The driver's own ordering preference across all their work.
   driverQueuePosition     Int?
 
