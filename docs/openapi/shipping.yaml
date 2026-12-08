@@ -749,6 +749,42 @@ paths:
               schema: { $ref: "#/components/schemas/ShipmentView" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /shipping/{reference}/recipient-contact:
+    patch:
+      tags: [Shipping]
+      summary: Sender adds or corrects the recipient contact on an existing shipment
+      description: >-
+        The sender's recovery path when a shipment was booked with no recipient
+        email, leaving the final-recipient delivery code with no channel to reach.
+        Only the shipment's own sender may call it, only while the shipment is in
+        a still-editable status, and it never widens what the sender can see: the
+        serialized audience stays CUSTOMER, so the sender still never receives the
+        delivery code. Setting the recipient email to the sender's own account
+        email is refused, so this cannot become a way to read the code. Contact
+        fields only - changing address, district or coordinates is a reroute and a
+        different operation. Records SHIPMENT_RECIPIENT_CONTACT_UPDATED.
+      parameters:
+        - { name: reference, in: path, required: true, schema: { type: string }, description: "Tracking reference, e.g. BML-XXXXXXXX" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+              description: At least one of name, phone or email must be present.
+              properties:
+                name: { type: string, minLength: 2, maxLength: 120 }
+                phone: { type: string, description: Belize phone number }
+                email: { type: string, format: email, maxLength: 160 }
+      responses:
+        "200":
+          description: Customer-audience view of the updated shipment
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ShipmentView" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /shipping/{id}/cancel:
     post:
       tags: [Shipping]

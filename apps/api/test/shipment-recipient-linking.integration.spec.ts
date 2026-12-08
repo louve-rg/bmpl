@@ -29,6 +29,7 @@ let seq = 0;
 const uniq = () => `${(seq += 1).toString(36)}${Date.now().toString(36)}`;
 
 const post = (c: string[], p: string, b: object = {}) => request(ctx.server).post(`/api/${p}`).set('Cookie', c).send(b);
+const patch = (c: string[], p: string, b: object = {}) => request(ctx.server).patch(`/api/${p}`).set('Cookie', c).send(b);
 const get = (c: string[], p: string) => request(ctx.server).get(`/api/${p}`).set('Cookie', c);
 /** Anonymous on purpose — the same surface `recipient-tracking` pins. */
 const publicTrack = (token: string) => request(ctx.server).get(`/api/shipping/track/${token}`);
@@ -643,6 +644,18 @@ describe('the delivery code (CLOSE-2)', () => {
 
     const row = await ctx.prisma.shipment.findUniqueOrThrow({ where: { id: s.id }, select: { deliveryCodeRevealToken: true } });
     expect(row.deliveryCodeRevealToken).toBeNull();
+
+    // Edward-reported dead end: before the fix, this exact branch recorded
+    // NOTHING — the one case the request can never be fulfilled was the one
+    // case nobody, not an admin, not the sender, could later tell had ever
+    // happened. Reuses the SAME action the real-send branch writes, with
+    // `delivered: false` and an outcome distinguishing "no channel" from an
+    // actual send failure (CLOSE-19's `provider_error`/etc. above).
+    const audit = await ctx.prisma.auditLog.findFirst({
+      where: { action: 'SHIPMENT_DELIVERY_CODE_EMAIL_REQUESTED', newValue: { path: ['shipmentId'], equals: s.id } },
+      orderBy: { createdAt: 'desc' },
+    });
+    expect(audit?.newValue).toMatchObject({ delivered: false, outcome: 'no_email_on_file' });
   });
 
   it('a wrong or expired link token behaves exactly like a miss on both delivery-code routes', async () => {
@@ -652,5 +665,125 @@ describe('the delivery code (CLOSE-2)', () => {
 
     expect((await requestCode(flipped)).status).toBe(404);
     expect((await revealCode(flipped, 'WHATEVER12')).status).toBe(404);
+  });
+});
+
+/**
+ * Edward's reported gap was never that the code leaks — the audit above
+ * confirms it does not — it was "there is no sufficiently reliable
+ * alternative method of retrieving the code when it is needed." These four
+ * describe blocks cover the rest of that fix: warn the sender at booking
+ * (cheapest), let them add/correct the channel afterward, let an admin see
+ * the gap exists, and prove none of that widens what the sender can see.
+ */
+describe('the booking-time warning for a missing recipient email (Edward-reported dead end)', () => {
+  // Not `toEqual([...])`: this network's baseline coverage fixture
+  // (seedBaselineCourierCoverage, permanently OFFLINE) independently adds
+  // its OWN "no courier online" notice for STANN_CREEK/BELIZE to every
+  // booking in this file, driver-availability concerns this card does not
+  // touch — asserting the email notice is PRESENT (or absent) is the
+  // precise claim, not asserting the whole array's exact contents.
+  it('warns when the recipient has no email on file, and does not raise that specific warning when they do', async () => {
+    const noEmail = await book(); // RECIPIENT fixture carries no email override
+    expect(noEmail.fulfilmentNotices ?? []).toEqual(expect.arrayContaining([expect.stringMatching(/no email on file/i)]));
+
+    const withEmail = await book(customer, { email: `bktw_${uniq()}@example.bz` });
+    const notices: string[] = withEmail.fulfilmentNotices ?? [];
+    expect(notices.some((n) => /no email on file/i.test(n))).toBe(false);
+  });
+});
+
+describe('admin visibility of the gap (Edward-reported dead end, requirement 3)', () => {
+  it('flags a shipment with no recipient email on the ops board, and the flag clears once one is added', async () => {
+    const s = await book();
+    const rowOf = async () => {
+      const list = await get(admin, 'admin/logistics/shipments?pageSize=100');
+      expect(list.status).toBe(200);
+      return list.body.rows.find((r: { id: string }) => r.id === s.id);
+    };
+    expect((await rowOf()).noDeliverableCodeChannel).toBe(true);
+
+    expect((await patch(customer, `shipping/${s.reference}/recipient-contact`, { email: `admflag_${uniq()}@example.bz` })).status).toBe(200);
+    expect((await rowOf()).noDeliverableCodeChannel).toBe(false);
+  });
+});
+
+describe("the sender's own recovery path: updateRecipientContact (Edward-reported dead end, requirement 2)", () => {
+  it("adding an email after booking is what actually makes the unlinked recipient's request/reveal flow work — it was a genuine dead end before this", async () => {
+    const s = await book(); // no email on file: the unlinked flow has nothing to send to yet
+    const email = `recov_${uniq()}@example.bz`;
+
+    const upd = await patch(customer, `shipping/${s.reference}/recipient-contact`, { email });
+    expect(upd.status).toBe(200);
+    expect(upd.body.reference).toBe(s.reference);
+
+    const requested = await request(ctx.server).post(`/api/shipping/track/${s.recipientTrackingToken}/delivery-code/request`).send({});
+    expect(requested.status).toBe(201);
+    const row = await ctx.prisma.shipment.findUniqueOrThrow({ where: { id: s.id }, select: { deliveryCodeRevealToken: true } });
+    // Before the email existed, this exact call left `deliveryCodeRevealToken`
+    // null (asserted above in the no-destination-email test) — the only
+    // thing that changed between the two is this endpoint.
+    expect(row.deliveryCodeRevealToken).toBeTruthy();
+
+    const revealed = await request(ctx.server)
+      .post(`/api/shipping/track/${s.recipientTrackingToken}/delivery-code/reveal`)
+      .send({ revealToken: row.deliveryCodeRevealToken });
+    expect(revealed.status).toBe(201);
+    expect(revealed.body.deliveryCode).toBeTruthy();
+  });
+
+  it('(wrong state) a stranger cannot update another customer\'s shipment — 404, and nothing changes', async () => {
+    const s = await book();
+    const stranger = await registerUser(`rcstranger_${uniq()}@example.com`);
+    const res = await patch(stranger.cookies, `shipping/${s.reference}/recipient-contact`, { email: `rcstrange_${uniq()}@example.bz` });
+    expect(res.status).toBe(404);
+    const row = await ctx.prisma.shipment.findUniqueOrThrow({ where: { id: s.id }, select: { destinationEmail: true } });
+    expect(row.destinationEmail).toBeNull();
+  });
+
+  it('refuses an empty update', async () => {
+    const s = await book();
+    expect((await patch(customer, `shipping/${s.reference}/recipient-contact`, {})).status).toBe(400);
+  });
+
+  it('refuses a shipment that has already finished', async () => {
+    const s = await book();
+    await ctx.prisma.shipment.update({ where: { id: s.id }, data: { status: 'DELIVERED' } });
+    const res = await patch(customer, `shipping/${s.reference}/recipient-contact`, { email: `toolate_${uniq()}@example.bz` });
+    expect(res.status).toBe(400);
+  });
+
+  describe('required negative: the self-redirect guard, and the sender still cannot obtain the code through anything added here', () => {
+    it("refuses the recipient's new email equalling the sender's own account email", async () => {
+      const s = await book();
+      const senderRow = await ctx.prisma.shipment.findUniqueOrThrow({ where: { id: s.id }, select: { customerUserId: true } });
+      const sender = await ctx.prisma.user.findUniqueOrThrow({ where: { id: senderRow.customerUserId! } });
+
+      const res = await patch(customer, `shipping/${s.reference}/recipient-contact`, { email: sender.email });
+      expect(res.status).toBe(400);
+
+      // Refused, not silently ignored: the field this endpoint exists to
+      // add is still unset.
+      const row = await ctx.prisma.shipment.findUniqueOrThrow({ where: { id: s.id }, select: { destinationEmail: true } });
+      expect(row.destinationEmail).toBeNull();
+    });
+
+    it("the sender's own view of the shipment never carries the delivery code, before or after correcting the recipient's contact details", async () => {
+      const s = await book();
+      const correctedEmail = `genuine_${uniq()}@example.bz`; // a real third-party address, not the sender's own
+      expect((await patch(customer, `shipping/${s.reference}/recipient-contact`, { email: correctedEmail })).status).toBe(200);
+
+      const mine = await get(customer, `shipping/${s.reference}`);
+      expect(mine.status).toBe(200);
+      const leg = await ctx.prisma.shipmentLeg.findFirstOrThrow({
+        where: { shipmentId: s.id, kind: { in: ['LAST_MILE', 'DIRECT'] }, status: { not: 'CANCELLED' } },
+        select: { handoffPin: true },
+      });
+      // MDF-1040's own guarantee, re-asserted after this card's write path
+      // specifically: correcting recipient contact details is not a new
+      // route to the code.
+      expect(findPinLeak(mine.body, leg.handoffPin!)).toBeNull();
+      for (const l of mine.body.legs as Array<{ handoffPin: string | null }>) expect(l.handoffPin).toBeNull();
+    });
   });
 });

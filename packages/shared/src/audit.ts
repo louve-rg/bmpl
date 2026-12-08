@@ -386,6 +386,13 @@ export const AUDIT_ACTIONS = [
   // asked and why" as its own action keeps a request distinguishable from
   // the grant it led to.
   'SHIPMENT_COLLECTION_UNLOCK_REQUESTED',
+  // ---- Recipient-contact self-service recovery (Edward: delivery-code dead end) ----
+  // The sender corrected or added the recipient's name/phone/email on an
+  // existing shipment — the only fix available for a shipment booked with
+  // no destinationEmail, which SHIPMENT_DELIVERY_CODE_EMAIL_REQUESTED /
+  // SHIPMENT_COLLECTION_CODE_EMAIL_REQUESTED depend on to reach an unlinked
+  // recipient at all. Never carries handoffPin/collectionPin.
+  'SHIPMENT_RECIPIENT_CONTACT_UPDATED',
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
