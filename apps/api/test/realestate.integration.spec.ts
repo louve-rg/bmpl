@@ -94,6 +94,65 @@ describe('listing lifecycle + public + location privacy', () => {
     expect((await guest(`properties/${draft.body.slug}`)).status).toBe(404);
   });
 
+  it('persists an exact pin across edit/reload, and NEVER leaks it publicly beyond what locationVisibility allows (MDF-location-picker)', async () => {
+    const owner = await makeOwner();
+    const LAT = 17.123456;
+    const LNG = -88.654321;
+
+    // Round-trip: the pin an owner saves is the pin they get back when they
+    // reopen the listing to edit it — not merely accepted, actually stored.
+    const created = await post(owner.cookies, 'property-owner/listings', {
+      purpose: 'FOR_SALE', propertyType: 'HOUSE', title: `Pin Villa ${uniq()}`,
+      description: 'A precisely pinned property for the round-trip check.',
+      priceMinor: 15000000, district: 'BELIZE', latitude: LAT, longitude: LNG,
+    });
+    expect(created.status).toBe(201);
+    const id = created.body.id;
+    const reopened = await get(owner.cookies, `property-owner/listings/${id}`);
+    expect(reopened.status).toBe(200);
+    expect(reopened.body.latitude).toBe(LAT);
+    expect(reopened.body.longitude).toBe(LNG);
+
+    // Editing to a new pin and reloading again shows the NEW pin, not the old one.
+    const LAT2 = 16.987654; const LNG2 = -88.123456;
+    expect((await patch(owner.cookies, `property-owner/listings/${id}`, { latitude: LAT2, longitude: LNG2 })).status).toBe(200);
+    const reopened2 = await get(owner.cookies, `property-owner/listings/${id}`);
+    expect(reopened2.body.latitude).toBe(LAT2);
+    expect(reopened2.body.longitude).toBe(LNG2);
+
+    // Privacy: the exact pin set above must never reach a stranger except
+    // exactly as far as the listing's own locationVisibility allows —
+    // checked for every visibility level, not assumed from one.
+    for (const vis of ['DISTRICT_ONLY', 'LOCALITY_ONLY', 'APPROXIMATE_MAP', 'EXACT_ADDRESS'] as const) {
+      const { slug } = await publishListing(owner, {
+        title: `Pin Villa ${vis} ${uniq()}`, latitude: LAT, longitude: LNG, locationVisibility: vis,
+      });
+      const pub = await guest(`properties/${slug}`);
+      expect(pub.status).toBe(200);
+      const raw = JSON.stringify(pub.body);
+      // The owner's exact pin digits never appear in a public response at
+      // all when visibility withholds coordinates — a belt-and-suspenders
+      // string search, not just an absent-key assertion (MDF-1064 pattern).
+      if (vis === 'DISTRICT_ONLY' || vis === 'LOCALITY_ONLY') {
+        expect(pub.body.location?.latitude).toBeUndefined();
+        expect(pub.body.location?.longitude).toBeUndefined();
+        expect(raw).not.toContain(String(LAT));
+        expect(raw).not.toContain(String(LNG));
+      } else if (vis === 'APPROXIMATE_MAP') {
+        // Present, but rounded — never the owner's exact fix.
+        expect(pub.body.location?.latitude).toBe(17.12);
+        expect(pub.body.location?.longitude).toBe(-88.65);
+        expect(raw).not.toContain(String(LAT));
+        expect(raw).not.toContain(String(LNG));
+      } else {
+        expect(pub.body.location?.latitude).toBe(LAT);
+        expect(pub.body.location?.longitude).toBe(LNG);
+      }
+      // The private exact-address text field is never public at any visibility.
+      expect(raw).not.toContain('123 Hidden Lane');
+    }
+  });
+
   it('enforces cross-owner isolation and blocks moderation bypass', async () => {
     const a = await makeOwner(); const b = await makeOwner();
     const { id } = await publishListing(a);

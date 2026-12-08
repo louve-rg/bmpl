@@ -1,0 +1,212 @@
+// @vitest-environment jsdom
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ManagedProperty } from '../../lib/realestate';
+
+// react-dom's act() checks this flag; same convention as
+// app/dashboard/store/page.test.tsx and LocationPicker's own tests.
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+// PropertyForm renders LocationPicker, which touches real Leaflet -- real
+// Leaflet needs a real browser canvas/viewport jsdom does not provide (same
+// minimal fake as LocationPicker.test.tsx / the store page's own test).
+let clickHandler: ((e: { latlng: { lat: number; lng: number } }) => void) | null = null;
+vi.mock('leaflet', () => {
+  function fakeMap() {
+    return {
+      setView: vi.fn(),
+      on: vi.fn((event: string, handler: (e: { latlng: { lat: number; lng: number } }) => void) => {
+        if (event === 'click') clickHandler = handler;
+      }),
+      getZoom: vi.fn(() => 13),
+      invalidateSize: vi.fn(),
+      remove: vi.fn(),
+      fitBounds: vi.fn(),
+      dragging: { enable: vi.fn(), disable: vi.fn() },
+    };
+  }
+  const L = {
+    map: vi.fn(() => fakeMap()),
+    tileLayer: vi.fn(() => ({ addTo: vi.fn().mockReturnThis() })),
+    divIcon: vi.fn(() => ({})),
+    marker: vi.fn(() => ({ addTo: vi.fn().mockReturnThis(), on: vi.fn().mockReturnThis(), setLatLng: vi.fn(), getLatLng: vi.fn(), remove: vi.fn() })),
+    latLngBounds: vi.fn(() => ({})),
+    circle: vi.fn(() => ({ addTo: vi.fn().mockReturnThis(), remove: vi.fn(), getBounds: vi.fn(() => ({})) })),
+    Marker: { prototype: { options: {} as Record<string, unknown> } },
+  };
+  return { default: L };
+});
+vi.mock('leaflet/dist/leaflet.css', () => ({}));
+
+const apiGet = vi.fn();
+vi.mock('../../lib/api', () => ({
+  api: { get: (...args: unknown[]) => apiGet(...args) },
+}));
+
+const { PropertyForm } = await import('./PropertyForm');
+
+function managedProperty(overrides: Partial<ManagedProperty> = {}): ManagedProperty {
+  return {
+    id: 'p1',
+    title: 'A villa',
+    slug: 'a-villa',
+    reference: 'REF-1',
+    status: 'DRAFT',
+    purpose: 'FOR_SALE',
+    propertyType: 'HOUSE',
+    description: 'A lovely family home.',
+    priceMinor: 1000000,
+    currency: 'BZD',
+    rentalPeriod: null,
+    negotiable: false,
+    district: 'BELIZE',
+    locality: 'Belize City',
+    generalAddress: null,
+    latitude: null,
+    longitude: null,
+    locationVisibility: 'DISTRICT_ONLY',
+    bedrooms: null,
+    bathrooms: null,
+    halfBathrooms: null,
+    parkingSpaces: null,
+    propertySize: null,
+    landSize: null,
+    areaUnit: null,
+    yearBuilt: null,
+    furnishing: null,
+    tenure: null,
+    petPolicy: null,
+    availabilityDate: null,
+    leaseTerm: null,
+    condition: null,
+    videoUrl: null,
+    authorityVerified: false,
+    moderationReason: null,
+    viewCount: 0,
+    publishedAt: null,
+    soldAt: null,
+    rentedAt: null,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+    amenities: [],
+    utilities: [],
+    images: [],
+    documents: [],
+    statusHistory: [],
+    priceHistory: [],
+    assignments: [],
+    owner: { id: 'o1', name: 'Owner', phone: null, email: null },
+    agent: null,
+    agency: null,
+    ...overrides,
+  };
+}
+
+let root: Root | null = null;
+let container: HTMLDivElement | null = null;
+
+afterEach(() => {
+  if (root) act(() => root!.unmount());
+  if (container) container.remove();
+  root = null;
+  container = null;
+  clickHandler = null;
+  apiGet.mockReset();
+});
+
+/** Same polling wait as AddressField.test.tsx / checkout/page.test.tsx — the
+ *  real next/dynamic-wrapped LocationPicker settles on a timer tick, not a
+ *  microtask. */
+async function waitForNoPulse(el: HTMLElement, timeoutMs = 12000) {
+  const deadline = Date.now() + timeoutMs;
+  while (el.innerHTML.includes('animate-pulse')) {
+    if (Date.now() >= deadline) {
+      throw new Error(`waitForNoPulse: "animate-pulse" never cleared within ${timeoutMs}ms`);
+    }
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 10));
+    });
+  }
+}
+
+/** React patches the instance's own `value` setter to track the "last known"
+ *  value for change detection; setting `.value` directly hits that patched
+ *  setter and leaves nothing for React to diff, so the subsequent `input`
+ *  event fires with no detected change. Using the underlying prototype
+ *  setter bypasses the patch, the same trick `fireEvent.change` relies on. */
+function setNativeValue(el: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(proto, 'value')!.set!;
+  setter.call(el, value);
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+async function render(el: React.ReactElement) {
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => {
+    root!.render(el);
+  });
+  await waitForNoPulse(container);
+  // LocationPicker's own map-build effect is also async (dynamic `import('leaflet')`).
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+describe('PropertyForm — location pin', () => {
+  it('no longer renders raw latitude/longitude text inputs', async () => {
+    await render(<PropertyForm submitLabel="Save" onSubmit={async () => {}} />);
+    expect(container!.textContent).not.toContain('Latitude (optional)');
+    expect(container!.textContent).not.toContain('Longitude (optional)');
+    // The map picker is there in its place.
+    expect(container!.textContent).toContain('Exact pin (private)');
+  });
+
+  it('seeds the picker with an existing listing\'s saved coordinates on edit', async () => {
+    const L = (await import('leaflet')).default as unknown as { marker: ReturnType<typeof vi.fn> };
+    const initial = managedProperty({ latitude: 17.123456, longitude: -88.654321 });
+    await render(<PropertyForm initial={initial} submitLabel="Save" onSubmit={async () => {}} />);
+    // The seeded pin is placed on the live map (place() -> L.marker(...)).
+    expect(L.marker).toHaveBeenCalledWith([17.123456, -88.654321], expect.anything());
+    // And the coordinate is shown back to the owner/agent, not hidden.
+    expect(container!.textContent).toContain('17.123456, -88.654321');
+  });
+
+  it('dropping a pin on the map is what the saved listing receives — not a typed number', async () => {
+    let submitted: Record<string, unknown> | null = null;
+    await render(
+      <PropertyForm
+        submitLabel="Save"
+        onSubmit={async (body) => {
+          submitted = body as unknown as Record<string, unknown>;
+        }}
+      />,
+    );
+    expect(clickHandler).not.toBeNull();
+    act(() => {
+      clickHandler!({ latlng: { lat: 17.5, lng: -88.2 } });
+    });
+
+    const titleInput = container!.querySelector('input') as HTMLInputElement;
+    await act(async () => {
+      setNativeValue(titleInput, 'A real listing title');
+    });
+    const textarea = container!.querySelector('textarea') as HTMLTextAreaElement;
+    await act(async () => {
+      setNativeValue(textarea, 'A description that is definitely at least twenty characters long.');
+    });
+    const form = container!.querySelector('form') as HTMLFormElement;
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+
+    expect(submitted).not.toBeNull();
+    expect(submitted!.latitude).toBe(17.5);
+    expect(submitted!.longitude).toBe(-88.2);
+  });
+});

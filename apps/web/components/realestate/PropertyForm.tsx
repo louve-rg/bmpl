@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import dynamic from 'next/dynamic';
 import {
   DISTRICTS,
   DISTRICT_LABELS,
@@ -24,6 +25,7 @@ import {
   type AreaUnit,
   type LocationVisibility,
   type District,
+  type Coordinates,
 } from '@bmpl/shared';
 import { type ApiError } from '../../lib/api';
 import {
@@ -33,6 +35,17 @@ import {
   LOCATION_VISIBILITY_LABELS,
 } from '../../lib/realestate';
 import { Alert, Badge, Button, Card, Field, Input, Select } from '../ui';
+
+/** Browser-only: Leaflet touches `window` at import time. Same picker
+ *  checkout, vendor pickup locations and saved addresses all use, so an
+ *  owner/agent places a pin the same way every other BML surface does. */
+const LocationPicker = dynamic(
+  () => import('../maps/LocationPicker').then((m) => m.LocationPicker),
+  {
+    ssr: false,
+    loading: () => <div className="h-64 w-full animate-pulse rounded-bmpl-md border border-slate-200 bg-slate-100" aria-hidden />,
+  },
+);
 
 const toMinor = (v: string) => (v.trim() === '' ? 0 : Math.round(Number(v) * 100));
 const toDollars = (m: number | null | undefined) => (m == null ? '' : (m / 100).toString());
@@ -50,8 +63,7 @@ interface FormState {
   district: string;
   locality: string;
   generalAddress: string;
-  latitude: string;
-  longitude: string;
+  coordinates: Coordinates | null;
   locationVisibility: LocationVisibility;
   bedrooms: string;
   bathrooms: string;
@@ -82,8 +94,7 @@ function fromDetail(d?: ManagedProperty): FormState {
     district: d?.district ?? '',
     locality: d?.locality ?? '',
     generalAddress: d?.generalAddress ?? '',
-    latitude: d?.latitude != null ? String(d.latitude) : '',
-    longitude: d?.longitude != null ? String(d.longitude) : '',
+    coordinates: d?.latitude != null && d?.longitude != null ? { latitude: d.latitude, longitude: d.longitude } : null,
     locationVisibility: d?.locationVisibility ?? 'DISTRICT_ONLY',
     bedrooms: d?.bedrooms != null ? String(d.bedrooms) : '',
     bathrooms: d?.bathrooms != null ? String(d.bathrooms) : '',
@@ -142,8 +153,8 @@ export function PropertyForm({
       district: (v.district || null) as District | null,
       locality: strOrNull(v.locality),
       generalAddress: strOrNull(v.generalAddress),
-      latitude: numOrNull(v.latitude),
-      longitude: numOrNull(v.longitude),
+      latitude: v.coordinates?.latitude ?? null,
+      longitude: v.coordinates?.longitude ?? null,
       locationVisibility: v.locationVisibility,
       bedrooms: numOrNull(v.bedrooms),
       bathrooms: numOrNull(v.bathrooms),
@@ -275,13 +286,24 @@ export function PropertyForm({
               ))}
             </Select>
           </Field>
-          <Field label="Latitude (optional)">
-            <Input inputMode="decimal" value={v.latitude} onChange={(e) => set('latitude', e.target.value)} />
-          </Field>
-          <Field label="Longitude (optional)">
-            <Input inputMode="decimal" value={v.longitude} onChange={(e) => set('longitude', e.target.value)} />
-          </Field>
         </div>
+        {/*
+          The exact pin is always captured here regardless of the visibility
+          chosen above — the server-side `publicLocation()` gate (never this
+          form) is what decides how much of it a stranger ever sees. Omitting
+          `address` (no typed street address exists on this form — see the
+          component note above) puts the picker in its standalone mode: the
+          search box is the only lookup, which is the right fit for "Near
+          Central Park"-style general-address text that isn't a geocodable
+          street address anyway.
+        */}
+        <LocationPicker
+          value={v.coordinates}
+          onChange={(c) => set('coordinates', c)}
+          district={v.district || undefined}
+          heading="Exact pin (private)"
+          hint="Drop the pin on the exact property. This is never shown to the public beyond what the location-visibility setting above allows."
+        />
       </Card>
 
       <Card className="space-y-4 p-5 sm:p-6">
