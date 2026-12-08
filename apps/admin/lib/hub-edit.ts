@@ -18,10 +18,12 @@
  *
  * Two server realities encoded rather than hidden: a saved pin can be moved
  * but not removed (coordinates are optional, never null, in updateHubSchema)
- * — an emptied pair is "leave unchanged" — and a contact phone cannot be
- * cleared (phoneSchema refuses the empty string) — an emptied phone is
- * "leave unchanged".
+ * — a form with no pin at all is "leave unchanged" — and a contact phone
+ * cannot be cleared (phoneSchema refuses the empty string) — an emptied
+ * phone is "leave unchanged".
  */
+
+import type { Coordinates } from '@bmpl/shared';
 
 export interface EditableHub {
   id: string;
@@ -37,14 +39,15 @@ export interface EditableHub {
   contactPhone: string | null;
 }
 
-/** Everything is a string in the form; numbers are parsed only when saving. */
+/** Everything else is a string in the form; the pin is the picker's own
+ *  `Coordinates | null` (MDF-admin-pins: ported from apps/web's
+ *  LocationPicker — see apps/admin/components/maps/LocationPicker.tsx). */
 export interface HubEditForm {
   name: string;
   type: string;
   addressLine1: string;
   addressLine2: string;
-  latitude: string;
-  longitude: string;
+  coordinates: Coordinates | null;
   modes: string[];
   instructions: string;
   contactName: string;
@@ -57,8 +60,7 @@ export function hubToForm(h: EditableHub): HubEditForm {
     type: h.type,
     addressLine1: h.addressLine1 ?? '',
     addressLine2: h.addressLine2 ?? '',
-    latitude: h.latitude == null ? '' : String(h.latitude),
-    longitude: h.longitude == null ? '' : String(h.longitude),
+    coordinates: h.latitude != null && h.longitude != null ? { latitude: h.latitude, longitude: h.longitude } : null,
     modes: [...h.modes],
     instructions: h.instructions ?? '',
     contactName: h.contactName ?? '',
@@ -66,16 +68,14 @@ export function hubToForm(h: EditableHub): HubEditForm {
   };
 }
 
-/** Mirrors the server's own floor: a name of at least 2 characters, at least
- *  one mode, and a pin that is both coordinates or neither. The server
- *  re-checks — this only keeps Save honest. */
+/** Mirrors the server's own floor: a name of at least 2 characters and at
+ *  least one mode. The picker itself can only ever hand back a complete
+ *  coordinate pair or null (it has no way to produce one half of a pin), so
+ *  the "both or neither" check the server also runs has nothing left to
+ *  catch here. The server re-checks regardless — this only keeps Save honest. */
 export function hubEditFormValid(form: HubEditForm): boolean {
   if (form.name.trim().length < 2) return false;
   if (form.modes.length === 0) return false;
-  const hasLat = form.latitude.trim() !== '';
-  const hasLng = form.longitude.trim() !== '';
-  if (hasLat !== hasLng) return false;
-  if (hasLat && (!Number.isFinite(Number(form.latitude)) || !Number.isFinite(Number(form.longitude)))) return false;
   return true;
 }
 
@@ -104,16 +104,11 @@ export function hubEditPatch(hub: EditableHub, form: HubEditForm): Record<string
   const phone = form.contactPhone.trim();
   if (phone !== '' && phone !== (hub.contactPhone ?? '')) patch.contactPhone = phone;
 
-  // A pin moves as a pair or not at all; emptied means unchanged.
-  const latRaw = form.latitude.trim();
-  const lngRaw = form.longitude.trim();
-  if (latRaw !== '' && lngRaw !== '') {
-    const lat = Number(latRaw);
-    const lng = Number(lngRaw);
-    if (Number.isFinite(lat) && Number.isFinite(lng) && (lat !== hub.latitude || lng !== hub.longitude)) {
-      patch.latitude = lat;
-      patch.longitude = lng;
-    }
+  // A pin moves as a pair or not at all; no pin in the form means unchanged
+  // (the server has no "clear" for a saved pin — see the header comment).
+  if (form.coordinates && (form.coordinates.latitude !== hub.latitude || form.coordinates.longitude !== hub.longitude)) {
+    patch.latitude = form.coordinates.latitude;
+    patch.longitude = form.coordinates.longitude;
   }
 
   if (!sameSet(form.modes, hub.modes)) patch.modes = form.modes;

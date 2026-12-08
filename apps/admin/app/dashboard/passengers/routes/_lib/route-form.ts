@@ -4,6 +4,7 @@ import {
   passengerRouteUpdateSchema,
   passengerTripCreateSchema,
 } from '@bmpl/validation';
+import type { Coordinates } from '@bmpl/shared';
 
 /**
  * Form <-> API plumbing for the passenger route/departure authoring screens.
@@ -20,8 +21,9 @@ export interface StopDraft {
   district: string;
   city: string;
   name: string;
-  latitude: string;
-  longitude: string;
+  /** The picker's own shape (MDF-admin-pins) — see
+   *  apps/admin/components/maps/LocationPicker.tsx. */
+  coordinates: Coordinates | null;
 }
 
 export interface RouteDraft {
@@ -69,8 +71,7 @@ export const emptyStop = (): StopDraft => ({
   district: '',
   city: '',
   name: '',
-  latitude: '',
-  longitude: '',
+  coordinates: null,
 });
 
 export const emptyRouteDraft = (): RouteDraft => ({
@@ -104,14 +105,17 @@ export const routeToDraft = (r: RouteLike): RouteDraft => ({
 });
 
 export const stopsToDrafts = (stops: StopLike[]): StopDraft[] =>
-  stops.map((s) => ({
-    key: newStopKey(),
-    district: s.district,
-    city: s.city,
-    name: s.name ?? '',
-    latitude: s.latitude == null ? '' : String(s.latitude),
-    longitude: s.longitude == null ? '' : String(s.longitude),
-  }));
+  stops.map((s) => {
+    const lat = s.latitude == null ? null : Number(s.latitude);
+    const lng = s.longitude == null ? null : Number(s.longitude);
+    return {
+      key: newStopKey(),
+      district: s.district,
+      city: s.city,
+      name: s.name ?? '',
+      coordinates: lat != null && lng != null && Number.isFinite(lat) && Number.isFinite(lng) ? { latitude: lat, longitude: lng } : null,
+    };
+  });
 
 /**
  * Dollars as typed -> integer BZD cents, by string arithmetic (never a float
@@ -134,8 +138,7 @@ export function stopsToPayload(drafts: StopDraft[]) {
     district: s.district,
     city: s.city,
     ...(blankToUndef(s.name) !== undefined ? { name: s.name.trim() } : {}),
-    ...(blankToUndef(s.latitude) !== undefined ? { latitude: s.latitude.trim() } : {}),
-    ...(blankToUndef(s.longitude) !== undefined ? { longitude: s.longitude.trim() } : {}),
+    ...(s.coordinates ? { latitude: s.coordinates.latitude, longitude: s.coordinates.longitude } : {}),
   }));
 }
 

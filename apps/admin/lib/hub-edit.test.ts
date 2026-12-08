@@ -16,11 +16,11 @@ const hub: EditableHub = {
 };
 
 describe('hubToForm', () => {
-  it('maps nulls to empty strings and numbers to strings', () => {
+  it('maps nulls to empty strings and the pin to a Coordinates pair', () => {
     const f = hubToForm(hub);
     expect(f.addressLine2).toBe('');
     expect(f.contactName).toBe('');
-    expect(f.latitude).toBe('17.9139');
+    expect(f.coordinates).toEqual({ latitude: 17.9139, longitude: -87.9711 });
     expect(f.modes).toEqual(['AIR', 'LAND']);
   });
 
@@ -60,10 +60,12 @@ describe('hubEditPatch', () => {
     expect(hubEditPatch(hub, { ...hubToForm(hub), modes: ['AIR'] })).toEqual({ modes: ['AIR'] });
   });
 
-  it('moves the pin only as a complete pair, and treats emptied as unchanged', () => {
-    expect(hubEditPatch(hub, { ...hubToForm(hub), latitude: '', longitude: '' })).toEqual({});
-    expect(hubEditPatch(hub, { ...hubToForm(hub), latitude: '18.0', longitude: '' })).toEqual({});
-    expect(hubEditPatch(hub, { ...hubToForm(hub), latitude: '18.0' })).toEqual({ latitude: 18, longitude: -87.9711 });
+  it('moves the pin only as a complete pair, and treats no pin as unchanged', () => {
+    expect(hubEditPatch(hub, { ...hubToForm(hub), coordinates: null })).toEqual({});
+    expect(hubEditPatch(hub, { ...hubToForm(hub), coordinates: { latitude: 18.0, longitude: -87.9711 } })).toEqual({
+      latitude: 18, longitude: -87.9711,
+    });
+    expect(hubEditPatch(hub, { ...hubToForm(hub), coordinates: { latitude: 17.9139, longitude: -87.9711 } })).toEqual({});
   });
 
   it('carries a changed type', () => {
@@ -100,9 +102,8 @@ describe('hubEditFormValid', () => {
     expect(hubEditFormValid({ ...hubToForm(hub), modes: [] })).toBe(false);
   });
 
-  it('requires the pin to be both coordinates or neither, and numeric', () => {
-    expect(hubEditFormValid({ ...hubToForm(hub), latitude: '', longitude: '' })).toBe(true);
-    expect(hubEditFormValid({ ...hubToForm(hub), longitude: '' })).toBe(false);
-    expect(hubEditFormValid({ ...hubToForm(hub), latitude: 'north-ish' })).toBe(false);
+  it('accepts either a complete pin or no pin — the picker cannot produce a half pair', () => {
+    expect(hubEditFormValid({ ...hubToForm(hub), coordinates: null })).toBe(true);
+    expect(hubEditFormValid({ ...hubToForm(hub), coordinates: { latitude: 18, longitude: -88 } })).toBe(true);
   });
 });

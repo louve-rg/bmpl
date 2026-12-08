@@ -1,8 +1,21 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import { DISTRICTS } from '@bmpl/shared';
 import { Button, EmptyState, Field, Input, Select } from '../../../../../components/ui';
 import { districtLabel, emptyStop, moveItem, type FieldErrors, type StopDraft } from '../_lib/route-form';
+
+/** Browser-only: Leaflet touches `window` at import time. Same picker
+ *  apps/web uses for checkout, vendor pickup and Real Estate listings, and
+ *  the admin Terminals screen now uses for a hub's pin — a stop's pin is
+ *  placed the same way every other BML surface does. */
+const LocationPicker = dynamic(
+  () => import('../../../../../components/maps/LocationPicker').then((m) => m.LocationPicker),
+  {
+    ssr: false,
+    loading: () => <div className="h-64 w-full animate-pulse rounded-bmpl-md border border-slate-200 bg-slate-100" aria-hidden />,
+  },
+);
 
 /**
  * The ordered intermediate-stop list. Order is array position -- the API
@@ -105,26 +118,19 @@ export function StopsEditor({
                     onChange={(e) => patch(i, { name: e.target.value })}
                   />
                 </Field>
-                <div className="grid grid-cols-2 gap-3">
-                  <Field label="Latitude (optional)" htmlFor={`stop-${i}-lat`} error={errors[`${i}.latitude`]}>
-                    <Input
-                      id={`stop-${i}-lat`}
-                      inputMode="decimal"
-                      value={s.latitude}
-                      disabled={disabled}
-                      onChange={(e) => patch(i, { latitude: e.target.value })}
-                    />
-                  </Field>
-                  <Field label="Longitude (optional)" htmlFor={`stop-${i}-lng`} error={errors[`${i}.longitude`]}>
-                    <Input
-                      id={`stop-${i}-lng`}
-                      inputMode="decimal"
-                      value={s.longitude}
-                      disabled={disabled}
-                      onChange={(e) => patch(i, { longitude: e.target.value })}
-                    />
-                  </Field>
-                </div>
+              </div>
+              <div className="mt-3">
+                <LocationPicker
+                  value={s.coordinates}
+                  onChange={(c) => patch(i, { coordinates: c })}
+                  district={s.district || undefined}
+                  disabled={disabled}
+                  heading="Stop pin (optional)"
+                  hint="Drop the pin on this stop, or leave it unset."
+                />
+                {(errors[`${i}.latitude`] || errors[`${i}.longitude`]) && (
+                  <p className="mt-1 text-xs text-red-600">{errors[`${i}.latitude`] ?? errors[`${i}.longitude`]}</p>
+                )}
               </div>
             </li>
           ))}
