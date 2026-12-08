@@ -95,7 +95,7 @@ export class ShipmentDispatchService {
         offerCount: true,
         sequence: true,
         originHubId: true,
-        originHub: { select: { district: true, city: true } },
+        originHub: { select: { name: true, district: true, city: true } },
         destinationHubId: true,
         destinationHub: { select: { name: true } },
         durationMinutes: true,
@@ -151,36 +151,65 @@ export class ShipmentDispatchService {
     // inside a future open window — no new "scheduled for" state needs to be
     // persisted anywhere for that to happen.
     //
-    // Only FIRST_MILE has a hub as its destination (route-planner.ts sets
-    // destinationHubId to the origin-side terminal for FIRST_MILE, and null
-    // for both LAST_MILE and DIRECT) — a LAST_MILE leg ends at the
-    // recipient's door and DIRECT never touches a hub at all, so neither has
-    // an arrival-at-a-terminal instant to evaluate here. That asymmetry is
-    // the one BMPL-260 identified: a driver carrying something to a place has
-    // a computable arrival instant (this leg's own durationMinutes added to
-    // now); a person deciding when to walk in does not, which is exactly why
-    // customer-collection and PICKUP fulfilment are untouched by this card —
-    // neither one is a leg this method ever dispatches a driver for.
+    // WS-F2-TERMINAL-HOURS (owner's ruling): a last-mile leg STARTS by a
+    // driver walking into terminal staff to collect the parcel
+    // (route-planner.ts sets a LAST_MILE leg's originHubId to the
+    // destination-side terminal — the same hub a first-mile leg would have
+    // just handed the parcel INTO), so the identical "will this terminal
+    // actually be open" question applies there too — BMPL-273 only ever
+    // asked it for the hub a FIRST_MILE leg is heading TOWARDS, never for
+    // the hub a LAST_MILE leg starts FROM. That was the real gap behind
+    // Edward's report: not a wrongly-aggressive block, but this asymmetry
+    // left half of "does the terminal need to be open for this leg" unasked
+    // — see the PR body for the full root-cause writeup.
     //
-    // A hub with no configured hours (every hub in production today) resolves
-    // isOpen:true via hubHoursStatus's own unconstrained default, so this
-    // changes nothing for any existing, unconfigured hub.
-    if (leg.kind === 'FIRST_MILE' && leg.destinationHubId) {
-      const projectedArrival = new Date(now.getTime() + leg.durationMinutes * 60_000);
-      const hours = await this.network.hubHoursStatus(leg.destinationHubId, projectedArrival);
+    // The instant evaluated differs because the physical act differs: a
+    // first-mile driver is traveling TO the terminal, so the terminal needs
+    // to be open at the PROJECTED ARRIVAL (now + this leg's own
+    // durationMinutes, below). A last-mile driver collects FROM the
+    // terminal the moment they accept the job — there is no travel-to-hub
+    // leg of its own to project forward over — so the terminal needs to be
+    // open right NOW, the same "no travel-to-sender estimator exists, so
+    // `now` IS the instant" reasoning the availability-window check below
+    // already uses for a sender pickup.
+    //
+    // DIRECT never touches a hub at all (route-planner.ts sets both hub ids
+    // null for it), so it has nothing for either branch to evaluate — the
+    // asymmetry BMPL-260 identified a person deciding when to walk in has no
+    // computable arrival instant either, which is exactly why
+    // customer-collection and PICKUP fulfilment stay untouched by this leg:
+    // neither is a leg this method ever dispatches a driver for.
+    //
+    // MISSING-HOURS BEHAVIOUR IS IDENTICAL BY CONSTRUCTION, NOT BY A SEPARATE
+    // CHOICE: both branches call the exact same `hubHoursStatus` resolver
+    // this file has always used, which already fails OPEN for a hub with no
+    // configured hours (every hub in production today, per that resolver's
+    // own unconstrained default) — so an origin hub with absent hours
+    // dispatches a LAST_MILE leg exactly as before this change, the same way
+    // an unconfigured destination hub already dispatches a FIRST_MILE leg.
+    // No new terminal-operating policy is invented here for missing data;
+    // the existing one is simply asked a second, previously-unasked question.
+    const hubToCheck =
+      leg.kind === 'FIRST_MILE' ? { id: leg.destinationHubId, name: leg.destinationHub?.name, atArrival: true }
+      : leg.kind === 'LAST_MILE' ? { id: leg.originHubId, name: leg.originHub?.name, atArrival: false }
+      : null;
+    if (hubToCheck?.id) {
+      const instant = hubToCheck.atArrival ? new Date(now.getTime() + leg.durationMinutes * 60_000) : now;
+      const hours = await this.network.hubHoursStatus(hubToCheck.id, instant);
       if (!hours.isOpen) {
-        const hubName = leg.destinationHub?.name ?? 'the destination terminal';
+        const hubName = hubToCheck.name ?? 'the terminal';
         // BMPL-275: named per god's stated preference — the next open window
         // is exactly what an operator would otherwise have to go and look
         // up themselves, and the resolver already computed it.
         const nextOpen = hours.nextOpen
           ? ` It is next open ${hours.nextOpen.date}${hours.nextOpen.openTime ? ` at ${hours.nextOpen.openTime}` : ''}.`
           : ' No open window is configured within the next two weeks.';
-        const reason = `${hubName} is outside its configured hours at the projected arrival time (${projectedArrival.toISOString()}).${nextOpen}`;
+        const when = hubToCheck.atArrival ? `the projected arrival time (${instant.toISOString()})` : `right now (${instant.toISOString()})`;
+        const reason = `${hubName} is outside its configured hours at ${when}.${nextOpen}`;
         this.logger.warn(`leg ${leg.id} deferred — ${reason}`);
         await this.recordDeferralIfNew(leg.id, leg.shipment.id, leg.shipment.reference, reason, {
           cause: 'HUB_HOURS',
-          hubId: leg.destinationHubId,
+          hubId: hubToCheck.id,
         });
         return { result: 'DEFERRED', reason };
       }
@@ -353,6 +382,13 @@ export class ShipmentDispatchService {
           // transaction, so clearing it here covers all three with no
           // second mechanism.
           dispatchUnavailableAt: null,
+          // WS-F2-TERMINAL-HOURS: the clearing trigger for a hub-hours /
+          // availability-window deferral — an offer landing here means
+          // whatever deferred episode set this (if any) is over. Cleared
+          // unconditionally like dispatchUnavailableAt just above, not
+          // merely set-once: this is the half of the fix that actually has
+          // to work, or every leg ever deferred would show as stuck forever.
+          dispatchDeferredAt: null,
         },
       });
       if (claimed.count === 0) return false;
@@ -758,6 +794,12 @@ export class ShipmentDispatchService {
           // this leg by hand answers "no eligible driver" exactly as it
           // answers EXHAUSTED above.
           dispatchUnavailableAt: null,
+          // WS-F2-TERMINAL-HOURS: and the same for a hub-hours /
+          // availability-window deferral — a human assigning this leg by
+          // hand answers "waiting on a terminal/window" exactly as it
+          // answers the other two, so the admin board does not keep
+          // flagging a leg an admin already resolved.
+          dispatchDeferredAt: null,
           acceptedAt: null,
           declinedAt: null,
           declineReason: null,
@@ -1209,6 +1251,19 @@ export class ShipmentDispatchService {
     reason: string,
     extra: Record<string, unknown> = {},
   ): Promise<void> {
+    // WS-F2-TERMINAL-HOURS: the durable marker, set once per episode exactly
+    // like markExhausted/recordUnavailableIfNew set theirs — unconditional
+    // on every call (not gated behind the audit dedup below), so a leg
+    // stuck here for hours gets one timestamp marking when the episode
+    // started, not one that creeps forward on every 20s sweep tick. See
+    // dispatchLeg's own OFFERED transaction and assignManual for where this
+    // is cleared — the half of this fix that actually matters, since a
+    // marker that is set but never cleared would make every ever-deferred
+    // leg look stuck forever, a worse ops board than having no marker at all.
+    await this.prisma.shipmentLeg.updateMany({
+      where: { id: legId, dispatchDeferredAt: null },
+      data: { dispatchDeferredAt: new Date() },
+    });
     const latest = await this.prisma.auditLog.findFirst({
       where: {
         action: { in: ['SHIPMENT_LEG_OFFERED', 'SHIPMENT_LEG_DISPATCH_DEFERRED'] },

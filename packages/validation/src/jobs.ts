@@ -22,6 +22,24 @@ const clean = (s: string) => s.replace(CONTROL, '').trim();
 const text = (min: number, max: number) => z.string().transform(clean).pipe(z.string().min(min).max(max));
 const optText = (max: number) => z.string().transform(clean).pipe(z.string().max(max)).transform((s) => (s === '' ? null : s)).nullable().optional();
 const cuid = z.string().cuid2().or(z.string().cuid());
+
+/**
+ * JobCategory ids. `schema.prisma` declares `JobCategory.id @default(cuid())`,
+ * but the baseline taxonomy
+ * (`packages/database/prisma/migrations/20260915120000_seed_job_categories`)
+ * was seeded by raw SQL with explicit, human-readable ids of the form
+ * `jobcat_<slug>` (e.g. `jobcat_accounting-finance`) — bypassing that default
+ * entirely. Every JobCategory row this product has ever issued, in every
+ * environment that migration has run against, carries this shape, not a
+ * cuid. Rewriting those ids would be a live, FK-referenced production data
+ * change needing owner approval (see the sibling case on marketplace
+ * `Category`, PR #500) — so the validator is widened to describe the id
+ * shape the product actually issues, not loosened to accept anything.
+ * `cuid`/`cuid2` stay accepted too, for any future Prisma-driven row.
+ */
+const jobCategorySeedIdSchema = z.string().regex(/^jobcat_[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Invalid job category id.');
+export const jobCategoryIdSchema = cuid.or(jobCategorySeedIdSchema);
+
 const district = z.enum(DISTRICTS);
 const moneyMinor = z.coerce.number().int().min(0).max(1_000_000_000);
 const year = z.coerce.number().int().min(1900).max(2100);
@@ -125,7 +143,7 @@ export type UpsertEmployerProfileInput = z.infer<typeof upsertEmployerProfileSch
 // ===========================================================================
 const jobCore = {
   title: text(3, 160),
-  jobCategoryId: cuid.nullable().optional(),
+  jobCategoryId: jobCategoryIdSchema.nullable().optional(),
   employmentType: z.enum(EMPLOYMENT_TYPES),
   workArrangement: z.enum(WORK_ARRANGEMENTS).nullable().optional(),
   district: district.nullable().optional(),

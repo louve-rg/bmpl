@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type ApiError } from '../../lib/api';
 import { Alert, Badge, Button, Card as UiCard, EmptyState, Field, Input, Spinner, StatusBadge } from '../ui';
+import { ConfirmDialog } from '../ConfirmDialog';
 import { errMessage } from '../driver/dashboard-data';
 import { bookingActions, type OperatorBooking } from '../../lib/passenger-operator';
 import { tripBookingEndLine } from '../../lib/passenger-driver';
@@ -125,41 +126,38 @@ function BookingRow({ booking: b, onChanged }: { booking: OperatorBooking; onCha
                 Confirm
               </Button>
             )}
-            {actions.includes('cancel') && !cancelOpen && (
+            {actions.includes('cancel') && (
               <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => setCancelOpen(true)}>
                 Cancel booking
               </Button>
             )}
           </div>
         </div>
-
-        {cancelOpen && (
-          <div className="mt-3 space-y-2 rounded-bmpl-md border border-slate-200 p-3">
-            <Field label="Reason" htmlFor={`${b.id}-reason`} hint="Optional — the rider sees this.">
-              <Input id={`${b.id}-reason`} value={reason} onChange={(e) => setReason(e.target.value)} />
-            </Field>
-            <div className="flex gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="destructive"
-                disabled={busy}
-                onClick={() => act('cancel', { reason: reason.trim() || undefined })}
-              >
-                Cancel this booking
-              </Button>
-              <Button type="button" size="sm" variant="outline" onClick={() => setCancelOpen(false)}>
-                Keep it
-              </Button>
-            </div>
-          </div>
-        )}
-        {err && (
+        {err && !cancelOpen && (
           <Alert tone="error" className="mt-3">
             {err}
           </Alert>
         )}
       </UiCard>
+
+      <ConfirmDialog
+        open={cancelOpen}
+        title="Cancel this booking?"
+        description="This cannot be undone. The rider sees this."
+        confirmLabel="Cancel this booking"
+        cancelLabel="Keep it"
+        busy={busy}
+        error={err}
+        onConfirm={() => act('cancel', { reason: reason.trim() || undefined })}
+        onClose={() => {
+          setCancelOpen(false);
+          setErr(null);
+        }}
+      >
+        <Field label="Reason" htmlFor={`${b.id}-reason`} hint="Optional — the rider sees this.">
+          <Input id={`${b.id}-reason`} value={reason} onChange={(e) => setReason(e.target.value)} />
+        </Field>
+      </ConfirmDialog>
     </li>
   );
 }

@@ -14,10 +14,11 @@ import type { OperatorTrip } from '../../lib/passenger-operator';
  * `GET /passenger/provider/bookings?tripId=` instead of the driver's path.
  */
 const apiGet = vi.fn<(path: string) => Promise<unknown>>();
+const apiPost = vi.fn<(path: string, body?: unknown) => Promise<unknown>>();
 vi.mock('../../lib/api', () => ({
   api: {
     get: (path: string) => apiGet(path),
-    post: vi.fn(),
+    post: (path: string, body?: unknown) => apiPost(path, body),
     patch: vi.fn(),
     del: vi.fn(),
   },
@@ -100,7 +101,15 @@ afterEach(() => {
   root = null;
   container = null;
   apiGet.mockReset();
+  apiPost.mockReset();
 });
+
+function dialog() {
+  return document.body.querySelector('[role="alertdialog"]') as HTMLElement | null;
+}
+function dialogBtn(label: string) {
+  return Array.from(dialog()!.querySelectorAll('button')).find((b) => b.textContent === label)!;
+}
 
 describe('DeparturesManager — "View passengers" (MDF-554 gap B)', () => {
   it('fetches the trip bookings, filtered to this departure, only once expanded', async () => {
@@ -160,5 +169,83 @@ describe('DeparturesManager — "View passengers" (MDF-554 gap B)', () => {
     // MDF-554 follow-up: the operator pairs a pin to a person at exactly this
     // moment, unlike the driver's identical view, which never gets a name.
     expect(container!.textContent).toContain('Jane Rider');
+  });
+});
+
+/**
+ * MDF sprint — the inline "cancelOpen" reveal was a confirmation step but
+ * not a pop-up, the inconsistent shape Edward's platform-wide requirement
+ * rules out. Converted to the shared ConfirmDialog.
+ */
+describe('DeparturesManager — cancel pop-up', () => {
+  it('clicking "Cancel departure" opens the pop-up without calling the API', async () => {
+    stubLoads();
+    await mount();
+
+    const trigger = Array.from(container!.querySelectorAll('button')).find((b) => b.textContent === 'Cancel departure')!;
+    await act(async () => trigger.click());
+
+    expect(dialog()).not.toBeNull();
+    expect(apiPost).not.toHaveBeenCalled();
+  });
+
+  it('dismissing with "Keep it" never calls the API', async () => {
+    stubLoads();
+    await mount();
+    const trigger = Array.from(container!.querySelectorAll('button')).find((b) => b.textContent === 'Cancel departure')!;
+    await act(async () => trigger.click());
+
+    await act(async () => dialogBtn('Keep it').click());
+
+    expect(apiPost).not.toHaveBeenCalled();
+    expect(dialog()).toBeNull();
+  });
+
+  it('dismissing with Escape never calls the API', async () => {
+    stubLoads();
+    await mount();
+    const trigger = Array.from(container!.querySelectorAll('button')).find((b) => b.textContent === 'Cancel departure')!;
+    await act(async () => trigger.click());
+
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+
+    expect(apiPost).not.toHaveBeenCalled();
+    expect(dialog()).toBeNull();
+  });
+
+  it('confirming cancels this departure and closes the pop-up', async () => {
+    stubLoads();
+    apiPost.mockResolvedValue(undefined);
+    await mount();
+    const trigger = Array.from(container!.querySelectorAll('button')).find((b) => b.textContent === 'Cancel departure')!;
+    await act(async () => trigger.click());
+
+    await act(async () => {
+      dialogBtn('Cancel this departure').click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(apiPost).toHaveBeenCalledWith('/passenger/provider/trips/trip_1/cancel', { reason: undefined });
+    expect(dialog()).toBeNull();
+  });
+
+  it('a server refusal is shown inside the pop-up, which stays open', async () => {
+    stubLoads();
+    apiPost.mockRejectedValue(new Error('This departure already has a driver en route.'));
+    await mount();
+    const trigger = Array.from(container!.querySelectorAll('button')).find((b) => b.textContent === 'Cancel departure')!;
+    await act(async () => trigger.click());
+
+    await act(async () => {
+      dialogBtn('Cancel this departure').click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(dialog()).not.toBeNull();
+    expect(dialog()!.textContent).toContain('This departure already has a driver en route.');
   });
 });

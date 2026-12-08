@@ -12,6 +12,7 @@ import {
 } from '../../lib/realestate';
 import { ENQUIRY_STATUS_TONE } from './status';
 import { Alert, Badge, Button, Card, EmptyState, Field, PageHeader, Spinner, Textarea } from '../ui';
+import { ConfirmDialog } from '../ConfirmDialog';
 
 export interface EnquiriesApi {
   enquiries: (params?: { listingId?: string; status?: string }) => Promise<EnquiryCard[]>;
@@ -121,6 +122,9 @@ export function EnquiryThread({
   const [reply, setReply] = useState('');
   const [busy, setBusy] = useState(false);
   const [action, setAction] = useState<string | null>(null);
+  const [confirmingClose, setConfirmingClose] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const [closeError, setCloseError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -155,11 +159,15 @@ export function EnquiryThread({
   }
 
   async function close() {
-    setAction(null);
+    setCloseError(null);
+    setClosing(true);
     try {
       setEnquiry(await api.closeEnquiry(id));
+      setConfirmingClose(false);
     } catch (e) {
-      setAction((e as ApiError).message ?? 'Could not close.');
+      setCloseError((e as ApiError).message ?? 'Could not close.');
+    } finally {
+      setClosing(false);
     }
   }
 
@@ -190,12 +198,27 @@ export function EnquiryThread({
           <div className="flex flex-wrap items-center gap-3">
             <Badge tone={ENQUIRY_STATUS_TONE[enquiry.status]}>{enquiryStatusLabel(enquiry.status)}</Badge>
             {enquiry.status !== 'CLOSED' && (
-              <Button size="sm" variant="ghost" onClick={close}>
+              <Button size="sm" variant="ghost" onClick={() => setConfirmingClose(true)}>
                 Close inquiry
               </Button>
             )}
           </div>
           {action && <Alert tone="error">{action}</Alert>}
+
+          <ConfirmDialog
+            open={confirmingClose}
+            title={`Close this inquiry about ${enquiry.listing.title}?`}
+            description="The sender will be notified this inquiry is closed, and you won't be able to reply here anymore. This cannot be undone."
+            confirmLabel="Close inquiry"
+            cancelLabel="Keep it open"
+            busy={closing}
+            error={closeError}
+            onConfirm={close}
+            onClose={() => {
+              setConfirmingClose(false);
+              setCloseError(null);
+            }}
+          />
 
           <Card className="space-y-2 p-5">
             <h2 className="text-base font-bold">Message</h2>

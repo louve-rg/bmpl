@@ -5,9 +5,10 @@ import Link from 'next/link';
 import { api, type ApiError } from '../../../lib/api';
 import { vehiclesUsableWith, vehicleOptionLabel, type AssignableVehicle } from '../../../lib/assignable-vehicles';
 import { StatusBadge } from '../../../components/StatusBadge';
-import { Alert, Badge, Button, ButtonLink, EmptyState, Field, PageHeader, Select, Spinner } from '../../../components/ui';
+import { Alert, Badge, Button, ButtonLink, EmptyState, Field, PageHeader, Select, Spinner, Textarea } from '../../../components/ui';
 import { adminCrumbs } from '../../../lib/admin-nav';
 import { CancelTripModal } from './routes/_components/CancelTripModal';
+import { ConfirmDialog } from '../../../components/ConfirmDialog';
 
 /**
  * Passenger transportation oversight.
@@ -989,6 +990,9 @@ function BookingsTab({ canModerate }: { canModerate: boolean }) {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState<BookingRow | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelErr, setCancelErr] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -1018,30 +1022,32 @@ function BookingsTab({ canModerate }: { canModerate: boolean }) {
     void load();
   }, [load]);
 
-  async function act(b: BookingRow, action: 'confirm' | 'cancel') {
-    let body: { reason?: string } | undefined;
-    if (action === 'cancel') {
-      const reason = window.prompt('Why is this booking being cancelled? The rider sees this.')?.trim();
-      if (!reason) return;
-      body = { reason };
-    }
+  async function act(b: BookingRow, action: 'confirm' | 'cancel', body?: { reason?: string }) {
     setBusy(b.id);
     setNote(null);
+    if (action === 'cancel') setCancelErr(null);
     try {
       await api.post(`/admin/passengers/bookings/${b.id}/${action}`, body ?? {});
       setNote(`${b.reference} ${action === 'confirm' ? 'confirmed' : 'cancelled'}.`);
+      if (action === 'cancel') {
+        setCancelling(null);
+        setCancelReason('');
+      }
       await load();
     } catch (e) {
       // A 403 here would mean the proactive canModerate check the parent
       // already ran (BMPL-269) was wrong, not a state to recover from by
       // hiding the control after the fact.
-      setErr((e as ApiError).message ?? 'Action failed.');
+      const message = (e as ApiError).message ?? 'Action failed.';
+      if (action === 'cancel') setCancelErr(message);
+      else setErr(message);
     } finally {
       setBusy(null);
     }
   }
 
   return (
+    <>
     <div>
       <div className="mb-4 max-w-xs">
         <Field label="Status">
@@ -1110,7 +1116,7 @@ function BookingsTab({ canModerate }: { canModerate: boolean }) {
                           Confirm
                         </Button>
                       )}
-                      <Button size="sm" variant="outline" disabled={busy === b.id} onClick={() => void act(b, 'cancel')}>
+                      <Button size="sm" variant="outline" disabled={busy === b.id} onClick={() => setCancelling(b)}>
                         Cancel booking
                       </Button>
                     </>
@@ -1137,6 +1143,27 @@ function BookingsTab({ canModerate }: { canModerate: boolean }) {
         </div>
       )}
     </div>
+
+    <ConfirmDialog
+      open={cancelling !== null}
+      title={cancelling ? `Cancel ${cancelling.reference}?` : 'Cancel this booking?'}
+      description="This cannot be undone. The rider sees this."
+      confirmLabel="Yes, cancel this booking"
+      cancelLabel="No, keep it"
+      busy={cancelling !== null && busy === cancelling.id}
+      error={cancelErr}
+      onConfirm={() => cancelling && void act(cancelling, 'cancel', { reason: cancelReason.trim() || undefined })}
+      onClose={() => {
+        setCancelling(null);
+        setCancelReason('');
+        setCancelErr(null);
+      }}
+    >
+      <Field label="Reason (optional)" htmlFor="booking-cancel-reason" hint="The rider sees this.">
+        <Textarea id="booking-cancel-reason" rows={3} value={cancelReason} onChange={(e) => setCancelReason(e.target.value)} />
+      </Field>
+    </ConfirmDialog>
+    </>
   );
 }
 
