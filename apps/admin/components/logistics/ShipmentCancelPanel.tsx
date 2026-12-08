@@ -1,9 +1,11 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { cancelShipmentSchema } from '@bmpl/validation';
 import { api, type ApiError } from '../../lib/api';
 import { Alert, Button, Field, Input, Textarea } from '../ui';
+import { useBodyScrollLock } from '../../lib/use-body-scroll-lock';
+import { useDialogFocusTrap } from '../../lib/use-dialog-focus-trap';
 
 /**
  * MDF-SHIP-CANCEL: `POST /admin/logistics/shipments/:id/cancel` was complete
@@ -71,6 +73,24 @@ export function ShipmentCancelPanel({
   const [err, setErr] = useState<string | null>(null);
   const [done, setDone] = useState(false);
 
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  // MDF sprint (platform-wide cancellation confirmation): this panel already
+  // had the stricter type-the-reference confirmation this family of dialogs
+  // needs for a no-refund, no-undo staff action (see docstring above) — what
+  // it lacked was the accessibility every cancellation pop-up now gets
+  // (BMPL-208's focus trap / body scroll lock, same as ConfirmDialog).
+  useDialogFocusTrap({ open: true, containerRef, initialFocusRef: containerRef });
+  useBodyScrollLock(true);
+
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape' && !busy) onClose();
+    }
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [busy, onClose]);
+
   const referenceMatches = typedReference.trim() === reference;
   const check = cancelShipmentSchema.safeParse({ reason: reason.trim() });
 
@@ -90,7 +110,14 @@ export function ShipmentCancelPanel({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label="Cancel shipment">
+    <div
+      ref={containerRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 focus:outline-none"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Cancel shipment"
+    >
       <div data-theme="light" className="w-full max-w-md rounded-bmpl-xl border border-slate-200 bg-white p-5 shadow-bmpl-lg">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-base font-semibold text-belize-navy">Cancel shipment {reference}</h2>

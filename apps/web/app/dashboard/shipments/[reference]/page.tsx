@@ -9,8 +9,10 @@ import { ShareTrackingLink } from '../../../../components/shipping/ShareTracking
 import { SenderCollectionCode } from '../../../../components/shipping/SenderCollectionCode';
 import { AvailabilityWindows } from '../../../../components/shipping/AvailabilityWindows';
 import { RoutingProposalConfirm } from '../../../../components/shipping/RoutingProposalConfirm';
-import { Alert, Button, LoadingRow } from '../../../../components/ui';
+import { Alert, Button, Field, LoadingRow, Textarea } from '../../../../components/ui';
+import { ConfirmDialog } from '../../../../components/ConfirmDialog';
 import type { ApiError } from '../../../../lib/api';
+import { cancelShipmentSchema } from '@bmpl/validation';
 
 /**
  * Tracking one shipment.
@@ -27,6 +29,9 @@ export default function TrackShipmentPage() {
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelErr, setCancelErr] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -52,13 +57,19 @@ export default function TrackShipmentPage() {
 
   async function cancel() {
     if (!shipment) return;
-    const reason = window.prompt('Why are you cancelling this shipment?')?.trim();
-    if (!reason || reason.length < 4) return;
+    const check = cancelShipmentSchema.safeParse({ reason: cancelReason });
+    if (!check.success) {
+      setCancelErr(check.error.issues[0]?.message ?? 'Say why it is being cancelled.');
+      return;
+    }
+    setCancelErr(null);
     setCancelling(true);
     try {
-      setShipment(await shippingApi.cancel(shipment.id, reason));
+      setShipment(await shippingApi.cancel(shipment.id, check.data.reason));
+      setCancelDialogOpen(false);
+      setCancelReason('');
     } catch (e) {
-      setErr((e as ApiError).message ?? 'We could not cancel this shipment.');
+      setCancelErr((e as ApiError).message ?? 'We could not cancel this shipment.');
     } finally {
       setCancelling(false);
     }
@@ -113,13 +124,39 @@ export default function TrackShipmentPage() {
 
           {canCancel && (
             <div className="mt-4">
-              <Button onClick={cancel} disabled={cancelling} className="min-h-[44px] w-full sm:w-auto">
+              <Button onClick={() => setCancelDialogOpen(true)} disabled={cancelling} className="min-h-[44px] w-full sm:w-auto">
                 {cancelling ? 'Cancelling…' : 'Cancel this shipment'}
               </Button>
             </div>
           )}
         </div>
       )}
+
+      <ConfirmDialog
+        open={cancelDialogOpen}
+        title="Cancel this shipment?"
+        description="This cannot be undone. The sender and recipient are notified."
+        confirmLabel="Cancel this shipment"
+        cancelLabel="Keep this shipment"
+        busy={cancelling}
+        error={cancelErr}
+        onConfirm={cancel}
+        onClose={() => {
+          setCancelDialogOpen(false);
+          setCancelErr(null);
+        }}
+      >
+        <Field label="Why is this shipment being cancelled?" htmlFor="shipment-cancel-reason">
+          <Textarea
+            id="shipment-cancel-reason"
+            rows={3}
+            value={cancelReason}
+            onChange={(e) => setCancelReason(e.target.value)}
+            disabled={cancelling}
+            placeholder="Say why — at least 4 characters."
+          />
+        </Field>
+      </ConfirmDialog>
     </div>
   );
 }
