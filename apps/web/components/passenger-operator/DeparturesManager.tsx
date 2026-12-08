@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api, type ApiError } from '../../lib/api';
 import { Alert, Badge, Button, Card as UiCard, EmptyState, Field, Input, Select, Spinner, StatusBadge } from '../ui';
+import { ConfirmDialog } from '../ConfirmDialog';
 import { errMessage } from '../driver/dashboard-data';
 import { isFareConfigured, tripCancellable, type OperatorRoute, type OperatorTrip } from '../../lib/passenger-operator';
 import { affiliationView, type ProviderAffiliationRow } from '../../lib/passenger-fleet';
@@ -136,6 +137,7 @@ function TripCard({
   }
 
   return (
+    <>
     <UiCard className="p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
@@ -192,7 +194,7 @@ function TripCard({
               Assign driver
             </Button>
           )}
-          {tripCancellable(t.status) && !cancelOpen && (
+          {tripCancellable(t.status) && (
             <Button type="button" size="sm" variant="outline" onClick={() => setCancelOpen(true)}>
               Cancel departure
             </Button>
@@ -213,28 +215,28 @@ function TripCard({
         />
       )}
 
-      {cancelOpen && (
-        <div className="mt-3 space-y-2 rounded-bmpl-md border border-slate-200 p-3">
-          <Field label="Reason" htmlFor={`${t.id}-reason`} hint="Optional — riders with bookings see this.">
-            <Input id={`${t.id}-reason`} value={reason} onChange={(e) => setReason(e.target.value)} />
-          </Field>
-          <div className="flex gap-2">
-            <Button type="button" size="sm" variant="destructive" disabled={busy} onClick={cancel}>
-              Cancel this departure
-            </Button>
-            <Button type="button" size="sm" variant="outline" onClick={() => setCancelOpen(false)}>
-              Keep it
-            </Button>
-          </div>
-        </div>
-      )}
-      {err && (
-        <Alert tone="error" className="mt-3">
-          {err}
-        </Alert>
-      )}
       {showBookings && <TripBookings tripId={t.id} endpoint={`/passenger/provider/bookings?tripId=${t.id}`} />}
     </UiCard>
+
+    <ConfirmDialog
+      open={cancelOpen}
+      title="Cancel this departure?"
+      description="This cannot be undone. Riders with bookings on this departure see this."
+      confirmLabel="Cancel this departure"
+      cancelLabel="Keep it"
+      busy={busy}
+      error={err}
+      onConfirm={cancel}
+      onClose={() => {
+        setCancelOpen(false);
+        setErr(null);
+      }}
+    >
+      <Field label="Reason" htmlFor={`${t.id}-reason`} hint="Optional — riders with bookings see this.">
+        <Input id={`${t.id}-reason`} value={reason} onChange={(e) => setReason(e.target.value)} />
+      </Field>
+    </ConfirmDialog>
+    </>
   );
 }
 

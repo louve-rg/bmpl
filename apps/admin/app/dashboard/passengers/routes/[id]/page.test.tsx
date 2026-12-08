@@ -296,7 +296,7 @@ describe('route authoring screen', () => {
     await act(async () => {
       cancelButtons[0]!.click();
     });
-    const dialog = document.querySelector('[role="dialog"]')!;
+    const dialog = document.querySelector('[role="alertdialog"]')!;
     expect(dialog.textContent).toMatch(/cancelled with it/);
     const reason = dialog.querySelector<HTMLTextAreaElement>('textarea')!;
     await act(async () => {
@@ -311,5 +311,22 @@ describe('route authoring screen', () => {
     const post = calls.find((c) => c.method === 'POST');
     expect(post?.url).toMatch(/\/admin\/passengers\/trips\/trip_1\/cancel$/);
     expect(post?.body).toEqual({ reason: 'Vehicle unavailable' });
+  });
+
+  it('cancel departure: dismissing with "Keep departure" never posts', async () => {
+    const calls = stub({ perms: ['passengers.moderate'], trips: [trip()] });
+    await mount();
+    const cancelButtons = buttons().filter((b) => b.textContent?.trim() === 'Cancel departure');
+    await act(async () => {
+      cancelButtons[0]!.click();
+    });
+    const dialog = document.querySelector('[role="alertdialog"]')!;
+    await act(async () => {
+      Array.from(dialog.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Keep departure')!.click();
+    });
+    await flush();
+
+    expect(calls.find((c) => c.method === 'POST')).toBeUndefined();
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
   });
 });

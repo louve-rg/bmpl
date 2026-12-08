@@ -15,10 +15,11 @@ import type { RiderBooking } from '../../lib/passenger-travel';
  * and stays silent when neither was ever pinned (the normal case).
  */
 const apiGet = vi.fn<(path: string) => Promise<unknown>>();
+const apiPost = vi.fn<(path: string, body?: unknown) => Promise<unknown>>();
 vi.mock('../../lib/api', () => ({
   api: {
     get: (path: string) => apiGet(path),
-    post: vi.fn(),
+    post: (path: string, body?: unknown) => apiPost(path, body),
     patch: vi.fn(),
     del: vi.fn(),
   },
@@ -67,7 +68,15 @@ afterEach(() => {
   root = null;
   container = null;
   apiGet.mockReset();
+  apiPost.mockReset();
 });
+
+function dialog() {
+  return document.body.querySelector('[role="alertdialog"]') as HTMLElement | null;
+}
+function dialogBtn(label: string) {
+  return Array.from(dialog()!.querySelectorAll('button')).find((b) => b.textContent === label)!;
+}
 
 describe('MyBookings (MDF-549 gap B): the rider sees their own pins', () => {
   it('shows both ends when the rider pinned both', async () => {
@@ -132,5 +141,63 @@ describe('MyBookings (MDF-554): a Cancelled booking never renders with no explan
 
     expect(container!.textContent).not.toContain('No reason was recorded');
     expect(container!.textContent).not.toContain('Cancelled:');
+  });
+});
+
+/**
+ * MDF sprint — the inline "cancelOpen" reveal (two buttons inside the card)
+ * was a confirmation step but not a pop-up, the inconsistent shape Edward's
+ * platform-wide requirement rules out. Converted to the shared ConfirmDialog.
+ */
+describe('MyBookings — cancel pop-up', () => {
+  it('clicking "Cancel booking" opens the pop-up without calling the API', async () => {
+    apiGet.mockResolvedValue([baseBooking()]);
+    await mount();
+
+    const trigger = Array.from(container!.querySelectorAll('button')).find((b) => b.textContent === 'Cancel booking')!;
+    await act(async () => trigger.click());
+
+    expect(dialog()).not.toBeNull();
+    expect(apiPost).not.toHaveBeenCalled();
+  });
+
+  it('dismissing with "Keep it" never calls the API', async () => {
+    apiGet.mockResolvedValue([baseBooking()]);
+    await mount();
+    const trigger = Array.from(container!.querySelectorAll('button')).find((b) => b.textContent === 'Cancel booking')!;
+    await act(async () => trigger.click());
+
+    await act(async () => dialogBtn('Keep it').click());
+
+    expect(apiPost).not.toHaveBeenCalled();
+    expect(dialog()).toBeNull();
+  });
+
+  it('confirming calls the cancel API for this booking and closes the pop-up', async () => {
+    apiGet.mockResolvedValueOnce([baseBooking()]);
+    apiPost.mockResolvedValue(undefined);
+    apiGet.mockResolvedValueOnce([baseBooking({ status: 'CANCELLED' })]);
+    await mount();
+    const trigger = Array.from(container!.querySelectorAll('button')).find((b) => b.textContent === 'Cancel booking')!;
+    await act(async () => trigger.click());
+
+    await act(async () => {
+      dialogBtn('Cancel this booking').click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(apiPost).toHaveBeenCalledWith('/passenger/bookings/book_1/cancel', { reason: undefined });
+    expect(dialog()).toBeNull();
+  });
+
+  it('a REQUESTED booking offers "Withdraw it" instead, with matching pop-up copy', async () => {
+    apiGet.mockResolvedValue([baseBooking({ status: 'REQUESTED' })]);
+    await mount();
+    const trigger = Array.from(container!.querySelectorAll('button')).find((b) => b.textContent === 'Withdraw request')!;
+    await act(async () => trigger.click());
+
+    expect(dialog()!.textContent).toContain('Withdraw this request?');
+    expect(dialogBtn('Withdraw it')).toBeDefined();
   });
 });
