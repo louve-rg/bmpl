@@ -22,6 +22,7 @@ import {
 import { cartApi, notifyCartChanged } from '../../lib/cart';
 import { variantDisplay, secondaryLine } from '../../lib/variant-display';
 import type { ApiError } from '../../lib/api';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 
 type LoadState = 'loading' | 'ready' | 'guest' | 'error';
 
@@ -30,6 +31,9 @@ export default function WishlistPage() {
   const [state, setState] = useState<LoadState>('loading');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  // The item a removal confirmation is open for, and the title to name it by.
+  const [confirming, setConfirming] = useState<{ item: SavedItem; title: string } | null>(null);
+  const [removeError, setRemoveError] = useState<string | null>(null);
 
   const [viewed, setViewed] = useState<ViewedItem[]>([]);
   const [viewedLoaded, setViewedLoaded] = useState(false);
@@ -76,6 +80,7 @@ export default function WishlistPage() {
 
   async function remove(item: SavedItem) {
     setBusyId(item.id);
+    setRemoveError(null);
     const prev = items;
     const next = items.filter((i) => i.id !== item.id);
     setItems(next); // optimistic
@@ -84,13 +89,16 @@ export default function WishlistPage() {
       await savedApi.unsave(item.productId, item.variantId);
       invalidateSaved();
       notifySavedChanged(next.length);
+      setConfirming(null);
     } catch (e) {
       if ((e as ApiError).status === 401) {
+        setConfirming(null);
         setState('guest');
         return;
       }
       setItems(prev); // rollback
       notifySavedChanged(prev.length);
+      setRemoveError((e as ApiError).message ?? 'Could not remove from your Wishlist.');
     } finally {
       setBusyId(null);
     }
@@ -200,12 +208,27 @@ export default function WishlistPage() {
                 key={item.id}
                 item={item}
                 busy={busyId === item.id}
-                onRemove={() => remove(item)}
+                onRemove={() => setConfirming({ item, title: present(item).title })}
                 onAddToCart={() => addToCart(item)}
               />
             ))}
           </div>
         )}
+
+        <ConfirmDialog
+          open={confirming != null}
+          title={confirming ? `Remove "${confirming.title}" from your Wishlist?` : 'Remove this item from your Wishlist?'}
+          description="You can save it again at any time from the product page."
+          confirmLabel="Remove from Wishlist"
+          cancelLabel="Keep it"
+          busy={busyId === confirming?.item.id}
+          error={removeError}
+          onConfirm={() => confirming && remove(confirming.item)}
+          onClose={() => {
+            setConfirming(null);
+            setRemoveError(null);
+          }}
+        />
 
         {state === 'ready' && viewedLoaded && viewed.length > 0 && (
           <section className="mt-14">
