@@ -17,6 +17,7 @@ import {
   INTERVIEW_STATUS_LABELS,
 } from '../../../../../components/jobs/status';
 import { Alert, Badge, Button, Card, PageHeader, Spinner } from '../../../../../components/ui';
+import { ConfirmDialog } from '../../../../../components/ConfirmDialog';
 
 export default function ApplicationDetailPage() {
   const params = useParams<{ id: string }>();
@@ -26,6 +27,8 @@ export default function ApplicationDetailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [action, setAction] = useState<string | null>(null);
+  const [confirmWithdrawOpen, setConfirmWithdrawOpen] = useState(false);
+  const [withdrawing, setWithdrawing] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -43,12 +46,16 @@ export default function ApplicationDetailPage() {
   }, [load]);
 
   async function withdraw() {
+    setWithdrawing(true);
     setAction(null);
     try {
       await jobsApi.withdraw(id);
+      setConfirmWithdrawOpen(false);
       await load();
     } catch (e) {
       setAction((e as ApiError).message ?? 'Could not withdraw.');
+    } finally {
+      setWithdrawing(false);
     }
   }
 
@@ -96,13 +103,28 @@ export default function ApplicationDetailPage() {
                 Message employer
               </Button>
               {isActiveApplicationStatus(app.status) && (
-                <Button size="sm" variant="ghost" onClick={withdraw}>
+                <Button size="sm" variant="ghost" onClick={() => setConfirmWithdrawOpen(true)}>
                   Withdraw application
                 </Button>
               )}
             </div>
           </div>
-          {action && <Alert tone="error">{action}</Alert>}
+          {action && !confirmWithdrawOpen && <Alert tone="error">{action}</Alert>}
+
+          <ConfirmDialog
+            open={confirmWithdrawOpen}
+            title="Withdraw this application?"
+            description="The employer sees that you withdrew. This cannot be undone."
+            confirmLabel="Withdraw it"
+            cancelLabel="Keep it"
+            busy={withdrawing}
+            error={action}
+            onConfirm={() => void withdraw()}
+            onClose={() => {
+              setConfirmWithdrawOpen(false);
+              setAction(null);
+            }}
+          />
 
           {app.interviews.length > 0 && (
             <Card className="space-y-3 p-5">
