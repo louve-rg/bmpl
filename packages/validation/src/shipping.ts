@@ -307,6 +307,33 @@ export const createShipmentSchema = endpointsMatchService(quoteBase)
   });
 export type CreateShipmentInput = QuoteShape;
 
+/**
+ * The sender's own recovery path for a gap reported against this shipment
+ * (Edward): `destinationEmail` is the ONLY automatic channel a recipient
+ * with no BML account has for retrieving their delivery/collection code
+ * (`requestDeliveryCodeEmail`/`requestCollectionCodeEmail` in
+ * shipment.service.ts) — no SMS channel exists (owner ruling), so a
+ * shipment booked with no recipient email on file left that recipient with
+ * no way to ever receive one, with no way for the sender to fix it after
+ * the fact. This is that fix: at least one field, so a caller cannot submit
+ * an empty, no-op update.
+ *
+ * Deliberately NOT the same shape as `endpointSchema` — this never touches
+ * address/district/coordinates. Correcting WHERE a parcel goes is a reroute
+ * (`rerouteSchema`), a materially different, priced action; this only
+ * corrects WHO can be reached once it is already on its way there.
+ */
+export const updateRecipientContactSchema = z
+  .object({
+    name: z.string().trim().min(2).max(120).optional(),
+    phone: phoneSchema.optional(),
+    email: z.string().trim().email().max(160).optional(),
+  })
+  .refine((v) => v.name !== undefined || v.phone !== undefined || v.email !== undefined, {
+    message: 'Nothing to update.',
+  });
+export type UpdateRecipientContactInput = z.infer<typeof updateRecipientContactSchema>;
+
 /* ------------------------------------------------- availability windows */
 
 /**

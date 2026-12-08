@@ -1,0 +1,24 @@
+-- Edward-reported dead end, recovery-path half: a shipment booked with no
+-- recipient email on file had no automatic way for that recipient to ever
+-- retrieve their delivery/collection code (requestDeliveryCodeEmail /
+-- requestCollectionCodeEmail in shipment.service.ts are email-only — no SMS
+-- channel exists, owner ruling), and until this change the sender had no
+-- way to add or correct that email after booking either. This action backs
+-- the new self-service route that fixes that: the sender's own
+-- updateRecipientContact, authorized on customerUserId like every other
+-- sender-facing write in this file.
+--
+-- NON-NEGOTIABLE: the row this value backs must NEVER carry
+-- handoffPin/collectionPin — the method it records never reads either, only
+-- writes destinationName/destinationPhone/destinationEmail.
+--
+-- ADD ONLY: nothing in this migration references the new value — Postgres
+-- refuses a transaction that both adds an enum member and uses it (see
+-- packages/database/CLAUDE.md §2). The code that writes this value ships in
+-- the same PR but runs only after this migration has committed.
+--
+-- ROLLBACK: cannot remove an enum value Postgres has ever stored a row
+-- against (see packages/database/CLAUDE.md §2) — not reversible by a
+-- migration, same as every other AuditAction addition.
+
+ALTER TYPE "AuditAction" ADD VALUE IF NOT EXISTS 'SHIPMENT_RECIPIENT_CONTACT_UPDATED';

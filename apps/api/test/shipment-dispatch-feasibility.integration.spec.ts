@@ -38,10 +38,15 @@ const get = (c: string[], p: string) => request(ctx.server).get(`/api/${p}`).set
 const post = (c: string[], p: string, b: object = {}) => request(ctx.server).post(`/api/${p}`).set('Cookie', c).send(b);
 const patch = (c: string[], p: string, b: object = {}) => request(ctx.server).patch(`/api/${p}`).set('Cookie', c).send(b);
 
-const parcel = (district: string, city: string) => ({
+// destinationEmail defaults to omitted, same as every other test in this
+// file relied on before the no-recipient-email booking-time notice
+// (shipment.service.ts#runCreate) existed — passed explicitly only by the
+// one test below that needs a genuinely notice-free booking to prove its
+// own, unrelated point.
+const parcel = (district: string, city: string, destinationEmail?: string) => ({
   service: 'DOOR_TO_DOOR',
   origin: { district, city, address: '1 Front St', name: 'S', phone: '501-222-3333' },
-  destination: { district, city, address: '2 Front St', name: 'R', phone: '501-444-5555' },
+  destination: { district, city, address: '2 Front St', name: 'R', phone: '501-444-5555', ...(destinationEmail ? { email: destinationEmail } : {}) },
   description: 'Documents',
   pieces: 1,
 });
@@ -141,18 +146,29 @@ describe('booking-time feasibility (UNSUPPORTED vs TEMPORARILY_UNAVAILABLE)', ()
     await fund(customer.userId, 10_000);
 
     // COROZAL: covered only by the baseline (permanently OFFLINE) courier.
+    // No destinationEmail either, so this also carries the unrelated
+    // no-recipient-email notice (Edward-reported dead end) — both are
+    // genuinely true of this booking, and the point of this test (the
+    // courier notice) is unaffected by the other one also being present.
     const r = await post(customer.cookies, 'shipping', { ...parcel('COROZAL', 'Corozal Town'), payWithWallet: true });
     expect(r.status).toBe(201);
-    expect(r.body.fulfilmentNotices).toEqual([expect.stringMatching(/no courier is currently online in COROZAL/i)]);
+    expect(r.body.fulfilmentNotices).toEqual([
+      expect.stringMatching(/no email on file/i),
+      expect.stringMatching(/no courier is currently online in COROZAL/i),
+    ]);
     expect(await ctx.prisma.shipment.count({ where: { id: r.body.id } })).toBe(1);
   });
 
-  it('books a district with an online eligible driver and carries no fulfilmentNotices field at all', async () => {
+  it('books a district with an online eligible driver and a recipient email on file, and carries no fulfilmentNotices field at all', async () => {
     await onlineDriverFor('CAYO');
     const customer = await registerCustomer(`ok_${uniq()}@example.com`);
     await fund(customer.userId, 10_000);
 
-    const r = await post(customer.cookies, 'shipping', { ...parcel('CAYO', 'San Ignacio'), payWithWallet: true });
+    // A recipient email IS given here — unlike every other booking in this
+    // file — specifically so this stays a genuinely notice-free booking and
+    // keeps proving its own point (an available courier produces no notice
+    // at all) independent of the unrelated no-recipient-email notice.
+    const r = await post(customer.cookies, 'shipping', { ...parcel('CAYO', 'San Ignacio', `cayo_${uniq()}@example.bz`), payWithWallet: true });
     expect(r.status).toBe(201);
     expect(r.body.fulfilmentNotices).toBeUndefined();
   });
