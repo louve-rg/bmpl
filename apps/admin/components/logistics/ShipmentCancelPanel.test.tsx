@@ -187,3 +187,21 @@ describe('ShipmentCancelPanel — custody-based messaging mirrors the server\'s 
     expect(findButton('Cancel shipment')!.hasAttribute('disabled')).toBe(false);
   });
 });
+
+describe('ShipmentCancelPanel — accessibility (MDF sprint: platform-wide cancellation confirmation)', () => {
+  it('Escape dismisses the panel and never calls the API', async () => {
+    mount(false);
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(apiPost).not.toHaveBeenCalled();
+  });
+
+  it('is a labelled, focus-trapped dialog — everything outside it is inert while open', () => {
+    document.body.innerHTML = '<button id="outside">Outside</button>';
+    mount(false);
+    expect(document.getElementById('outside')!.hasAttribute('inert')).toBe(true);
+    expect(container!.querySelector('[role="dialog"]')).not.toBeNull();
+  });
+});

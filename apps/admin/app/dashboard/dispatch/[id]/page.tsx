@@ -8,6 +8,7 @@ import { StatusBadge } from '../../../../components/StatusBadge';
 import { Alert, Badge, Button, Field, LoadingRow, PageHeader, Select, Textarea } from '../../../../components/ui';
 import { adminCrumbs } from '../../../../lib/admin-nav';
 import { ExcludedList, type ExcludedDriver } from '../../../../components/logistics/LegAssignModal';
+import { ConfirmDialog } from '../../../../components/ConfirmDialog';
 import {
   addressLines,
   byFewestActiveJobs,
@@ -720,22 +721,21 @@ function CancelModal({ id, onClose, onDone }: { id: string; onClose: () => void;
   }
 
   return (
-    <Modal title="Cancel delivery" onClose={onClose}>
-      <div className="space-y-4">
-        <Field label="Reason">
-          <Textarea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Why is this delivery being cancelled?" />
-        </Field>
-        {err && <p className="text-sm font-medium text-red-600">{err}</p>}
-        <div className="flex justify-end gap-2">
-          <Button size="sm" variant="outline" onClick={onClose} disabled={busy}>
-            Back
-          </Button>
-          <Button size="sm" variant="destructive" onClick={submit} disabled={busy}>
-            {busy ? 'Cancelling…' : 'Cancel delivery'}
-          </Button>
-        </div>
-      </div>
-    </Modal>
+    <ConfirmDialog
+      open
+      title="Cancel this delivery?"
+      description="This cannot be undone. Any assigned driver is released from the job."
+      confirmLabel="Cancel delivery"
+      cancelLabel="Back"
+      busy={busy}
+      error={err}
+      onConfirm={submit}
+      onClose={onClose}
+    >
+      <Field label="Reason">
+        <Textarea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} disabled={busy} placeholder="Why is this delivery being cancelled?" />
+      </Field>
+    </ConfirmDialog>
   );
 }
 
