@@ -22,10 +22,13 @@ export function ImageManager({
   lister,
   listing,
   onChanged,
+  notice,
 }: {
   lister: ImageLister;
   listing: ManagedProperty;
   onChanged: (updated: ManagedProperty) => void;
+  /** Shown at the top of the card, e.g. right after the listing was first saved. */
+  notice?: string;
 }) {
   const images = listing.images;
   const [busy, setBusy] = useState(false);
@@ -75,18 +78,24 @@ export function ImageManager({
   }
 
   return (
-    <Card className="space-y-4 p-5">
+    <Card id="photos" className="scroll-mt-24 space-y-4 p-5">
       <div className="flex items-center justify-between">
         <h2 className="bmpl-eyebrow">Photos</h2>
         <Badge tone={atMax ? 'warning' : 'neutral'}>
           {images.length} / {MAX_PROPERTY_IMAGES}
         </Badge>
       </div>
+      {notice && <Alert tone="success">{notice}</Alert>}
+      <p className="text-sm text-[color:var(--bmpl-text-muted-strong)]">
+        Choose files to upload. The photo marked Primary is the cover shown in search results; press
+        Primary on another photo to change it. The arrows set the order on the listing page.
+      </p>
       {error && <Alert tone="error">{error}</Alert>}
 
       <div>
         <input
           type="file"
+          aria-label="Upload photos"
           accept="image/png,image/jpeg,image/webp"
           multiple
           disabled={busy || atMax}
