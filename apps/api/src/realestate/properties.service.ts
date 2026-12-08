@@ -315,6 +315,13 @@ export class PropertiesService {
         break;
       case 'RESTORE':
         if (!['SUSPENDED', 'WITHDRAWN'].includes(listing.status)) throw new BadRequestException('Only a suspended or withdrawn listing can be restored.');
+        // A withdrawn listing is editable by its lister, so restoring it must not publish
+        // content no admin has seen: it goes back into the review queue instead.
+        if (listing.status === 'WITHDRAWN') {
+          to = 'SUBMITTED';
+          title = 'Your listing was restored and is awaiting review';
+          break;
+        }
         to = 'PUBLISHED';
         title = 'Your listing was restored';
         if (!listing.publishedAt) extra.publishedAt = new Date();

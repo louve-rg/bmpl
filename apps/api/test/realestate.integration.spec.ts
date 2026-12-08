@@ -330,6 +330,17 @@ describe('listing lifecycle depth', () => {
     expect(live.body.title).toBe('Relisted fixture home');
   });
 
+  it('an admin restore of a withdrawn, since-edited listing does not publish it unreviewed', async () => {
+    const owner = await makeOwner();
+    const { id, slug } = await publishListing(owner);
+    expect((await post(owner.cookies, `property-owner/listings/${id}/status`, { action: 'WITHDRAW' })).body.status).toBe('WITHDRAWN');
+    expect((await patch(owner.cookies, `property-owner/listings/${id}`, { title: 'Never reviewed title' })).status).toBe(200);
+
+    expect((await post(admin, `admin/properties/${id}/moderate`, { action: 'RESTORE' })).body.status).toBe('SUBMITTED');
+    expect((await guest(`properties/${slug}`)).status).toBe(404);
+    expect((await guest('properties')).body.items.some((p: { id: string }) => p.id === id)).toBe(false);
+  });
+
   it('withdraws a live listing off the public site, archives it, and refuses archiving live stock', async () => {
     const owner = await makeOwner();
     const { id, slug } = await publishListing(owner);
