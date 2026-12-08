@@ -123,10 +123,13 @@ function fromDetail(d?: ManagedProperty): FormState {
 export function PropertyForm({
   initial,
   submitLabel,
+  continuingLabel,
   onSubmit,
 }: {
   initial?: ManagedProperty;
   submitLabel: string;
+  /** Set when a successful save leaves this page: the button stays busy with this label until it does. */
+  continuingLabel?: string;
   onSubmit: (body: PropertyInput) => Promise<void>;
 }) {
   const [v, setV] = useState<FormState>(fromDetail(initial));
@@ -137,6 +140,7 @@ export function PropertyForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [continuing, setContinuing] = useState(false);
 
   function set<K extends keyof FormState>(k: K, val: FormState[K]) {
     setSaved(false);
@@ -193,10 +197,16 @@ export function PropertyForm({
     setBusy(true);
     try {
       await onSubmit(buildBody());
+      // The next page can take seconds to appear; re-enabling the button here would look
+      // like nothing happened and invite a second, duplicate save.
+      if (continuingLabel) {
+        setContinuing(true);
+        return;
+      }
       setSaved(true);
+      setBusy(false);
     } catch (e2) {
       setError((e2 as ApiError).message ?? 'Save failed.');
-    } finally {
       setBusy(false);
     }
   }
@@ -405,7 +415,7 @@ export function PropertyForm({
 
       <div>
         <Button disabled={busy} size="lg">
-          {busy ? 'Saving…' : submitLabel}
+          {continuing ? continuingLabel : busy ? 'Saving…' : submitLabel}
         </Button>
         {saved && (
           <span role="status" className="ml-3 text-sm font-medium text-[color:var(--bmpl-text-secondary)]">

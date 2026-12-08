@@ -5,10 +5,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const push = vi.fn();
 const createListing = vi.fn();
+const getProfile = vi.fn(async (): Promise<unknown> => ({ id: 'o1' }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
 vi.mock('../../lib/realestate', async (orig) => ({
   ...(await orig<typeof import('../../lib/realestate')>()),
-  realEstateApi: { owner: { createListing: (b: unknown) => createListing(b) } },
+  realEstateApi: { owner: { createListing: (b: unknown) => createListing(b), getProfile: () => getProfile() } },
 }));
 
 import NewListingPage from '../../app/dashboard/property-owner/listings/new/page';
@@ -106,6 +107,25 @@ describe('Save and Continue', () => {
 
     expect(createListing).toHaveBeenCalledWith(expect.objectContaining({ title: 'Seaside house' }));
     expect(push).toHaveBeenCalledWith('/dashboard/property-owner/listings/p1?saved=1');
+    // Still pending while the next page loads, so it cannot be saved twice.
+    expect(button('Saved. Opening photos…').disabled).toBe(true);
+    expect(el.textContent).not.toContain('Create your owner profile first');
+  });
+
+  it('shows Saving… while the request is in flight', async () => {
+    createListing.mockReturnValue(new Promise(() => {}));
+    await mount(<NewListingPage />);
+    type(el.querySelector('input[required]') as HTMLInputElement, 'Seaside house');
+    type(el.querySelector('textarea')!, 'A synthetic fixture description.');
+    await submitForm();
+    expect(button('Saving…').disabled).toBe(true);
+  });
+
+  it('says up front that an owner profile is needed', async () => {
+    getProfile.mockResolvedValueOnce(null);
+    await mount(<NewListingPage />);
+    expect(el.textContent).toContain('Create your owner profile first');
+    expect(el.querySelector('a[href="/dashboard/property-owner/profile"]')).toBeTruthy();
   });
 
   it('stays put when the save fails', async () => {
@@ -116,6 +136,7 @@ describe('Save and Continue', () => {
     await submitForm();
     expect(push).not.toHaveBeenCalled();
     expect(el.textContent).toContain('Nope.');
+    expect(button('Save and Continue').disabled).toBe(false);
   });
 });
 

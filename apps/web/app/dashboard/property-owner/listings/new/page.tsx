@@ -1,17 +1,29 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { realEstateApi } from '../../../../../lib/realestate';
 import { PropertyForm } from '../../../../../components/realestate/PropertyForm';
 import { PropertyOwnerGate } from '../../../../../components/realestate/PropertyOwnerGate';
-import { PageHeader } from '../../../../../components/ui';
+import { Alert, PageHeader } from '../../../../../components/ui';
 import type { ApiError } from '../../../../../lib/api';
 
 export default function NewListingPage() {
   const router = useRouter();
   const [forbidden, setForbidden] = useState(false);
+  // Saving a listing needs an owner profile. Say so before the form is filled, not after.
+  const [needsProfile, setNeedsProfile] = useState(false);
+  useEffect(() => {
+    let active = true;
+    realEstateApi.owner
+      .getProfile()
+      .then((p) => active && setNeedsProfile(!p))
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   if (forbidden) return <PropertyOwnerGate />;
 
@@ -23,7 +35,18 @@ export default function NewListingPage() {
       <div className="mt-2">
         <PageHeader eyebrow="Property owner" title="New listing" description="Save the details, then add photos and submit for review." />
       </div>
+      {needsProfile && (
+        <div className="mb-4">
+          <Alert tone="warning" title="Create your owner profile first">
+            A listing cannot be saved without it.{' '}
+            <Link href="/dashboard/property-owner/profile" className="font-medium underline">
+              Go to your owner profile
+            </Link>
+          </Alert>
+        </div>
+      )}
       <PropertyForm
+        continuingLabel="Saved. Opening photos…"
         submitLabel="Save and Continue"
         onSubmit={async (body) => {
           try {
