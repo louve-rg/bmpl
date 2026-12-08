@@ -46,6 +46,15 @@ describe('legState', () => {
     expect(legState(leg({ kind: 'LINE_HAUL', status: 'READY' }))).toEqual({ label: 'No carrier assigned', tone: 'warning' });
   });
 
+  it('awaitingReopening -> Waiting for terminal to reopen, info -- a SEPARATE state from needsDriver, never merged', () => {
+    expect(legState(leg({ awaitingReopening: true }))).toEqual({ label: 'Waiting for terminal to reopen', tone: 'info' });
+    // The contract these fields come from guarantees needsDriver is false
+    // whenever awaitingReopening is true, but this proves the precedence
+    // directly: a leg that is SOMEHOW both still reads as needing a driver,
+    // since that calls for a hand-assign action and this does not.
+    expect(legState(leg({ needsDriver: true, awaitingReopening: true }))).toEqual({ label: 'No driver found', tone: 'warning' });
+  });
+
   it('IN_PROGRESS -> Moving, info; READY -> Ready, info; anything else -> Waiting, neutral', () => {
     expect(legState(leg({ status: 'IN_PROGRESS' }))).toEqual({ label: 'Moving', tone: 'info' });
     expect(legState(leg({ status: 'READY' }))).toEqual({ label: 'Ready', tone: 'info' });

@@ -31,6 +31,16 @@ export interface LegStateInput {
   needsDriver: boolean;
   /** Optional/additive — see each caller's own field comment for why. */
   needsDriverReason?: 'EXHAUSTED' | 'UNAVAILABLE' | null;
+  /**
+   * WS-F2-TERMINAL-HOURS / REQ10-ADMIN-RENDER: true only while this leg is
+   * deferred waiting on a terminal's operating hours (or a party's own
+   * availability window) — a SEPARATE state from needsDriver/
+   * needsDriverReason above, never merged into it. The dispatch sweeper is
+   * already retrying this leg automatically every 20s, so it reads as
+   * "waiting, will self-correct" rather than "assign one by hand". Optional
+   * for the same cross-deploy reason as needsDriverReason.
+   */
+  awaitingReopening?: boolean;
 }
 
 /**
@@ -68,6 +78,11 @@ export function legState(leg: LegStateInput): { label: string; tone: LegStateTon
   if (leg.needsDriverReason === 'UNAVAILABLE') return { label: 'No driver online', tone: 'info' };
   if (leg.needsDriver) return { label: 'No driver found', tone: 'warning' };
   if (legNeedsCarrier(leg)) return { label: 'No carrier assigned', tone: 'warning' };
+  // REQ10-ADMIN-RENDER: distinct from both driver states above — nobody needs
+  // to act by hand here, the sweeper will retry this leg on its own once the
+  // terminal reopens, so this gets the same non-alarm tone as "No driver
+  // online" rather than a warning.
+  if (leg.awaitingReopening) return { label: 'Waiting for terminal to reopen', tone: 'info' };
   if (leg.status === 'IN_PROGRESS') return { label: 'Moving', tone: 'info' };
   if (leg.status === 'READY') return { label: 'Ready', tone: 'info' };
   return { label: 'Waiting', tone: 'neutral' };

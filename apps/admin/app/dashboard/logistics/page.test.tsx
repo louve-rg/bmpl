@@ -309,6 +309,45 @@ describe('LogisticsOpsPage — unavailable vs exhausted drivers read as differen
 });
 
 /**
+ * REQ10-ADMIN-RENDER (WS-F2-TERMINAL-HOURS follow-up): PR #1168 added
+ * dispatchDeferredAt/awaitingReopening on the API, but apps/admin never
+ * rendered any of it — a deferred leg read as plain "Waiting", identical to
+ * an ordinarily-queued one, and the board's own needsDriver=false meant it
+ * also never showed up under the "needs a driver" filter. Edward's
+ * requirement is that an administrator can SEE this state; these pin that
+ * it is a SEPARATE marker from needsDriver, never merged into it.
+ */
+const DEFERRED_ROW = {
+  ...ROW,
+  id: 'ship_6',
+  reference: 'BML-TEST0006',
+  needsDriver: false,
+  legs: [
+    { id: 'leg_d', sequence: 1, kind: 'LAST_MILE', mode: 'LAND', status: 'READY', courierStatus: null, from: 'Belmopan Hub', to: 'Recipient', operator: null, needsDriver: false, needsDriverReason: null, awaitingReopening: true },
+  ],
+};
+
+describe('LogisticsOpsPage — a deferred leg is visible and distinct from needsDriver (REQ10-ADMIN-RENDER)', () => {
+  it('shows "Waiting for terminal to reopen" and the self-correcting message, never the hand-assign wording', async () => {
+    stubFetchRows(['logistics.read'], [DEFERRED_ROW]);
+    await mount();
+
+    expect(document.body.textContent).toContain('Waiting for terminal to reopen');
+    expect(document.body.textContent).toContain('it will be offered to a driver automatically');
+    expect(document.body.textContent).not.toContain('No driver found');
+    expect(document.body.textContent).not.toContain('needs assigning by hand');
+    expect(document.body.textContent).not.toContain('ran out of drivers');
+  });
+
+  it('is absent entirely when awaitingReopening is false/missing, same cross-deploy fallback as needsDriverReason', async () => {
+    stubFetchRows(['logistics.read'], [ROW]);
+    await mount();
+
+    expect(document.body.textContent).not.toContain('Waiting for terminal to reopen');
+  });
+});
+
+/**
  * MDF-624 (DISPATCH-3): a manual assignment silent for days must be
  * noticeable on the board itself, without opening the shipment — but the
  * API hands over a raw instant, never an "is this stale" verdict, so the

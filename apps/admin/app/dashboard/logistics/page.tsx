@@ -60,6 +60,16 @@ interface OpsLeg {
    */
   needsDriverReason?: 'EXHAUSTED' | 'UNAVAILABLE' | null;
   /**
+   * WS-F2-TERMINAL-HOURS/REQ10-ADMIN-RENDER: true only while this leg is
+   * deferred waiting on a terminal's operating hours (or a party's own
+   * availability window) — deliberately NOT folded into needsDriver/
+   * needsDriverReason above: the sweeper is already re-evaluating this leg
+   * every 20s and will dispatch it the instant the terminal reopens, so it
+   * reads as "waiting, will self-correct" rather than "assign one by hand".
+   * Optional for the same cross-deploy reason as needsDriverReason.
+   */
+  awaitingReopening?: boolean;
+  /**
    * DISPATCH-2/MDF-624: the raw instant this leg was manually assigned and
    * is still waiting for the driver to accept — null for every other state
    * (automatic offer, already accepted, never assigned, or any closed leg).
@@ -261,6 +271,13 @@ export default function LogisticsOpsPage() {
         // still waiting to hear back.
         const pendingManualLegs = s.legs.filter((l): l is OpsLeg & { manualAssignmentPendingSince: string } => !!l.manualAssignmentPendingSince);
         const hasStaleManual = pendingManualLegs.some((l) => manualAssignmentIsStale(l.manualAssignmentPendingSince));
+        // REQ10-ADMIN-RENDER: a SEPARATE state from needsDriver above — a
+        // deferred leg does not need an operator to assign one by hand, the
+        // sweeper is already retrying it, so this never contributes to
+        // hasExhausted/hasUnavailableOnly and gets its own, non-alarm card
+        // treatment (same sky tone as hasUnavailableOnly below, never the
+        // amber "needs assigning by hand" tone).
+        const hasAwaitingReopening = s.legs.some((l) => l.awaitingReopening);
         return (
           <Card
             key={s.id}
@@ -269,7 +286,7 @@ export default function LogisticsOpsPage() {
                 ? 'border-amber-300 bg-amber-50/40'
                 : hasExhausted || needsCarrier || hasStaleManual
                   ? 'border-amber-200'
-                  : hasUnavailableOnly
+                  : hasUnavailableOnly || hasAwaitingReopening
                     ? 'border-sky-200'
                     : ''
             }`}
@@ -309,6 +326,11 @@ export default function LogisticsOpsPage() {
                 {hasStaleManual && !s.needsAttention && (
                   <p className="mt-1 text-sm font-medium text-amber-800">
                     A manually assigned leg has gone {MANUAL_ASSIGNMENT_STALE_HOURS}+ hours without the driver accepting — see below.
+                  </p>
+                )}
+                {hasAwaitingReopening && !s.needsAttention && (
+                  <p className="mt-1 text-sm font-medium text-sky-800">
+                    A courier leg is waiting for its terminal to reopen — it will be offered to a driver automatically, no action needed.
                   </p>
                 )}
               </div>
