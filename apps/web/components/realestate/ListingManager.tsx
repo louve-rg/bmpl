@@ -21,8 +21,8 @@ import { DocumentManager } from './DocumentManager';
 import { RevokeAgentControl } from './RevokeAgentControl';
 import { AgencyListingControl, type AgentAgencyContext } from './AgencyListingControl';
 
-const EDITABLE: PropertyStatus[] = ['DRAFT', 'REJECTED', 'MORE_INFO_REQUIRED'];
-const SUBMITTABLE: PropertyStatus[] = ['DRAFT', 'REJECTED', 'MORE_INFO_REQUIRED'];
+const EDITABLE: PropertyStatus[] = ['DRAFT', 'REJECTED', 'MORE_INFO_REQUIRED', 'WITHDRAWN'];
+const SUBMITTABLE: PropertyStatus[] = ['DRAFT', 'REJECTED', 'MORE_INFO_REQUIRED', 'WITHDRAWN'];
 
 /** The subset of the lister API the manager needs (owner and agent both provide it). */
 export interface ManagerApi {
@@ -142,7 +142,7 @@ export function ListingManager({
         <StatusBadge status={l.status} />
         {canSubmit && (
           <Button size="sm" onClick={() => runAction(() => api.submitListing(l.id))}>
-            Submit for review
+            {l.status === 'WITHDRAWN' ? 'Resubmit for review' : 'Submit for review'}
           </Button>
         )}
         {canUnderOffer && (
@@ -172,6 +172,11 @@ export function ListingManager({
         )}
       </div>
       {action && <Alert tone="error">{action}</Alert>}
+      {l.status === 'WITHDRAWN' && (
+        <Alert tone="info">
+          This listing is withdrawn and not public. Edit it if you need to, then resubmit it for review.
+        </Alert>
+      )}
       {l.moderationReason && l.status === 'MORE_INFO_REQUIRED' && (
         <Alert tone="warning" title="More information requested">
           {l.moderationReason}
@@ -193,8 +198,8 @@ export function ListingManager({
         />
       ) : (
         <Alert tone="info">
-          This listing can only be edited while it is a draft, rejected, or when more information is
-          requested.
+          This listing can only be edited while it is a draft, withdrawn, rejected, or when more
+          information is requested.
         </Alert>
       )}
 
