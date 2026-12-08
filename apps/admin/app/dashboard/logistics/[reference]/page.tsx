@@ -98,6 +98,25 @@ interface Leg {
   needsDriverReason?: 'EXHAUSTED' | 'UNAVAILABLE' | null;
   dispatchExhaustedAt?: string | null;
   dispatchUnavailableAt?: string | null;
+  /**
+   * REQ10-ADMIN-RENDER/WS-F2-TERMINAL-HOURS: the raw marker, staff-only
+   * (`serialize()` sends it only to the STAFF audience) — present purely for
+   * parity with the detail this screen already shows for the other two
+   * dispatch markers above; `awaitingReopening` below is what actually
+   * drives the badge and the extra detail text. Optional for the same
+   * cross-deploy reason as pickupPhotoUrls above.
+   */
+  dispatchDeferredAt?: string | null;
+  /**
+   * The customer-safe fact: this leg is waiting on a terminal's operating
+   * hours (or a party's own availability window), and — if the resolver can
+   * say so — when it is next expected to open. Deliberately carries no hub
+   * id, hub name or address (the owner's explicit ruling); null means either
+   * this leg isn't deferred at all, or it has already cleared. SEPARATE from
+   * needsDriverReason — never merged into one indicator. Optional for the
+   * same cross-deploy reason as pickupPhotoUrls above.
+   */
+  awaitingReopening?: { nextOpenDate: string | null; nextOpenTime: string | null } | null;
 }
 
 /**
@@ -683,10 +702,43 @@ export default function ShipmentOpsPage() {
                           operatedByProviderId: leg.operatedByProviderId ?? null,
                           needsDriver: !!leg.needsDriverReason,
                           needsDriverReason: leg.needsDriverReason,
+                          // REQ10-ADMIN-RENDER: same truthiness-only read as
+                          // needsDriver just above — this endpoint sends the
+                          // full {nextOpenDate, nextOpenTime} reason object,
+                          // not a plain boolean the way the ops board's
+                          // OpsLeg does, so legState() (which only needs to
+                          // know whether it's active) gets a boolean here.
+                          awaitingReopening: !!leg.awaitingReopening,
                         });
                         return <Badge tone={state.tone}>{state.label}</Badge>;
                       })()}
                     </div>
+
+                    {/*
+                     * REQ10-ADMIN-RENDER: Edward's requirement — an
+                     * administrator can SEE a deferred leg and when its
+                     * terminal next opens. A SEPARATE state from
+                     * needsDriverReason's block below: nobody needs to
+                     * assign anyone by hand here, the sweeper retries this
+                     * leg automatically, so no action control is offered.
+                     * nextOpenDate/nextOpenTime carry no hub id/name/address
+                     * (the owner's ruling) — rendered exactly as given, no
+                     * policy invented beyond the server's own two fields.
+                     */}
+                    {leg.awaitingReopening && (
+                      <div className="mt-3 border-t border-[color:var(--bmpl-border-soft)] pt-3">
+                        <p className="text-sm font-medium text-sky-800">
+                          Waiting for its terminal to reopen — it will be offered to a driver automatically, no action needed.
+                          {leg.awaitingReopening.nextOpenDate && (
+                            <>
+                              {' '}
+                              Next open {leg.awaitingReopening.nextOpenDate}
+                              {leg.awaitingReopening.nextOpenTime ? ` at ${leg.awaitingReopening.nextOpenTime}` : ''}.
+                            </>
+                          )}
+                        </p>
+                      </div>
+                    )}
 
                     {leg.manualAssignmentPendingSince && (
                       <div className="mt-3 border-t border-[color:var(--bmpl-border-soft)] pt-3">

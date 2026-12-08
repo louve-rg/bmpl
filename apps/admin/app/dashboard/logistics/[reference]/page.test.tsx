@@ -91,6 +91,10 @@ const SHIPMENT = {
       needsDriverReason: null as 'EXHAUSTED' | 'UNAVAILABLE' | null,
       dispatchExhaustedAt: null as string | null,
       dispatchUnavailableAt: null as string | null,
+      // REQ10-ADMIN-RENDER: same cross-deploy-optional default shape as the
+      // two dispatch markers just above.
+      dispatchDeferredAt: null as string | null,
+      awaitingReopening: null as { nextOpenDate: string | null; nextOpenTime: string | null } | null,
     },
   ],
   custody: [],
@@ -1448,6 +1452,102 @@ describe('ShipmentOpsPage — leg badge reads through legState() (P2-SHIPMENT-PA
 
     expect(document.body.textContent).toContain('Moving');
     expect(document.body.textContent).not.toMatch(/no driver/i);
+  });
+});
+
+/**
+ * REQ10-ADMIN-RENDER (WS-F2-TERMINAL-HOURS follow-up): this page's own `Leg`
+ * type declared no dispatchDeferredAt/awaitingReopening field at all, even
+ * though `serialize()` (STAFF audience) already sent both — an API response
+ * the console never displayed. Edward's requirement is that an administrator
+ * can SEE a deferred leg and when its terminal next opens; these pin that
+ * this is a SEPARATE marker from needsDriverReason, never merged into it,
+ * and that the reason object is rendered with no hub id/name/address.
+ */
+describe('ShipmentOpsPage — a deferred leg shows dispatchDeferredAt/awaitingReopening, separately from needsDriver (REQ10-ADMIN-RENDER)', () => {
+  function legOf(overrides: Partial<Record<keyof (typeof SHIPMENT)['legs'][number], unknown>> = {}) {
+    return { ...SHIPMENT.legs[0], ...overrides };
+  }
+
+  it('shows "Waiting for terminal to reopen" and the next-open date/time, never the hand-assign wording', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/me')) return jsonResponse(200, { adminPermissions: ['logistics.read'] });
+        if (url.includes('/api/admin/logistics/shipments/SHP-1001')) {
+          return jsonResponse(200, {
+            ...SHIPMENT,
+            legs: [
+              legOf({
+                kind: 'LAST_MILE',
+                status: 'READY',
+                needsDriverReason: null,
+                dispatchDeferredAt: '2026-11-22T19:00:00.000Z',
+                awaitingReopening: { nextOpenDate: '2026-11-23', nextOpenTime: '08:00' },
+              }),
+            ],
+          });
+        }
+        return jsonResponse(404, { message: 'not mocked: ' + url });
+      }),
+    );
+    await mount();
+
+    expect(document.body.textContent).toContain('Waiting for terminal to reopen');
+    expect(document.body.textContent).toContain('Next open 2026-11-23 at 08:00');
+    expect(document.body.textContent).not.toContain('No driver found');
+    expect(document.body.textContent).not.toContain('needs assigning by hand');
+  });
+
+  it('renders the message with no next-open sentence when nextOpenDate is null', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/me')) return jsonResponse(200, { adminPermissions: ['logistics.read'] });
+        if (url.includes('/api/admin/logistics/shipments/SHP-1001')) {
+          return jsonResponse(200, {
+            ...SHIPMENT,
+            legs: [
+              legOf({
+                kind: 'LAST_MILE',
+                status: 'READY',
+                needsDriverReason: null,
+                dispatchDeferredAt: '2026-11-22T19:00:00.000Z',
+                awaitingReopening: { nextOpenDate: null, nextOpenTime: null },
+              }),
+            ],
+          });
+        }
+        return jsonResponse(404, { message: 'not mocked: ' + url });
+      }),
+    );
+    await mount();
+
+    expect(document.body.textContent).toContain('Waiting for its terminal to reopen');
+    expect(document.body.textContent).not.toContain('Next open');
+  });
+
+  it('shows nothing extra once the leg clears (dispatchDeferredAt/awaitingReopening both null)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/me')) return jsonResponse(200, { adminPermissions: ['logistics.read'] });
+        if (url.includes('/api/admin/logistics/shipments/SHP-1001')) {
+          return jsonResponse(200, {
+            ...SHIPMENT,
+            legs: [legOf({ kind: 'LAST_MILE', status: 'IN_PROGRESS', needsDriverReason: null, dispatchDeferredAt: null, awaitingReopening: null })],
+          });
+        }
+        return jsonResponse(404, { message: 'not mocked: ' + url });
+      }),
+    );
+    await mount();
+
+    expect(document.body.textContent).not.toContain('Waiting for terminal to reopen');
+    expect(document.body.textContent).not.toContain('Waiting for its terminal to reopen');
   });
 });
 
