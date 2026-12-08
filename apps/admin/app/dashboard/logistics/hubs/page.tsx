@@ -1,11 +1,24 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import dynamic from 'next/dynamic';
+import type { Coordinates } from '@bmpl/shared';
 import { api, type ApiError } from '../../../../lib/api';
 import { adminCrumbs } from '../../../../lib/admin-nav';
 import { hubEditFormValid, hubEditPatch, hubToForm, type EditableHub, type HubEditForm } from '../../../../lib/hub-edit';
 import { Alert, Badge, Button, Card, Field, Input, LoadingRow, PageHeader, Select } from '../../../../components/ui';
 import { HubHoursEditor } from './hours-editor';
+
+/** Browser-only: Leaflet touches `window` at import time. Same picker
+ *  apps/web uses for checkout, vendor pickup and Real Estate listings — a
+ *  terminal's pin is placed the same way every other BML surface does. */
+const LocationPicker = dynamic(
+  () => import('../../../../components/maps/LocationPicker').then((m) => m.LocationPicker),
+  {
+    ssr: false,
+    loading: () => <div className="h-64 w-full animate-pulse rounded-bmpl-md border border-slate-200 bg-slate-100" aria-hidden />,
+  },
+);
 
 /**
  * Terminals, as data.
@@ -33,7 +46,7 @@ interface Hub extends EditableHub {
 
 const blank = {
   code: '', name: '', type: 'AIRSTRIP', district: 'BELIZE', city: '',
-  addressLine1: '', latitude: '', longitude: '', modes: ['LAND'] as string[],
+  addressLine1: '', coordinates: null as Coordinates | null, modes: ['LAND'] as string[],
   instructions: '', contactPhone: '', isTest: false,
 };
 
@@ -99,13 +112,14 @@ export default function HubsPage() {
     setSaving(true);
     setErr(null);
     try {
+      const { coordinates, ...rest } = form;
       await api.post('/admin/logistics/hubs', {
-        ...form,
+        ...rest,
         addressLine1: form.addressLine1 || undefined,
         instructions: form.instructions || undefined,
         contactPhone: form.contactPhone || undefined,
-        latitude: form.latitude ? Number(form.latitude) : undefined,
-        longitude: form.longitude ? Number(form.longitude) : undefined,
+        latitude: coordinates?.latitude,
+        longitude: coordinates?.longitude,
       });
       setForm({ ...blank });
       setNote('Terminal added.');
@@ -221,12 +235,6 @@ export default function HubsPage() {
           <Field label="Address" htmlFor="hub-address">
             <Input id="hub-address" value={form.addressLine1} onChange={(e) => setForm({ ...form, addressLine1: e.target.value })} />
           </Field>
-          <Field label="Latitude" htmlFor="hub-lat" hint="Optional. Used for driver navigation.">
-            <Input id="hub-lat" value={form.latitude} onChange={(e) => setForm({ ...form, latitude: e.target.value })} placeholder="17.9139" />
-          </Field>
-          <Field label="Longitude" htmlFor="hub-lng">
-            <Input id="hub-lng" value={form.longitude} onChange={(e) => setForm({ ...form, longitude: e.target.value })} placeholder="-87.9711" />
-          </Field>
           <Field label="Contact phone" htmlFor="hub-phone">
             <Input id="hub-phone" value={form.contactPhone} onChange={(e) => setForm({ ...form, contactPhone: e.target.value })} />
           </Field>
@@ -247,6 +255,18 @@ export default function HubsPage() {
             <Field label="Counter instructions" htmlFor="hub-instructions" hint="Shown to whoever drops off or collects — hours, which desk.">
               <Input id="hub-instructions" value={form.instructions} onChange={(e) => setForm({ ...form, instructions: e.target.value })} />
             </Field>
+          </div>
+          <div className="sm:col-span-2 lg:col-span-3">
+            {/* The pin fills latitude/longitude only — it never replaces the
+                address, district or town fields above, which still drive
+                planning and pricing on their own. */}
+            <LocationPicker
+              value={form.coordinates}
+              onChange={(c) => setForm({ ...form, coordinates: c })}
+              district={form.district || undefined}
+              heading="Terminal pin (optional)"
+              hint="Used for driver navigation. Drop the pin on the terminal, or leave it unset."
+            />
           </div>
         </div>
         <label className="mt-3 flex items-center gap-2 text-sm text-[color:var(--bmpl-text-muted)]">
@@ -350,12 +370,14 @@ export default function HubsPage() {
                     <Field label="Address line 2" htmlFor={`edit-addr2-${h.id}`}>
                       <Input id={`edit-addr2-${h.id}`} value={edit.addressLine2} onChange={(e) => setEdit({ ...edit, addressLine2: e.target.value })} />
                     </Field>
-                    <Field label="Latitude" htmlFor={`edit-lat-${h.id}`} hint="A saved pin can be moved, not removed. Leave both blank to keep it.">
-                      <Input id={`edit-lat-${h.id}`} value={edit.latitude} onChange={(e) => setEdit({ ...edit, latitude: e.target.value })} />
-                    </Field>
-                    <Field label="Longitude" htmlFor={`edit-lng-${h.id}`}>
-                      <Input id={`edit-lng-${h.id}`} value={edit.longitude} onChange={(e) => setEdit({ ...edit, longitude: e.target.value })} />
-                    </Field>
+                    <div className="sm:col-span-2 lg:col-span-3">
+                      <LocationPicker
+                        value={edit.coordinates}
+                        onChange={(c) => setEdit({ ...edit, coordinates: c })}
+                        heading="Terminal pin"
+                        hint="A saved pin can be moved, not removed — editing here moves it; it cannot be cleared."
+                      />
+                    </div>
                     <Field label="Contact name" htmlFor={`edit-cname-${h.id}`}>
                       <Input id={`edit-cname-${h.id}`} value={edit.contactName} onChange={(e) => setEdit({ ...edit, contactName: e.target.value })} />
                     </Field>
