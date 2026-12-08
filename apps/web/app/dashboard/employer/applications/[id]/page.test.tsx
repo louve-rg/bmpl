@@ -55,10 +55,15 @@ function apiApplication(employerNotes: string | null, extra: Record<string, unkn
   };
 }
 
+// Settable before mount() to exercise the interview PATCH's success/failure
+// path; defaults to success so every existing test is unaffected.
+let interviewPatchResponse = { status: 200, body: {} as unknown };
+const interviewPatchCalls: unknown[] = [];
+
 async function mount(employerNotes: string | null, extra: Record<string, unknown> = {}) {
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (input: RequestInfo | URL) => {
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.endsWith('/api/employer/applications/app1')) {
         return new Response(JSON.stringify(apiApplication(employerNotes, extra)), {
@@ -68,6 +73,13 @@ async function mount(employerNotes: string | null, extra: Record<string, unknown
       }
       if (url.includes('/api/employer/applications/app1/conversation')) {
         return new Response(JSON.stringify({ id: 'conv42' }), { status: 201, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/api/employer/interviews/') && init?.method === 'PATCH') {
+        interviewPatchCalls.push(JSON.parse(String(init.body)));
+        return new Response(JSON.stringify(interviewPatchResponse.body), {
+          status: interviewPatchResponse.status,
+          headers: { 'Content-Type': 'application/json' },
+        });
       }
       return new Response(JSON.stringify({ message: 'not mocked: ' + url }), { status: 404 });
     }),
@@ -90,6 +102,8 @@ afterEach(() => {
   document.body.innerHTML = '';
   vi.unstubAllGlobals();
   routerPush.mockClear();
+  interviewPatchResponse = { status: 200, body: {} };
+  interviewPatchCalls.length = 0;
 });
 
 describe('employer applicant detail page', () => {
@@ -119,6 +133,104 @@ describe('employer applicant detail page', () => {
       await new Promise((r) => setTimeout(r, 0));
     });
     expect(routerPush).toHaveBeenCalledWith('/dashboard/messages?c=conv42');
+  });
+});
+
+function scheduledInterview(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'int1',
+    scheduledAt: '2026-12-15T15:00:00.000Z',
+    timezone: null,
+    mode: 'VIDEO',
+    location: null,
+    notes: null,
+    status: 'SCHEDULED',
+    ...overrides,
+  };
+}
+
+function dialog() {
+  return document.body.querySelector('[role="alertdialog"]') as HTMLElement | null;
+}
+function dialogBtn(label: string) {
+  return Array.from(dialog()!.querySelectorAll('button')).find((b) => b.textContent === label)!;
+}
+
+/**
+ * MDF sprint — the other gap Edward's language covers directly ("interviews
+ * and appointments"). "Cancel interview" used to PATCH the interview
+ * straight to CANCELLED on click, with no confirmation of any kind. Now it
+ * opens the shared ConfirmDialog first.
+ */
+describe('employer applicant detail page — interview cancel pop-up', () => {
+  it('clicking "Cancel interview" opens the pop-up without calling the API', async () => {
+    await mount(null, { interviews: [scheduledInterview()] });
+
+    const trigger = Array.from(container!.querySelectorAll('button')).find((b) => b.textContent === 'Cancel interview')!;
+    await act(async () => trigger.click());
+
+    expect(dialog()).not.toBeNull();
+    expect(interviewPatchCalls.length).toBe(0);
+  });
+
+  it('dismissing with "Keep interview" never calls the API', async () => {
+    await mount(null, { interviews: [scheduledInterview()] });
+    const trigger = Array.from(container!.querySelectorAll('button')).find((b) => b.textContent === 'Cancel interview')!;
+    await act(async () => trigger.click());
+
+    await act(async () => dialogBtn('Keep interview').click());
+
+    expect(interviewPatchCalls.length).toBe(0);
+    expect(dialog()).toBeNull();
+  });
+
+  it('dismissing with Escape never calls the API', async () => {
+    await mount(null, { interviews: [scheduledInterview()] });
+    const trigger = Array.from(container!.querySelectorAll('button')).find((b) => b.textContent === 'Cancel interview')!;
+    await act(async () => trigger.click());
+
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+
+    expect(interviewPatchCalls.length).toBe(0);
+    expect(dialog()).toBeNull();
+  });
+
+  it('confirming PATCHes the interview to CANCELLED and closes the pop-up', async () => {
+    await mount(null, { interviews: [scheduledInterview()] });
+    const trigger = Array.from(container!.querySelectorAll('button')).find((b) => b.textContent === 'Cancel interview')!;
+    await act(async () => trigger.click());
+
+    await act(async () => {
+      dialogBtn('Cancel interview').click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(interviewPatchCalls).toEqual([{ status: 'CANCELLED' }]);
+    expect(dialog()).toBeNull();
+  });
+
+  it('a server refusal is shown inside the pop-up, which stays open', async () => {
+    interviewPatchResponse = { status: 409, body: { message: 'This interview has already been completed.' } };
+    await mount(null, { interviews: [scheduledInterview()] });
+    const trigger = Array.from(container!.querySelectorAll('button')).find((b) => b.textContent === 'Cancel interview')!;
+    await act(async () => trigger.click());
+
+    await act(async () => {
+      dialogBtn('Cancel interview').click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(dialog()).not.toBeNull();
+    expect(dialog()!.textContent).toContain('This interview has already been completed.');
+  });
+
+  it('a CANCELLED interview offers no controls at all, so there is nothing to confirm', async () => {
+    await mount(null, { interviews: [scheduledInterview({ status: 'CANCELLED' })] });
+    expect(container!.textContent).not.toContain('Cancel interview');
   });
 });
 

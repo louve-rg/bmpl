@@ -39,6 +39,7 @@ import {
   Spinner,
   Textarea,
 } from '../../../../../components/ui';
+import { ConfirmDialog } from '../../../../../components/ConfirmDialog';
 
 export default function EmployerApplicantPage() {
   const { id } = useParams<{ id: string }>();
@@ -424,6 +425,7 @@ function InterviewControls({ interview, onChanged }: { interview: Interview; onC
   const [location, setLocation] = useState(interview.location ?? '');
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [confirmCancelOpen, setConfirmCancelOpen] = useState(false);
 
   const actions = interviewActions(interview.status);
   if (actions.length === 0) return null;
@@ -434,6 +436,7 @@ function InterviewControls({ interview, onChanged }: { interview: Interview; onC
     try {
       await jobsApi.employer.updateInterview(interview.id, patch);
       setOpen(false);
+      setConfirmCancelOpen(false);
       onChanged();
     } catch (e) {
       setError((e as ApiError).message ?? 'Could not update the interview.');
@@ -449,7 +452,7 @@ function InterviewControls({ interview, onChanged }: { interview: Interview; onC
         <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void run({ status: 'COMPLETED' }, 'complete')}>
           {busy === 'complete' ? 'Saving…' : 'Mark completed'}
         </Button>
-        <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => void run({ status: 'CANCELLED' }, 'cancel')}>
+        <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => setConfirmCancelOpen(true)}>
           {busy === 'cancel' ? 'Saving…' : 'Cancel interview'}
         </Button>
         <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => setOpen((v) => !v)}>
@@ -489,6 +492,21 @@ function InterviewControls({ interview, onChanged }: { interview: Interview; onC
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={confirmCancelOpen}
+        title="Cancel this interview?"
+        description="The candidate is notified that this interview is cancelled. This cannot be undone."
+        confirmLabel="Cancel interview"
+        cancelLabel="Keep interview"
+        busy={busy === 'cancel'}
+        error={error}
+        onConfirm={() => void run({ status: 'CANCELLED' }, 'cancel')}
+        onClose={() => {
+          setConfirmCancelOpen(false);
+          setError(null);
+        }}
+      />
     </div>
   );
 }
