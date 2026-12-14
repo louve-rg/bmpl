@@ -6013,6 +6013,10 @@ enum PassengerAffiliationStatus {
   DECLINED
   WITHDRAWN
   ENDED
+  /// MDF-9 (WS4 ruling 2026-11-28): a PENDING ask nobody ever answers. Set
+  /// lazily, the first time anything touches the row after its own
+  /// `expiresAt` has passed — there is no scheduled sweep.
+  EXPIRED
 }
 
 /// Which side of the agreement acted. Mutual consent is the rule: the party
@@ -6432,6 +6436,13 @@ model PassengerFleetAffiliation {
   acceptedAt        DateTime?
   endedAt           DateTime?
   endedBy           PassengerAffiliationParty?
+  /// MDF-9: a live PENDING ask only counts while this is still in the
+  /// future. Nullable in the schema only because existing rows are
+  /// backfilled by the migration, not because a new row is ever created
+  /// without one — `createAsk` always sets it. Meaningless once `status`
+  /// leaves PENDING (ACCEPTED/DECLINED/WITHDRAWN/ENDED/EXPIRED never read
+  /// it again).
+  expiresAt         DateTime?
   createdAt         DateTime                   @default(now())
   updatedAt         DateTime                   @updatedAt
 

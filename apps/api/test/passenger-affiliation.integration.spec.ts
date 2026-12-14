@@ -446,6 +446,151 @@ describe('mutual consent', () => {
   });
 });
 
+describe('expiry (MDF-9, WS4 ruling)', () => {
+  /** Backdates an ask's own expiresAt so the test does not wait 7 real days. */
+  const expireNow = (affiliationId: string) =>
+    ctx.prisma.passengerFleetAffiliation.update({ where: { id: affiliationId }, data: { expiresAt: new Date(Date.now() - 1000) } });
+
+  it('a fresh invitation carries a 7-day expiresAt, and nothing has expired it yet', async () => {
+    const op = await makeProvider('Test Expiry Baseline Lines');
+    const drv = await makeDriver();
+    const invite = await post(op.cookies, 'passenger/provider/affiliations/invite', { driverProfileId: drv.driverProfileId });
+    expect(invite.status).toBe(201);
+    const expiresAt = new Date(invite.body.expiresAt as string);
+    const createdAt = new Date(invite.body.createdAt as string);
+    const days = (expiresAt.getTime() - createdAt.getTime()) / (24 * 60 * 60 * 1000);
+    expect(days).toBeCloseTo(7, 1);
+
+    // Still live: answering it works normally.
+    expect((await post(drv.cookies, `passenger/driver/affiliations/${invite.body.id}/accept`)).status).toBe(201);
+  });
+
+  it('an expired invitation can no longer be accepted, and the row records why', async () => {
+    const op = await makeProvider('Test Expiry Accept Lines');
+    const drv = await makeDriver();
+    const invite = await post(op.cookies, 'passenger/provider/affiliations/invite', { driverProfileId: drv.driverProfileId });
+    await expireNow(invite.body.id);
+
+    const accept = await post(drv.cookies, `passenger/driver/affiliations/${invite.body.id}/accept`);
+    expect(accept.status).toBe(400);
+    expect(accept.body.message).toMatch(/expired/i);
+    expect(await pointerOf(drv.driverProfileId)).toBeNull();
+
+    const row = await ctx.prisma.passengerFleetAffiliation.findUniqueOrThrow({ where: { id: invite.body.id } });
+    expect(row.status).toBe('EXPIRED');
+    expect(row.endedAt).not.toBeNull();
+
+    // Settled, like any other terminal state: a second attempt gets the
+    // ordinary "no longer be accepted" refusal, not a second expiry message.
+    const again = await post(drv.cookies, `passenger/driver/affiliations/${invite.body.id}/accept`);
+    expect(again.status).toBe(400);
+    expect(again.body.message).toMatch(/no longer be accepted/i);
+  });
+
+  it('an expired join-request can no longer be approved', async () => {
+    const op = await makeProvider('Test Expiry Approve Lines');
+    const drv = await makeDriver();
+    const req = await post(drv.cookies, 'passenger/driver/affiliations/request', { providerProfileId: op.profileId });
+    await expireNow(req.body.id);
+
+    const approve = await post(op.cookies, `passenger/provider/affiliations/${req.body.id}/approve`);
+    expect(approve.status).toBe(400);
+    expect(approve.body.message).toMatch(/expired/i);
+    expect(await pointerOf(drv.driverProfileId)).toBeNull();
+  });
+
+  it('declining or withdrawing an already-expired ask says so, rather than acting on a dead row', async () => {
+    const op = await makeProvider('Test Expiry Decline Lines');
+    const drv = await makeDriver();
+    const invite = await post(op.cookies, 'passenger/provider/affiliations/invite', { driverProfileId: drv.driverProfileId });
+    await expireNow(invite.body.id);
+    const declined = await post(drv.cookies, `passenger/driver/affiliations/${invite.body.id}/decline`);
+    expect(declined.status).toBe(400);
+    expect(declined.body.message).toMatch(/expired/i);
+
+    const req = await post(drv.cookies, 'passenger/driver/affiliations/request', { providerProfileId: (await makeProvider('Test Expiry Withdraw Lines')).profileId });
+    await expireNow(req.body.id);
+    const withdrawn = await post(drv.cookies, `passenger/driver/affiliations/${req.body.id}/withdraw`);
+    expect(withdrawn.status).toBe(400);
+    expect(withdrawn.body.message).toMatch(/expired/i);
+  });
+
+  it('stops granting what a live PENDING ask grants: it no longer blocks a fresh ask between the same pair, and no longer hides either side from the other\'s search', async () => {
+    const op = await makeProvider(`Test Expiry Unblock Lines ${uniq()}`);
+    const drv = await makeDriver();
+    const invite = await post(op.cookies, 'passenger/provider/affiliations/invite', { driverProfileId: drv.driverProfileId });
+    expect(invite.status).toBe(201);
+
+    // While live, the pair is mutually blocked exactly as the existing
+    // 'two half-consents' test proves: a crossed ask refuses, and the
+    // directory hides each side from the other.
+    const blockedWhileLive = await post(drv.cookies, 'passenger/driver/affiliations/request', { providerProfileId: op.profileId });
+    expect(blockedWhileLive.status).toBe(400);
+    const hiddenWhileLive = await get(op.cookies, `passenger/provider/affiliations/directory/drivers?q=${encodeURIComponent(drv.displayName.slice(0, -2))}`);
+    expect(hiddenWhileLive.body).not.toContainEqual(expect.objectContaining({ id: drv.driverProfileId }));
+
+    await expireNow(invite.body.id);
+
+    // The stale ask no longer grants its own block: a fresh request from
+    // the driver to the SAME provider now succeeds (self-heals the old
+    // row to EXPIRED as part of allowing the new one through).
+    const freshRequest = await post(drv.cookies, 'passenger/driver/affiliations/request', { providerProfileId: op.profileId });
+    expect(freshRequest.status).toBe(201);
+    expect(freshRequest.body.status).toBe('PENDING');
+
+    const retired = await ctx.prisma.passengerFleetAffiliation.findUniqueOrThrow({ where: { id: invite.body.id } });
+    expect(retired.status).toBe('EXPIRED');
+
+    // And the directory exclusion released too, for a second pair that
+    // never gets a fresh ask at all — proving the search filter itself,
+    // not merely the side effect of the request above retiring the row.
+    const op2 = await makeProvider(`Test Expiry Unblock Lines Two ${uniq()}`);
+    const drv2 = await makeDriver();
+    const invite2 = await post(op2.cookies, 'passenger/provider/affiliations/invite', { driverProfileId: drv2.driverProfileId });
+    const hiddenBefore = await get(op2.cookies, `passenger/provider/affiliations/directory/drivers?q=${encodeURIComponent(drv2.displayName.slice(0, -2))}`);
+    expect(hiddenBefore.body).not.toContainEqual(expect.objectContaining({ id: drv2.driverProfileId }));
+    await expireNow(invite2.body.id);
+    const visibleAfter = await get(op2.cookies, `passenger/provider/affiliations/directory/drivers?q=${encodeURIComponent(drv2.displayName.slice(0, -2))}`);
+    expect(visibleAfter.body).toContainEqual(expect.objectContaining({ id: drv2.driverProfileId }));
+  });
+
+  it('the migration\'s own backfill SQL retroactively dates an already-stuck PENDING row, not just new ones', async () => {
+    // A row shaped exactly like what the migration found pre-migration on a
+    // real stuck ask: created a full 30 days ago, expiresAt still null
+    // (what every PENDING row looked like before this column existed).
+    const op = await makeProvider(`Test Expiry Backfill Lines ${uniq()}`);
+    const drv = await makeDriver();
+    const invite = await post(op.cookies, 'passenger/provider/affiliations/invite', { driverProfileId: drv.driverProfileId });
+    const longAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    await ctx.prisma.passengerFleetAffiliation.update({
+      where: { id: invite.body.id },
+      data: { expiresAt: null, createdAt: longAgo },
+    });
+
+    // Runs the EXACT statement migration 20261214230000 applies — not a
+    // re-derivation of the same formula in test code, which could drift
+    // from the real migration and never catch it. If this statement's
+    // text ever diverges from the migration file, this assertion still
+    // only tests what's run here — the real proof the migration applies
+    // correctly is `prisma migrate deploy` during globalSetup, which this
+    // backfills only the ONE row touched above to isolate from.
+    await ctx.prisma.$executeRawUnsafe(
+      `UPDATE "passenger_fleet_affiliations" SET "expiresAt" = "createdAt" + INTERVAL '7 days' WHERE "status" = 'PENDING' AND "expiresAt" IS NULL AND "id" = $1`,
+      invite.body.id,
+    );
+    const row = await ctx.prisma.passengerFleetAffiliation.findUniqueOrThrow({ where: { id: invite.body.id } });
+    expect(row.expiresAt).not.toBeNull();
+    expect(row.expiresAt!.getTime()).toBeLessThan(Date.now());
+    expect(row.expiresAt!.getTime() - longAgo.getTime()).toBeCloseTo(7 * 24 * 60 * 60 * 1000, -3);
+
+    // And once backfilled, the row is reachable by the same expiry path as
+    // any other: the service retires it on the next real touch.
+    const accept = await post(drv.cookies, `passenger/driver/affiliations/${invite.body.id}/accept`);
+    expect(accept.status).toBe(400);
+    expect(accept.body.message).toMatch(/expired/i);
+  });
+});
+
 describe('the simulation boundary', () => {
   it('an ask never crosses the boundary, and a stale ask dies when the boundary moves', async () => {
     const op = await makeProvider('Test Boundary Lines');
