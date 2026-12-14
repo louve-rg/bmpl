@@ -102,6 +102,9 @@ export default function NotificationsScreen() {
     <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ padding: 16 }}>
       <Stack.Screen options={{ title: 'Notifications' }} />
       {error ? <Banner tone="error">{error}</Banner> : null}
+      <View style={{ marginBottom: 8 }}>
+        <Button label="Notification settings" variant="secondary" onPress={() => router.push('/notification-preferences' as never)} />
+      </View>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
         {[null, ...NOTIFICATION_CATEGORIES].map((c) => {
           const on = c === category;

@@ -31,6 +31,7 @@ export default function RootLayout() {
           <Stack.Screen name="messages/index" options={{ title: 'Messages' }} />
           <Stack.Screen name="messages/[id]" options={{ title: 'Conversation' }} />
           <Stack.Screen name="notifications" options={{ title: 'Notifications' }} />
+          <Stack.Screen name="notification-preferences" options={{ title: 'Notification settings' }} />
           <Stack.Screen name="property-seeker/saved-searches" options={{ title: 'Saved searches' }} />
           <Stack.Screen name="property-seeker/recent" options={{ title: 'Recently viewed' }} />
           <Stack.Screen name="property-seeker/search" options={{ title: 'Saved search' }} />

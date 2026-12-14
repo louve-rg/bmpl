@@ -5,6 +5,7 @@ import type { ApiClient } from './http';
  * In-app notifications, over the five routes web uses (GET /notifications, GET
  * /notifications/unread-count, PATCH /notifications/:id/read, PATCH /notifications/read-all).
  * In-app only: this adds no delivery channel (no push, no email, no device permission).
+ * Plus GET/PUT /notifications/preferences; only the in-app choice is sent from the phone.
  */
 export interface NotificationItem {
   id: string;
@@ -25,7 +26,12 @@ export interface NotificationPage {
   unreadCount: number;
 }
 
-export function notificationsApi(api: Pick<ApiClient, 'get' | 'patch' | 'delete'>) {
+export interface NotificationPreference {
+  category: NotificationCategory;
+  inApp: boolean;
+}
+
+export function notificationsApi(api: Pick<ApiClient, 'get' | 'put' | 'patch' | 'delete'>) {
   return {
     list: (cursor?: string, extra: { unread?: boolean; category?: string; limit?: number } = {}) => {
       const p = new URLSearchParams({ limit: String(extra.limit ?? 20) });
@@ -39,6 +45,8 @@ export function notificationsApi(api: Pick<ApiClient, 'get' | 'patch' | 'delete'
     /** Soft-dismisses the caller's own notification (DELETE /notifications/:id). */
     remove: (id: string) => api.delete<{ ok: boolean }>(`/notifications/${encodeURIComponent(id)}`),
     markAllRead: () => api.patch<{ ok: boolean }>('/notifications/read-all'),
+    preferences: () => api.get<NotificationPreference[]>('/notifications/preferences'),
+    setInApp: (category: NotificationCategory, inApp: boolean) => api.put<NotificationPreference[]>('/notifications/preferences', { category, inApp }),
   };
 }
 
