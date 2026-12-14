@@ -525,13 +525,18 @@ describe('listing lifecycle depth', () => {
     expect((await guest('properties')).body.items.some((p: { id: string }) => p.id === id)).toBe(false);
     // A withdrawn listing can be archived.
     expect((await post(owner.cookies, `property-owner/listings/${id}/status`, { action: 'ARCHIVE' })).body.status).toBe('ARCHIVED');
+    // Archiving it again is an honest error, not a silent no-op that leaves the owner's
+    // Archive button clickable forever.
+    const reArchive = await post(owner.cookies, `property-owner/listings/${id}/status`, { action: 'ARCHIVE' });
+    expect(reArchive.status).toBe(400);
+    expect(reArchive.body.message).toMatch(/already archived/i);
   });
 
-  it('moderation SUSPEND/ARCHIVE respect the lifecycle: no back door from draft to published', async () => {
+  it('moderation SUSPEND/ARCHIVE respect the lifecycle: no back door from draft to published, and a clean restore still needs a fresh review', async () => {
     const owner = await makeOwner();
     // A draft that has never seen a moderator. Before the from-state guard,
-    // SUSPEND here succeeded — and RESTORE takes SUSPENDED to PUBLISHED, so
-    // two admin clicks put a never-reviewed listing on the public site.
+    // SUSPEND here succeeded — and RESTORE took SUSPENDED straight to PUBLISHED
+    // (fixed below), so two admin clicks put a never-reviewed listing on the public site.
     const draft = await post(owner.cookies, 'property-owner/listings', {
       purpose: 'FOR_SALE', propertyType: 'HOUSE', title: `Backdoor ${uniq()}`,
       description: 'A wonderful family home with a garden and sea views, close to town.',
@@ -543,6 +548,10 @@ describe('listing lifecycle depth', () => {
     expect(suspendDraft.body.message).toMatch(/live listing/i);
     // Archiving a draft remains legitimate tidying (same rule as the owner path).
     expect((await post(admin, `admin/properties/${draft.body.id}/moderate`, { action: 'ARCHIVE' })).body.status).toBe('ARCHIVED');
+    // A repeat archive of an already-archived listing is now an honest error, not a silent no-op.
+    const reArchive = await post(admin, `admin/properties/${draft.body.id}/moderate`, { action: 'ARCHIVE' });
+    expect(reArchive.status).toBe(400);
+    expect(reArchive.body.message).toMatch(/already archived/i);
 
     // A live listing: cannot be archived in place, suspends once, restores.
     const live = await publishListing(owner);
@@ -551,7 +560,14 @@ describe('listing lifecycle depth', () => {
     expect(archiveLive.body.message).toMatch(/withdraw or wait/i);
     expect((await post(admin, `admin/properties/${live.id}/moderate`, { action: 'SUSPEND' })).body.status).toBe('SUSPENDED');
     expect((await post(admin, `admin/properties/${live.id}/moderate`, { action: 'SUSPEND' })).status).toBe(400);
-    expect((await post(admin, `admin/properties/${live.id}/moderate`, { action: 'RESTORE' })).body.status).toBe('PUBLISHED');
+
+    // The worse of the two restore bypasses: a clean suspension (no lister edit since)
+    // that an admin lifts with one call must NOT go straight back to PUBLISHED.
+    const restored = await post(admin, `admin/properties/${live.id}/moderate`, { action: 'RESTORE' });
+    expect(restored.body.status).toBe('SUBMITTED');
+    expect((await guest(`properties/${live.slug}`)).status).toBe(404);
+    expect((await post(admin, `admin/properties/${live.id}/moderate`, { action: 'APPROVE' })).body.status).toBe('PUBLISHED');
+    expect((await guest(`properties/${live.slug}`)).status).toBe(200);
   });
 
   it('proves MORE_INFO_REQUIRED is a loop, not a dead end: edit, resubmit, approve', async () => {
@@ -592,8 +608,12 @@ describe('listing lifecycle depth', () => {
     // decision rather than an accident.
     expect((await post(admin, `admin/properties/owners/${ownerProfileId}/restore`, {})).status).toBe(201);
     expect((await ctx.prisma.propertyListing.findUniqueOrThrow({ where: { id } })).status).toBe('SUSPENDED');
-    // The individual restore brings it back to the public site.
-    expect((await post(admin, `admin/properties/${id}/moderate`, { action: 'RESTORE' })).body.status).toBe('PUBLISHED');
+    // The individual restore queues it for a fresh review rather than publishing it
+    // straight back out — restoring an owner is not an admin's review of each listing.
+    const restored = await post(admin, `admin/properties/${id}/moderate`, { action: 'RESTORE' });
+    expect(restored.body.status).toBe('SUBMITTED');
+    expect((await guest(`properties/${slug}`)).status).toBe(404);
+    expect((await post(admin, `admin/properties/${id}/moderate`, { action: 'APPROVE' })).body.status).toBe('PUBLISHED');
     expect((await guest(`properties/${slug}`)).status).toBe(200);
   });
 
@@ -785,10 +805,11 @@ describe('dead listing statuses stay dead (BMPL-163)', () => {
     const rental = await publishListing(owner, { purpose: 'FOR_RENT', rentalPeriod: 'MONTH', title: `Deadstate Rental ${uniq()}` });
     expect((await post(owner.cookies, `property-owner/listings/${rental.id}/status`, { action: 'RENTED' })).body.status).toBe('RENTED');
 
-    // Admin suspend / restore / unpublish, then owner archive.
+    // Admin suspend / restore (back for review, not straight to public) / approve / unpublish, then owner archive.
     const churn = await publishListing(owner, { title: `Deadstate Churn ${uniq()}` });
     expect((await post(admin, `admin/properties/${churn.id}/moderate`, { action: 'SUSPEND', reason: 'Complaint received.' })).body.status).toBe('SUSPENDED');
-    expect((await post(admin, `admin/properties/${churn.id}/moderate`, { action: 'RESTORE' })).body.status).toBe('PUBLISHED');
+    expect((await post(admin, `admin/properties/${churn.id}/moderate`, { action: 'RESTORE' })).body.status).toBe('SUBMITTED');
+    expect((await post(admin, `admin/properties/${churn.id}/moderate`, { action: 'APPROVE' })).body.status).toBe('PUBLISHED');
     expect((await post(admin, `admin/properties/${churn.id}/moderate`, { action: 'UNPUBLISH', reason: 'Owner request.' })).body.status).toBe('WITHDRAWN');
     expect((await post(owner.cookies, `property-owner/listings/${churn.id}/status`, { action: 'ARCHIVE' })).body.status).toBe('ARCHIVED');
 
