@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { DISTRICTS, DISTRICT_LABELS, type District } from '@bmpl/shared';
+import { DISTRICTS, DISTRICT_LABELS, parseMoneyInputMinor, type District } from '@bmpl/shared';
 import { api, type ApiError } from '../../lib/api';
 import { Alert, Badge, Button, Card as UiCard, EmptyState, Field, Input, Select, Spinner, Textarea } from '../ui';
 import { errMessage } from '../driver/dashboard-data';
@@ -267,7 +267,7 @@ function coreFields(f: {
     destinationCity: f.destinationCity,
     scheduleNote: f.scheduleNote || undefined,
     durationMinutes: f.durationMinutes.trim() === '' ? undefined : Number(f.durationMinutes),
-    baseFareMinor: f.fareBzd.trim() === '' ? undefined : Math.round(Number(f.fareBzd) * 100),
+    baseFareMinor: parseMoneyInputMinor(f.fareBzd) ?? undefined,
   };
 }
 

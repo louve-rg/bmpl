@@ -18,6 +18,7 @@ import {
   RESUME_MIME_TYPES,
   isAllowedResumeMime,
   MAX_RESUME_BYTES,
+  parseMoneyInputMinor,
   type District,
   type EmploymentType,
   type SeekerEmploymentStatus,
@@ -65,7 +66,7 @@ const SELF_REPORTED = 'Entered by you. BML does not check this, so it is what yo
 const SELF_REPORTED_CERTIFICATIONS =
   'Entered by you. BML does not check certificates, so listing one here is what you say, not a credential BML has checked.';
 
-const toMinor = (v: string) => (v.trim() === '' ? null : Math.round(Number(v) * 100));
+const toMinor = (v: string) => parseMoneyInputMinor(v);
 const toDollars = (m: number | null) => (m == null ? '' : (m / 100).toString());
 
 // A brand-new job seeker has no profile row yet -- GET /job-seeker/profile

@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { Alert, Button, ButtonLink, Card, EmptyState, PageHeader, Spinner } from '../../components/ui';
 import { bzd, describeTransaction, walletApi, type TestFundingStatus, type WalletSummary, type WalletTransactionRow } from '../../lib/wallet';
 import type { ApiError } from '../../lib/api';
+import { parseMoneyInputMinor } from '@bmpl/shared';
 
 /**
  * The customer's wallet.
@@ -108,8 +109,8 @@ export default function WalletPage() {
 
   async function addMoney() {
     if (addMoneyRef.current) return;
-    const minor = Math.round(Number(amount) * 100);
-    if (!Number.isFinite(minor) || minor <= 0) {
+    const minor = parseMoneyInputMinor(amount);
+    if (minor == null || minor <= 0) {
       setErr('Enter an amount greater than zero.');
       return;
     }

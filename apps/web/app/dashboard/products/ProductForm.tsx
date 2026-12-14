@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { api, type ApiError } from '../../../lib/api';
-import { poundsInputToGrams, inchesInputToMm } from '@bmpl/shared';
+import { poundsInputToGrams, inchesInputToMm, parseMoneyInputMinor } from '@bmpl/shared';
 import { Card, Field, Input, Textarea, Select, Button, Alert } from '../../../components/ui';
 
 interface CategoryNode {
@@ -45,7 +45,7 @@ function flatten(nodes: CategoryNode[], depth = 0): Array<{ id: string; label: s
     ...flatten(n.children ?? [], depth + 1),
   ]);
 }
-const toCents = (v: string) => (v.trim() === '' ? null : Math.round(Number(v) * 100));
+const toCents = (v: string) => parseMoneyInputMinor(v);
 
 export function ProductForm({ initial }: { initial?: ProductValues }) {
   const router = useRouter();

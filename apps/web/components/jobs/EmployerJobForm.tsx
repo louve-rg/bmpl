@@ -17,6 +17,7 @@ import {
   SALARY_PERIOD_LABELS,
   SALARY_VISIBILITIES,
   JOB_APPLICATION_METHODS,
+  parseMoneyInputMinor,
   type EmploymentType,
   type SalaryVisibility,
   type JobApplicationMethod,
@@ -42,7 +43,7 @@ const METHOD_LABELS: Record<JobApplicationMethod, string> = {
   EMAIL: 'Email',
 };
 
-const toMinor = (v: string) => (v.trim() === '' ? null : Math.round(Number(v) * 100));
+const toMinor = (v: string) => parseMoneyInputMinor(v);
 const toDollars = (m: number | null | undefined) => (m == null ? '' : (m / 100).toString());
 
 interface FormState {
