@@ -21,7 +21,10 @@ import {
   ROLES_KEY,
 } from '../common/decorators';
 
-function extractToken(req: Request): string | null {
+/** Exported so MDF-1163's per-route throttle tracker can recover the
+ *  authenticated user id without waiting for JwtAuthGuard, which runs
+ *  AFTER the throttle guard in the chain (see app.module.ts). */
+export function extractToken(req: Request): string | null {
   const header = req.headers.authorization;
   if (header?.startsWith('Bearer ')) return header.slice(7);
   const cookies = (req as Request & { cookies?: Record<string, string> }).cookies;

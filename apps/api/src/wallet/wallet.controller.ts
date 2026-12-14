@@ -13,7 +13,7 @@ import {
 } from '@bmpl/validation';
 import { ZodBody } from '../common/zod-validation.pipe';
 import { CurrentUser, Roles } from '../common/decorators';
-import { StrictThrottle } from '../throttling/throttle.decorators';
+import { StrictThrottle, WalletTransferThrottle } from '../throttling/throttle.decorators';
 import type { AuthContext } from '../common/auth-context';
 import { ENV } from '../config/config.module';
 import type { Env } from '../config/env';
@@ -87,8 +87,13 @@ export class WalletController {
    * A replay of the same `idempotencyKey` returns 200 with the ORIGINAL
    * receipt (`replayed: true`) rather than the 201 a fresh post gets — not
    * an error, because it is not a second movement.
+   *
+   * MDF-1163: keyed on the authenticated user, not the caller's IP — see
+   * `WalletTransferThrottle`'s own comment for why this route specifically
+   * needs that (a shared connection must not let two customers lock each
+   * other out, and switching IPs must not reset one customer's bucket).
    */
-  @StrictThrottle()
+  @WalletTransferThrottle()
   @Post('transfers')
   async createTransfer(
     @CurrentUser() user: AuthContext,
