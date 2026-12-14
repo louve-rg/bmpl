@@ -388,3 +388,80 @@ describe('PropertiesPage - price display', () => {
     }
   });
 });
+
+/**
+ * MDF-1625: PropertyListing.currency is a real BZD|USD enum, returned per listing
+ * AND per price-history row (properties.service.ts). The admin page must label each
+ * by ITS OWN currency, never hard-wire BZ$ and never convert — there is no exchange
+ * rate in this product. Mirrors the house oracle in apps/web/lib/realestate.test.ts.
+ */
+describe('PropertiesPage - currency-correct pricing (MDF-1625)', () => {
+  const BZD_ITEM = { ...LISTING_ITEM, id: 'prop_bzd', title: 'Seaside Cottage', currency: 'BZD', priceMinor: 25000000 };
+  const USD_ITEM = { ...LISTING_ITEM, id: 'prop_usd', title: 'Dockside Condo', currency: 'USD', priceMinor: 30000000 };
+  const USD_DETAIL = {
+    ...LISTING_DETAIL,
+    id: 'prop_usd',
+    title: 'Dockside Condo',
+    currency: 'USD',
+    priceMinor: 30000000,
+    priceHistory: [
+      { priceMinor: 32000000, currency: 'USD', at: new Date('2026-01-01T00:00:00Z').toISOString() },
+      { priceMinor: 25000000, currency: 'BZD', at: new Date('2025-06-01T00:00:00Z').toISOString() },
+    ],
+  };
+
+  const BZD_DETAIL = { ...LISTING_DETAIL, id: 'prop_bzd', title: 'Seaside Cottage', currency: 'BZD', priceMinor: 25000000 };
+
+  function stubMixedCurrencyFetch() {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/me')) return jsonResponse(200, { adminPermissions: ['properties.read'] });
+        if (url.includes('/api/admin/properties/prop_usd/documents')) return jsonResponse(200, []);
+        if (url.includes('/api/admin/properties/prop_bzd/documents')) return jsonResponse(200, []);
+        if (url.includes('/api/admin/properties/prop_usd')) return jsonResponse(200, USD_DETAIL);
+        if (url.includes('/api/admin/properties/prop_bzd')) return jsonResponse(200, BZD_DETAIL);
+        // The bare collection endpoint, never a sub-path: checked last and exactly, since
+        // "/api/admin/properties".includes would otherwise also swallow the two detail
+        // routes above (both start with that same prefix).
+        if (url.endsWith('/api/admin/properties') || url.includes('/api/admin/properties?')) {
+          return jsonResponse(200, [BZD_ITEM, USD_ITEM]);
+        }
+        return jsonResponse(404, { message: 'not mocked: ' + url });
+      }),
+    );
+  }
+
+  it('a USD listing and a BZD listing in the same list each show their own currency, never converted or hard-wired to BZ$', async () => {
+    stubMixedCurrencyFetch();
+    await mount();
+
+    const text = document.body.textContent ?? '';
+    expect(text).toContain('BZ$250,000');
+    expect(text).toContain('US$300,000');
+    // The defect this guards: every price printed through a bare BZ$ formatter.
+    expect(text).not.toContain('BZ$300,000');
+    expect(text).not.toContain('US$250,000');
+  });
+
+  it("selecting the USD listing labels its price-history rows by each row's own currency, not the listing's current one", async () => {
+    stubMixedCurrencyFetch();
+    await mount();
+
+    const usdButton = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.includes('Dockside Condo'));
+    if (!usdButton) throw new Error('Dockside Condo list item not found');
+    await act(async () => {
+      usdButton.click();
+    });
+    await settle();
+
+    const text = document.body.textContent ?? '';
+    expect(text).toContain('Price history');
+    // Current price and the newer history row are both USD.
+    expect(text).toContain('US$320,000');
+    // The older history row was recorded in BZD and must stay BZ$, not be relabelled USD.
+    expect(text).toContain('BZ$250,000');
+    expect(text).not.toContain('US$250,000');
+  });
+});
