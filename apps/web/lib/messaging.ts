@@ -82,6 +82,12 @@ export interface ConversationDetail {
   canSend: boolean;
   participants: ConversationParticipant[];
   messages: Message[];
+  /**
+   * Present only when older messages remain. OPAQUE: hand it back as `cursor`
+   * exactly as received — never decode, inspect or construct one. Its
+   * presence is the only signal that more history exists.
+   */
+  nextCursor?: string;
 }
 
 /* ---------------------------------------------------------------- helpers */
@@ -123,7 +129,9 @@ export async function uploadAttachment(file: File): Promise<string> {
 export const messagingApi = {
   list: () => api.get<ConversationSummary[]>('/conversations'),
   unreadCount: () => api.get<{ count: number }>('/conversations/unread-count'),
-  get: (id: string) => api.get<ConversationDetail>(`/conversations/${id}`),
+  /** Without a cursor: the newest page. With a previous page's `nextCursor`: the page just older than it. */
+  get: (id: string, cursor?: string) =>
+    api.get<ConversationDetail>(`/conversations/${id}${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`),
   send: (id: string, body: string, attachmentKeys?: string[]) =>
     api.post<ConversationDetail>(`/conversations/${id}/messages`, {
       body,

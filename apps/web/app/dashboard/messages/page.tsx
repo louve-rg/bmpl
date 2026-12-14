@@ -4,6 +4,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -92,6 +93,11 @@ function reconcileDetail(prev: ConversationDetail | null, next: ConversationDeta
     return old && messageUnchanged(old, m) ? old : m;
   });
   return { ...next, messages };
+}
+
+function uniqueById(list: Message[]): Message[] {
+  const seen = new Set<string>();
+  return list.filter((m) => (seen.has(m.id) ? false : (seen.add(m.id), true)));
 }
 
 /* =============================================================== page shell */
@@ -389,6 +395,53 @@ function ThreadPane({
   const [error, setError] = useState<string | null>(null);
   const [statusBusy, setStatusBusy] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  // Older history, fetched a page at a time and kept separate from `detail`
+  // (the live, polled newest window) so a background refresh of the newest
+  // page never disturbs it. olderCursor mirrors the mobile pattern
+  // (apps/mobile/app/messages/[id].tsx): undefined = no older page fetched
+  // yet (use detail.nextCursor), null = the server has no more.
+  const [older, setOlder] = useState<Message[]>([]);
+  const [olderCursor, setOlderCursor] = useState<string | null | undefined>(undefined);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [olderError, setOlderError] = useState<string | null>(null);
+  // Set just before an older page is requested, consumed by the layout
+  // effect below once the new messages are in the DOM -- this is what keeps
+  // the message the viewer was reading in the same visual spot instead of
+  // the transcript jumping as content is added above it.
+  const pendingOlderAdjustRef = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
+
+  const cursor = olderCursor === undefined ? detail?.nextCursor : (olderCursor ?? undefined);
+  const messages = detail ? uniqueById([...older, ...detail.messages]) : [];
+
+  useLayoutEffect(() => {
+    const pending = pendingOlderAdjustRef.current;
+    const el = scrollRef.current;
+    if (pending && el) {
+      el.scrollTop = pending.scrollTop + (el.scrollHeight - pending.scrollHeight);
+      pendingOlderAdjustRef.current = null;
+    }
+  }, [older]);
+
+  async function loadOlder() {
+    if (!detail || !cursor || loadingOlder) return;
+    const el = scrollRef.current;
+    pendingOlderAdjustRef.current = el ? { scrollHeight: el.scrollHeight, scrollTop: el.scrollTop } : null;
+    setLoadingOlder(true);
+    setOlderError(null);
+    try {
+      const page = await messagingApi.get(conversationId, cursor);
+      setOlder((prev) => [...page.messages, ...prev]);
+      setOlderCursor(page.nextCursor ?? null);
+    } catch (e) {
+      // A refusal (e.g. a malformed cursor, 400) is shown, never read as "no
+      // more history": olderCursor is untouched, so the button stays and can
+      // retry the exact same cursor.
+      pendingOlderAdjustRef.current = null;
+      setOlderError(errMessage(e));
+    } finally {
+      setLoadingOlder(false);
+    }
+  }
   // MSG-1 follow-up: whether the viewer was already at (or very near) the
   // bottom the last time they scrolled -- tracked via onScroll, not
   // recomputed inside the pin effect below, because by the time that effect
@@ -558,11 +611,25 @@ function ThreadPane({
             </Alert>
           </div>
         ) : detail ? (
-          detail.messages.length === 0 ? (
-            <p className="py-10 text-center text-sm text-[color:var(--bmpl-text-muted-strong)]">No messages yet. Say hello 👋</p>
-          ) : (
-            detail.messages.map((m) => <MessageBubble key={m.id} message={m} />)
-          )
+          <>
+            {cursor && (
+              <div className="flex flex-col items-center gap-2 pb-2">
+                {olderError && (
+                  <Alert tone="error" className="w-full">
+                    {olderError}
+                  </Alert>
+                )}
+                <Button type="button" size="sm" variant="outline" onClick={() => void loadOlder()} disabled={loadingOlder}>
+                  {loadingOlder ? 'Loading…' : 'Load older messages'}
+                </Button>
+              </div>
+            )}
+            {messages.length === 0 ? (
+              <p className="py-10 text-center text-sm text-[color:var(--bmpl-text-muted-strong)]">No messages yet. Say hello 👋</p>
+            ) : (
+              messages.map((m) => <MessageBubble key={m.id} message={m} />)
+            )}
+          </>
         ) : null}
       </div>
 

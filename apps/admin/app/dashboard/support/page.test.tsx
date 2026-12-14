@@ -78,6 +78,57 @@ function stubFetch(detail: ReturnType<typeof detailWith>) {
   );
 }
 
+/** Like stubFetch, but GET /admin/support/c1 is answered by a caller-supplied
+ * router keyed on the request's cursor query param (undefined for the
+ * cursor-less call), so a test can script a different response per page. */
+function stubFetchPaged(byCursor: (cursor: string | null) => unknown) {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/admin/support?status=OPEN')) {
+        return jsonResponse(200, [{ id: 'c1', subject: 'A conversation', status: 'OPEN', requester: null, messageCount: 1, lastMessageAt: null, createdAt: '2026-01-01T00:00:00Z' }]);
+      }
+      if (url.includes('/api/admin/support?status=CLOSED')) return jsonResponse(200, []);
+      if (url.includes('/api/admin/support/c1')) {
+        const cursor = new URL(url, 'https://x').searchParams.get('cursor');
+        return jsonResponse(200, byCursor(cursor));
+      }
+      return jsonResponse(404, { message: 'not mocked: ' + url });
+    }),
+  );
+}
+
+function plainMessage(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'm1',
+    type: 'USER',
+    body: 'hello',
+    deleted: false,
+    senderId: 'cust1',
+    senderName: 'A Customer',
+    isMine: false,
+    attachments: [],
+    createdAt: '2026-01-01T00:00:00Z',
+    ...overrides,
+  };
+}
+
+function supportDetail(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'c1',
+    contextType: 'SUPPORT',
+    subject: 'A conversation',
+    contextLabel: 'Support',
+    status: 'OPEN',
+    viewerRole: 'SUPPORT',
+    canSend: true,
+    participants: [],
+    messages: [],
+    ...overrides,
+  };
+}
+
 async function mount() {
   document.body.innerHTML = '<div id="root"></div>';
   container = document.getElementById('root') as HTMLDivElement;
@@ -97,6 +148,27 @@ async function mount() {
     await Promise.resolve();
   });
   return container;
+}
+
+async function mountSupport() {
+  document.body.innerHTML = '<div id="root"></div>';
+  container = document.getElementById('root') as HTMLDivElement;
+  root = createRoot(container);
+  await act(async () => {
+    root!.render(<SupportPage />);
+  });
+  // The list's one row auto-selects (loadList's own fallback), so no click is
+  // needed -- flush list load, then the detail fetch it triggers.
+  for (let i = 0; i < 6; i++) {
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+  return container;
+}
+
+function findLoadOlderButton(c: HTMLElement) {
+  return Array.from(c.querySelectorAll('button')).find((b) => b.textContent?.includes('Load older messages'));
 }
 
 afterEach(() => {
@@ -152,5 +224,141 @@ describe('AttachmentChip — the collection-code-shaped lockout, but for every s
     stubFetch(detailWith([attachment({ scanStatus: 'FLAGGED' })]));
     const c = await mount();
     expect(c.textContent).not.toContain('PASSED');
+  });
+});
+
+/**
+ * MDF-1667 (web/admin half): the API has served conversation history past
+ * the 500-message cap since #1139 (an opaque `nextCursor` on GET
+ * /admin/support/:id, tie-safe on createdAt+id -- MDF-1653 / PR #1139), but
+ * this console only ever requested one page. Wires "Load older messages"
+ * through the same contract PR #1144 already proved on mobile: the cursor
+ * round-trips byte-for-byte, a refusal is shown rather than read as
+ * end-of-history, and older pages prepend with no message dropped or
+ * repeated at the boundary.
+ */
+describe('MDF-1667: admin support console paging', () => {
+  it('shows "Load older messages" only when nextCursor is present, and hides it once exhausted', async () => {
+    stubFetchPaged((cursor) =>
+      cursor === 'CUR1'
+        ? supportDetail({ messages: [plainMessage({ id: 'm-oldest', body: 'oldest' })] }) // no nextCursor: exhausted
+        : supportDetail({ messages: [plainMessage({ id: 'm-newest', body: 'newest' })], nextCursor: 'CUR1' }),
+    );
+    const c = await mountSupport();
+    expect(findLoadOlderButton(c)).not.toBeUndefined();
+
+    await act(async () => {
+      findLoadOlderButton(c)!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(c.textContent).toContain('oldest');
+    expect(c.textContent).toContain('newest');
+    expect(findLoadOlderButton(c)).toBeUndefined();
+  });
+
+  it('prepends the older page above the current one -- nothing dropped, order preserved across the boundary', async () => {
+    stubFetchPaged((cursor) =>
+      cursor === 'CUR1'
+        ? supportDetail({
+            messages: [plainMessage({ id: 'm1', body: 'first message' }), plainMessage({ id: 'm2', body: 'second message' })],
+            nextCursor: 'CUR2',
+          })
+        : supportDetail({
+            messages: [plainMessage({ id: 'm3', body: 'third message' }), plainMessage({ id: 'm4', body: 'fourth message' })],
+            nextCursor: 'CUR1',
+          }),
+    );
+    const c = await mountSupport();
+
+    await act(async () => {
+      findLoadOlderButton(c)!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const text = c.textContent ?? '';
+    for (const body of ['first message', 'second message', 'third message', 'fourth message']) {
+      expect(text).toContain(body);
+    }
+    expect(text.indexOf('first message')).toBeLessThan(text.indexOf('second message'));
+    expect(text.indexOf('second message')).toBeLessThan(text.indexOf('third message'));
+    expect(text.indexOf('third message')).toBeLessThan(text.indexOf('fourth message'));
+    // A further older page is still reachable (CUR2) -- not a one-shot.
+    expect(findLoadOlderButton(c)).not.toBeUndefined();
+  });
+
+  it('dedupes a message id that comes back in both the live window and a freshly loaded older page', async () => {
+    stubFetchPaged((cursor) =>
+      cursor === 'CUR1'
+        ? supportDetail({
+            messages: [plainMessage({ id: 'm1', body: 'first message' }), plainMessage({ id: 'm2', body: 'shared boundary message' })],
+          })
+        : supportDetail({
+            messages: [plainMessage({ id: 'm2', body: 'shared boundary message' }), plainMessage({ id: 'm3', body: 'third message' })],
+            nextCursor: 'CUR1',
+          }),
+    );
+    const c = await mountSupport();
+
+    await act(async () => {
+      findLoadOlderButton(c)!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const occurrences = (c.textContent ?? '').match(/shared boundary message/g) ?? [];
+    expect(occurrences).toHaveLength(1);
+    expect(c.textContent).toContain('first message');
+    expect(c.textContent).toContain('third message');
+  });
+
+  it('shows a refusal rather than end-of-history, and keeps the cursor so the same page can be retried', async () => {
+    let failNext = true;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/admin/support?status=OPEN')) {
+          return jsonResponse(200, [{ id: 'c1', subject: 'A conversation', status: 'OPEN', requester: null, messageCount: 1, lastMessageAt: null, createdAt: '2026-01-01T00:00:00Z' }]);
+        }
+        if (url.includes('/api/admin/support?status=CLOSED')) return jsonResponse(200, []);
+        if (url.includes('/api/admin/support/c1')) {
+          const cursor = new URL(url, 'https://x').searchParams.get('cursor');
+          if (cursor === 'CUR1' && failNext) {
+            failNext = false;
+            return jsonResponse(400, { message: 'Invalid cursor.' });
+          }
+          return jsonResponse(
+            200,
+            cursor === 'CUR1'
+              ? supportDetail({ messages: [plainMessage({ id: 'm-oldest', body: 'oldest' })] })
+              : supportDetail({ messages: [plainMessage({ id: 'm-newest', body: 'newest' })], nextCursor: 'CUR1' }),
+          );
+        }
+        return jsonResponse(404, { message: 'not mocked: ' + url });
+      }),
+    );
+    const c = await mountSupport();
+
+    await act(async () => {
+      findLoadOlderButton(c)!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Refused, not silently rendered as "no more history": the control is
+    // still there (same cursor) and the failure is visible.
+    expect(c.textContent).toContain('Could not load older messages.');
+    expect(findLoadOlderButton(c)).not.toBeUndefined();
+
+    await act(async () => {
+      findLoadOlderButton(c)!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(c.textContent).toContain('oldest');
   });
 });
