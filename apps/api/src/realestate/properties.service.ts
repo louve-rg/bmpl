@@ -287,6 +287,7 @@ export class PropertiesService {
       case 'ARCHIVE':
         // Archived listings can be restored to draft, so archiving a suspended one would shed the suspension.
         if (s === 'SUSPENDED') throw new BadRequestException('A suspended listing cannot be archived. Request a review instead.');
+        if (s === 'ARCHIVED') throw new BadRequestException('This listing is already archived.');
         if (['SUBMITTED', 'UNDER_REVIEW', 'PUBLISHED', 'UNDER_OFFER'].includes(s)) throw new BadRequestException('Withdraw or wait for review before archiving.');
         to = 'ARCHIVED';
         extra.archivedAt = new Date();
@@ -370,38 +371,29 @@ export class PropertiesService {
         title = 'Your listing was unpublished';
         break;
       case 'SUSPEND':
-        // Live listings only. RESTORE takes SUSPENDED straight to PUBLISHED,
-        // so suspending a never-approved listing (DRAFT, SUBMITTED, …) would
-        // open a two-step path onto the public site that skips moderation —
-        // and suspending SOLD/RENTED/ARCHIVED rewrites a closed record.
+        // Live listings only: suspending a never-approved listing (DRAFT, SUBMITTED, …)
+        // or a closed one (SOLD/RENTED/ARCHIVED) would rewrite a record moderation was
+        // never meant to touch.
         if (!['PUBLISHED', 'UNDER_OFFER'].includes(listing.status)) throw new BadRequestException('Only a live listing can be suspended.');
         to = 'SUSPENDED';
         title = 'Your listing was suspended';
         break;
       case 'RESTORE':
         if (!['SUSPENDED', 'WITHDRAWN'].includes(listing.status)) throw new BadRequestException('Only a suspended or withdrawn listing can be restored.');
-        // A withdrawn listing is editable by its lister, so restoring it must not publish
-        // content no admin has seen: it goes back into the review queue instead.
-        if (listing.status === 'WITHDRAWN') {
-          to = 'SUBMITTED';
-          title = 'Your listing was restored and is awaiting review';
-          break;
-        }
-        // The same for a suspended listing its lister has touched since the suspension.
-        if (listing.status === 'SUSPENDED' && (await this.listerActedWhileSuspended(listingId))) {
-          to = 'SUBMITTED';
-          title = 'Your listing was restored and is awaiting review';
-          break;
-        }
-        to = 'PUBLISHED';
-        title = 'Your listing was restored';
-        if (!listing.publishedAt) extra.publishedAt = new Date();
+        // Neither source state has had its current content looked at by an admin since
+        // it went dark: a withdrawn listing is freely editable by its lister, and a
+        // suspended one was taken down for cause — lifting the suspension is not itself
+        // evidence the cause was addressed. Either way, RESTORE queues a fresh review
+        // rather than publishing unseen.
+        to = 'SUBMITTED';
+        title = 'Your listing was restored and is awaiting review';
         break;
       case 'ARCHIVE':
         // The same rule the owner path enforces: a live listing comes down via
         // UNPUBLISH/SUSPEND first, and one still in review gets a decision.
         // A suspended one stays suspended: archived listings can be restored to draft.
         if (listing.status === 'SUSPENDED') throw new BadRequestException('A suspended listing cannot be archived.');
+        if (listing.status === 'ARCHIVED') throw new BadRequestException('This listing is already archived.');
         if (['SUBMITTED', 'UNDER_REVIEW', 'PUBLISHED', 'UNDER_OFFER'].includes(listing.status)) throw new BadRequestException('Withdraw or wait for review before archiving.');
         to = 'ARCHIVED';
         title = 'Your listing was archived';
@@ -905,12 +897,6 @@ export class PropertiesService {
     } catch {
       return null;
     }
-  }
-
-  /** Nothing else writes a SUSPENDED → SUSPENDED history row: corrections and review requests only. */
-  private async listerActedWhileSuspended(listingId: string) {
-    const last = await this.prisma.propertyStatusHistory.findFirst({ where: { listingId }, orderBy: { createdAt: 'desc' } });
-    return last?.fromStatus === 'SUSPENDED' && last.toStatus === 'SUSPENDED';
   }
 
   private async transition(listingId: string, from: string, to: string, actorId: string, note: string | null, extra: Prisma.PropertyListingUpdateInput = {}) {
