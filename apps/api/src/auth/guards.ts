@@ -7,14 +7,15 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import type { Request } from 'express';
-import { verifyAccessToken } from '@bmpl/authentication';
+import type { Request, Response } from 'express';
+import { parseTtlMs, verifyAccessToken } from '@bmpl/authentication';
 import { hasAnyApprovedRole, hasEveryPermission } from '@bmpl/authorization';
 import type { Permission, RoleCode } from '@bmpl/shared';
 import { ENV } from '../config/config.module';
 import type { Env } from '../config/env';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthContextService } from './auth-context.service';
+import { refreshHintCookieIfMissing } from './cookies';
 import {
   IS_PUBLIC_KEY,
   PERMISSIONS_KEY,
@@ -78,6 +79,13 @@ export class JwtAuthGuard implements CanActivate {
     if (auth.status !== 'ACTIVE') {
       throw new ForbiddenException('Account is suspended or deactivated.');
     }
+
+    // MDF-1042 transition/self-heal: placed after every real check above, so
+    // it never fires for a request about to be rejected. Keeps the client's
+    // "do I have a session" hint accurate for an already-authenticated caller
+    // even if the hint cookie was lost or never issued.
+    const res = context.switchToHttp().getResponse<Response>();
+    refreshHintCookieIfMissing(req, res, this.env, parseTtlMs(this.env.JWT_REFRESH_TTL));
 
     (req as Request & { auth?: unknown }).auth = auth;
     return true;
