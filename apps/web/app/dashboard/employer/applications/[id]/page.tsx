@@ -31,6 +31,7 @@ import {
   Alert,
   Badge,
   Button,
+  ButtonLink,
   Card,
   Field,
   Input,
@@ -56,7 +57,7 @@ export default function EmployerApplicantPage() {
     } catch (e) {
       const err = e as ApiError;
       if (err.status === 403) setForbidden(true);
-      else setError(err.status === 404 ? 'Application not found.' : err.message ?? 'Failed to load.');
+      else setError(err.message ?? 'Failed to load.');
     } finally {
       setLoading(false);
     }
@@ -73,7 +74,19 @@ export default function EmployerApplicantPage() {
       </div>
     );
   }
-  if (error || !app) return <Alert tone="error">{error ?? 'Failed to load.'}</Alert>;
+  if (error || !app) {
+    return (
+      <div className="mx-auto max-w-3xl space-y-4">
+        <Link href="/dashboard/employer/applications" className="text-sm font-medium text-[color:var(--bmpl-link)] hover:underline">
+          ← Applicants
+        </Link>
+        <Alert tone="error">{error ?? 'Failed to load.'}</Alert>
+        <ButtonLink href="/dashboard/employer" size="sm" variant="outline">
+          Company
+        </ButtonLink>
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
