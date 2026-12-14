@@ -76,6 +76,28 @@ function store(overrides: { approvalStatus?: string; storeStatus?: string } = {}
   };
 }
 
+/** Well-formed empty ReviewListResponse — the shape ReviewList's fetchSubjectReviews expects. */
+function emptyReviewList() {
+  return {
+    aggregate: { average: 0, count: 0, distribution: { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0 } },
+    total: 0,
+    page: 1,
+    pageSize: 10,
+    reviews: [],
+  };
+}
+
+/**
+ * Routes api.get by path: the store profile fetch gets `store(overrides)`,
+ * the <ReviewsSection>'s ReviewList fetch (mounted alongside it) gets a
+ * well-formed empty review list.
+ */
+function mockStoreApi(overrides: { approvalStatus?: string; storeStatus?: string } = {}) {
+  apiGet.mockImplementation((url: string) =>
+    Promise.resolve(url.startsWith('/marketplace/reviews/') ? emptyReviewList() : store(overrides)),
+  );
+}
+
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
 
@@ -115,7 +137,7 @@ async function mount() {
  */
 describe('StorePage — closed-store surfacing (owner ruling)', () => {
   it('clearly shows the store is not accepting orders, with an action to open it, once approved and closed', async () => {
-    apiGet.mockResolvedValue(store({ approvalStatus: 'APPROVED', storeStatus: 'CLOSED' }));
+    mockStoreApi({ approvalStatus: 'APPROVED', storeStatus: 'CLOSED' });
     const el = await mount();
 
     expect(el.textContent).toContain('Your store is not accepting orders');
@@ -124,7 +146,7 @@ describe('StorePage — closed-store surfacing (owner ruling)', () => {
   });
 
   it('clicking "Open my store" calls the existing PATCH /vendor/profile with storeStatus OPEN, nothing else', async () => {
-    apiGet.mockResolvedValue(store({ approvalStatus: 'APPROVED', storeStatus: 'CLOSED' }));
+    mockStoreApi({ approvalStatus: 'APPROVED', storeStatus: 'CLOSED' });
     apiPatch.mockResolvedValue(undefined);
     const el = await mount();
 
@@ -140,7 +162,7 @@ describe('StorePage — closed-store surfacing (owner ruling)', () => {
   });
 
   it('shows nothing extra once the store is open', async () => {
-    apiGet.mockResolvedValue(store({ approvalStatus: 'APPROVED', storeStatus: 'OPEN' }));
+    mockStoreApi({ approvalStatus: 'APPROVED', storeStatus: 'OPEN' });
     const el = await mount();
 
     expect(el.textContent).not.toContain('Your store is not accepting orders');
@@ -148,7 +170,7 @@ describe('StorePage — closed-store surfacing (owner ruling)', () => {
   });
 
   it('does not show the closed-store warning before the store is even approved — this is surfacing, not a default change', async () => {
-    apiGet.mockResolvedValue(store({ approvalStatus: 'PENDING', storeStatus: 'CLOSED' }));
+    mockStoreApi({ approvalStatus: 'PENDING', storeStatus: 'CLOSED' });
     const el = await mount();
 
     expect(el.textContent).not.toContain('Your store is not accepting orders');
