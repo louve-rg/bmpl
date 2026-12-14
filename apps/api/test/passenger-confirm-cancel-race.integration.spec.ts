@@ -15,8 +15,9 @@
  * certify a broken guard. Every trial below is a FRESH trip, driver,
  * vehicle and booking — never reused across trials — and the race itself is
  * proven to have genuinely overlapped at the database level
- * (`raceWithRequiredOverlap`, test/helpers.ts), not merely unawaited in
- * application code.
+ * (`raceOverSeparateConnections`, test/helpers.ts, retried with fresh
+ * fixtures per attempt until it does — `raceTrialWithOverlapRetry` below),
+ * not merely unawaited in application code.
  *
  * The second describe block is a 20-trial REGRESSION guard on a path the
  * card recorded as already safe: a rider cancelling their own booking racing
@@ -27,7 +28,34 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
-import { bootApp, cookiesOf, raceWithRequiredOverlap, resetDb, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
+import { bootApp, cookiesOf, raceOverSeparateConnections, resetDb, seedRoles, seedSuperAdmin, type ConcurrencyProbe, type TestContext } from './helpers';
+
+/**
+ * `raceWithRequiredOverlap` throws on the first non-overlapping attempt,
+ * which is fine for a single-shot race but wrong for a multi-trial proof —
+ * one inconclusive trial (timing, not a defect) would abort all 20 instead
+ * of just that one. This retries the WHOLE trial (fresh fixtures each time,
+ * via `attempt`) until the database proves 2+ backends genuinely active at
+ * once, up to `maxAttempts`, per the helper's own documented guidance
+ * ("rerun, or loosen the setup... never a failing assertion about the guard
+ * itself"). A trial whose two calls are both single, fast statements (the
+ * rider-cancel/provider-cancel regression) needs more attempts than a
+ * heavier one (confirm's lock+fetch+aggregate+update) to reliably overlap.
+ */
+async function raceTrialWithOverlapRetry<T>(
+  attempt: () => Promise<ConcurrencyProbe<T>>,
+  maxAttempts = 15,
+): Promise<ConcurrencyProbe<T>> {
+  let last: ConcurrencyProbe<T> | undefined;
+  for (let i = 0; i < maxAttempts; i++) {
+    last = await attempt();
+    if (last.observed) return last;
+  }
+  throw new Error(
+    `raceTrialWithOverlapRetry: never observed 2+ concurrent active backends in ${maxAttempts} attempts ` +
+      `(last peakConcurrentActive=${last?.peakConcurrentActive}) — inconclusive, not a failing assertion.`,
+  );
+}
 
 let ctx: TestContext;
 let admin: string[];
@@ -144,43 +172,58 @@ describe('a provider confirm racing the provider cancel of its trip (MDF-1084)',
   const TRIALS = 20;
 
   it(`never leaves a CONFIRMED booking on a CANCELLED trip, over ${TRIALS} fresh trials`, async () => {
+    // Collected rather than asserted trial-by-trial, so ONE failing trial
+    // does not abort the loop before the other 19 have run — the dispatch
+    // asks for an actual trial count against unfixed code, not just the
+    // first failure.
+    const violations: string[] = [];
+
     for (let trial = 0; trial < TRIALS; trial++) {
-      const op = await makeProvider(`Race Lines ${uniq()}`);
-      const routeId = await makeRoute(op, 2000);
-      const tripId = await makeTrip(op, routeId);
-      const driver = await makeFleetDriver(op);
-      const vehicleId = await makeFleetVehicle(op, 10);
-      expect(
-        (await post(op.cookies, `passenger/provider/trips/${tripId}/assign`, { driverProfileId: driver.driverProfileId, vehicleId })).status,
-      ).toBe(201);
+      const probe = await raceTrialWithOverlapRetry(async () => {
+        const op = await makeProvider(`Race Lines ${uniq()}`);
+        const routeId = await makeRoute(op, 2000);
+        const tripId = await makeTrip(op, routeId);
+        const driver = await makeFleetDriver(op);
+        const vehicleId = await makeFleetVehicle(op, 10);
+        expect(
+          (await post(op.cookies, `passenger/provider/trips/${tripId}/assign`, { driverProfileId: driver.driverProfileId, vehicleId })).status,
+        ).toBe(201);
 
-      const rider = await registerUser(`pxr_r_${uniq()}@example.com`);
-      const booking = await post(rider.cookies, 'passenger/bookings', { tripId, seats: 1 });
-      expect(booking.status).toBe(201);
-      const bookingId = booking.body.id as string;
+        const rider = await registerUser(`pxr_r_${uniq()}@example.com`);
+        const booking = await post(rider.cookies, 'passenger/bookings', { tripId, seats: 1 });
+        expect(booking.status).toBe(201);
+        const bookingId = booking.body.id as string;
 
-      // The race itself: confirm and cancel fired at the same instant, on
-      // separate connections, proven to genuinely overlap at the database
-      // level rather than merely unawaited.
-      const probe = await raceWithRequiredOverlap(ctx.prisma, [
-        () => post(op.cookies, `passenger/provider/bookings/${bookingId}/confirm`),
-        () => post(op.cookies, `passenger/provider/trips/${tripId}/cancel`, { reason: 'MDF-1084 race trial.' }),
-      ]);
+        // The race itself: confirm and cancel fired at the same instant, on
+        // separate connections — the probe proves them genuinely overlapped
+        // at the database level rather than merely unawaited.
+        const p = await raceOverSeparateConnections(ctx.prisma, [
+          () => post(op.cookies, `passenger/provider/bookings/${bookingId}/confirm`),
+          () => post(op.cookies, `passenger/provider/trips/${tripId}/cancel`, { reason: 'MDF-1084 race trial.' }),
+        ]);
+
+        if (p.observed) {
+          // cancelTrip's own precondition reads trip.status before confirm
+          // ever touches it (confirm never writes trip.status), so cancel
+          // always succeeds regardless of ordering — the trip is always
+          // CANCELLED here.
+          const trip = await ctx.prisma.passengerTrip.findUniqueOrThrow({ where: { id: tripId } });
+          if (trip.status !== 'CANCELLED') violations.push(`trial ${trial}: trip ended ${trip.status}, expected CANCELLED`);
+
+          const row = await ctx.prisma.passengerBooking.findUniqueOrThrow({ where: { id: bookingId } });
+          // THE INVARIANT THIS CARD EXISTS TO GUARD: whichever call
+          // committed last, a CONFIRMED booking must never survive on a
+          // trip that is CANCELLED. This is the check that fails ~1 trial
+          // in 8 against the unfixed code and must hold in every one of
+          // the 20 trials here.
+          if (row.status === 'CONFIRMED') violations.push(`trial ${trial}: booking ${bookingId} ended CONFIRMED on a CANCELLED trip`);
+        }
+        return p;
+      });
       expect(probe.peakConcurrentActive).toBeGreaterThanOrEqual(2);
-
-      // cancelTrip's own precondition reads trip.status before confirm ever
-      // touches it (confirm never writes trip.status), so cancel always
-      // succeeds regardless of ordering — the trip is always CANCELLED here.
-      const trip = await ctx.prisma.passengerTrip.findUniqueOrThrow({ where: { id: tripId } });
-      expect(trip.status).toBe('CANCELLED');
-
-      const row = await ctx.prisma.passengerBooking.findUniqueOrThrow({ where: { id: bookingId } });
-      // THE INVARIANT THIS CARD EXISTS TO GUARD: whichever call committed
-      // last, a CONFIRMED booking must never survive on a trip that is
-      // CANCELLED. This is the assertion that fails ~1 trial in 8 against
-      // the unfixed code and must hold in every one of the 20 trials here.
-      expect(row.status).not.toBe('CONFIRMED');
     }
+
+    expect(violations, `${violations.length}/${TRIALS} trials left a CONFIRMED booking on a CANCELLED trip:\n${violations.join('\n')}`).toEqual([]);
   }, 300_000);
 });
 
@@ -188,37 +231,49 @@ describe('regression: rider cancel racing the provider cancel of its trip stays 
   const TRIALS = 20;
 
   it(`always ends CANCELLED+CANCELLED, attributed to the rider, one audit row each — ${TRIALS} fresh trials`, async () => {
+    const violations: string[] = [];
+
     for (let trial = 0; trial < TRIALS; trial++) {
-      const op = await makeProvider(`Safe Lines ${uniq()}`);
-      const routeId = await makeRoute(op, 2000);
-      const tripId = await makeTrip(op, routeId);
-      const rider = await registerUser(`pxs_r_${uniq()}@example.com`);
-      const booking = await post(rider.cookies, 'passenger/bookings', { tripId, seats: 1 });
-      expect(booking.status).toBe(201);
-      const bookingId = booking.body.id as string;
+      const probe = await raceTrialWithOverlapRetry(async () => {
+        const op = await makeProvider(`Safe Lines ${uniq()}`);
+        const routeId = await makeRoute(op, 2000);
+        const tripId = await makeTrip(op, routeId);
+        const rider = await registerUser(`pxs_r_${uniq()}@example.com`);
+        const booking = await post(rider.cookies, 'passenger/bookings', { tripId, seats: 1 });
+        expect(booking.status).toBe(201);
+        const bookingId = booking.body.id as string;
 
-      const probe = await raceWithRequiredOverlap(ctx.prisma, [
-        () => post(rider.cookies, `passenger/bookings/${bookingId}/cancel`, { reason: 'Plans changed.' }),
-        () => post(op.cookies, `passenger/provider/trips/${tripId}/cancel`, { reason: 'MDF-1084 regression trial.' }),
-      ]);
+        const p = await raceOverSeparateConnections(ctx.prisma, [
+          () => post(rider.cookies, `passenger/bookings/${bookingId}/cancel`, { reason: 'Plans changed.' }),
+          () => post(op.cookies, `passenger/provider/trips/${tripId}/cancel`, { reason: 'MDF-1084 regression trial.' }),
+        ]);
+
+        if (p.observed) {
+          for (const r of p.responses) {
+            if (r.status !== 201) violations.push(`trial ${trial}: a racing call answered ${r.status}, expected 201`);
+          }
+          const trip = await ctx.prisma.passengerTrip.findUniqueOrThrow({ where: { id: tripId } });
+          const row = await ctx.prisma.passengerBooking.findUniqueOrThrow({ where: { id: bookingId } });
+          if (trip.status !== 'CANCELLED') violations.push(`trial ${trial}: trip ended ${trip.status}, expected CANCELLED`);
+          if (row.status !== 'CANCELLED') violations.push(`trial ${trial}: booking ended ${row.status}, expected CANCELLED`);
+          // Whichever write commits last, the rider's own attribution
+          // survives: the provider's sweep only touches rows still
+          // REQUESTED/CONFIRMED, so it never overwrites a booking the
+          // rider's own cancel already settled, and if the rider's cancel
+          // commits last it simply writes PASSENGER over whatever the
+          // sweep set.
+          if (row.cancelledBy !== 'PASSENGER') violations.push(`trial ${trial}: cancelledBy was ${row.cancelledBy}, expected PASSENGER`);
+
+          const audits = (await ctx.prisma.auditLog.findMany({ where: { action: 'PASSENGER_BOOKING_CANCELLED' } })).filter(
+            (a) => (a.newValue as { bookingId?: string }).bookingId === bookingId,
+          );
+          if (audits.length !== 1) violations.push(`trial ${trial}: ${audits.length} PASSENGER_BOOKING_CANCELLED audit rows, expected 1`);
+        }
+        return p;
+      });
       expect(probe.peakConcurrentActive).toBeGreaterThanOrEqual(2);
-      for (const r of probe.responses) expect(r.status).toBe(201);
-
-      const trip = await ctx.prisma.passengerTrip.findUniqueOrThrow({ where: { id: tripId } });
-      const row = await ctx.prisma.passengerBooking.findUniqueOrThrow({ where: { id: bookingId } });
-      expect(trip.status).toBe('CANCELLED');
-      expect(row.status).toBe('CANCELLED');
-      // Whichever write commits last, the rider's own attribution survives:
-      // the provider's sweep only touches rows still REQUESTED/CONFIRMED, so
-      // it never overwrites a booking the rider's own cancel already settled,
-      // and if the rider's cancel commits last it simply writes PASSENGER
-      // over whatever the sweep set.
-      expect(row.cancelledBy).toBe('PASSENGER');
-
-      const audits = (await ctx.prisma.auditLog.findMany({ where: { action: 'PASSENGER_BOOKING_CANCELLED' } })).filter(
-        (a) => (a.newValue as { bookingId?: string }).bookingId === bookingId,
-      );
-      expect(audits).toHaveLength(1);
     }
+
+    expect(violations, `${violations.length} violation(s) of the safe rider-cancel/provider-cancel path over ${TRIALS} trials:\n${violations.join('\n')}`).toEqual([]);
   }, 300_000);
 });
