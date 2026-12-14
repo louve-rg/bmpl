@@ -52,6 +52,14 @@ interface Leg {
   originHub: { name: string } | null;
   destinationHub: { name: string } | null;
   /**
+   * MDF-849: the LEG's own district — where a driver has to be to take it
+   * (`ShipmentDispatchService.districtFor`'s rule), never a candidate
+   * driver's own declared home district. Staff-only on the API side, same
+   * as every other operational field on this interface; optional for the
+   * same cross-deploy reason as pickupPhotoUrls below.
+   */
+  district?: string | null;
+  /**
    * BMPL-346 — the only writer is `scheduleLeg()`, a real carrier-committed
    * time, never a guess. Line-haul only; null means no commitment recorded
    * yet, same meaning as every other not-yet-happened timestamp on this leg.
@@ -266,7 +274,7 @@ export default function ShipmentOpsPage() {
   // picker shows nothing selectable rather than a guess), array = loaded.
   const [operatorEligibility, setOperatorEligibility] = useState<Record<string, EligibleOperator[] | null | undefined>>({});
   const [operatorPick, setOperatorPick] = useState<Record<string, string>>({});
-  const [assigning, setAssigning] = useState<{ legId: string; currentOperator: string | null } | null>(null);
+  const [assigning, setAssigning] = useState<{ legId: string; currentOperator: string | null; legDistrict: string | null } | null>(null);
   const [cancelling, setCancelling] = useState(false);
 
   // Every control on this screen — depart/arrive, confirm handover, flag a
@@ -751,7 +759,7 @@ export default function ShipmentOpsPage() {
                             variant="outline"
                             className="mt-2"
                             disabled={busy != null}
-                            onClick={() => setAssigning({ legId: leg.id, currentOperator: leg.courier?.displayName ?? null })}
+                            onClick={() => setAssigning({ legId: leg.id, currentOperator: leg.courier?.displayName ?? null, legDistrict: leg.district ?? null })}
                           >
                             Reassign driver
                           </Button>
@@ -1068,6 +1076,7 @@ export default function ShipmentOpsPage() {
           legId={assigning.legId}
           mode="reassign"
           currentOperator={assigning.currentOperator}
+          legDistrict={assigning.legDistrict}
           onClose={() => setAssigning(null)}
           onDone={() => {
             setAssigning(null);

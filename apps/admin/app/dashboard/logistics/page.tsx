@@ -49,6 +49,14 @@ interface OpsLeg {
    * to catch.
    */
   operatedByProviderId: string | null;
+  /**
+   * MDF-849: the LEG's own district — where a driver has to be to take it,
+   * never a candidate driver's own declared home district (that is a
+   * per-driver field LegAssignModal shows separately, labelled "home").
+   * Optional for the same cross-deploy reason as the other newer fields on
+   * this interface.
+   */
+  district?: string | null;
   needsDriver: boolean;
   /**
    * CLOSE-20: the discriminant behind the flat `needsDriver` boolean above.
@@ -380,6 +388,7 @@ export default function LogisticsOpsPage() {
           legId={assigning.leg.id}
           mode={assigning.mode}
           currentOperator={assigning.leg.operator}
+          legDistrict={assigning.leg.district}
           onClose={() => setAssigning(null)}
           onDone={() => {
             setAssigning(null);
