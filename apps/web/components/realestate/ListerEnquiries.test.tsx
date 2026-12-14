@@ -160,3 +160,34 @@ describe('EnquiryThread — close-inquiry pop-up', () => {
     expect(el.textContent).not.toContain('Close inquiry');
   });
 });
+
+/**
+ * MDF-1701: EnquiryThread collapsed EVERY 404 into the hardcoded string
+ * 'Inquiry not found.', discarding whatever the API actually said. Now it
+ * shows the API's own message, like every other failure already did.
+ */
+describe('EnquiryThread — a 404 shows the API\'s real message', () => {
+  it('renders the API message verbatim, not the old hardcoded string', async () => {
+    const api = {
+      enquiry: vi.fn().mockRejectedValue({ status: 404, message: 'This inquiry was withdrawn by its sender.' }),
+      closeEnquiry: vi.fn(),
+      replyEnquiry: vi.fn(),
+    };
+    const el = await mount(api);
+    expect(el.textContent).toContain('This inquiry was withdrawn by its sender.');
+    expect(el.textContent).not.toContain('Inquiry not found.');
+
+    const backLink = Array.from(el.querySelectorAll('a')).find((a) => a.textContent === '← Inquiries');
+    expect(backLink).toBeTruthy();
+  });
+
+  it('a genuinely-missing inquiry still renders sensibly, worded by the API', async () => {
+    const api = {
+      enquiry: vi.fn().mockRejectedValue({ status: 404, message: 'Inquiry not found.' }),
+      closeEnquiry: vi.fn(),
+      replyEnquiry: vi.fn(),
+    };
+    const el = await mount(api);
+    expect(el.textContent).toContain('Inquiry not found.');
+  });
+});

@@ -36,7 +36,7 @@ export default function ApplicationDetailPage() {
       setError(null);
     } catch (e) {
       const err = e as ApiError;
-      setError(err.status === 404 ? 'Application not found.' : err.message ?? 'Failed to load.');
+      setError(err.message ?? 'Failed to load.');
     } finally {
       setLoading(false);
     }

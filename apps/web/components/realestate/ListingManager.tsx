@@ -106,7 +106,7 @@ export function ListingManager({
     } catch (e) {
       const err = e as ApiError;
       if (err.status === 403) onForbidden();
-      else setError(err.status === 404 ? 'Listing not found.' : err.message ?? 'Failed to load.');
+      else setError(err.message ?? 'Failed to load.');
     } finally {
       setLoading(false);
     }
