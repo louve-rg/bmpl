@@ -877,4 +877,53 @@ describe('driver claim fallback (MDF-18)', () => {
     expect(d.status).toBe('ASSIGNED');
     expect(racers.map((r) => r.driverProfileId)).toContain(d.assignedDriverProfileId);
   });
+
+  it('MDF-391: 8-way races over 10 rounds never surface a raw 500, even when the claim transaction hits Prisma P2028', async () => {
+    // Wider and more repeated than the 4-racer/1-round test above, to give a
+    // genuine transaction-timeout (P2028) a real chance to occur under
+    // contention, not just a clean updateMany-matched-zero-rows loss. Fresh
+    // racers and a fresh delivery each round — reusing the same 8 drivers
+    // across 10 wins would run them into the default per-driver concurrency
+    // cap (3) by round 4, which is a different guard than this test exists
+    // to exercise.
+    const statusCounts = new Map<number, number>();
+    const unexpectedResponses: Array<{ round: number; status: number; body: unknown }> = [];
+    let anyRoundObserved = false;
+
+    for (let round = 0; round < 10; round++) {
+      const vendor = await makeVendor();
+      const offered = await makeDriver();
+      const deliveryId = await exhaustedDelivery(vendor, offered);
+      const racers = await Promise.all(Array.from({ length: 8 }, () => makeDriver()));
+
+      const probe = await raceOverSeparateConnections(ctx.prisma, racers.map((r) => () => post(r.cookies, `driver/jobs/${deliveryId}/claim`)));
+      anyRoundObserved = anyRoundObserved || probe.observed;
+
+      for (const r of probe.responses) {
+        statusCounts.set(r.status, (statusCounts.get(r.status) ?? 0) + 1);
+        // Same two legitimate-loss shapes as the single-round test above
+        // (409 inside the transaction, 404 for a racer whose own read
+        // already lost) plus the one win (201). Anything else — a 500 in
+        // particular — is recorded with its full body for the failure
+        // message rather than just counted.
+        if (r.status !== 201 && r.status !== 409 && !(r.status === 404 && r.body?.message === 'Job not found.')) {
+          unexpectedResponses.push({ round, status: r.status, body: r.body });
+        }
+      }
+
+      const wins = probe.responses.filter((r) => r.status === 201);
+      expect(wins, `round ${round}: status distribution ${JSON.stringify(probe.responses.map((r) => r.status))}`).toHaveLength(1);
+    }
+
+    const detail = `status counts: ${JSON.stringify(Object.fromEntries(statusCounts))}; observed genuine overlap in at least one round: ${anyRoundObserved}`;
+    console.log(`[MDF-391 claim-race 8x10] ${detail}`);
+    // The actual, honest result of this run — not an assumed count — is
+    // what belongs in the PR body's caveat. 80 total responses across the
+    // 10 rounds (8 racers each); if P2028 was ever produced it would show
+    // up as a 409 indistinguishable from the ordinary CAS loss (both are
+    // caught and reported identically — see driver-jobs.service.ts), so a
+    // clean run here means "never reproduced a third status", not "P2028
+    // was observed and handled" — the same caveat god asked to be stated.
+    expect(unexpectedResponses, JSON.stringify(unexpectedResponses)).toHaveLength(0);
+  });
 });
