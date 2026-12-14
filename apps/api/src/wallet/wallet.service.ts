@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { randomInt } from 'node:crypto';
 import { assertBalanced, buildTransfer, signedAmount, type DraftTransaction } from '@bmpl/wallet';
 import type { Currency, Prisma, WalletAccount, WalletAccountType } from '@bmpl/database';

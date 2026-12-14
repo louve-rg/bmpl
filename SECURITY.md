@@ -62,9 +62,11 @@ recorded so nobody builds a second one:
 - **No nonce-based CSP** on web/admin — baseline security headers only.
 - **No antivirus / content scanning** on uploads, and no object
   deletion/retention lifecycle on R2.
-- **No ESLint configuration exists in this repository**, so `pnpm lint` cannot
-  pass and CI treats it as informational. Whole classes of defect are unguarded
-  by static analysis.
+- **ESLint covers only the three frontend apps and `apps/api`** (`@typescript-eslint`'s
+  `no-floating-promises`/`no-misused-promises` plus Next's own rules) — none of
+  the eight `packages/*` workspaces are linted, so a floating promise or a
+  misused promise in shared, validation, wallet, authorization or any other
+  package is still unguarded by static analysis.
 - **`ENABLE_SELF_SERVICE_TEST_FUNDING` is currently ON in production** for UAT.
   It is capped, ledger-backed, `isTest`-marked and has no withdrawal path, but
   it **must be switched off before commercial launch**. See

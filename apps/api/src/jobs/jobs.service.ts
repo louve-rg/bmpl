@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { normalizeApplicationDeadline, slugify, slugWithSuffix } from '@bmpl/shared';
 import type { CreateJobInput, JobCategoryInput, JobModerateInput, JobQuestionInput, UpdateJobInput } from '@bmpl/validation';
 import { Prisma } from '@bmpl/database';
@@ -241,7 +241,7 @@ export class JobsService {
     if (!job) throw new NotFoundException('Job not found.');
     const reviewable = ['SUBMITTED', 'UNDER_REVIEW'];
     let status = job.status;
-    let event = 'JOB_LISTING_MODERATED';
+    const event = 'JOB_LISTING_MODERATED';
     let title = 'Job update';
     switch (dto.action) {
       case 'APPROVE':

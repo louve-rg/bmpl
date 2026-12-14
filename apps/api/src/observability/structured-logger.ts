@@ -33,20 +33,23 @@ export class StructuredLogger extends ConsoleLogger implements LoggerService {
   }
 
   override log(message: unknown, context?: string) {
-    this.json ? this.emit('info', message, context) : super.log(message as string, context as string);
+    if (this.json) this.emit('info', message, context);
+    else super.log(message as string, context as string);
   }
   override error(message: unknown, stack?: string, context?: string) {
-    this.json ? this.emit('error', message, context) : super.error(message as string, stack, context);
+    if (this.json) this.emit('error', message, context);
+    else super.error(message as string, stack, context);
   }
   override warn(message: unknown, context?: string) {
-    this.json ? this.emit('warn', message, context) : super.warn(message as string, context as string);
+    if (this.json) this.emit('warn', message, context);
+    else super.warn(message as string, context as string);
   }
   override debug(message: unknown, context?: string) {
-    this.json ? this.emit('debug', message, context) : super.debug?.(message as string, context as string);
+    if (this.json) this.emit('debug', message, context);
+    else super.debug?.(message as string, context as string);
   }
   override verbose(message: unknown, context?: string) {
-    this.json
-      ? this.emit('verbose', message, context)
-      : super.verbose?.(message as string, context as string);
+    if (this.json) this.emit('verbose', message, context);
+    else super.verbose?.(message as string, context as string);
   }
 }

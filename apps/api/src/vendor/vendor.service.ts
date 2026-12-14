@@ -802,7 +802,6 @@ export class VendorService {
     const root = slugify(name) || 'store';
     let candidate = root;
     let n = 1;
-    // eslint-disable-next-line no-constant-condition
     while (true) {
       const existing = await this.prisma.vendorProfile.findUnique({ where: { slug: candidate } });
       if (!existing) return candidate;

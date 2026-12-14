@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { resolveVariantTitle } from '@bmpl/shared';
 import type { AddCartItemInput, UpdateCartItemInput } from '@bmpl/validation';
-import type { Inventory, Prisma } from '@bmpl/database';
+import type { Inventory } from '@bmpl/database';
 import { PrismaService } from '../prisma/prisma.service';
 import { InventoryService } from '../products/inventory.service';
 import { ProductImagesService } from '../products/product-images.service';
