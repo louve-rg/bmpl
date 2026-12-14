@@ -1,4 +1,5 @@
 import { api } from './api';
+import { hasSessionHint } from './session-hint';
 
 /**
  * Saved products (wishlist) & recently-viewed API layer (see the M20 backend).
@@ -130,11 +131,22 @@ export function notifySavedChanged(count?: number): void {
  * request instead of each firing a network call. Combine with `isVariantSaved`
  * to resolve a specific heart. `invalidateSaved()` clears the cache so the next
  * call refetches (used after a toggle).
+ *
+ * Gated on `hasSessionHint()` (MDF-1042): with no hint, every heart on the
+ * page would 401 the same way, so the call is skipped and every caller sees
+ * an empty saved set -- same rendered result as today's guest 401, with no
+ * request made. Not cached as `savedCache` so a hint that arrives later (e.g.
+ * login without a full reload) is picked up on the next call rather than
+ * being stuck on an empty result for the rest of the page's life. Safe to
+ * gate here, in the shared function, because `fetchSaved()` has exactly one
+ * caller (`SaveButton`) -- unlike `cartApi.get()`, which real pages also call
+ * directly and must never be skipped.
  */
 let savedCache: SavedKey[] | null = null;
 let savedInFlight: Promise<SavedKey[]> | null = null;
 
 export function fetchSaved(): Promise<SavedKey[]> {
+  if (!hasSessionHint()) return Promise.resolve([]);
   if (savedCache) return Promise.resolve(savedCache);
   if (savedInFlight) return savedInFlight;
   savedInFlight = savedApi

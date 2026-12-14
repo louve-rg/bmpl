@@ -239,6 +239,79 @@ describe('login, refresh rotation, reuse rejection, logout', () => {
   });
 });
 
+/**
+ * MDF-1042: `bml_hint` is a non-HttpOnly marker apps/web reads before firing
+ * nav-level calls (cart badge, saved count/hearts, recommendations) so an
+ * anonymous visitor's browser never fires them at all, rather than firing
+ * and getting a guaranteed 401. It carries no user data and is never an
+ * authorization signal — every assertion here is about whether/when the
+ * cookie is issued, never about what it is allowed to grant.
+ */
+describe('session hint cookie (bml_hint, MDF-1042)', () => {
+  const password = 'CustomerPass123';
+
+  it('register, login and refresh all set it; logout clears it', async () => {
+    const email = 'hint-lifecycle@example.bz';
+    const reg = await request(ctx.server)
+      .post('/api/auth/register')
+      .send({ email, password, firstName: 'H', lastName: 'L', acceptedTerms: true });
+    const regCookies = cookiesOf(reg);
+    expect(cookieValue(regCookies, 'bml_hint')).toBe('1');
+    // Must be readable by client JS — unlike access_token/refresh_token, it
+    // cannot be HttpOnly or the browser guard it exists for could never see it.
+    const hintSetCookie = regCookies.find((c) => c.startsWith('bml_hint='));
+    expect(hintSetCookie).toBeTruthy();
+    expect(/HttpOnly/i.test(hintSetCookie!)).toBe(false);
+
+    const login = await request(ctx.server).post('/api/auth/login').send({ email, password });
+    const loginCookies = cookiesOf(login);
+    expect(cookieValue(loginCookies, 'bml_hint')).toBe('1');
+
+    const refreshToken = cookieValue(loginCookies, 'refresh_token')!;
+    const refresh = await request(ctx.server)
+      .post('/api/auth/refresh')
+      .set('Cookie', [`refresh_token=${refreshToken}`]);
+    expect(cookieValue(cookiesOf(refresh), 'bml_hint')).toBe('1');
+
+    const logout = await request(ctx.server).post('/api/auth/logout').set('Cookie', loginCookies);
+    const cleared = cookiesOf(logout);
+    expect(cleared.some((c) => c.startsWith('bml_hint='))).toBe(true);
+    expect(cookieValue(cleared, 'bml_hint')).toBeUndefined(); // empty value == cleared
+  });
+
+  it('self-heals: a valid session with no hint cookie gets one issued on its next authenticated request', async () => {
+    const reg = await request(ctx.server)
+      .post('/api/auth/register')
+      .send({ email: 'hint-selfheal@example.bz', password, firstName: 'H', lastName: 'S', acceptedTerms: true });
+    const access = cookieValue(cookiesOf(reg), 'access_token')!;
+
+    // Send ONLY the access token, deliberately omitting bml_hint — simulating
+    // a session whose hint cookie was lost, or one that predates this cookie.
+    const me = await request(ctx.server).get('/api/me').set('Cookie', [`access_token=${access}`]);
+    expect(me.status).toBe(200);
+    expect(cookieValue(cookiesOf(me), 'bml_hint')).toBe('1');
+  });
+
+  it('does not re-set the hint cookie on a request that already carries the correct one', async () => {
+    const reg = await request(ctx.server)
+      .post('/api/auth/register')
+      .send({ email: 'hint-noresend@example.bz', password, firstName: 'H', lastName: 'R', acceptedTerms: true });
+    const access = cookieValue(cookiesOf(reg), 'access_token')!;
+
+    const me = await request(ctx.server)
+      .get('/api/me')
+      .set('Cookie', [`access_token=${access}`, 'bml_hint=1']);
+    expect(me.status).toBe(200);
+    expect(cookiesOf(me).some((c) => c.startsWith('bml_hint='))).toBe(false);
+  });
+
+  it('is never issued to an anonymous (unauthenticated) request', async () => {
+    const res = await request(ctx.server).get('/api/me');
+    expect(res.status).toBe(401);
+    expect(cookiesOf(res).some((c) => c.startsWith('bml_hint='))).toBe(false);
+  });
+});
+
 describe('password reset', () => {
   it('resets the password; old password fails, new password works', async () => {
     const email = 'reset@example.bz';

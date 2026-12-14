@@ -3,23 +3,29 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { savedApi, SAVED_CHANGED } from '../../lib/saved';
+import { hasSessionHint } from '../../lib/session-hint';
 
 /**
  * Wishlist icon with a live saved-count badge. Fetches the count on mount and
  * whenever a `saved:changed` event fires (e.g. after toggling a heart).
  * Logged-out visitors simply see the icon with no badge; the /wishlist page
  * handles the sign-in prompt.
+ *
+ * The mount fetch is gated on `hasSessionHint()` (MDF-1042) -- see
+ * `CartButton`'s own comment for why and for the rule it follows.
  */
 export function SavedNavButton({ className = '' }: { className?: string }) {
   const [count, setCount] = useState<number | null>(null);
 
   useEffect(() => {
     let active = true;
-    const load = () =>
-      savedApi
+    const load = () => {
+      if (!hasSessionHint()) return Promise.resolve(active && setCount(null));
+      return savedApi
         .count()
         .then((c) => active && setCount(c.count))
         .catch(() => active && setCount(null));
+    };
     load();
     const onChange = (e: Event) => {
       const detail = (e as CustomEvent<{ count?: number }>).detail;

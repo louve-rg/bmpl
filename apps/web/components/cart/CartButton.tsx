@@ -3,23 +3,32 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { cartApi, CART_CHANGED } from '../../lib/cart';
+import { hasSessionHint } from '../../lib/session-hint';
 
 /**
  * Cart icon with a live item-count badge. Fetches the count on mount and
  * whenever a `cart:changed` event fires (e.g. after Add to Cart). Logged-out
  * visitors simply see the icon with no badge; the /cart page handles the
  * sign-in redirect.
+ *
+ * The mount fetch is gated on `hasSessionHint()` (MDF-1042): with no hint,
+ * an anonymous visitor would only ever get a guaranteed 401 here, so it is
+ * skipped entirely rather than fired and ignored. `lib/cart.ts`'s `cartApi`
+ * itself stays ungated -- /cart and /checkout call it directly for a visitor
+ * who has real intent to see their cart, and must never be skipped.
  */
 export function CartButton({ className = '' }: { className?: string }) {
   const [count, setCount] = useState<number | null>(null);
 
   useEffect(() => {
     let active = true;
-    const load = () =>
-      cartApi
+    const load = () => {
+      if (!hasSessionHint()) return Promise.resolve(active && setCount(null));
+      return cartApi
         .get()
         .then((c) => active && setCount(c.itemCount))
         .catch(() => active && setCount(null));
+    };
     load();
     const onChange = (e: Event) => {
       const detail = (e as CustomEvent<{ count?: number }>).detail;
