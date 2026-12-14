@@ -36,6 +36,28 @@ export type LegDispatchOutcome =
   | { result: 'EXHAUSTED' };
 
 /**
+ * Where a courier leg's own point of departure sits, district-wise — the one
+ * rule `districtFor` below enforces for dispatch and every leg-bearing
+ * payload (the shipping quote preview, the admin ops board, the admin
+ * shipment detail page) now reuses for display, so there is exactly one
+ * place this branching is written rather than two that can drift apart
+ * (MDF-849). A FIRST_MILE/DIRECT leg starts at a door, never a hub —
+ * `originHub` is null for it — so its district can only come from the
+ * shipment's own origin; every other kind starts at its own `originHub`,
+ * which is NOT necessarily the shipment's origin or destination district (a
+ * middle LINE_HAUL leg's hub is neither), and is never a driver's merely
+ * ELIGIBLE district either — a driver can be eligible via a configured
+ * service area that differs from their declared home district, which is the
+ * confusion MDF-849 was filed over.
+ */
+export function legOriginDistrict(
+  leg: { kind: string; originHub: { district: string } | null },
+  shipmentOriginDistrict: string | null,
+): string | null {
+  return leg.kind === 'FIRST_MILE' || leg.kind === 'DIRECT' ? shipmentOriginDistrict : (leg.originHub?.district ?? null);
+}
+
+/**
  * Offering a courier leg to a driver.
  *
  * This is NOT a second dispatch engine. Everything that decides whether a driver
@@ -872,8 +894,7 @@ export class ShipmentDispatchService {
 
   /** Where the driver has to BE to start — same rule as dispatchLeg. */
   private districtFor(leg: { kind: string; originHub: { district: string } | null; shipment: { originDistrict: string | null } }): string {
-    const district =
-      leg.kind === 'FIRST_MILE' || leg.kind === 'DIRECT' ? leg.shipment.originDistrict : leg.originHub?.district;
+    const district = legOriginDistrict(leg, leg.shipment.originDistrict);
     if (!district) throw new BadRequestException('This leg has no district to find a driver in.');
     return district;
   }
