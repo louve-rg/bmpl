@@ -125,3 +125,8 @@ export function fetchSubjectReviews(
   const query = buildReviewQuery(opts);
   return api.get<ReviewListResponse>(`/marketplace/reviews/${subjectType}/${subjectId}${query}`);
 }
+
+/** Vendor adds or edits their response to a review of their own product/store (`POST /vendor/reviews/:id/response`). */
+export function respondToReview(reviewId: string, body: string): Promise<Review> {
+  return api.post<Review>(`/vendor/reviews/${reviewId}/response`, { body });
+}

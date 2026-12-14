@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic';
 import type { Coordinates } from '@bmpl/shared';
 import { api, type ApiError } from '../../../lib/api';
 import { uploadFile } from '../../../lib/uploads';
+import { ReviewList } from '../../../components/reviews/ReviewList';
 
 /** Browser-only: Leaflet touches `window` at import time. Same picker the
  *  customer uses at checkout, so vendors and customers pin the same way. */
@@ -105,9 +106,18 @@ export default function StorePage() {
           <SettingsForm store={store} onDone={reload} onError={fail} />
           <LocationsSection store={store} onDone={reload} onError={fail} />
           <HoursSection store={store} onDone={reload} onError={fail} />
+          <ReviewsSection store={store} />
         </>
       )}
     </div>
+  );
+}
+
+function ReviewsSection({ store }: { store: Store }) {
+  return (
+    <Card title="Reviews">
+      <ReviewList subjectType="VENDOR" subjectId={store.profile!.id} canRespond />
+    </Card>
   );
 }
 
