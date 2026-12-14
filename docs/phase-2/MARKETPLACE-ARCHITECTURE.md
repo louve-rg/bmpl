@@ -137,12 +137,17 @@ currency / sufficient balance / not locked / not suspended), it moves funds
 `assertBalanced`), posts the `LedgerReference`, marks the `WalletHold` `AUTHORIZED`,
 and transitions the payment `PENDING→AUTHORIZED` — all in one transaction. Money
 moves **only** customer↔escrow; **vendor balances are never touched** and escrow
-holds the funds until a future settlement milestone. Real movement is gated by the
-wallet package's `assertMoneyMovementEnabled`, passed `true` **only** for these
-escrow operations. (Correction: `WALLET_MONEY_MOVEMENT_ENABLED` does exist, in
+holds the funds until a future settlement milestone. Real movement is gated by
+`FinancialActivationService.assertRealMoneyAllowed`, called from
+`WalletService.postTransaction` before any non-simulation (`isTest: false`)
+posting (PR #920/`219d9417`, 2026-11-28) — it refuses unless both an env key
+and a DB row say real money is on, and no code path sets the row true.
+(`WALLET_MONEY_MOVEMENT_ENABLED` does exist, in
 `packages/shared/src/wallet.ts`, hard-set to `false` — but it has zero
-consumers anywhere in `apps/`. The real gate is this per-call argument, and
-no real-money rail exists.) The
+consumers anywhere in `apps/` and was never the gate, MDF-1155. The
+earlier per-call `assertMoneyMovementEnabled(enabled)` boolean this document
+once cited as the real gate never refused — every caller passed `true` — and
+was removed in the same PR; no real-money rail exists regardless.) The
 `WalletTransaction.reference` (`payment:<id>:auth`) is unique → ledger-level
 idempotency (re-authorizing replays, never double-debits). On any validation
 failure the order is rolled back atomically (hold + reservation released, order

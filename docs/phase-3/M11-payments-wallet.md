@@ -12,9 +12,11 @@ Related: [payment API](../phase-2/API-INVENTORY.md#payments-phase-3--m11--founda
 
 ## 1. Architecture decisions
 - **Reuse the wallet package; never duplicate it.** The wallet package is pure
-  double-entry primitives (`assertBalanced`, `buildTransfer`) gated by
-  `assertMoneyMovementEnabled`. M11 links to the existing `WalletAccount` and
-  writes **zero** ledger entries — the money-movement gate stays off.
+  double-entry primitives (`assertBalanced`, `buildTransfer`). M11 links to the
+  existing `WalletAccount` and writes **zero** ledger entries, so the
+  real-money activation gate (`FinancialActivationService.assertRealMoneyAllowed`
+  inside `WalletService.postTransaction`, landed later in PR #920/`219d9417`)
+  never runs against M11 at all.
 - **Foundation, no behavior beyond creation.** Checkout creates the payment graph
   in the SAME transaction as the order/reservation (all-or-nothing). No gateway,
   no capture. `PaymentAttempt` is a schema-ready table with no rows in M11.
@@ -147,8 +149,9 @@ unit): the transition guard (allowed / illegal / terminal). Full suite: unit
 
 ## 12. Recommended M12 scope
 **Wallet capture / authorization** on a `PENDING` payment: turn the `WalletHold`
-into a real `ESCROW_HOLD` double-entry `WalletTransaction` (flipping
-`assertMoneyMovementEnabled` on for wallet payments), fill the `LedgerReference`
+into a real `ESCROW_HOLD` double-entry `WalletTransaction` (this planning note's
+`assertMoneyMovementEnabled` was a per-call boolean M12 did use, then PR #920
+replaced with the DB/env-gated `FinancialActivationService`), fill the `LedgerReference`
 (`walletTransactionId` + `POSTED`), and move the payment `PENDING→AUTHORIZED` — with
 a top-up path so a customer can fund their wallet. Still **no** vendor payouts,
 capture-to-settlement, shipping, or dispatch.

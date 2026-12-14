@@ -199,10 +199,12 @@ Node 22 or 24 LTS), pnpm 9.
   entries; there is no editable balance field as the source of truth. Real-money
   movement does not exist: no payment rail is integrated (`CREDIT_CARD` and
   `BANK_TRANSFER` are enum values with zero service references), settlement is
-  internal escrow distribution only, and there is **no global money switch in
-  code** — the wallet package's `assertMoneyMovementEnabled` is a per-call
-  seatbelt each sanctioned internal operation passes explicitly. Enabling real
-  money is a code-and-product decision, not a configuration flip. The one real
+  internal escrow distribution only, and a server-enforced activation gate
+  (`FinancialActivationService.assertRealMoneyAllowed`, inside
+  `WalletService.postTransaction`, PR #920/`219d9417`) refuses every
+  non-simulation posting unless both an env key and a DB row say real money is
+  on — no code path sets the row true. Enabling real money is a
+  code-and-product decision, not a configuration flip. The one real
   money-adjacent flag is `ENABLE_SELF_SERVICE_TEST_FUNDING` (one-time UAT
   simulation credit; off when absent).
 

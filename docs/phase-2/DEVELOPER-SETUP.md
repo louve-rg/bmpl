@@ -119,13 +119,19 @@ matrix. Reset Redis between rapid reruns if the rate-limit spec flakes
 - Money = integer minor units. New audit codes go in the emitting milestone (Prisma
   enum + `@bmpl/shared` `AUDIT_ACTIONS` mirror together).
 - Uploads reuse `StorageService` (presign → PUT → `headObject` verify → persist key).
-- **Money movement is gated in code, not by configuration.** (Correction: the
-  "global `WALLET_MONEY_MOVEMENT_ENABLED`" this document once described IS a
-  real export, `packages/shared/src/wallet.ts`, hard-set to `false` — but it
-  has zero consumers anywhere in `apps/`, so nothing reads it. It is not the
-  gate.) The gate is the wallet package's `assertMoneyMovementEnabled(enabled)`, a per-call boolean passed
-  `true` **only** by `WalletService.postTransaction`'s sanctioned internal
-  **customer↔escrow** operations (M12). Every posted transaction MUST be balanced (`assertBalanced` — debits ==
+- **Money movement is gated in code, not by configuration flip, but the gate
+  IS configuration-backed.** `WALLET_MONEY_MOVEMENT_ENABLED`
+  (`packages/shared/src/wallet.ts`, hard-set `false`) remains dead code with
+  zero consumers anywhere in `apps/` (MDF-1155) — it was never the gate. As of
+  PR #920 (`219d9417`, 2026-11-28) the real gate is
+  `FinancialActivationService.assertRealMoneyAllowed`, called by
+  `WalletService.postTransaction` before every non-simulation (`isTest:
+  false`) posting; it refuses unless both the `FINANCIAL_REAL_MONEY_ACTIVATION`
+  env key and a DB `FinancialActivation` row say real money is on (neither does
+  today, and no code path sets the row true). This replaced the earlier
+  per-call `assertMoneyMovementEnabled(enabled)` boolean, which never refused
+  — every caller passed `true` — and is no longer called anywhere. Every
+  posted transaction MUST be balanced (`assertBalanced` — debits ==
   credits, net 0) and carry a **unique `reference`** (ledger-level idempotency).
   Balances are DERIVED from ledger entries; `cachedBalanceMinor` is a maintained
   cache. M11 holds/ledger-refs are metadata (no `WalletLedgerEntry`). Payment state

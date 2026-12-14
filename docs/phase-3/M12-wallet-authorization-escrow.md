@@ -10,15 +10,23 @@ Related: [wallet/authorize API](../phase-2/API-INVENTORY.md#wallet-authorization
 [schema](../phase-2/DATABASE-SCHEMA.md) · [architecture](../phase-2/MARKETPLACE-ARCHITECTURE.md) · [OpenAPI](../openapi/marketplace.yaml).
 
 ## 1. Architecture decisions
-- **Reuse the wallet package.** Balancing (`assertBalanced`) and the money gate
-  (`assertMoneyMovementEnabled`) live in `@bmpl/wallet`. `WalletService`
-  (`apps/api/src/wallet`) is the only place that persists transactions.
-- **Gate is per-call, for escrow only.** (Correction: the global
-  `WALLET_MONEY_MOVEMENT_ENABLED` named in earlier drafts does exist, in
-  `packages/shared/src/wallet.ts`, hard-set to `false` — but it is dead code,
-  with zero consumers anywhere in `apps/`. It gates nothing.) `postTransaction` is invoked
-  with `enabled=true` **only** for the customer↔escrow authorization/release.
-  Nothing else can move money, and no real-money rail exists behind the ledger.
+- **Reuse the wallet package.** Balancing (`assertBalanced`) lives in
+  `@bmpl/wallet`. `WalletService` (`apps/api/src/wallet`) is the only place
+  that persists transactions.
+- **The real-money gate lives in `WalletService.postTransaction`, not in the
+  wallet package.** (Correction: the global `WALLET_MONEY_MOVEMENT_ENABLED`
+  named in earlier drafts does exist, in `packages/shared/src/wallet.ts`,
+  hard-set to `false` — but it is dead code, with zero consumers anywhere in
+  `apps/`, and always was, MDF-1155. The `@bmpl/wallet` package's own
+  `assertMoneyMovementEnabled(enabled)`, which this document used to cite as
+  "the gate", was never called with anything but a literal `true` and was
+  removed entirely by PR #920/`219d9417` (2026-11-28).) As of that PR,
+  `postTransaction` calls `FinancialActivationService.assertRealMoneyAllowed`
+  for every non-simulation (`isTest: false`) posting — including the
+  customer↔escrow authorization/release this milestone adds — and refuses
+  unless both the `FINANCIAL_REAL_MONEY_ACTIVATION` env key and a DB
+  `FinancialActivation` row say real money is on. Nothing else can move money,
+  and no real-money rail exists behind the ledger.
 - **Convert the M11 hold, don't replace it.** The soft `WalletHold` (`HELD`) becomes
   `AUTHORIZED`, linked to the escrow `WalletTransaction`; the M11 `LedgerReference`
   flips `PENDING→POSTED`.
