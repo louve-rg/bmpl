@@ -8,7 +8,6 @@ import {
   PROPERTY_TYPE_LABELS,
   LISTING_PURPOSE_LABELS,
   FURNISHING_LABELS,
-  RENTAL_PERIOD_LABELS,
   AREA_UNIT_LABELS,
   AGENT_SPECIALTY_LABELS,
   type District,
@@ -22,7 +21,7 @@ import {
   type PropertyReportReason,
   type PropertyReportStatus,
   type PropertyDocumentKind,
-  formatBZD,
+  formatPropertyPrice,
 } from '@bmpl/shared';
 import { api, type ApiError } from '../../../lib/api';
 import { relativeTime } from '../../../lib/notifications';
@@ -283,11 +282,12 @@ function num(n: number): string {
   return Math.round(n).toLocaleString();
 }
 
-function formatPrice(item: { priceMinor: number | null; purpose: ListingPurpose; rentalPeriod: RentalPeriod | null }): string | null {
+// A price is labelled in its OWN currency (BZ$ / US$), never converted — there is no
+// exchange rate in this product. formatPropertyPrice (@bmpl/shared) is the one formatter
+// web and admin both use so the two surfaces can never disagree on a listing's currency.
+function formatPrice(item: { priceMinor: number | null; purpose: ListingPurpose; rentalPeriod: RentalPeriod | null; currency: string }): string | null {
   if (item.priceMinor == null) return null;
-  const base = formatBZD(item.priceMinor);
-  if (item.purpose === 'FOR_RENT' && item.rentalPeriod) return `${base} ${RENTAL_PERIOD_LABELS[item.rentalPeriod]}`;
-  return base;
+  return formatPropertyPrice(item.priceMinor, { purpose: item.purpose, rentalPeriod: item.rentalPeriod, currency: item.currency });
 }
 
 function propertyStatusLabel(s: string): string {
@@ -771,6 +771,26 @@ function PropertyDetailPanel({ id, onModerated, canModerate }: { id: string; onM
             {detail.agency && <Badge tone="info">Agency: {detail.agency.name}</Badge>}
           </div>
         </div>
+
+        {detail.priceHistory.length > 0 && (
+          <div>
+            <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-[color:var(--bmpl-text-muted-strong)]">Price history</p>
+            {/* Each row carries its own currency (PropertyListing.currency may differ from
+                an earlier recorded price), so each is formatted with ITS OWN value, never
+                the current listing's — a re-priced USD listing must not relabel its old
+                BZD price as US$, or vice versa. */}
+            <ul className="space-y-1 text-sm">
+              {detail.priceHistory.map((h, i) => (
+                <li key={i} className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[color:var(--bmpl-text-muted-strong)]">{relativeTime(h.at)}</span>
+                  <span className="font-medium text-belize-navy">
+                    {formatPropertyPrice(h.priceMinor, { purpose: detail.purpose, rentalPeriod: detail.rentalPeriod, currency: h.currency })}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         {detail.utilities.length > 0 && (
           <div>
