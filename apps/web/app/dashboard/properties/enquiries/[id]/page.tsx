@@ -28,7 +28,7 @@ export default function EnquiryDetailPage() {
       setError(null);
     } catch (e) {
       const err = e as ApiError;
-      setError(err.status === 404 ? 'Inquiry not found.' : err.message ?? 'Failed to load.');
+      setError(err.message ?? 'Failed to load.');
     } finally {
       setLoading(false);
     }

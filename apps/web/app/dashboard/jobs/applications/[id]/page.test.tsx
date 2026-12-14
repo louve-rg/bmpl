@@ -168,3 +168,56 @@ describe('job application detail page — withdraw pop-up', () => {
     expect(container!.textContent).not.toContain('Withdraw application');
   });
 });
+
+/**
+ * MDF-1701: this page collapsed EVERY 404 into the hardcoded string
+ * 'Application not found.', discarding whatever the API actually said. Now
+ * it shows the API's own message, like every other failure already did.
+ */
+describe('job application detail page — a 404 shows the API\'s real message', () => {
+  async function mount404(message: string) {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/api/job-seeker/applications/app1')) {
+          return new Response(JSON.stringify({ statusCode: 404, message, error: 'Not Found' }), {
+            status: 404,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ message: 'not mocked: ' + url }), { status: 404 });
+      }),
+    );
+    document.body.innerHTML = '<div id="root"></div>';
+    container = document.getElementById('root') as HTMLDivElement;
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(<ApplicationDetailPage />);
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+  }
+
+  it('renders the API message verbatim, not the old hardcoded string', async () => {
+    await mount404('This application was withdrawn and is no longer visible.');
+
+    const text = container!.textContent ?? '';
+    expect(text).toContain('This application was withdrawn and is no longer visible.');
+    expect(text).not.toContain('Application not found.');
+
+    const backLink = Array.from(container!.querySelectorAll('a')).find((a) => a.textContent === '← My applications');
+    expect(backLink).toBeTruthy();
+    expect(backLink!.getAttribute('href')).toBe('/dashboard/jobs/applications');
+  });
+
+  it('a genuinely-missing application still renders sensibly, worded by the API', async () => {
+    await mount404('Application not found.');
+
+    const text = container!.textContent ?? '';
+    expect(text).toContain('Application not found.');
+    const backLink = Array.from(container!.querySelectorAll('a')).find((a) => a.textContent === '← My applications');
+    expect(backLink).toBeTruthy();
+  });
+});
