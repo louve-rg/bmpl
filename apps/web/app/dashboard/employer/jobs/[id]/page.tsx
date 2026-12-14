@@ -20,7 +20,7 @@ import { JOB_STATUS_TONE } from '../../../../../components/jobs/status';
 import { EmployerGate } from '../../../../../components/jobs/EmployerGate';
 import { EmployerJobForm } from '../../../../../components/jobs/EmployerJobForm';
 import { QuestionsManager } from '../../../../../components/jobs/QuestionsManager';
-import { Alert, Badge, Button, Card, PageHeader, Spinner } from '../../../../../components/ui';
+import { Alert, Badge, Button, ButtonLink, Card, PageHeader, Spinner } from '../../../../../components/ui';
 
 const EDITABLE: JobStatus[] = ['DRAFT', 'REJECTED', 'MORE_INFO_REQUIRED'];
 
@@ -40,7 +40,7 @@ export default function EditJobPage() {
     } catch (e) {
       const err = e as ApiError;
       if (err.status === 403) setForbidden(true);
-      else setError(err.status === 404 ? 'Job not found.' : err.message ?? 'Failed to load.');
+      else setError(err.message ?? 'Failed to load.');
     } finally {
       setLoading(false);
     }
@@ -75,7 +75,19 @@ export default function EditJobPage() {
       </div>
     );
   }
-  if (error || !job) return <Alert tone="error">{error ?? 'Failed to load.'}</Alert>;
+  if (error || !job) {
+    return (
+      <div className="mx-auto max-w-3xl space-y-4">
+        <Link href="/dashboard/employer/jobs" className="text-sm font-medium text-[color:var(--bmpl-link)] hover:underline">
+          ← Job Listings
+        </Link>
+        <Alert tone="error">{error ?? 'Failed to load.'}</Alert>
+        <ButtonLink href="/dashboard/employer" size="sm" variant="outline">
+          Company
+        </ButtonLink>
+      </div>
+    );
+  }
 
   const editable = EDITABLE.includes(job.status);
 
