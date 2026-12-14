@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { parseMoneyInputMinor } from '@bmpl/shared';
 import { Header } from '../../components/landing/Header';
 import { Footer } from '../../components/landing/Footer';
 import { serverGetSafe } from '../../lib/server-api';
@@ -49,8 +50,14 @@ export default async function ProductsPage({
   if (searchParams.categoryId) apiParams.set('categoryId', searchParams.categoryId);
   if (searchParams.sort) apiParams.set('sort', searchParams.sort);
   if (searchParams.q) apiParams.set('q', searchParams.q);
-  if (searchParams.priceMin) apiParams.set('priceMin', String(Math.round(Number(searchParams.priceMin) * 100)));
-  if (searchParams.priceMax) apiParams.set('priceMax', String(Math.round(Number(searchParams.priceMax) * 100)));
+  // An unparseable priceMin/priceMax (bad shape in the URL) is dropped rather
+  // than sent on -- the old `Number(...)` coercion could send the literal
+  // string "NaN" as a query param; this omits the filter instead of
+  // fabricating a bound the shopper never asked for.
+  const priceMinMinor = searchParams.priceMin ? parseMoneyInputMinor(searchParams.priceMin) : null;
+  if (priceMinMinor != null) apiParams.set('priceMin', String(priceMinMinor));
+  const priceMaxMinor = searchParams.priceMax ? parseMoneyInputMinor(searchParams.priceMax) : null;
+  if (priceMaxMinor != null) apiParams.set('priceMax', String(priceMaxMinor));
   if (searchParams.inStock) apiParams.set('inStock', 'true');
   apiParams.set('page', searchParams.page ?? '1');
 

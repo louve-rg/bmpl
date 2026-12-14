@@ -17,6 +17,7 @@ import {
   AREA_UNITS,
   AREA_UNIT_LABELS,
   LOCATION_VISIBILITIES,
+  parseMoneyInputMinor,
   type ListingPurpose,
   type PropertyType,
   type Furnishing,
@@ -47,7 +48,7 @@ const LocationPicker = dynamic(
   },
 );
 
-const toMinor = (v: string) => (v.trim() === '' ? 0 : Math.round(Number(v) * 100));
+const toMinor = (v: string) => parseMoneyInputMinor(v) ?? 0;
 const toDollars = (m: number | null | undefined) => (m == null ? '' : (m / 100).toString());
 const numOrNull = (v: string): number | null => (v.trim() === '' ? null : Number(v));
 const strOrNull = (v: string): string | null => (v.trim() === '' ? null : v.trim());
