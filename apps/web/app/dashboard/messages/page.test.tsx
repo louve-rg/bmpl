@@ -456,3 +456,201 @@ describe('MSG-1 follow-up: sending your own message always scrolls to it, even i
     expect(el.scrollTop).toBe(560);
   });
 });
+
+/**
+ * MDF-1667 (web half): the API has served conversation history past the
+ * 500-message cap since #1139 (an opaque `nextCursor` on GET
+ * /conversations/:id, tie-safe on createdAt+id -- see MDF-1653 / PR #1139),
+ * but this page only ever requested one page. This wires "Load older
+ * messages" through that same contract, following the pattern PR #1144
+ * already proved on mobile (apps/mobile/app/messages/[id].tsx): the cursor
+ * is round-tripped byte-for-byte, a refusal is shown rather than read as
+ * end-of-history, and older pages prepend above the current window with no
+ * message dropped or repeated at the boundary.
+ */
+describe('MDF-1667: web conversation paging', () => {
+  function plainMessage(overrides: Record<string, unknown> = {}) {
+    return {
+      id: 'm1',
+      type: 'TEXT',
+      body: 'hello',
+      deleted: false,
+      senderId: 'other-user',
+      senderName: 'Jo',
+      senderInitials: 'J',
+      senderAvatarUrl: null,
+      isMine: false,
+      attachments: [],
+      createdAt: '2026-01-01T00:00:00Z',
+      editedAt: null,
+      ...overrides,
+    };
+  }
+
+  function findLoadOlderButton(c: HTMLElement) {
+    return Array.from(c.querySelectorAll('button')).find((b) => b.textContent?.includes('Load older messages'));
+  }
+
+  it('shows "Load older messages" only when nextCursor is present, and hides it once the server reports no more', async () => {
+    listConversations.mockResolvedValue([conversationSummary({ unreadCount: 0 })]);
+    markRead.mockResolvedValue(undefined);
+    getConversation.mockResolvedValueOnce(
+      conversationDetail({ messages: [plainMessage({ id: 'm-newest', body: 'newest' })], nextCursor: 'CUR1' }),
+    );
+
+    const c = await mount();
+    expect(findLoadOlderButton(c)).not.toBeUndefined();
+
+    // The older page itself carries no nextCursor -- history is exhausted.
+    getConversation.mockResolvedValueOnce(conversationDetail({ messages: [plainMessage({ id: 'm-oldest', body: 'oldest' })] }));
+
+    await act(async () => {
+      findLoadOlderButton(c)!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // The cursor is handed back exactly as received -- never decoded or rebuilt.
+    expect(getConversation).toHaveBeenCalledWith('conv1', 'CUR1');
+    expect(c.textContent).toContain('oldest');
+    expect(c.textContent).toContain('newest');
+    expect(findLoadOlderButton(c)).toBeUndefined();
+  });
+
+  it('prepends the older page above the current one -- nothing dropped, order preserved across the boundary', async () => {
+    listConversations.mockResolvedValue([conversationSummary({ unreadCount: 0 })]);
+    markRead.mockResolvedValue(undefined);
+    getConversation.mockResolvedValueOnce(
+      conversationDetail({
+        messages: [plainMessage({ id: 'm3', body: 'third message' }), plainMessage({ id: 'm4', body: 'fourth message' })],
+        nextCursor: 'CUR1',
+      }),
+    );
+
+    const c = await mount();
+    getConversation.mockResolvedValueOnce(
+      conversationDetail({
+        messages: [plainMessage({ id: 'm1', body: 'first message' }), plainMessage({ id: 'm2', body: 'second message' })],
+        nextCursor: 'CUR2',
+      }),
+    );
+
+    await act(async () => {
+      findLoadOlderButton(c)!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const text = c.textContent ?? '';
+    // All four messages present, none dropped...
+    for (const body of ['first message', 'second message', 'third message', 'fourth message']) {
+      expect(text).toContain(body);
+    }
+    // ...and in oldest-to-newest order (the older page prepends above, it
+    // never appends below the window that was already on screen).
+    expect(text.indexOf('first message')).toBeLessThan(text.indexOf('second message'));
+    expect(text.indexOf('second message')).toBeLessThan(text.indexOf('third message'));
+    expect(text.indexOf('third message')).toBeLessThan(text.indexOf('fourth message'));
+    // A second older page remains available (CUR2), proving this isn't a
+    // one-shot -- the control is still there to page further back.
+    expect(findLoadOlderButton(c)).not.toBeUndefined();
+  });
+
+  it('dedupes a message id that comes back in both the live window and a freshly loaded older page', async () => {
+    listConversations.mockResolvedValue([conversationSummary({ unreadCount: 0 })]);
+    markRead.mockResolvedValue(undefined);
+    getConversation.mockResolvedValueOnce(
+      conversationDetail({
+        messages: [plainMessage({ id: 'm2', body: 'shared boundary message' }), plainMessage({ id: 'm3', body: 'third message' })],
+        nextCursor: 'CUR1',
+      }),
+    );
+
+    const c = await mount();
+    // The older page's own window happens to repeat the boundary message
+    // (e.g. the live top window shifted between the original fetch and this
+    // one) -- the client must not render it twice.
+    getConversation.mockResolvedValueOnce(
+      conversationDetail({
+        messages: [plainMessage({ id: 'm1', body: 'first message' }), plainMessage({ id: 'm2', body: 'shared boundary message' })],
+      }),
+    );
+
+    await act(async () => {
+      findLoadOlderButton(c)!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const occurrences = (c.textContent ?? '').match(/shared boundary message/g) ?? [];
+    expect(occurrences).toHaveLength(1);
+    expect(c.textContent).toContain('first message');
+    expect(c.textContent).toContain('third message');
+  });
+
+  it('shows a refusal rather than end-of-history, and keeps the cursor so the same page can be retried', async () => {
+    listConversations.mockResolvedValue([conversationSummary({ unreadCount: 0 })]);
+    markRead.mockResolvedValue(undefined);
+    getConversation.mockResolvedValueOnce(
+      conversationDetail({ messages: [plainMessage({ id: 'm-newest', body: 'newest' })], nextCursor: 'CUR1' }),
+    );
+
+    const c = await mount();
+    getConversation.mockRejectedValueOnce({ status: 400, message: 'Invalid cursor.' });
+
+    await act(async () => {
+      findLoadOlderButton(c)!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Refused, not silently rendered as "no more history": the button is
+    // still there (same cursor) and the failure is visible.
+    expect(c.textContent).toContain('Invalid cursor.');
+    expect(findLoadOlderButton(c)).not.toBeUndefined();
+
+    getConversation.mockResolvedValueOnce(conversationDetail({ messages: [plainMessage({ id: 'm-oldest', body: 'oldest' })] }));
+    await act(async () => {
+      findLoadOlderButton(c)!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(getConversation).toHaveBeenLastCalledWith('conv1', 'CUR1');
+    expect(c.textContent).toContain('oldest');
+  });
+
+  it('preserves the viewer\'s scroll position when an older page is prepended (no jump)', async () => {
+    listConversations.mockResolvedValue([conversationSummary({ unreadCount: 0 })]);
+    markRead.mockResolvedValue(undefined);
+    getConversation.mockResolvedValueOnce(
+      conversationDetail({ messages: [plainMessage({ id: 'm-newest', body: 'newest' })], nextCursor: 'CUR1' }),
+    );
+
+    const c = await mount();
+    const el = c.querySelector('[class*="bg-slate-50/50"]') as HTMLElement;
+    Object.defineProperty(el, 'scrollHeight', { value: 300, configurable: true });
+    el.scrollTop = 120;
+
+    getConversation.mockResolvedValueOnce(conversationDetail({ messages: [plainMessage({ id: 'm-oldest', body: 'oldest' })] }));
+
+    await act(async () => {
+      // Dispatching runs loadOlder's synchronous prefix immediately -- it
+      // reads scrollHeight/scrollTop (300/120) into pendingOlderAdjustRef
+      // BEFORE yielding at `await messagingApi.get(...)`.
+      findLoadOlderButton(c)!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      // Still in the same synchronous tick: bump scrollHeight to what a real
+      // browser would report once the new bubbles exist in the DOM, so the
+      // layout effect (which runs later, after the fetch resolves and
+      // commits) reads the grown value rather than the pre-fetch one.
+      Object.defineProperty(el, 'scrollHeight', { value: 420, configurable: true });
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // scrollTop shifted by exactly the height the new content added (420-300=120),
+    // so the message the viewer was reading stays in the same visual spot.
+    expect(el.scrollTop).toBe(240);
+  });
+});

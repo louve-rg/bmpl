@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api, type ApiError } from '../../../lib/api';
 import { relativeTime } from '../../../lib/notifications';
 import { StatusBadge } from '../../../components/StatusBadge';
@@ -67,6 +67,17 @@ interface SupportDetail {
   canSend: boolean;
   participants: SupportParticipant[];
   messages: SupportMessage[];
+  /**
+   * Present only when older messages remain. OPAQUE: hand it back as
+   * `?cursor=` exactly as received -- never decode, inspect or construct
+   * one. Its presence is the only signal that more history exists.
+   */
+  nextCursor?: string;
+}
+
+function uniqueById(list: SupportMessage[]): SupportMessage[] {
+  const seen = new Set<string>();
+  return list.filter((m) => (seen.has(m.id) ? false : (seen.add(m.id), true)));
 }
 
 type StatusFilter = 'ALL' | 'OPEN' | 'CLOSED';
@@ -247,8 +258,58 @@ function ConversationDetail({ id, onChanged }: { id: string; onChanged: () => vo
 
   const threadRef = useRef<HTMLDivElement | null>(null);
 
+  // Older history, fetched a page at a time and kept separate from `detail`
+  // so it is never disturbed by a reply/note/close action replacing `detail`.
+  // olderCursor: undefined = no older page fetched yet (use detail.nextCursor),
+  // null = the server has no more.
+  const [older, setOlder] = useState<SupportMessage[]>([]);
+  const [olderCursor, setOlderCursor] = useState<string | null | undefined>(undefined);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [olderError, setOlderError] = useState<string | null>(null);
+  // Set just before an older page is requested, consumed by the layout
+  // effect below once the new messages are in the DOM -- keeps the message
+  // staff was reading in the same visual spot instead of the transcript
+  // jumping as content is added above it.
+  const pendingOlderAdjustRef = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
+
+  const cursor = olderCursor === undefined ? detail?.nextCursor : (olderCursor ?? undefined);
+  const messages = detail ? uniqueById([...older, ...detail.messages]) : [];
+
+  useLayoutEffect(() => {
+    const pending = pendingOlderAdjustRef.current;
+    const el = threadRef.current;
+    if (pending && el) {
+      el.scrollTop = pending.scrollTop + (el.scrollHeight - pending.scrollHeight);
+      pendingOlderAdjustRef.current = null;
+    }
+  }, [older]);
+
+  async function loadOlder() {
+    if (!detail || !cursor || loadingOlder) return;
+    const el = threadRef.current;
+    pendingOlderAdjustRef.current = el ? { scrollHeight: el.scrollHeight, scrollTop: el.scrollTop } : null;
+    setLoadingOlder(true);
+    setOlderError(null);
+    try {
+      const page = await api.get<SupportDetail>(`/admin/support/${id}?cursor=${encodeURIComponent(cursor)}`);
+      setOlder((prev) => [...page.messages, ...prev]);
+      setOlderCursor(page.nextCursor ?? null);
+    } catch (err) {
+      // A refusal (e.g. a malformed cursor, 400) is shown, never read as "no
+      // more history": olderCursor is untouched, so the button stays and can
+      // retry the exact same cursor.
+      pendingOlderAdjustRef.current = null;
+      setOlderError(apiStatus(err) === 403 ? 'You do not have permission to view this conversation.' : 'Could not load older messages.');
+    } finally {
+      setLoadingOlder(false);
+    }
+  }
+
   const load = useCallback(async () => {
     setState('loading');
+    setOlder([]);
+    setOlderCursor(undefined);
+    setOlderError(null);
     try {
       const d = await api.get<SupportDetail>(`/admin/support/${id}`);
       setDetail(d);
@@ -410,10 +471,22 @@ function ConversationDetail({ id, onChanged }: { id: string; onChanged: () => vo
 
       {/* Thread */}
       <div ref={threadRef} className="flex-1 space-y-4 overflow-y-auto p-4">
-        {detail.messages.length === 0 ? (
+        {cursor && (
+          <div className="flex flex-col items-center gap-2 pb-2">
+            {olderError && (
+              <Alert tone="error" className="w-full">
+                {olderError}
+              </Alert>
+            )}
+            <Button type="button" size="sm" variant="outline" onClick={() => void loadOlder()} disabled={loadingOlder}>
+              {loadingOlder ? 'Loading…' : 'Load older messages'}
+            </Button>
+          </div>
+        )}
+        {messages.length === 0 ? (
           <p className="py-8 text-center text-sm text-[color:var(--bmpl-text-muted-strong)]">No messages yet.</p>
         ) : (
-          detail.messages.map((m) => <MessageRow key={m.id} message={m} />)
+          messages.map((m) => <MessageRow key={m.id} message={m} />)
         )}
       </div>
 
