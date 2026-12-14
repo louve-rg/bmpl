@@ -20,7 +20,7 @@ import {
   type LocationInput,
 } from '@bmpl/shared';
 import type { ConfirmDeliveryInput, ConfirmPickupInput, DeclineJobInput, PodConfirmInput, ReorderDriverQueueInput, ReportDeliveryExceptionInput } from '@bmpl/validation';
-import type { Prisma } from '@bmpl/database';
+import { Prisma } from '@bmpl/database';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
 import { UploadIngestService } from '../storage/upload-ingest.service';
@@ -562,45 +562,61 @@ export class DriverJobService {
     const pickupPin = this.core.genPin();
     const deliveryPin = this.core.genPin();
 
-    const won = await this.prisma.$transaction(async (tx) => {
-      // Re-asserts the status this call actually read (either legal `from`
-      // CLAIM allows — PENDING_ASSIGNMENT or DRIVER_DECLINED), not a
-      // hardcoded literal, same shape as DispatchService.assignInternal's
-      // fromStatus.
-      const claimed = await tx.orderDelivery.updateMany({
-        where: { id: deliveryId, status: d.status, dispatchExhaustedAt: { not: null }, assignedDriverProfileId: null },
-        data: {
-          status: 'ASSIGNED',
-          assignedDriverProfileId: profileId,
-          assignedVehicleId: vehicle.id,
-          assignedByUserId: null, // a claim, not an admin act — same convention as systemAssign
-          assignedAt: new Date(),
-          acceptedAt: null,
-          declinedAt: null,
-          declineReason: null,
-          pickupPin,
-          pickupPinAttempts: 0,
-          pickupVerificationStatus: 'PENDING',
-          deliveryPin,
-          deliveryPinAttempts: 0,
-          deliveryVerificationStatus: 'PENDING',
-          offerExpiresAt: null,
-        },
-      });
-      if (claimed.count === 0) return false;
+    let won: boolean;
+    try {
+      won = await this.prisma.$transaction(async (tx) => {
+        // Re-asserts the status this call actually read (either legal `from`
+        // CLAIM allows — PENDING_ASSIGNMENT or DRIVER_DECLINED), not a
+        // hardcoded literal, same shape as DispatchService.assignInternal's
+        // fromStatus.
+        const claimed = await tx.orderDelivery.updateMany({
+          where: { id: deliveryId, status: d.status, dispatchExhaustedAt: { not: null }, assignedDriverProfileId: null },
+          data: {
+            status: 'ASSIGNED',
+            assignedDriverProfileId: profileId,
+            assignedVehicleId: vehicle.id,
+            assignedByUserId: null, // a claim, not an admin act — same convention as systemAssign
+            assignedAt: new Date(),
+            acceptedAt: null,
+            declinedAt: null,
+            declineReason: null,
+            pickupPin,
+            pickupPinAttempts: 0,
+            pickupVerificationStatus: 'PENDING',
+            deliveryPin,
+            deliveryPinAttempts: 0,
+            deliveryVerificationStatus: 'PENDING',
+            offerExpiresAt: null,
+          },
+        });
+        if (claimed.count === 0) return false;
 
-      await tx.deliveryAssignment.create({
-        data: { orderDeliveryId: deliveryId, driverProfileId: profileId, vehicleId: vehicle.id, assignedByUserId: null, status: 'ACTIVE' },
+        await tx.deliveryAssignment.create({
+          data: { orderDeliveryId: deliveryId, driverProfileId: profileId, vehicleId: vehicle.id, assignedByUserId: null, status: 'ACTIVE' },
+        });
+        await this.core.appendTimeline(tx, deliveryId, { fromStatus: 'PENDING_ASSIGNMENT', toStatus: 'ASSIGNED', event: 'CLAIM', actorRole: 'DRIVER', actorUserId: actor.userId });
+        await this.core.auditTransition('CLAIM', actor.userId, deliveryId, { method: 'claim' }, tx);
+        await this.core.notify(
+          [d.vendorOrder.order.userId, d.vendorOrder.vendorProfile.userId],
+          { event: 'DELIVERY_DRIVER_ASSIGNED', title: 'Driver assigned', body: `A driver claimed the delivery for order ${d.vendorOrder.order.orderNumber}.`, data: { deliveryId } },
+          tx,
+        );
+        return true;
       });
-      await this.core.appendTimeline(tx, deliveryId, { fromStatus: 'PENDING_ASSIGNMENT', toStatus: 'ASSIGNED', event: 'CLAIM', actorRole: 'DRIVER', actorUserId: actor.userId });
-      await this.core.auditTransition('CLAIM', actor.userId, deliveryId, { method: 'claim' }, tx);
-      await this.core.notify(
-        [d.vendorOrder.order.userId, d.vendorOrder.vendorProfile.userId],
-        { event: 'DELIVERY_DRIVER_ASSIGNED', title: 'Driver assigned', body: `A driver claimed the delivery for order ${d.vendorOrder.order.orderNumber}.`, data: { deliveryId } },
-        tx,
-      );
-      return true;
-    });
+    } catch (e) {
+      // MDF-391: a lost race here can blow the transaction's own timeout
+      // (P2028) rather than resolve to claimed.count === 0 — e.g. another
+      // writer's conflicting update holds the row long enough for THIS
+      // transaction to time out waiting on it, instead of simply losing the
+      // conditional update cleanly. Uncaught, that reached the client as a
+      // raw 500. It is still a lost race, the same outcome `won === false`
+      // already reports as 409 below — so collapse it into the same
+      // response rather than leaking Prisma's own error shape.
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2028') {
+        throw new ConflictException('This delivery was just claimed or reassigned — reload and try again.');
+      }
+      throw e;
+    }
 
     if (!won) {
       throw new ConflictException('This delivery was just claimed or reassigned — reload and try again.');
