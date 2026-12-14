@@ -611,6 +611,84 @@ describe('the four service types', () => {
   });
 });
 
+/**
+ * MDF-849: the admin assign-driver modal showed a driver's own declared home
+ * district as if it were the LEG's — the two can legitimately disagree,
+ * because a driver can be eligible via a configured service area that
+ * differs from their home district. No payload reaching apps/admin carried
+ * the leg's own district at all, so this proves the three leg-bearing
+ * payloads that now do (the quote preview, the admin ops board and the
+ * admin shipment detail page) read the SAME rule
+ * ShipmentDispatchService.districtFor already uses for dispatch —
+ * `legOriginDistrict` — for both leg-kind branches, not a reimplementation
+ * that could silently drift from it.
+ */
+describe("a leg's own district (MDF-849)", () => {
+  it("a FIRST_MILE leg's district is the shipment's own origin — it has no hub of its own to read one from", async () => {
+    // doorToDoor(): Placencia (STANN_CREEK) -> San Pedro (BELIZE). The
+    // FIRST_MILE leg runs door-to-hub, so its own originHub is null in the
+    // database — the only possible source for its district is the
+    // shipment's own originDistrict, never a hub's.
+    const s = await book(doorToDoor());
+    const firstMile = s.legs.find((l: { kind: string }) => l.kind === 'FIRST_MILE');
+    expect(firstMile.originHub).toBeNull();
+
+    const quote = await post(customer, 'shipping/quote', doorToDoor());
+    expect(quote.body.legs[0].kind).toBe('FIRST_MILE');
+    expect(quote.body.legs[0].district).toBe('STANN_CREEK');
+
+    const staffView = await get(admin, `admin/logistics/shipments/${s.reference}`);
+    const staffFirstMile = staffView.body.legs.find((l: { kind: string }) => l.kind === 'FIRST_MILE');
+    expect(staffFirstMile.district).toBe('STANN_CREEK');
+
+    const opsRows = await get(admin, 'admin/logistics/shipments');
+    const opsShipment = opsRows.body.rows.find((r: { id: string }) => r.id === s.id);
+    const opsFirstMile = opsShipment.legs.find((l: { kind: string }) => l.kind === 'FIRST_MILE');
+    expect(opsFirstMile.district).toBe('STANN_CREEK');
+
+    // Staff-only, same line this serializer already draws for every other
+    // operational leg field — a customer's own tracking view never gets it.
+    const customerView = await get(customer, `shipping/${s.reference}`);
+    const customerFirstMile = customerView.body.legs.find((l: { kind: string }) => l.kind === 'FIRST_MILE');
+    expect(customerFirstMile.district).toBeNull();
+  });
+
+  it("a middle LINE_HAUL leg's district is its OWN origin hub — not the shipment's origin or destination, which both differ from it here", async () => {
+    // MUN -> PGA is a new edge for this test: with it, a Placencia
+    // (STANN_CREEK) -> Punta Gorda (TOLEDO) journey has to pass through MUN
+    // (BELIZE) — a third, distinct district that is neither endpoint, so a
+    // leg-district rule that secretly read the SHIPMENT's origin or
+    // destination instead of the LEG's own hub cannot pass this by accident.
+    await post(admin, 'admin/logistics/routes', {
+      originHubId: hub.MUN, destinationHubId: hub.PGA, mode: 'AIR', durationMinutes: 60, priceMinor: 9000, carrierName: 'Tropic Air',
+    }).expect(201);
+
+    const journey = {
+      service: 'DOOR_TO_DOOR',
+      origin: { district: 'STANN_CREEK', city: 'Placencia', address: '1 Sidewalk', name: 'Sender', phone: '501-2223333' },
+      destination: { district: 'TOLEDO', city: 'Punta Gorda', address: '9 Front Street', name: 'Recipient', phone: '501-7227722' },
+      preferredMode: 'AIR',
+      description: 'One box',
+    };
+    const s = await book(journey);
+    expect(s.legs.map((l: { kind: string }) => l.kind)).toEqual(['FIRST_MILE', 'LINE_HAUL', 'LINE_HAUL', 'LAST_MILE']);
+    const midLeg = legIds(s)('LINE_HAUL_3');
+
+    const staffView = await get(admin, `admin/logistics/shipments/${s.reference}`);
+    const staffMid = staffView.body.legs.find((l: { id: string }) => l.id === midLeg);
+    expect(staffMid.district).toBe('BELIZE');
+
+    const opsRows = await get(admin, 'admin/logistics/shipments');
+    const opsShipment = opsRows.body.rows.find((r: { id: string }) => r.id === s.id);
+    const opsMid = opsShipment.legs.find((l: { id: string }) => l.id === midLeg);
+    expect(opsMid.district).toBe('BELIZE');
+
+    const quote = await post(customer, 'shipping/quote', journey);
+    expect(quote.body.legs[2].kind).toBe('LINE_HAUL');
+    expect(quote.body.legs[2].district).toBe('BELIZE');
+  });
+});
+
 describe('the service-type field', () => {
   // The booking form used to hard-code its mode options, so it could offer a
   // customer a mode the network cannot actually fly or drive.

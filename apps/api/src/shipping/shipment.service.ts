@@ -65,7 +65,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { LogisticsNetworkService, type HubHoursStatusOut } from './logistics-network.service';
 import { PaymentsService } from '../payments/payments.service';
 import { SettlementService } from '../settlement/settlement.service';
-import { ShipmentDispatchService } from './shipment-dispatch.service';
+import { ShipmentDispatchService, legOriginDistrict } from './shipment-dispatch.service';
 import { assertOperableProvider } from './provider-eligibility';
 import { DriverService } from '../driver/driver.service';
 import { StorageService } from '../storage/storage.service';
@@ -196,7 +196,10 @@ const SHIPMENT_INCLUDE = {
   legs: {
     orderBy: { sequence: 'asc' },
     include: {
-      originHub: { select: { id: true, code: true, name: true, city: true, instructions: true, latitude: true, longitude: true } },
+      // `district` on originHub only (not destinationHub): the one input
+      // `legOriginDistrict` reads for every leg kind except FIRST_MILE/DIRECT,
+      // which fall back to the shipment's own originDistrict instead (MDF-849).
+      originHub: { select: { id: true, code: true, name: true, city: true, district: true, instructions: true, latitude: true, longitude: true } },
       destinationHub: { select: { id: true, code: true, name: true, city: true, instructions: true, latitude: true, longitude: true } },
       route: { select: { id: true, carrierName: true, carrierPhone: true, scheduleNote: true } },
       // Who is actually going to show up (BMPL-180). The same DriverVehicle link
@@ -501,6 +504,10 @@ export class ShipmentService {
     }
 
     const unpriced = fees.unpricedHubs;
+    // MDF-849: a FIRST_MILE/DIRECT leg starts at the door given above, never
+    // at a hub — `legOriginDistrict`'s own doc explains why that leg kind
+    // reads this instead of a hub's district.
+    const originDoorDistrict = origin.kind === 'DOOR' ? origin.district : null;
     return {
       available: true,
       service: input.service,
@@ -523,6 +530,10 @@ export class ShipmentService {
         durationMinutes: l.durationMinutes,
         originHub: l.originHubId ? this.hubBrief(hubById.get(l.originHubId)) : null,
         destinationHub: l.destinationHubId ? this.hubBrief(hubById.get(l.destinationHubId)) : null,
+        // MDF-849: the LEG's own district, reused from the single rule
+        // ShipmentDispatchService.districtFor enforces for dispatch — never
+        // reimplemented here, so a preview and a real assignment can't drift.
+        district: legOriginDistrict({ kind: l.kind, originHub: l.originHubId ? (hubById.get(l.originHubId) ?? null) : null }, originDoorDistrict),
       })),
     };
   }
@@ -1743,7 +1754,9 @@ export class ShipmentService {
               assignedAt: true,
               offerExpiresAt: true,
               acceptedAt: true,
-              originHub: { select: { code: true, name: true } },
+              // MDF-849: district on originHub only — see the matching
+              // comment on SHIPMENT_INCLUDE's own originHub select above.
+              originHub: { select: { code: true, name: true, district: true } },
               destinationHub: { select: { code: true, name: true } },
               assignedDriver: { select: { displayName: true } },
               carrierName: true,
@@ -1806,6 +1819,12 @@ export class ShipmentService {
           courierStatus: l.courierStatus,
           from: l.originHub?.name ?? 'Door',
           to: l.destinationHub?.name ?? 'Door',
+          // MDF-849: the LEG's own district — reused from
+          // ShipmentDispatchService.districtFor's rule via legOriginDistrict,
+          // never a candidate driver's own declared home district. This is
+          // the assignment's context, for the "Assign driver"/"Reassign"
+          // trigger right below on this same board.
+          district: legOriginDistrict(l, s.originDistrict),
           operator: l.assignedDriver?.displayName ?? l.carrierName ?? null,
           operatedByProviderId: l.operatedByProviderId,
           // CLOSE-22: read-time against status, same reasoning as the
@@ -5664,6 +5683,13 @@ export class ShipmentService {
         isCurrent: current?.id === l.id,
         originHub: l.originHub ? { ...l.originHub, hours: hubHours.get(l.originHub.id) ?? null } : null,
         destinationHub: l.destinationHub ? { ...l.destinationHub, hours: hubHours.get(l.destinationHub.id) ?? null } : null,
+        // MDF-849: the LEG's own district — the same value a driver has to be
+        // IN to take it (ShipmentDispatchService.districtFor's rule, reused
+        // via legOriginDistrict so the two can never drift), never a
+        // candidate driver's own declared home district. Staff-only: this
+        // exists as the admin assign-driver modal's assignment context, and
+        // a customer has no screen that assigns a driver to be in need of it.
+        district: opts.audience === 'STAFF' ? legOriginDistrict(l, s.originDistrict) : null,
         carrier: l.carrierName ?? l.route?.carrierName ?? null,
         carrierBookingRef: opts.audience === 'STAFF' ? l.carrierBookingRef : null,
         // Ops must be able to see whether a courier leg already has a driver
