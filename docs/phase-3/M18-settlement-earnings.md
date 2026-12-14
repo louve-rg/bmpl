@@ -8,8 +8,10 @@ accounts on the double-entry ledger.
 ## 1. Architecture
 - **One money path.** All ledger transactions go through the existing
   `WalletService.postTransaction` (the sole poster), which enforces
-  `assertBalanced` (net-zero) and the per-call money-movement gate. Settlement
-  controllers never write ledger entries directly.
+  `assertBalanced` (net-zero) and, for any non-simulation posting,
+  `FinancialActivationService.assertRealMoneyAllowed` (PR #920/`219d9417`,
+  2026-11-28) — refusing unless both an env key and a DB row say real money is
+  on. Settlement controllers never write ledger entries directly.
 - **Trigger.** `SettlementService.settleVendorOrder(vendorOrderId)` runs after a
   delivery reaches `DELIVERED` (best-effort call from dispatch `confirmDelivery`,
   after its transaction). It is a separate atomic transaction; a failure never

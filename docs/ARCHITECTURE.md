@@ -59,9 +59,13 @@ the same DB transaction, and notifies the applicant.
 - Balances are **derived** by summing entries. `WalletAccount.cachedBalanceMinor`
   is only a cache, recomputed transactionally; reconciliation always trusts the
   ledger.
-- Amounts are `BigInt` **minor units** (cents). Real-money movement is gated per-call
-  by `assertMoneyMovementEnabled(enabled)` — passed `true` only for the sanctioned
-  customer↔escrow (M12) and settlement (M18) operations.
+- Amounts are `BigInt` **minor units** (cents). Real-money movement is gated by
+  `FinancialActivationService.assertRealMoneyAllowed`, called from
+  `WalletService.postTransaction` before any non-simulation (`isTest: false`)
+  posting (PR #920/`219d9417`, 2026-11-28); it refuses unless both the
+  `FINANCIAL_REAL_MONEY_ACTIVATION` env key and a DB `FinancialActivation` row
+  say real money is on. Simulation postings (`isTest: true`) are not governed
+  by it.
 
 ### Settlement & earnings (M18)
 

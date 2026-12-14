@@ -311,13 +311,19 @@ wrong:
 
 - **No real-money passenger payments.** No fare is charged, no commission is
   taken, no cancellation fee is collected. §1 and §4 apply to passengers exactly
-  as they do to parcels. Note there is **no global money switch to guard**:
-  `WALLET_MONEY_MOVEMENT_ENABLED` (`packages/shared/src/wallet.ts`) exists in
-  code, hard-set to `false`, but has zero consumers anywhere in `apps/` — it
-  gates nothing today. The wallet package's `assertMoneyMovementEnabled` gate
-  is the thing actually in force: a per-call boolean each sanctioned internal
-  escrow/settlement operation passes explicitly — enabling real money is a
-  code-and-product decision (§4), never a configuration flip.
+  as they do to parcels. `WALLET_MONEY_MOVEMENT_ENABLED`
+  (`packages/shared/src/wallet.ts`) exists in code, hard-set to `false`, and
+  still has zero consumers anywhere in `apps/` — it is not the gate and never
+  was (MDF-1155). The real gate, as of PR #920 (`219d9417`, 2026-11-28), is
+  `FinancialActivationService.assertRealMoneyAllowed`, called by
+  `WalletService.postTransaction` before every non-simulation (`isTest:
+  false`) posting; it fail-closed-refuses unless both the
+  `FINANCIAL_REAL_MONEY_ACTIVATION` env key and a DB `FinancialActivation` row
+  say real money is on, and no code path sets that row true — enabling real
+  money is a code-and-product decision (§4), never a configuration flip. The
+  older per-call `assertMoneyMovementEnabled(enabled)` boolean this section
+  used to cite as "actually in force" was removed in the same PR (it never
+  refused — every caller passed `true`).
 - **No invented fare formulas, rates or commercial policy.** Pricing policy is
   unresolved and belongs to the product owner. A plausible fare in this system
   becomes a real charge to a real person — see §12.
