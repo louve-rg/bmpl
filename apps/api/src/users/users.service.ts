@@ -1249,6 +1249,16 @@ export class UsersService {
    *   the same rather than left as a gap.
    * - Employer with an applicant still awaiting a decision: the same shape
    *   again, substituting JobApplication for VendorOrder.
+   * - Shipping-carrier owner (MDF-933, owner ruling 2026-11-28): the last
+   *   ACTIVE OWNER `ShippingProviderMember` of a carrier may not delete
+   *   their account. Unlike the terminal MANAGER floor there is no
+   *   existing `assertManagerFloorHolds`-shaped guard to call into — this
+   *   IS that guard's carrier-side mirror, built on the owner's explicit
+   *   instruction rather than inferred. The escape hatch is real, not
+   *   invented: `addMember` already lets an administrator add a second
+   *   OWNER row to the same carrier (`shipping-provider.service.ts`'s
+   *   `addMember`), so "ask an administrator to add another owner" is a
+   *   path that exists today, not a feature this card would need to build.
    *
    * Two checks are of a DIFFERENT KIND and are NOT business floors:
    *
@@ -1276,15 +1286,6 @@ export class UsersService {
    *   `assertManagerFloorHolds` either — only MANAGER count matters —
    *   mirroring how `staffDeactivateMember` already treats the two
    *   differently).
-   * - A shipping-carrier owner floor. `ShippingProviderMember` has the
-   *   identical OWNER/STAFF + ACTIVE/ENDED shape `TerminalCompanyMember`
-   *   has, but — unlike the terminal case — there is no
-   *   `assertManagerFloorHolds`-equivalent anywhere for it; grepped for
-   *   one and found none. Building a floor here would be inventing the
-   *   exact business rule root CLAUDE.md §12 warns against, so this is
-   *   reported, not built. If a sole carrier owner deleting their account
-   *   should be blocked, that is a real gap — but it is a new rule to
-   *   decide, not an existing one to mirror.
    */
   private async liveResponsibilities(userId: string): Promise<string[]> {
     const reasons: string[] = [];
@@ -1319,6 +1320,36 @@ export class UsersService {
       if (otherActiveManagers === 0) {
         reasons.push(
           `You are the only active manager of "${membership.terminalCompany.businessName}". Promote another manager, or ask an administrator to end your membership, before deleting your account.`,
+        );
+      }
+    }
+
+    // MDF-933: the carrier-side mirror of the manager floor above. There is
+    // no self-serve or admin path that ends or demotes an OWNER row
+    // (`shipping-provider.service.ts`'s `addMember`/`endMember` both refuse
+    // to touch one), so unlike a terminal manager this floor can never be
+    // cleared by removing the sole owner — only by adding another one.
+    const carrierOwnerships = await this.prisma.shippingProviderMember.findMany({
+      where: { userId, status: 'ACTIVE', memberRole: 'OWNER' },
+      select: { providerProfileId: true, providerProfile: { select: { businessName: true } } },
+    });
+    for (const ownership of carrierOwnerships) {
+      // Same stale-row shape as ACCT-DELETE-STALE-MANAGER-VOTE above: a
+      // deleted owner's own membership row is left ACTIVE (deletion never
+      // touches ShippingProviderMember), so it must not count as "someone
+      // else can still act for this carrier."
+      const otherActiveOwners = await this.prisma.shippingProviderMember.count({
+        where: {
+          providerProfileId: ownership.providerProfileId,
+          status: 'ACTIVE',
+          memberRole: 'OWNER',
+          userId: { not: userId },
+          user: { status: { not: 'DEACTIVATED' } },
+        },
+      });
+      if (otherActiveOwners === 0) {
+        reasons.push(
+          `You are the only owner of carrier "${ownership.providerProfile.businessName}". Ask an administrator to add another owner before deleting your account.`,
         );
       }
     }

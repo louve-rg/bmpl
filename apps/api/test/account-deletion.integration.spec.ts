@@ -163,6 +163,69 @@ describe('account deletion — refusals', () => {
     expect(liveManagers).toBe(1);
   });
 
+  it('refuses when the caller is the sole owner of a shipping carrier, allows it once an administrator adds a second owner, and still refuses the second owner\'s own deletion afterward (MDF-933)', async () => {
+    const email = 'delete-sole-carrier-owner@example.bz';
+    const password = 'CarrierPass12345';
+    const { cookies, userId } = await registerAndLogin(email, password);
+    const other = await registerAndLogin('delete-sole-carrier-owner-other@example.bz', 'OtherPass12345');
+
+    const provider = await ctx.prisma.shippingProviderProfile.create({
+      data: { userId, businessName: 'Sole Owner Carrier Co', contactEmail: 'ops@carrier.bz' },
+    });
+    await ctx.prisma.shippingProviderMember.create({
+      data: { providerProfileId: provider.id, userId, memberRole: 'OWNER', status: 'ACTIVE' },
+    });
+
+    const refused = await request(ctx.server)
+      .delete('/api/me')
+      .set('Cookie', cookies)
+      .send({ currentPassword: password });
+    expect(refused.status).toBe(409);
+    expect(refused.body.message).toBe('Your account cannot be deleted yet.');
+    expect(refused.body.reasons.some((r: string) => r.includes('Sole Owner Carrier Co'))).toBe(true);
+
+    const user = await ctx.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    expect(user.status).toBe('ACTIVE');
+
+    // The real escape hatch (no invented one): an administrator adding a
+    // second OWNER row via the existing addMember path is what actually
+    // clears this floor — there is no self-serve or admin "end the owner's
+    // membership" door at all (shipping-provider.service.ts's endMember
+    // refuses an OWNER row outright).
+    await ctx.prisma.shippingProviderMember.create({
+      data: { providerProfileId: provider.id, userId: other.userId, memberRole: 'OWNER', status: 'ACTIVE' },
+    });
+    const allowed = await request(ctx.server)
+      .delete('/api/me')
+      .set('Cookie', cookies)
+      .send({ currentPassword: password });
+    expect(allowed.status).toBe(200);
+
+    // The first owner's own membership is left ACTIVE (deletion never
+    // touches ShippingProviderMember) — the stale-row trap this test must
+    // catch, same class as ACCT-DELETE-STALE-MANAGER-VOTE above.
+    const firstMembershipAfter = await ctx.prisma.shippingProviderMember.findFirstOrThrow({ where: { providerProfileId: provider.id, userId } });
+    expect(firstMembershipAfter.status).toBe('ACTIVE');
+
+    // The real catch: deleting owner 1 must NOT silently leave owner 2 able
+    // to delete their own account next, treating owner 1's own stale-but-
+    // ACTIVE row (now attached to a DEACTIVATED user) as "someone else can
+    // still act for this carrier."
+    const secondRefused = await request(ctx.server)
+      .delete('/api/me')
+      .set('Cookie', other.cookies)
+      .send({ currentPassword: 'OtherPass12345' });
+    expect(secondRefused.status).toBe(409);
+    expect(secondRefused.body.reasons.some((r: string) => r.includes('Sole Owner Carrier Co'))).toBe(true);
+
+    const otherUserAfter = await ctx.prisma.user.findUniqueOrThrow({ where: { id: other.userId } });
+    expect(otherUserAfter.status).toBe('ACTIVE');
+    const liveOwners = await ctx.prisma.shippingProviderMember.count({
+      where: { providerProfileId: provider.id, status: 'ACTIVE', memberRole: 'OWNER', user: { status: { not: 'DEACTIVATED' } } },
+    });
+    expect(liveOwners).toBe(1);
+  });
+
   it('refuses when the caller is a vendor with an order still awaiting fulfillment', async () => {
     const email = 'delete-open-order@example.bz';
     const password = 'VendorPass12345';
