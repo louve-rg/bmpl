@@ -212,7 +212,6 @@ export class CategoriesService {
     let candidate = root;
     let n = 1;
     // Bounded loop: at worst walks existing collisions.
-    // eslint-disable-next-line no-constant-condition
     while (true) {
       const existing = await this.prisma.category.findUnique({ where: { slug: candidate } });
       if (!existing) return candidate;

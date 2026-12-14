@@ -64,7 +64,6 @@ export class ApplicationsService {
     }
 
     // Required-question enforcement + answer snapshots.
-    const byId = new Map(job.questions.map((q) => [q.id, q]));
     const provided = new Map((dto.answers ?? []).map((a) => [a.questionId, a]));
     const answerRows: Prisma.JobApplicationAnswerCreateManyApplicationInput[] = [];
     for (const q of job.questions) {

@@ -8,7 +8,6 @@ import type {
   PassengerTripStatus,
   Prisma,
   ShipmentStatus,
-  VendorOrderStatus,
   WalletHoldStatus,
 } from '@bmpl/database';
 import type { DeleteAccountInput, UpdateProfileInput } from '@bmpl/validation';
@@ -48,9 +47,6 @@ import { publicAvatarUrl } from '../common/avatar-url';
  *  driver still holding a real customer's parcel — exactly the account this
  *  guard exists to stop from vanishing. */
 const LIVE_DRIVER_STATUSES: DeliveryStatus[] = ['DRIVER_ACCEPTED', 'PICKUP_CONFIRMED', 'IN_TRANSIT', 'ARRIVING', 'EXCEPTION'];
-/** Vendor order states still awaiting the vendor's own action — reused for
- *  both the vendor's own open orders and a CUSTOMER's in-flight orders. */
-const LIVE_VENDOR_ORDER_STATUSES: VendorOrderStatus[] = ['PENDING', 'PREPARING', 'READY_FOR_PICKUP'];
 /**
  * A vendor order that is genuinely still open. PENDING/PREPARING always are
  * (the vendor hasn't finished packing it). READY_FOR_PICKUP is NOT always

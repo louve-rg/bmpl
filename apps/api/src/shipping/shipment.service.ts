@@ -48,7 +48,6 @@ import type {
   LegDepartInput,
   LegExceptionInput,
   LegHandoffInput,
-  LegPickupInput,
   LegScheduleInput,
   RecoverStrandedLegInput,
   RerouteInput,

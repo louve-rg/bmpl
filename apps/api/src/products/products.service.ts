@@ -625,7 +625,6 @@ export class ProductsService {
     const root = slugify(title) || 'product';
     let candidate = root;
     let n = 1;
-    // eslint-disable-next-line no-constant-condition
     while (true) {
       const existing = await this.prisma.product.findUnique({ where: { slug: candidate } });
       if (!existing) return candidate;

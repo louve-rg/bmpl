@@ -127,9 +127,8 @@ jobs:
         run: pnpm format:check
         continue-on-error: true
 
-      - name: Lint (informational until ESLint is configured)
+      - name: Lint
         run: pnpm lint
-        continue-on-error: true
 
       - name: Prisma validate
         run: pnpm --filter @bmpl/database exec prisma validate

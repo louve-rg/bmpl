@@ -95,7 +95,7 @@ export class JobSeekerService {
       },
     });
     if (!p) return null;
-    return { ...p, salaryExpectMinor: p.salaryExpectMinor == null ? null : Number(p.salaryExpectMinor), resumes: await this.serializeResumes(p.resumes, userId) };
+    return { ...p, salaryExpectMinor: p.salaryExpectMinor == null ? null : Number(p.salaryExpectMinor), resumes: await this.serializeResumes(p.resumes) };
   }
 
   /**
@@ -296,7 +296,7 @@ export class JobSeekerService {
     return { url: (await this.storage.presignDownload(r.storageKey, 'private')).url };
   }
 
-  private async serializeResumes(resumes: Array<{ id: string; label: string; mimeType: string; fileSizeBytes: number; isPrimary: boolean; scanStatus: string; createdAt: Date }>, userId: string) {
+  private async serializeResumes(resumes: Array<{ id: string; label: string; mimeType: string; fileSizeBytes: number; isPrimary: boolean; scanStatus: string; createdAt: Date }>) {
     return resumes.map((r) => ({ id: r.id, label: r.label, mimeType: r.mimeType, fileSizeBytes: r.fileSizeBytes, isPrimary: r.isPrimary, scanStatus: r.scanStatus, createdAt: r.createdAt, downloadUrl: `/jobs/seeker/resumes/${r.id}/url` }));
   }
 }
