@@ -747,6 +747,16 @@ export class PassengerOperationsService {
         where: { id: b.tripId! },
         include: { route: { select: { baseFareMinor: true } }, providerProfile: { select: { userId: true } } },
       });
+      // MDF-1084: the check above this transaction reads a stale trip.status
+      // taken before the lock. A provider cancel of this same trip takes an
+      // equivalent row lock via its own UPDATE, so the two paths already
+      // serialize — but without re-checking what confirm just locked, a
+      // cancel that committed first (sweeping this booking to CANCELLED)
+      // could be silently overwritten back to CONFIRMED below. Re-assert
+      // against the fresh, locked read before any write happens.
+      if (!(BOOKABLE_TRIP_STATUSES as readonly string[]).includes(trip.status)) {
+        throw new BadRequestException('This departure is no longer taking confirmations.');
+      }
       // The gate holds at confirmation too: a fare unset since the request
       // was made means the seat cannot be sold now.
       this.fareGate(trip.route?.baseFareMinor ?? null);
