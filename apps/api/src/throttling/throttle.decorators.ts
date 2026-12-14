@@ -45,10 +45,12 @@ export const StrictThrottle = () =>
  * moment later, so it was never going to reach the handler regardless of
  * which bucket it was counted against.
  */
-// Typed to @nestjs/throttler's own ThrottlerGetTrackerFunction: its `req` is
-// `Record<string, any>`, so a parameter narrowed to express's `Request` is not
-// assignable (contravariance) — widen here and narrow once inside.
-async function authenticatedUserOrIpTracker(rawReq: Record<string, any>): Promise<string> {
+// Typed as @nestjs/throttler's own ThrottlerGetTrackerFunction rather than
+// annotating the parameter: the library hands the tracker a loosely-typed
+// request bag, so a parameter narrowed to express's Request is not assignable
+// (contravariance). Taking the type from the library infers the parameter
+// instead, and it is narrowed once, inside.
+const authenticatedUserOrIpTracker: ThrottlerGetTrackerFunction = async (rawReq) => {
   const req = rawReq as unknown as Request;
   const token = extractToken(req);
   if (token) {
@@ -61,7 +63,7 @@ async function authenticatedUserOrIpTracker(rawReq: Record<string, any>): Promis
     }
   }
   return `ip:${req.ip ?? (req.socket?.remoteAddress || 'unknown')}`;
-}
+};
 
 export const WalletTransferThrottle = () =>
   Throttle({ default: { limit: AUTH_LIMIT, ttl: TTL_MS, getTracker: authenticatedUserOrIpTracker } });
