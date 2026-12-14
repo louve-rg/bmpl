@@ -30,12 +30,14 @@ function route(eligible: unknown, excluded: unknown | Error) {
     return Promise.resolve(excluded);
   });
 }
-async function mount() {
+async function mount(legDistrict?: string | null) {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
   await act(async () => {
-    root.render(<LegAssignModal legId="leg1" mode="assign" currentOperator={null} onClose={() => {}} onDone={() => {}} />);
+    root.render(
+      <LegAssignModal legId="leg1" mode="assign" currentOperator={null} legDistrict={legDistrict} onClose={() => {}} onDone={() => {}} />,
+    );
   });
   await act(async () => {
     await Promise.resolve();
@@ -80,5 +82,24 @@ describe('LegAssignModal: why a driver is missing', () => {
     expect(container.querySelector('select')).not.toBeNull();
     expect(container.querySelector('summary')).toBeNull();
     expect(container.textContent).not.toMatch(/not listed|null|undefined/);
+  });
+});
+
+describe("LegAssignModal: the LEG's own district (MDF-849)", () => {
+  it("shows the leg's district as the assignment's own context, separately from a driver's own home district", async () => {
+    route([DRIVER], []);
+    await mount('CAYO');
+    expect(container.textContent).toContain('This leg needs a driver in CAYO');
+    // The driver's own declared district is labelled as the driver's,
+    // never presented as the leg's — even though it differs from it here
+    // (CAYO leg, BELIZE-home driver), exactly the Stanley-found case.
+    expect(container.textContent).toContain('home: BELIZE');
+  });
+
+  it('says nothing about the district when the API has not deployed the field yet, rather than showing a blank or a literal null', async () => {
+    route([DRIVER], []);
+    await mount(undefined);
+    expect(container.textContent).not.toContain('This leg needs a driver in');
+    expect(container.textContent).not.toMatch(/null|undefined/);
   });
 });

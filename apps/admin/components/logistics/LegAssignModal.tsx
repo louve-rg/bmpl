@@ -62,6 +62,7 @@ export function LegAssignModal({
   legId,
   mode,
   currentOperator,
+  legDistrict,
   onClose,
   onDone,
 }: {
@@ -69,6 +70,18 @@ export function LegAssignModal({
   mode: 'assign' | 'reassign';
   /** Who has the leg now, so a reassignment says who it is being taken from. */
   currentOperator: string | null;
+  /**
+   * MDF-849: the LEG's own district — where a driver has to be to take it
+   * (`ShipmentDispatchService.districtFor`'s rule), never a candidate
+   * driver's own declared home district. Before this, nothing in this modal
+   * said which district the assignment was actually FOR, so the only
+   * district visible was each driver's own — which a driver can be eligible
+   * in without it being their home district, and an admin reading it as
+   * the leg's own caused a real mis-assignment. Optional for the same
+   * cross-deploy reason as every other field this admin console treats
+   * this way: the API half of this fix can land first.
+   */
+  legDistrict?: string | null;
   onClose: () => void;
   onDone: () => void;
 }) {
@@ -151,6 +164,12 @@ export function LegAssignModal({
           </button>
         </div>
 
+        {legDistrict && (
+          <p className="mb-3 text-sm text-slate-600">
+            This leg needs a driver in <span className="font-medium text-slate-800">{legDistrict.replace(/_/g, ' ')}</span>.
+          </p>
+        )}
+
         {mode === 'reassign' && currentOperator && (
           <p className="mb-3 text-sm text-slate-600">
             Currently with <span className="font-medium text-slate-800">{currentOperator}</span>.
@@ -192,7 +211,12 @@ export function LegAssignModal({
                   <option key={d.driverProfileId} value={d.driverProfileId}>
                     {d.displayName || d.name}
                     {` · ${loadLabel(d.activeJobs)}`}
-                    {d.homeDistrict ? ` · ${d.homeDistrict.replace(/_/g, ' ')}` : ''}
+                    {/* MDF-849: explicitly labelled "home" — this is the DRIVER's
+                        own declared district, not necessarily the leg's own (see
+                        the leg-district line above this list); a driver can be
+                        eligible here via a configured service area that differs
+                        from it. */}
+                    {d.homeDistrict ? ` · home: ${d.homeDistrict.replace(/_/g, ' ')}` : ''}
                     {d.completedDeliveries != null ? ` · ${d.completedDeliveries} done` : ''}
                   </option>
                 ))}
