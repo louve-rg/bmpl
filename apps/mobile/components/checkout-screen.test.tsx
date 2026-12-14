@@ -45,6 +45,12 @@ vi.mock('../lib/api', () => ({
   },
 }));
 
+// Loads the screen and everything it imports while the file is collected, where no per-test
+// timeout applies. Without it the first test paid that cost (seconds on a busy machine) out of
+// its 5s, and when it timed out its still-running body rendered a second screen into the next
+// tests. The dynamic imports in mount() then only re-evaluate already-transformed modules.
+import '../app/checkout';
+
 // ApiError is re-imported after each module reset (see mount) so `instanceof` agrees with the screen's copy.
 let E: typeof import('../lib/http').ApiError;
 let attemptFingerprint: typeof import('../lib/checkout').attemptFingerprint;
