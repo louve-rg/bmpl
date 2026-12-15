@@ -103,6 +103,8 @@ export default function LegDetail() {
   const [receivedBy, setReceivedBy] = useState('');
   const [ownCode, setOwnCode] = useState<string | null>(null);
   const [ownCodeFailed, setOwnCodeFailed] = useState(false);
+  /** Bumped when the driver asks again: the code is otherwise fetched only when the job or moment changes. */
+  const [codeAsk, setCodeAsk] = useState(0);
   const [form, setForm] = useState<null | 'decline' | 'report'>(null);
   const [reason, setReason] = useState('');
   const [reported, setReported] = useState(false);
@@ -151,15 +153,17 @@ export default function LegDetail() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [job?.id, showCode]);
+  }, [job?.id, showCode, codeAsk]);
 
-  // Only terminal staff can move the leg forward from here, so look again every 10s.
+  // Only staff can move the leg on from here (a terminal handoff, or resolving an open issue), so
+  // look again every 10s.
   const waiting = job ? awaitingTerminalStaff(job) : false;
+  const watching = waiting || (job ? isExceptionBlocked(job) : false);
   useEffect(() => {
-    if (!waiting) return;
+    if (!watching) return;
     const t = setInterval(() => void load(), 10000);
     return () => clearInterval(t);
-  }, [waiting, load]);
+  }, [watching, load]);
 
   if (!me) return <Redirect href="/login" />;
 
@@ -188,6 +192,7 @@ export default function LegDetail() {
 
   async function checkStatus() {
     setBusy(true);
+    setCodeAsk((n) => n + 1);
     const ok = await load();
     if (ok) setUncertain(null);
     setBusy(false);
@@ -309,7 +314,7 @@ export default function LegDetail() {
                 {ownCode ?? (ownCodeFailed ? '—' : '····')}
               </Text>
               {ownCodeFailed ? (
-                <Banner tone="warn" actionLabel="Try again" onAction={() => void load()}>
+                <Banner tone="warn" actionLabel="Try again" onAction={() => void checkStatus()}>
                   Could not load your code. Check your connection and try again.
                 </Banner>
               ) : null}
@@ -403,6 +408,9 @@ export default function LegDetail() {
               ) : null}
             </>
           )}
+          <View style={{ marginTop: 4 }}>
+            <Button label="Refresh" variant="secondary" disabled={busy} onPress={() => void checkStatus()} />
+          </View>
         </>
       ) : null}
     </ScrollView>
