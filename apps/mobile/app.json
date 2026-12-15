@@ -12,9 +12,21 @@
     "ios": { "supportsTablet": true, "bundleIdentifier": "bz.bzemarketplace.app" },
     "android": {
       "package": "bz.bzemarketplace.app",
+      "blockedPermissions": [
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VIDEO"
+      ],
       "adaptiveIcon": { "backgroundColor": "#1e40af" }
     },
-    "plugins": ["expo-router", "expo-secure-store"],
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      ["expo-image-picker", { "cameraPermission": false, "microphonePermission": false, "photosPermission": "Choose a photo to attach to your driver records." }]
+    ],
     "extra": {
       "apiUrl": "http://localhost:4000"
     }

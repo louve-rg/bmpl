@@ -140,6 +140,9 @@ export function createApiClient(opts: ApiClientOptions) {
     patch: <T>(path: string, body?: unknown) =>
       request<T>(path, { method: 'PATCH', body: body === undefined ? undefined : JSON.stringify(body) }),
     delete: <T>(path: string) => request<T>(path, { method: 'DELETE' }),
+    /** Raw file bytes to an upload route, with the same sign-in and retry as any request. */
+    upload: <T>(path: string, body: Blob, contentType: string) =>
+      request<T>(path, { method: 'POST', body, headers: { 'Content-Type': contentType } }),
     async login(email: string, password: string): Promise<void> {
       const res = await send(
         '/auth/login',
