@@ -12,6 +12,7 @@ import request from 'supertest';
 import { bootApp, cookiesOf, resetDb, seedRoles, seedSuperAdmin, seedLimitedAdmin, type TestContext } from './helpers';
 import { ENV } from '../src/config/config.module';
 import { SettlementReconciliationScheduler } from '../src/settlement/settlement-reconciliation.scheduler';
+import { SettlementService } from '../src/settlement/settlement.service';
 
 let ctx: TestContext;
 let adminCookies: string[];
@@ -460,6 +461,49 @@ describe('rejections + exceptions', () => {
     const res = await settle(o.vendorOrderId);
     expect(res.body.settled).toBe(false);
     expect(res.body.reason).toMatch(/not authorized/i);
+  });
+
+  /**
+   * MDF-1766 (follow-up from #1250): settleVendorOrder's P2002 catch used to
+   * treat ANY existing VendorSettlement row for this vendorOrderId as a win
+   * ("another settlement already posted this reference"). That's only true
+   * when the row is POSTED. retry() happens to be safe on its own — it
+   * deletes a stale FAILED row before calling settleVendorOrder again — but
+   * retry() is not the only caller (driver-jobs/pickup finalize call this
+   * directly on delivery/pickup completion). Any OTHER caller that re-invokes
+   * settleVendorOrder while a FAILED row from an earlier attempt still exists
+   * hits the exact same unique-constraint collision on create(), with no
+   * concurrency required at all — collision is guaranteed because
+   * VendorSettlement.vendorOrderId is @unique and a second create against the
+   * same id can never succeed regardless of timing. The bug: that collision
+   * used to be reported settled:true with nothing ever posted.
+   * This fixture reproduces the state directly (same documented-workaround
+   * class as the other direct-Prisma fixtures in this file) rather than
+   * engineering true concurrency, because the failure here is deterministic,
+   * not timing-dependent — a stale FAILED row for this vendorOrderId is
+   * sufficient on its own, with no second caller actually racing.
+   * Positive control: result.settled alone could lie by coincidence, so this
+   * also checks the ledger moved nothing and the row is still FAILED, not
+   * silently flipped to looking POSTED.
+   */
+  it('MDF-1766: a create() collision against a stale FAILED row (not POSTED) is never reported as settled', async () => {
+    const o = await seedDelivered({ subtotal: 3000, deliveryFee: 100 });
+    const vo = await ctx.prisma.vendorOrder.findUniqueOrThrow({ where: { id: o.vendorOrderId } });
+    const payment = await ctx.prisma.payment.findFirstOrThrow({ where: { orderId: o.orderId } });
+    await ctx.prisma.vendorSettlement.create({
+      data: {
+        vendorProfileId: vo.vendorProfileId, vendorOrderId: o.vendorOrderId, paymentId: payment.id, currency: 'BZD',
+        merchandiseSubtotalMinor: 0n, deliveryFeeMinor: 0n, commissionMinor: 0n, driverAllocationMinor: 0n,
+        platformFeeMinor: 0n, grossMinor: 0n, netMinor: 0n, status: 'FAILED', failureReason: 'MDF-1766 fixture: stale failure from an earlier, unrelated attempt.', snapshot: {},
+      },
+    });
+
+    const before = await globalNet();
+    const result = await ctx.app.get(SettlementService).settleVendorOrder(o.vendorOrderId);
+
+    expect(result.settled).toBe(false);
+    expect(await globalNet()).toBe(before); // no ledger movement at all
+    expect((await ctx.prisma.vendorSettlement.findUniqueOrThrow({ where: { vendorOrderId: o.vendorOrderId } })).status).toBe('FAILED');
   });
 });
 
