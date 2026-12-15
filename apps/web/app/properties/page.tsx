@@ -5,7 +5,7 @@ import { serverGetSafe } from '../../lib/server-api';
 import { Alert, Breadcrumbs } from '../../components/ui';
 import { CompareBar } from '../../components/realestate/CompareBar';
 import { SaveSearchButton } from '../../components/realestate/SaveSearchButton';
-import { normalizeSearch } from '../../lib/property-search';
+import { invalidNumericFields, normalizeSearch, NUMERIC_FIELD_LABELS } from '../../lib/property-search';
 import { PropertyGrid } from '../../components/realestate/PropertyCard';
 import { SearchFilters, type PropertyFilterValues } from '../../components/realestate/SearchFilters';
 import type { PropertyList as PropertyListType } from '../../lib/realestate';
@@ -43,11 +43,14 @@ export default async function PropertiesPage({
   const picked: Record<string, string | undefined> = {};
   for (const key of FILTER_KEYS) picked[key] = searchParams[key];
   const apiParams = new URLSearchParams(normalizeSearch(picked));
-  apiParams.set('page', searchParams.page ?? '1');
+  apiParams.set('page', /^[1-9]\d{0,5}$/.test(searchParams.page ?? '') ? searchParams.page! : '1');
+  // A typed or shared link can carry a filter that is not a number; it is dropped, so say so.
+  const ignored = invalidNumericFields(picked).map((k) => NUMERIC_FIELD_LABELS[k] ?? k);
 
   const listRes = await serverGetSafe<PropertyListType>(`/properties?${apiParams.toString()}`);
 
-  const unavailable = !listRes.ok;
+  const rejected = listRes.ok ? undefined : listRes.rejected;
+  const unavailable = !listRes.ok && !rejected;
   const data = listRes.ok ? listRes.data : { total: 0, page: 1, pageSize: 20, items: [] };
   const totalPages = Math.max(1, Math.ceil(data.total / data.pageSize));
 
@@ -97,17 +100,29 @@ export default async function PropertiesPage({
             <SaveSearchButton filters={initial as Record<string, string | undefined>} />
           </div>
 
+          {ignored.length > 0 && (
+            <div className="mt-4">
+              <Alert tone="warning">
+                {`${ignored.join(', ')} ${ignored.length === 1 ? 'was ignored because it is not a number' : 'were ignored because they are not numbers'}, so these results are not filtered by ${ignored.length === 1 ? 'it' : 'them'}.`}
+              </Alert>
+            </div>
+          )}
+
           <div className="mt-6 flex items-center justify-between">
             <p className="text-sm text-slate-500">
               {unavailable
                 ? 'Listings are temporarily unavailable.'
-                : `${data.total} propert${data.total === 1 ? 'y' : 'ies'} found`}
+                : rejected
+                  ? 'No results to show.'
+                  : `${data.total} propert${data.total === 1 ? 'y' : 'ies'} found`}
             </p>
           </div>
 
           <div className="mt-4">
             {unavailable ? (
               <Alert tone="warning">Real Estate is temporarily unavailable. Please try again in a moment.</Alert>
+            ) : rejected ? (
+              <Alert tone="warning">{`That search could not be run. ${rejected} Change the filters and try again.`}</Alert>
             ) : (
               <PropertyGrid
                 properties={data.items}

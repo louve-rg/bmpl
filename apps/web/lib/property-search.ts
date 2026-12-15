@@ -3,6 +3,17 @@ import { DISTRICT_LABELS, PROPERTY_TYPE_LABELS } from '@bmpl/shared';
 import { normalizePropertySearch as normalizeSearch } from '@bmpl/shared';
 export { normalizePropertySearch as normalizeSearch, invalidPropertyNumericFields as invalidNumericFields } from '@bmpl/shared';
 
+/** What the search form calls each numeric filter, for naming one that is not a number. */
+export const NUMERIC_FIELD_LABELS: Record<string, string> = {
+  priceMin: 'Min. price',
+  priceMax: 'Max. price',
+  bedrooms: 'Min. bedrooms',
+  bathrooms: 'Min. bathrooms',
+  parking: 'Min. parking spaces',
+  minPropertySize: 'Min. floor area',
+  minLandSize: 'Min. lot size',
+};
+
 /** The filter keys a saved property search may carry (mirrors propertySearchFiltersSchema). */
 export const SAVEABLE_FILTER_KEYS = [
   'q', 'purpose', 'propertyType', 'district', 'locality', 'priceMin', 'priceMax', 'bedrooms', 'bathrooms',
