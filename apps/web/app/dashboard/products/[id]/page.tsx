@@ -7,7 +7,8 @@ import { api, type ApiError } from '../../../../lib/api';
 import { gramsToPoundsInput, mmToInchesInput } from '@bmpl/shared';
 import { ProductForm, type ProductValues } from '../ProductForm';
 import { ProductEditorManager } from '../../../../components/products/ProductEditorManager';
-import { Badge, Alert, Button, Spinner, type Tone } from '../../../../components/ui';
+import { ReviewList } from '../../../../components/reviews/ReviewList';
+import { Badge, Alert, Button, Card, Spinner, type Tone } from '../../../../components/ui';
 
 const STATUS_TONE: Record<string, Tone> = {
   DRAFT: 'neutral',
@@ -140,6 +141,10 @@ export default function EditProductPage() {
       </div>
 
       <ProductForm initial={initial} />
+
+      <Card title="Reviews" className="mt-6 p-5 sm:p-6">
+        <ReviewList subjectType="PRODUCT" subjectId={id} canRespond />
+      </Card>
     </div>
   );
 }

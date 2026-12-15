@@ -12,6 +12,7 @@ import {
   REVIEW_PAGE_SIZE,
   REVIEW_SORTS,
   fetchSubjectReviews,
+  respondToReview,
   type RatingAggregate,
   type ReportReason,
   type Review,
@@ -127,13 +128,82 @@ function ReportForm({ reviewId, onDone, onCancel }: { reviewId: string; onDone: 
   );
 }
 
+/** Inline add/edit form for the seller's response to one review. */
+function ResponseForm({
+  review,
+  onDone,
+  onCancel,
+}: {
+  review: Review;
+  onDone: (updated: Review) => void;
+  onCancel: () => void;
+}) {
+  const [body, setBody] = useState(review.response?.body ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit() {
+    if (body.trim().length === 0) {
+      setError('Write a response before submitting.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      onDone(await respondToReview(review.id, body.trim()));
+    } catch (e) {
+      setError((e as ApiError).message || 'Could not submit your response.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mt-3 rounded-bmpl-md border border-slate-200 bg-slate-50 p-3">
+      {error && (
+        <Alert tone="error" className="mb-3">
+          {error}
+        </Alert>
+      )}
+      <Field label="Your response" htmlFor={`review-response-${review.id}`}>
+        <Textarea
+          id={`review-response-${review.id}`}
+          rows={3}
+          maxLength={REVIEW_LIMITS.bodyMax}
+          value={body}
+          onChange={(e) => setBody(e.target.value)}
+          placeholder="Thank the reviewer or address their feedback…"
+        />
+      </Field>
+      <div className="mt-3 flex gap-2">
+        <Button type="button" size="sm" disabled={busy} onClick={submit}>
+          {busy ? 'Submitting…' : 'Submit response'}
+        </Button>
+        <Button type="button" size="sm" variant="outline" onClick={onCancel} disabled={busy}>
+          Cancel
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 /** A single review row. */
-function ReviewRow({ review }: { review: Review }) {
+function ReviewRow({
+  review,
+  canRespond,
+  onResponded,
+}: {
+  review: Review;
+  /** Shown only on a vendor's own, private surface for their store/product — never on a public page. */
+  canRespond?: boolean;
+  onResponded?: (updated: Review) => void;
+}) {
   const [helpfulCount, setHelpfulCount] = useState(review.helpfulCount);
   const [voted, setVoted] = useState(review.votedHelpful);
   const [voteBusy, setVoteBusy] = useState(false);
   const [authHint, setAuthHint] = useState<string | null>(null);
   const [reporting, setReporting] = useState(false);
+  const [responding, setResponding] = useState(false);
 
   async function toggleHelpful() {
     setVoteBusy(true);
@@ -192,7 +262,7 @@ function ReviewRow({ review }: { review: Review }) {
         </div>
       )}
 
-      {review.response && (
+      {review.response && !responding && (
         <div className="mt-3 rounded-bmpl-md border-l-2 border-blue-400 bg-blue-50 p-3">
           <p className="bmpl-eyebrow mb-1">Response from the seller</p>
           <p className="whitespace-pre-wrap text-sm text-slate-600">{review.response.body}</p>
@@ -227,9 +297,28 @@ function ReviewRow({ review }: { review: Review }) {
             {reporting ? 'Close' : 'Report'}
           </button>
         )}
+        {canRespond && !responding && (
+          <button
+            type="button"
+            onClick={() => setResponding(true)}
+            className="text-xs font-medium text-belize-blue hover:underline"
+          >
+            {review.response ? 'Edit response' : 'Respond'}
+          </button>
+        )}
       </div>
 
       {reporting && <ReportForm reviewId={review.id} onDone={() => setReporting(false)} onCancel={() => setReporting(false)} />}
+      {responding && (
+        <ResponseForm
+          review={review}
+          onDone={(updated) => {
+            setResponding(false);
+            onResponded?.(updated);
+          }}
+          onCancel={() => setResponding(false)}
+        />
+      )}
     </li>
   );
 }
@@ -242,11 +331,18 @@ export function ReviewList({
   subjectType,
   subjectId,
   onAggregate,
+  canRespond,
 }: {
   subjectType: ReviewSubjectType;
   subjectId: string;
   /** Optional callback so a parent can show a compact summary from the same fetch. */
   onAggregate?: (aggregate: RatingAggregate) => void;
+  /**
+   * Set only on a vendor's own, private surface for this exact store/product
+   * (e.g. the vendor's own dashboard) — never on a page the public can reach,
+   * since this list has no per-review ownership info of its own to gate on.
+   */
+  canRespond?: boolean;
 }) {
   const [sort, setSort] = useState<'' | ReviewSort>('');
   const [rating, setRating] = useState<number | null>(null);
@@ -275,6 +371,10 @@ export function ReviewList({
   useEffect(() => {
     void load();
   }, [load]);
+
+  function replaceReview(updated: Review) {
+    setData((prev) => (prev ? { ...prev, reviews: prev.reviews.map((r) => (r.id === updated.id ? updated : r)) } : prev));
+  }
 
   const totalPages = data ? Math.max(1, Math.ceil(data.total / (data.pageSize || REVIEW_PAGE_SIZE))) : 1;
 
@@ -342,7 +442,7 @@ export function ReviewList({
         <>
           <ul className="rounded-bmpl-lg border border-slate-200 bg-white px-5 shadow-bmpl-sm">
             {data.reviews.map((r) => (
-              <ReviewRow key={r.id} review={r} />
+              <ReviewRow key={r.id} review={r} canRespond={canRespond} onResponded={replaceReview} />
             ))}
           </ul>
 
