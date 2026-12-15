@@ -136,9 +136,25 @@ export class AdminController {
     return this.admin.revokeRole(this.actor(user, req), body.userId, body.roleCode, body.reason);
   }
 
-  /** Designate (or undesignate) a simulation account. Unlocks test wallet funding. */
+  /**
+   * Designate (or undesignate) a simulation account. Unlocks test wallet
+   * funding.
+   *
+   * MDF-1219: `users.suspend` alone used to gate this, which let any admin
+   * holding that one permission silently move a real customer onto the
+   * simulation boundary (or a test account off it) — the exact crossing
+   * CLAUDE.md s4/s5 says must not happen without the right gate. `users.suspend`
+   * itself is untouched (every other route it already gates keeps working
+   * exactly as before); `wallet.credit_test` is ADDED here because this
+   * route is the same kind of action wallet.credit_test already restricts —
+   * its own catalog comment ("creating credit is not an everyday moderation
+   * action") applies identically to reclassifying which side of the test
+   * boundary an account is on. Reusing it, rather than adding a new
+   * permission, keeps the blast radius exactly where the owner already drew
+   * it (SUPER_ADMIN only) with no new bundle-placement decision to make.
+   */
   @Post('users/test-flag')
-  @RequirePermission('users.suspend')
+  @RequirePermission('users.suspend', 'wallet.credit_test')
   setTestFlag(
     @CurrentUser() user: AuthContext,
     @Req() req: Request,
