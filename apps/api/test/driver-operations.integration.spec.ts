@@ -79,3 +79,84 @@ describe('DriverOperationsService.summary "delivered today"', () => {
     expect(summary.counts.deliveredToday).toBe(1);
   });
 });
+
+/**
+ * A bare ShipmentLeg to hang a DriverEarning off of — DriverEarning's CHECK
+ * constraint demands exactly one of orderDeliveryId/shipmentLegId set, and
+ * this is the lighter relation (no vendor/order chain needed), same as the
+ * MDF-1737 settlement test.
+ */
+async function seedLeg() {
+  const s = uniq();
+  const shipment = await ctx.prisma.shipment.create({ data: { reference: `MDF1739-${s}`, service: 'DOOR_TO_DOOR', isTest: false } });
+  return ctx.prisma.shipmentLeg.create({ data: { shipmentId: shipment.id, sequence: 1, kind: 'LAST_MILE', mode: 'LAND', status: 'READY' } });
+}
+
+describe('DriverOperationsService.summary earnings currency aggregation (MDF-1739)', () => {
+  /**
+   * Same bug class MDF-1737 fixed in SettlementService.driverEarnings():
+   * earningsRows never selected `currency` and three .reduce() calls summed
+   * netMinor blindly across every row. A driver earning in two currencies
+   * must get a subtotal per currency, never one blended number that mixes
+   * BZD cents with USD cents.
+   */
+  it('a driver earning in two currencies gets a subtotal per currency, never one blended number', async () => {
+    const driver = await makeDriverProfile();
+    const now = new Date('2026-09-27T02:00:00.000Z'); // 2026-09-26T20:00 Belize local
+    const startOfToday = new Date('2026-09-26T06:00:00.000Z'); // 2026-09-26T00:00 Belize local
+
+    const legA = await seedLeg();
+    const legB = await seedLeg();
+    await ctx.prisma.driverEarning.create({
+      data: {
+        driverProfileId: driver.driverProfileId, shipmentLegId: legA.id, currency: 'BZD', method: 'FLAT',
+        grossMinor: 1000n, netMinor: 1000n, status: 'POSTED', snapshot: {},
+        createdAt: new Date(startOfToday.getTime() + 3_600_000), // today, Belize
+      },
+    });
+    await ctx.prisma.driverEarning.create({
+      data: {
+        driverProfileId: driver.driverProfileId, shipmentLegId: legB.id, currency: 'USD', method: 'FLAT',
+        grossMinor: 500n, netMinor: 500n, status: 'PENDING', snapshot: {},
+        createdAt: new Date(startOfToday.getTime() + 2 * 3_600_000), // today, Belize
+      },
+    });
+
+    const service = new DriverOperationsService(ctx.prisma as unknown as PrismaService);
+    const summary = await service.summary(driver.driverProfileId, driver.userId, now);
+
+    // The one-currency figures a driver normally sees are gone the moment a
+    // second currency shows up - not silently summed across both.
+    expect(summary.earnings.todayMinor).toBeNull();
+    expect(summary.earnings.weekMinor).toBeNull();
+    expect(summary.earnings.pendingPayoutMinor).toBeNull();
+
+    const bzd = summary.earnings.byCurrency.find((c) => c.currency === 'BZD');
+    const usd = summary.earnings.byCurrency.find((c) => c.currency === 'USD');
+    expect(bzd).toMatchObject({ todayMinor: 1000, weekMinor: 1000, pendingPayoutMinor: 0 });
+    expect(usd).toMatchObject({ todayMinor: 500, weekMinor: 500, pendingPayoutMinor: 500 });
+  });
+
+  it('a single-currency driver still sees the flat today/week/pendingPayout figures directly', async () => {
+    const driver = await makeDriverProfile();
+    const now = new Date('2026-09-27T02:00:00.000Z');
+    const startOfToday = new Date('2026-09-26T06:00:00.000Z');
+
+    const leg = await seedLeg();
+    await ctx.prisma.driverEarning.create({
+      data: {
+        driverProfileId: driver.driverProfileId, shipmentLegId: leg.id, currency: 'BZD', method: 'FLAT',
+        grossMinor: 700n, netMinor: 700n, status: 'PENDING', snapshot: {},
+        createdAt: new Date(startOfToday.getTime() + 3_600_000),
+      },
+    });
+
+    const service = new DriverOperationsService(ctx.prisma as unknown as PrismaService);
+    const summary = await service.summary(driver.driverProfileId, driver.userId, now);
+
+    expect(summary.earnings.todayMinor).toBe(700);
+    expect(summary.earnings.weekMinor).toBe(700);
+    expect(summary.earnings.pendingPayoutMinor).toBe(700);
+    expect(summary.earnings.byCurrency).toEqual([{ currency: 'BZD', todayMinor: 700, weekMinor: 700, pendingPayoutMinor: 700 }]);
+  });
+});

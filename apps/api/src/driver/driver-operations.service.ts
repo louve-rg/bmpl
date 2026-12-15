@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { startOfBelizeDay } from '@bmpl/shared';
+import type { Currency } from '@bmpl/database';
 import { PrismaService } from '../prisma/prisma.service';
 
 /** Delivery states where the job is on a driver's plate right now. */
@@ -84,7 +85,7 @@ export class DriverOperationsService {
       }),
       this.prisma.driverEarning.findMany({
         where: { driverProfileId, createdAt: { gte: weekAgo } },
-        select: { netMinor: true, status: true, createdAt: true },
+        select: { netMinor: true, status: true, createdAt: true, currency: true },
       }),
       // One grouped query rather than three counts — acceptance and completion
       // rates are both derived from the same assignment history.
@@ -116,13 +117,22 @@ export class DriverOperationsService {
     const offered = accepted + declined;
     const completed = countOf('COMPLETED');
 
-    const earnedToday = earningsRows
-      .filter((e) => e.createdAt >= startOfToday)
-      .reduce((sum, e) => sum + Number(e.netMinor), 0);
-    const earnedThisWeek = earningsRows.reduce((sum, e) => sum + Number(e.netMinor), 0);
-    const pendingPayout = earningsRows
-      .filter((e) => e.status === 'PENDING')
-      .reduce((sum, e) => sum + Number(e.netMinor), 0);
+    // MDF-1739: a driver can earn in more than one currency (DriverEarning.
+    // currency — BZD and USD both exist), so blending netMinor across every
+    // row into one number is the same bug MDF-1737 fixed in
+    // SettlementService.driverEarnings() — same fix shape here: group by
+    // currency, and echo the flat today/week/pendingPayout fields only when
+    // every row agrees on one currency. No exchange rate, no conversion.
+    const byCurrencyMap = new Map<Currency, { todayMinor: number; weekMinor: number; pendingPayoutMinor: number }>();
+    for (const e of earningsRows) {
+      const bucket = byCurrencyMap.get(e.currency) ?? { todayMinor: 0, weekMinor: 0, pendingPayoutMinor: 0 };
+      if (e.createdAt >= startOfToday) bucket.todayMinor += Number(e.netMinor);
+      bucket.weekMinor += Number(e.netMinor);
+      if (e.status === 'PENDING') bucket.pendingPayoutMinor += Number(e.netMinor);
+      byCurrencyMap.set(e.currency, bucket);
+    }
+    const earningsByCurrency = [...byCurrencyMap.entries()].map(([currency, t]) => ({ currency, ...t }));
+    const singleCurrencyEarnings = earningsByCurrency.length <= 1 ? earningsByCurrency[0] : undefined;
 
     // The single job the driver is actually doing. An outstanding OFFER is
     // separated from work in progress: one needs a decision now, the other needs
@@ -144,9 +154,10 @@ export class DriverOperationsService {
         completedAllTime: profile?.completedDeliveries ?? 0,
       },
       earnings: {
-        todayMinor: earnedToday,
-        weekMinor: earnedThisWeek,
-        pendingPayoutMinor: pendingPayout,
+        todayMinor: singleCurrencyEarnings?.todayMinor ?? null,
+        weekMinor: singleCurrencyEarnings?.weekMinor ?? null,
+        pendingPayoutMinor: singleCurrencyEarnings?.pendingPayoutMinor ?? null,
+        byCurrency: earningsByCurrency,
       },
       performance: {
         ratingAverage: profile?.ratingAverage ?? null,
