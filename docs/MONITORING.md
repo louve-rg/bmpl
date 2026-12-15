@@ -50,4 +50,8 @@ boundary. At deploy time:
 
 - Web/Admin: `app/global-error.tsx` (root) — reports via `reportError()` and
   shows a safe fallback. Add per-segment `error.tsx` boundaries as screens grow.
+- Web crash record: with or without Sentry, `reportError()` posts to
+  `/crash-report`, which writes one `{"event":"web_crash"}` JSON line to the web
+  server log (digest, route, release, time, user id if signed in). Search by the
+  reference the user reads off the crash screen. Browser-only crashes have no digest.
 - Mobile: wrap the navigation root with an error boundary when Sentry RN is added.
