@@ -153,6 +153,50 @@ describe('listing lifecycle + public + location privacy', () => {
     }
   });
 
+  it('MDF-1775: coordinates persist through create, edit and republish -- confirmed by reading the database row directly, not just the API response', async () => {
+    const owner = await makeOwner();
+    const LAT = 17.4957; const LNG = -88.1877;
+
+    const created = await post(owner.cookies, 'property-owner/listings', {
+      purpose: 'FOR_SALE', propertyType: 'HOUSE', title: `Persist Check ${uniq()}`,
+      description: 'MDF-1775: does a dropped pin actually reach the row, and survive an edit and a republish.',
+      priceMinor: 18000000, district: 'BELIZE', locationVisibility: 'APPROXIMATE_MAP', latitude: LAT, longitude: LNG,
+    });
+    expect(created.status).toBe(201);
+    const id = created.body.id;
+
+    let row = await ctx.prisma.propertyListing.findUniqueOrThrow({ where: { id } });
+    expect(row.latitude, 'DB row has no latitude immediately after create').toBe(LAT);
+    expect(row.longitude, 'DB row has no longitude immediately after create').toBe(LNG);
+
+    const LAT2 = 17.5; const LNG2 = -88.2;
+    expect((await patch(owner.cookies, `property-owner/listings/${id}`, { latitude: LAT2, longitude: LNG2 })).status).toBe(200);
+    row = await ctx.prisma.propertyListing.findUniqueOrThrow({ where: { id } });
+    expect(row.latitude, 'DB row did not pick up the edited latitude').toBe(LAT2);
+    expect(row.longitude, 'DB row did not pick up the edited longitude').toBe(LNG2);
+
+    // Republish: submit -> admin approve -> PUBLISHED, then re-read the row.
+    expect((await post(owner.cookies, `property-owner/listings/${id}/submit`)).body.status).toBe('SUBMITTED');
+    const m = await post(admin, `admin/properties/${id}/moderate`, { action: 'APPROVE' });
+    expect(m.status).toBe(201);
+    expect(m.body.status).toBe('PUBLISHED');
+    row = await ctx.prisma.propertyListing.findUniqueOrThrow({ where: { id } });
+    expect(row.latitude, 'DB row lost its latitude across submit/approve/publish').toBe(LAT2);
+    expect(row.longitude, 'DB row lost its longitude across submit/approve/publish').toBe(LNG2);
+    expect(row.status).toBe('PUBLISHED');
+  });
+
+  it('MDF-1775: APPROXIMATE_MAP with real coordinates renders on the public API response end to end (the happy path the owner asked for)', async () => {
+    const owner = await makeOwner();
+    const LAT = 17.4957; const LNG = -88.1877;
+    const { slug } = await publishListing(owner, { title: `Happy Path Pin ${uniq()}`, latitude: LAT, longitude: LNG, locationVisibility: 'APPROXIMATE_MAP' });
+    const pub = await guest(`properties/${slug}`);
+    expect(pub.status).toBe(200);
+    expect(pub.body.location?.visibility).toBe('APPROXIMATE_MAP');
+    expect(pub.body.location?.latitude).toBe(17.5);
+    expect(pub.body.location?.longitude).toBe(-88.19);
+  });
+
   it('enforces cross-owner isolation and blocks moderation bypass', async () => {
     const a = await makeOwner(); const b = await makeOwner();
     const { id } = await publishListing(a);
