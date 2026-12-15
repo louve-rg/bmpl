@@ -38,7 +38,7 @@ describe('cart total comes from the API, never summed on the phone', () => {
         items: [line(), line({ id: 'l2', quantity: 1, lineSubtotalMinor: 1000, issues: ['OUT_OF_STOCK'], purchasable: false })],
       }],
     });
-    expect(subtotalLabel(c)).toBe('BZ$20.00');
+    expect(subtotalLabel(c)).toBe('BZ$20');
   });
 });
 
@@ -81,7 +81,7 @@ describe('line notes', () => {
   });
   it('reports a price change with both prices from the API', () => {
     expect(lineNote(line({ priceChanged: true, unitPriceMinorSnapshot: 1000, unitPriceMinor: 1200 }))).toBe(
-      'Price changed from BZ$10.00 to BZ$12.00.',
+      'Price changed from BZ$10 to BZ$12.',
     );
   });
   it('a clean line has no note', () => {
@@ -92,16 +92,16 @@ describe('line notes', () => {
 describe('selectedPrice follows the SELECTED variant, not the product default', () => {
   const product = { priceMinor: 1000, salePriceMinor: null, currency: 'BZD' };
   it('variant with its own price shows that price', () => {
-    expect(selectedPrice(product, { priceMinor: 1500, salePriceMinor: null }).current).toBe('BZ$15.00');
+    expect(selectedPrice(product, { priceMinor: 1500, salePriceMinor: null }).current).toBe('BZ$15');
   });
   it('variant sale beats variant price', () => {
-    expect(selectedPrice(product, { priceMinor: 1500, salePriceMinor: 1200 })).toEqual({ current: 'BZ$12.00', was: 'BZ$15.00' });
+    expect(selectedPrice(product, { priceMinor: 1500, salePriceMinor: 1200 })).toEqual({ current: 'BZ$12', was: 'BZ$15' });
   });
   it('variant with neither inherits the product price', () => {
-    expect(selectedPrice(product, { priceMinor: null, salePriceMinor: null }).current).toBe('BZ$10.00');
+    expect(selectedPrice(product, { priceMinor: null, salePriceMinor: null }).current).toBe('BZ$10');
   });
   it('no variant selected shows the product price', () => {
-    expect(selectedPrice({ ...product, salePriceMinor: 800 }, null)).toEqual({ current: 'BZ$8.00', was: 'BZ$10.00' });
+    expect(selectedPrice({ ...product, salePriceMinor: 800 }, null)).toEqual({ current: 'BZ$8', was: 'BZ$10' });
   });
   it('a missing price is stated, not guessed', () => {
     expect(selectedPrice({ priceMinor: null, salePriceMinor: null, currency: 'BZD' }, null).current).toBe('Price not available');
@@ -148,5 +148,13 @@ describe('cartErrorMessage', () => {
   it('other failures keep their own message, or the fallback for non-errors', () => {
     expect(cartErrorMessage(new ApiError('server', 'Only 2 in stock.', 400), 'x')).toBe('Only 2 in stock.');
     expect(cartErrorMessage('boom', 'fallback')).toBe('fallback');
+  });
+});
+
+describe('one money form across the app', () => {
+  it('separates thousands and drops cents only when there are none, as job and property figures do', () => {
+    expect(formatPrice(150000, 'BZD')).toBe('BZ$1,500');
+    expect(formatPrice(150050, 'BZD')).toBe('BZ$1,500.50');
+    expect(formatPrice(150000, 'USD')).toBe('US$1,500');
   });
 });

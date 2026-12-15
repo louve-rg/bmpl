@@ -54,9 +54,9 @@ describe('earnings', () => {
   it('shows the server’s totals and each row in its own currency', async () => {
     routes['/driver/earnings'] = earnings([row(), row({ id: 'e2', status: 'PENDING', netMinor: 300 })]);
     render(<EarningsScreen />);
-    await screen.findByText('Posted to wallet: BZ$7.00');
-    screen.getByText('Pending: BZ$3.00');
-    screen.getByText('BZ$3.00');
+    await screen.findByText('Posted to wallet: BZ$7');
+    screen.getByText('Pending: BZ$3');
+    screen.getByText('BZ$3');
   });
 
   it('shows no total when the rows are in different currencies', async () => {
@@ -64,7 +64,7 @@ describe('earnings', () => {
     render(<EarningsScreen />);
     await screen.findByText('Your earnings are in more than one currency (BZD, USD), so no single total is shown.');
     expect(screen.queryByText(/Posted to wallet:/)).toBeNull();
-    screen.getByText('US$3.00');
+    screen.getByText('US$3');
   });
 
   it('a refusal is shown in the server’s words', async () => {

@@ -8,6 +8,7 @@
  */
 
 import {
+  formatBZD,
   canDeclineLeg,
   canReportLegIssue,
   driverLegAction,
@@ -135,7 +136,7 @@ export const checkReason = (reason: string, min: number): string | null =>
   reason.trim().length >= min ? null : `Say what happened (at least ${min} characters).`;
 
 /** Fee as the API gave it, in Belize dollars. No conversion. */
-export const formatFee = (minor: number): string => `BZ$${(minor / 100).toFixed(2)}`;
+export const formatFee = (minor: number): string => formatBZD(minor);
 
 /** "HH:MM" Belize wall-clock -> "H:MM AM/PM". Never through Date (see apps/web lib/availability-window.ts). */
 export function formatClock(hhmm: string): string {

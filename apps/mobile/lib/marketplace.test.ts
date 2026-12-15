@@ -119,8 +119,8 @@ describe('money is shown as returned', () => {
   });
 
   it('shows the list price struck through only when the API returned a sale price', () => {
-    expect(priceView({ priceMinor: 1000, salePriceMinor: 800, currency: 'BZD' })).toEqual({ current: 'BZ$8.00', was: 'BZ$10.00' });
-    expect(priceView({ priceMinor: 1000, salePriceMinor: null, currency: 'BZD' })).toEqual({ current: 'BZ$10.00', was: null });
+    expect(priceView({ priceMinor: 1000, salePriceMinor: 800, currency: 'BZD' })).toEqual({ current: 'BZ$8', was: 'BZ$10' });
+    expect(priceView({ priceMinor: 1000, salePriceMinor: null, currency: 'BZD' })).toEqual({ current: 'BZ$10', was: null });
   });
 });
 
