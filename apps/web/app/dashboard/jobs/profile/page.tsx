@@ -59,6 +59,14 @@ const VISIBILITY_LABELS: Record<JobSeekerVisibility, string> = {
   EMPLOYERS_ONLY: 'Employers only — shown to employers you apply to',
   PUBLIC_SUMMARY: 'Public summary — a summary is discoverable',
 };
+// Plain-words statement of who can read the profile under each setting
+// (MDF-1621), shown under the selector itself rather than left to the
+// short option label above. EMPLOYERS_ONLY is intentionally narrower than
+// its label alone suggests: it is never a general employer read.
+const VISIBILITY_EXPLANATION =
+  'Private: only you can see this profile. ' +
+  'Employers only: an employer can see it only once you apply to one of their jobs — not employers in general. ' +
+  'Public summary: anyone browsing Belize Connect can discover a summary of it.';
 
 // What the person says about themselves. BML does not check these, so they must not
 // read as verified: a certificate typed here is not a certificate BML has seen.
@@ -73,10 +81,10 @@ const toDollars = (m: number | null) => (m == null ? '' : (m / 100).toString());
 // returns null, not an error (job-seeker.service.ts's getOwn()). Every
 // scalar default below matches the Prisma column default exactly
 // (schema.prisma: employmentStatus OPEN_TO_WORK, salaryExpectPublic false,
-// visibility PRIVATE), so saving this form unedited creates the same row
-// the API would have created on its own. PUT /job-seeker/profile upserts
-// (job-seeker.service.ts's upsertProfile), so the first save both creates
-// the profile and grants the JOB_SEEKER role.
+// visibility EMPLOYERS_ONLY per MDF-1621), so saving this form unedited
+// creates the same row the API would have created on its own. PUT
+// /job-seeker/profile upserts (job-seeker.service.ts's upsertProfile), so
+// the first save both creates the profile and grants the JOB_SEEKER role.
 const DEFAULT_PROFILE: SeekerProfile = {
   preferredName: '',
   legalName: null,
@@ -93,7 +101,7 @@ const DEFAULT_PROFILE: SeekerProfile = {
   salaryExpectMinor: null,
   salaryPeriod: null,
   salaryExpectPublic: false,
-  visibility: 'PRIVATE',
+  visibility: 'EMPLOYERS_ONLY',
   skills: [],
   education: [],
   experience: [],
@@ -353,7 +361,7 @@ function ScalarForm({ profile, onSaved }: { profile: SeekerProfile; onSaved: () 
           </label>
         </div>
 
-        <Field label="Profile visibility">
+        <Field label="Profile visibility" hint={VISIBILITY_EXPLANATION}>
           <Select value={v.visibility} onChange={(e) => setV({ ...v, visibility: e.target.value as JobSeekerVisibility })}>
             {JOB_SEEKER_VISIBILITIES.map((vis) => (
               <option key={vis} value={vis}>

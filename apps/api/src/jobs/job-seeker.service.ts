@@ -24,7 +24,9 @@ export interface Actor {
 /**
  * Job-seeker profile (M24). A normalized employment profile with child skills/
  * education/experience/certifications/languages and PRIVATE résumés. Own-account
- * only; visibility gates any future public exposure (default PRIVATE). Creating a
+ * only; visibility gates exposure of the structured profile (default
+ * EMPLOYERS_ONLY, MDF-1621) — EMPLOYERS_ONLY scopes to an employer holding
+ * THIS seeker's own application, never employers in general. Creating a
  * profile grants the auto-approved JOB_SEEKER role so the switcher/dashboard appear.
  */
 @Injectable()
