@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { House } from 'lucide-react';
 import type { PropertyImage } from '../../lib/realestate';
 
 /** Image gallery with a large active image and a thumbnail strip. Public detail view. */
@@ -11,9 +12,7 @@ export function PropertyGallery({ images, title }: { images: PropertyImage[]; ti
   if (usable.length === 0) {
     return (
       <div className="flex aspect-[16/9] w-full items-center justify-center rounded-bmpl-lg border border-slate-200 bg-slate-100 text-slate-300">
-        <svg viewBox="0 0 24 24" className="h-16 w-16" fill="none" stroke="currentColor" strokeWidth="1.2" aria-hidden>
-          <path d="M3 10.5 12 4l9 6.5M5 9.5V20h14V9.5M9 20v-6h6v6" />
-        </svg>
+        <House className="h-16 w-16" strokeWidth={1.25} aria-hidden />
       </div>
     );
   }

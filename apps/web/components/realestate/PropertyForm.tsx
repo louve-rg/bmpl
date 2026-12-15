@@ -1,5 +1,6 @@
 'use client';
 
+import { X } from 'lucide-react';
 import { useState } from 'react';
 import dynamic from 'next/dynamic';
 import {
@@ -467,7 +468,7 @@ function ChipEditor({
           <span key={`${x}-${i}`} className="inline-flex items-center gap-2 rounded-full bg-slate-100 px-3 py-1 text-sm text-slate-700">
             {x}
             <button type="button" aria-label={`Remove ${x}`} onClick={() => onRemove(i)} className="inline-flex h-6 w-6 items-center justify-center rounded-full text-xs text-red-600 hover:bg-red-50">
-              ✕
+              <X className="h-3.5 w-3.5" aria-hidden />
             </button>
           </span>
         ))}
