@@ -268,11 +268,44 @@ describe('DISPATCH-6 (2): a staff/terminal handoff leaves the driver immediately
 });
 
 describe('DISPATCH-6 (3): the driver\'s own tab badge must not show a phantom job either', () => {
+  /**
+   * MDF-1718: `makeStaleCompletedLeg` above leaves the shipment's
+   * `customerUserId` null. `DriverJobFeedService.counts()`'s own
+   * `notOwnLeg()` filter (`{ shipment: { customerUserId: { not: userId } } }`)
+   * already excludes a row with a null `customerUserId` on ordinary SQL
+   * NULL semantics (`NULL <> 'x'` is never true), regardless of what the
+   * terminal-status guard this test exists to prove does. Proved by
+   * deletion: stubbing out the `status: notIn TERMINAL_LEG_STATUSES` guard
+   * in `counts()` left this exact test passing — it was never exercising
+   * the guard at all. A real shipment always carries a `customerUserId`
+   * (nulled only by an account deletion, via `onDelete: SetNull`), so this
+   * local fixture sets one — the shared `makeStaleCompletedLeg` helper is
+   * untouched; DISPATCH-6 (1)/(2) above use it against different services
+   * with no such filter, and stay exactly as they were.
+   */
+  async function makeStaleCompletedLegForRealCustomer(driverProfileId: string, customerUserId: string) {
+    const s = uniq();
+    const shipment = await ctx.prisma.shipment.create({
+      data: {
+        reference: `S6R-${s}`, service: 'DOOR_TO_DOOR', status: 'DELIVERED',
+        description: 'One box', pieces: 1, customerUserId,
+      },
+    });
+    return ctx.prisma.shipmentLeg.create({
+      data: {
+        shipmentId: shipment.id, sequence: 1, kind: 'DIRECT', mode: 'LAND', status: 'COMPLETED',
+        assignedDriverProfileId: driverProfileId, courierStatus: 'ARRIVING', completedAt: new Date(),
+        handoffVerificationStatus: 'VERIFIED',
+      },
+    });
+  }
+
   it('GET driver/jobs/counts ignores a COMPLETED leg with a stale courierStatus (same root cause, one layer up in the UI)', async () => {
     const { driverProfileId } = await makeDriver('BELIZE');
-    await makeStaleCompletedLeg(driverProfileId);
-    await makeStaleCompletedLeg(driverProfileId);
-    await makeStaleCompletedLeg(driverProfileId);
+    const { userId: customerUserId } = await fundedCustomer();
+    await makeStaleCompletedLegForRealCustomer(driverProfileId, customerUserId);
+    await makeStaleCompletedLegForRealCustomer(driverProfileId, customerUserId);
+    await makeStaleCompletedLegForRealCustomer(driverProfileId, customerUserId);
     const driverCookies = await cookiesForDriver(driverProfileId);
 
     const res = await get(driverCookies, 'driver/jobs/counts');
