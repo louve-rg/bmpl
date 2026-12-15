@@ -33,7 +33,9 @@ interface Settlement {
 }
 
 interface SettlementsResponse {
-  totals: { pendingMinor: number; postedMinor: number };
+  // The flat pendingMinor/postedMinor go null once a vendor has two currencies;
+  // only byCurrency says what a total is a total of.
+  totals: { byCurrency: { currency: string; pendingMinor: number; postedMinor: number }[] };
   settlements: Settlement[];
 }
 
@@ -48,7 +50,7 @@ type SettlementDetail = Settlement & { snapshot?: Snapshot | null };
 /* --------------------------------------------------------------- helpers */
 
 function money(n: number, currency = 'BZD'): string {
-  return `${currency === 'USD' ? 'US$' : '$'}${(n / 100).toFixed(2)}`;
+  return `${currency === 'USD' ? 'US$' : 'BZ$'}${(n / 100).toFixed(2)}`;
 }
 function errMessage(e: unknown): string {
   return (e as ApiError)?.message ?? 'Something went wrong.';
@@ -110,8 +112,8 @@ export default function VendorSettlementsPage() {
       {!loading && !forbidden && data && (
         <>
           <div className="grid gap-4 sm:grid-cols-2">
-            <TotalCard label="Pending settlement" value={money(data.totals.pendingMinor)} tone="warning" hint="Calculated, not yet posted to your wallet." />
-            <TotalCard label="Posted to wallet" value={money(data.totals.postedMinor)} tone="success" hint="Net earnings credited to your wallet." />
+            <TotalCard label="Pending settlement" values={data.totals.byCurrency.map((t) => money(t.pendingMinor, t.currency))} tone="warning" hint="Calculated, not yet posted to your wallet." />
+            <TotalCard label="Posted to wallet" values={data.totals.byCurrency.map((t) => money(t.postedMinor, t.currency))} tone="success" hint="Net earnings credited to your wallet." />
           </div>
 
           <Card className="p-0 overflow-hidden">
@@ -133,14 +135,19 @@ export default function VendorSettlementsPage() {
   );
 }
 
-function TotalCard({ label, value, tone, hint }: { label: string; value: string; tone: 'warning' | 'success'; hint: string }) {
+/** One line per currency; a dash when there is none, because a zero would have to name one. */
+function TotalCard({ label, values, tone, hint }: { label: string; values: string[]; tone: 'warning' | 'success'; hint: string }) {
   return (
     <Card className="p-5">
       <div className="flex items-center justify-between">
         <p className="text-xs font-semibold uppercase tracking-wide text-[color:var(--bmpl-text-muted)]">{label}</p>
         <Badge tone={tone}>{tone === 'success' ? 'Posted' : 'Pending'}</Badge>
       </div>
-      <p className="mt-1.5 text-3xl font-bold text-[color:var(--bmpl-text)]">{value}</p>
+      {(values.length ? values : ['—']).map((v, i) => (
+        <p key={i} className="mt-1.5 text-3xl font-bold text-[color:var(--bmpl-text)]">
+          {v}
+        </p>
+      ))}
       <p className="mt-1 text-xs text-[color:var(--bmpl-text-muted)]">{hint}</p>
     </Card>
   );
