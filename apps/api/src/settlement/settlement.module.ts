@@ -3,6 +3,7 @@ import { PrismaModule } from '../prisma/prisma.module';
 import { WalletModule } from '../wallet/wallet.module';
 import { ProductsModule } from '../products/products.module';
 import { SettlementService } from './settlement.service';
+import { SettlementReconciliationScheduler } from './settlement-reconciliation.scheduler';
 import { AdminSettlementController, CustomerSettlementController, DriverEarningsController, VendorSettlementController } from './settlement.controller';
 
 /**
@@ -15,7 +16,7 @@ import { AdminSettlementController, CustomerSettlementController, DriverEarnings
 @Module({
   imports: [PrismaModule, WalletModule, ProductsModule],
   controllers: [VendorSettlementController, DriverEarningsController, CustomerSettlementController, AdminSettlementController],
-  providers: [SettlementService],
+  providers: [SettlementService, SettlementReconciliationScheduler],
   exports: [SettlementService],
 })
 export class SettlementModule {}
