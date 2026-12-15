@@ -33,6 +33,7 @@ const DELIVERY_ROWS = {
     select: {
       orderNumber: true,
       itemCount: true,
+      currency: true,
       vendorProfile: {
         select: {
           businessName: true,
@@ -371,6 +372,7 @@ export class DriverJobFeedService {
       dropoff: { name: null, area: area(dropoff), kind: 'ADDRESS', address: null, phone: null, pinnedLocation: null, navigationUrl: null },
       load: `${d.vendorOrder.itemCount} ${d.vendorOrder.itemCount === 1 ? 'item' : 'items'}`,
       feeMinor: Number(d.feeMinor),
+      currency: d.vendorOrder.currency,
       assignedAt: d.assignedAt,
       acceptedAt: d.acceptedAt,
       completedAt: d.deliveredAt,
@@ -466,6 +468,9 @@ export class DriverJobFeedService {
       dropoff: kind === 'DIRECT' ? recipientArea : kind === 'FIRST_MILE' ? hub : door,
       load: s.description || `${pieces} ${pieces === 1 ? 'parcel' : 'parcels'}`,
       feeMinor: Number(l.priceMinor),
+      // No currency reachable for a shipment leg yet — see the field's own
+      // doc comment on DriverJobSummary (MDF-1758 is the schema gap).
+      currency: null,
       assignedAt: l.assignedAt,
       acceptedAt: l.acceptedAt,
       completedAt: l.completedAt,

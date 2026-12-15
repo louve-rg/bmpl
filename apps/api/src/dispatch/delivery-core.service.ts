@@ -308,6 +308,11 @@ export class DeliveryCoreService {
       vendorOrderNumber: vo.orderNumber,
       orderNumber: order.orderNumber,
       feeMinor: money(d.feeMinor),
+      // MDF-1757: OrderDelivery.feeMinor has no currency of its own; its only
+      // route to one is vendorOrderId, a REQUIRED relation, so this is always
+      // populated for a delivery (unlike a shipment leg's priceMinor, which
+      // has no such relation to borrow from — see DriverJobSummary.currency).
+      currency: vo.currency,
       freeApplied: d.freeApplied,
       estimate:
         d.estimateMinHours != null || d.estimateMaxHours != null || d.estimateLabel
