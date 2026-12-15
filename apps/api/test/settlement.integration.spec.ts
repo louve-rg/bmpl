@@ -550,6 +550,59 @@ describe('reads, permissions, reconciliation, fee config', () => {
     expect(usdRow).toMatchObject({ pendingMinor: 500, postedMinor: 0 });
   });
 
+  /**
+   * MDF-1745: the same bug class as MDF-1737 just above, in the same file,
+   * 18 lines away — vendorSettlements() summed every row's netMinor into one
+   * pendingMinor/postedMinor regardless of currency (VendorSettlement.
+   * currency — BZD and USD both exist), missed by the MDF-1737 sweep because
+   * it uses a plain accumulator `for` loop rather than `.reduce()`, and that
+   * sweep's grep keyed on the latter. Direct-Prisma fixture, same shape as
+   * the USD reconciliation fixture below: a real BZD settlement from an
+   * actual settle() call, plus a USD settlement created directly for the
+   * same vendor via a minimal order/payment/vendorOrder chain.
+   */
+  it('MDF-1745: a vendor settlement in two currencies gets a subtotal per currency, never one blended number', async () => {
+    const o = await seedDelivered({ subtotal: 4000, deliveryFee: 300 });
+    await settle(o.vendorOrderId).expect(201);
+    const vo0 = await ctx.prisma.vendorOrder.findUniqueOrThrow({ where: { id: o.vendorOrderId }, select: { vendorProfileId: true } });
+
+    const s = uniq();
+    const buyer = await register(`mdf1745_${s}@example.bz`);
+    const order = await ctx.prisma.order.create({
+      data: {
+        orderNumber: `MDF1745-${s}`, userId: buyer.userId, status: 'PENDING', itemCount: 1,
+        subtotalMinor: 2000n, deliveryFeeMinor: 0n, totalMinor: 2000n, isTest: false, currency: 'USD',
+        vendorOrders: { create: { orderNumber: `MDF1745-${s}-1`, vendorProfileId: vo0.vendorProfileId, deliveryMethod: 'DELIVERY', itemCount: 1, subtotalMinor: 2000n, status: 'PICKED_UP', pickedUpAt: new Date(), currency: 'USD' } },
+        payment: { create: { paymentNumber: `MDF1745PAY-${s}`, userId: buyer.userId, amountMinor: 2000n, currency: 'USD', status: 'AUTHORIZED', authorizedAt: new Date() } },
+      },
+      include: { vendorOrders: true, payment: true },
+    });
+    const vo1 = order.vendorOrders[0]!;
+    await ctx.prisma.vendorSettlement.create({
+      data: {
+        vendorProfileId: vo0.vendorProfileId, vendorOrderId: vo1.id, paymentId: order.payment!.id, currency: 'USD',
+        merchandiseSubtotalMinor: 2000n, deliveryFeeMinor: 0n, commissionMinor: 200n, driverAllocationMinor: 0n,
+        platformFeeMinor: 0n, grossMinor: 2000n, netMinor: 1800n, status: 'POSTED', snapshot: {},
+      },
+    });
+
+    const vendorUser = await ctx.prisma.user.findUniqueOrThrow({ where: { id: o.vendorUserId } });
+    const vc = await login(vendorUser.email, 'CustomerPass123');
+    const vlist = await get(vc, 'vendor/settlements');
+    expect(vlist.status).toBe(200);
+
+    // The one-currency figures a vendor normally sees are gone the moment a
+    // second currency shows up — not silently summed across both.
+    expect(vlist.body.totals.pendingMinor).toBeNull();
+    expect(vlist.body.totals.postedMinor).toBeNull();
+
+    const bzdRow = vlist.body.totals.byCurrency.find((c: { currency: string }) => c.currency === 'BZD');
+    const usdRow = vlist.body.totals.byCurrency.find((c: { currency: string }) => c.currency === 'USD');
+    expect(bzdRow.pendingMinor).toBe(0);
+    expect(bzdRow.postedMinor).toBeGreaterThan(0);
+    expect(usdRow).toMatchObject({ pendingMinor: 0, postedMinor: 1800 });
+  });
+
   it('admin reconciliation reports a balanced ledger; fee config requires manage permission', async () => {
     const recon = await get(adminCookies, 'admin/settlements/reconciliation');
     expect(recon.status).toBe(200);

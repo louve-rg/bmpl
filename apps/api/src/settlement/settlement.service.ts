@@ -468,11 +468,22 @@ export class SettlementService {
   async vendorSettlements(userId: string) {
     const vp = await this.ownership.vendorProfileId(userId);
     const rows = await this.prisma.vendorSettlement.findMany({ where: { vendorProfileId: vp }, orderBy: { createdAt: 'desc' }, take: 300, include: { vendorOrder: { select: { orderNumber: true } } } });
-    const totals = { pendingMinor: 0, postedMinor: 0 };
+    // MDF-1745: same bug class as driverEarnings() below (MDF-1737) — a vendor
+    // can have settlements in more than one currency (VendorSettlement.currency
+    // — Currency has BZD and USD), so summing netMinor across every row into one
+    // number produces a figure with no unit the moment that happens. Group by
+    // currency instead, and only echo the old flat pendingMinor/postedMinor when
+    // every row agrees on one currency. No exchange rate.
+    const byCurrencyMap = new Map<Currency, { pendingMinor: number; postedMinor: number }>();
     for (const r of rows) {
-      if (r.status === 'POSTED') totals.postedMinor += money(r.netMinor);
-      else if (r.status === 'PENDING') totals.pendingMinor += money(r.netMinor);
+      const bucket = byCurrencyMap.get(r.currency) ?? { pendingMinor: 0, postedMinor: 0 };
+      if (r.status === 'POSTED') bucket.postedMinor += money(r.netMinor);
+      else if (r.status === 'PENDING') bucket.pendingMinor += money(r.netMinor);
+      byCurrencyMap.set(r.currency, bucket);
     }
+    const byCurrency = [...byCurrencyMap.entries()].map(([currency, t]) => ({ currency, ...t }));
+    const single = byCurrency.length <= 1 ? byCurrency[0] : undefined;
+    const totals = { byCurrency, pendingMinor: single?.pendingMinor ?? null, postedMinor: single?.postedMinor ?? null };
     return { totals, settlements: rows.map((r) => this.shapeSettlement(r)) };
   }
 
