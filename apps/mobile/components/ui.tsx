@@ -48,8 +48,11 @@ export function Button({
   busy,
   disabled,
   variant = 'primary',
+  accessibilityLabel,
 }: {
   label: string;
+  /** Set when the visible label repeats on the screen and needs telling apart. */
+  accessibilityLabel?: string;
   onPress: () => void;
   busy?: boolean;
   /** Not pressable, but the label stays readable (unlike `busy`, which shows a spinner). */
@@ -62,6 +65,7 @@ export function Button({
       onPress={onPress}
       disabled={busy || disabled}
       accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
       style={{
         backgroundColor: primary ? colors.brand : '#fff',
         borderWidth: primary ? 0 : 1,

@@ -41,6 +41,12 @@ export default function Account() {
         <Button label="My orders" variant="secondary" onPress={() => router.push('/orders')} />
       ) : null}
 
+      {visibleSections(me).some((s) => s.id === 'driver') ? null : (
+        <View style={{ marginBottom: 16 }}>
+          <Button label="Deliver with BML" variant="secondary" onPress={() => router.push('/driver-setup/apply' as never)} />
+        </View>
+      )}
+
       <SectionLabel>Active role</SectionLabel>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 24 }}>
         {me.roles

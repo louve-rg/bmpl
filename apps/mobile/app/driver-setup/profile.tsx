@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ScrollView, Text } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 import { DISTRICT_LABELS, DISTRICTS, VEHICLE_OWNERSHIP, type District, type VehicleOwnership } from '@bmpl/shared';
 import { Banner, Button, colors, ErrorState, LoadingState } from '../../components/ui';
 import { Check, Choice, Field } from '../../components/form';
 import { mobileApi } from '../../lib/api';
+import { choosePhoto, UPLOAD_LIMITS, uploadFile } from '../../lib/files';
 import { errorMessage } from '../../lib/http';
 import { changedFields, dateField, driverAccountApi, type DriverDetails } from '../../lib/driver-account';
 
@@ -75,6 +76,24 @@ export default function DriverDetailsScreen() {
     }
   }
 
+  async function addPhoto() {
+    setError(null);
+    setMessage(null);
+    setBusy(true);
+    try {
+      const file = await choosePhoto();
+      if (!file) return;
+      const key = await uploadFile(mobileApi, '/driver/profile/photo/upload', file, 'photo');
+      await api.updateDetails({ profilePhotoKey: key });
+      setSaved((now) => (now ? { ...now, hasProfilePhoto: true } : now));
+      setMessage('Profile photo saved.');
+    } catch (e) {
+      setError(errorMessage(e, 'The photo was not uploaded.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ padding: 16 }}>
       <Field label="Legal name" value={f.legalName} onChange={set('legalName')} />
@@ -88,7 +107,16 @@ export default function DriverDetailsScreen() {
       <Field label="Licence expiry (YYYY-MM-DD)" value={f.licenceExpiry} onChange={set('licenceExpiry')} />
       <Choice label="Vehicle ownership" options={VEHICLE_OWNERSHIP} value={f.vehicleOwnership as VehicleOwnership} onChange={set('vehicleOwnership')} text={(o) => OWNERSHIP[o]} />
       <Check label="I accept the driver terms and conditions" checked={f.termsAccepted} onToggle={() => set('termsAccepted')(!f.termsAccepted)} />
-      <Text style={{ color: colors.muted, marginBottom: 10 }}>Photos and application documents are added on the BML website.</Text>
+      {saved ? (
+        <View style={{ marginBottom: 10 }}>
+          <Text style={{ color: colors.muted, marginBottom: 4 }}>
+            {saved.hasProfilePhoto ? 'Profile photo on file. Customers see it when you are on your way.' : 'No profile photo yet. Customers see it when you are on your way.'} {UPLOAD_LIMITS.photo.text}.
+          </Text>
+          <Button label={saved.hasProfilePhoto ? 'Replace profile photo' : 'Add profile photo'} variant="secondary" disabled={busy} onPress={() => void addPhoto()} />
+        </View>
+      ) : (
+        <Text style={{ color: colors.muted, marginBottom: 10 }}>Save your details first, then you can add a profile photo.</Text>
+      )}
       {error ? <Banner tone="error">{error}</Banner> : null}
       {message ? <Banner tone="info">{message}</Banner> : null}
       <Button label="Save details" busy={busy} onPress={() => void save()} />

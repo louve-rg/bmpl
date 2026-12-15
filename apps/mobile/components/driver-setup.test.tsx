@@ -25,9 +25,24 @@ vi.mock('../lib/api', () => ({
     patch: write('PATCH'),
     post: write('POST'),
     delete: write('DELETE'),
+    upload: async (path: string, _body: unknown, type: string) => {
+      if (uploadRefusal) throw uploadRefusal;
+      uploads.push({ path, type });
+      return { key: `key-${uploads.length}` };
+    },
   },
 }));
 const pushed: string[] = [];
+let roles: Array<{ roleCode: string; status: string; label: string; isSelectable: boolean }> = [];
+vi.mock('../lib/auth-context', () => ({
+  useAuth: () => ({ me: { id: 'u1', firstName: 'Ana', lastName: 'Cruz', email: 'ana@example.test', activeRole: 'CUSTOMER', roles }, switchRole: async () => {}, signOut: async () => {} }),
+}));
+let picked: unknown = null;
+const uploads: Array<{ path: string; type: string }> = [];
+let uploadRefusal: Error | null = null;
+const asset = () => (picked ? { canceled: false, assets: [picked] } : { canceled: true, assets: null });
+vi.mock('expo-document-picker', () => ({ getDocumentAsync: async () => asset() }));
+vi.mock('expo-image-picker', () => ({ MediaTypeOptions: { Images: 'Images' }, launchImageLibraryAsync: async () => asset() }));
 vi.mock('expo-router', () => ({
   Stack: { Screen: () => null },
   useRouter: () => ({ push: (p: string) => pushed.push(p) }),
@@ -37,6 +52,8 @@ vi.mock('expo-router', () => ({
 import ProfileScreen from '../app/driver-setup/profile';
 import VehiclesScreen from '../app/driver-setup/vehicles';
 import AreasScreen from '../app/driver-setup/areas';
+import ApplyScreen from '../app/driver-setup/apply';
+import Account from '../app/(tabs)/account';
 import { DriverEligibility } from './driver-eligibility';
 
 const profile = {
@@ -60,6 +77,10 @@ beforeEach(() => {
   pushed.length = 0;
   refusal = null;
   routes = {};
+  picked = null;
+  uploads.length = 0;
+  uploadRefusal = null;
+  vi.stubGlobal('fetch', async () => ({ blob: async () => new Blob(['x']) }));
 });
 
 describe('driver details', () => {
@@ -186,5 +207,127 @@ describe('eligibility offers a way to fix what it can', () => {
     press('Choose areas');
     expect(pushed).toEqual(['/driver-setup/profile', '/driver-setup/vehicles', '/driver-setup/areas']);
     expect(screen.getAllByRole('button')).toHaveLength(3);
+  });
+});
+
+const DOCS = ['Government-issued ID', "Driver's licence"];
+const applicable = (o: Record<string, unknown> = {}) => [{ roleCode: 'DELIVERY_DRIVER', label: 'Delivery Driver', requiredDocuments: DOCS, status: null, canApply: true, ...o }];
+const pdf = { uri: 'file:///id.pdf', name: 'id.pdf', mimeType: 'application/pdf', size: 1000 };
+const attach = async (doc: string) => {
+  fireEvent.click(screen.getByLabelText(`Choose a file: ${doc}`));
+  await screen.findByText(`Attached for ${doc}: id.pdf`);
+};
+
+describe('driver application', () => {
+  beforeEach(() => {
+    routes['/roles/applicable'] = applicable();
+    routes['/roles/applications'] = [];
+    picked = pdf;
+  });
+
+  it('uploads each required document and submits their keys', async () => {
+    render(<ApplyScreen />);
+    await screen.findByText("Driver's licence");
+    screen.getByText('Each file: PDF, JPEG, PNG, WebP or HEIC, up to 10 MB.');
+    await attach(DOCS[0]!);
+    await attach(DOCS[1]!);
+    press('Submit application');
+    await screen.findByText('Your application was submitted for review.');
+    expect(uploads).toEqual(DOCS.map(() => ({ path: '/roles/applications/DELIVERY_DRIVER/documents/upload?filename=id.pdf', type: 'application/pdf' })));
+    expect(sent).toEqual([{ method: 'POST', path: '/roles/applications', body: { roleCode: 'DELIVERY_DRIVER', documentKeys: ['key-1', 'key-2'] } }]);
+  });
+
+  it('a missing document stops it before anything is sent', async () => {
+    render(<ApplyScreen />);
+    await screen.findByText("Driver's licence");
+    await attach(DOCS[0]!);
+    press('Submit application');
+    await screen.findByText("Still to attach: Driver's licence.");
+    expect(uploads).toEqual([]);
+    expect(sent).toEqual([]);
+  });
+
+  it('a refused upload names the document, shows the server’s words and submits nothing', async () => {
+    render(<ApplyScreen />);
+    await screen.findByText("Driver's licence");
+    await attach(DOCS[0]!);
+    await attach(DOCS[1]!);
+    uploadRefusal = new Error('Unsupported document type. Use PDF, JPEG, PNG, WebP, or HEIC.');
+    press('Submit application');
+    await screen.findByText('Government-issued ID was not uploaded: Unsupported document type. Use PDF, JPEG, PNG, WebP, or HEIC. Your application has not been submitted.');
+    expect(sent).toEqual([]);
+  });
+
+  it('a file over the limit is refused on the phone, out loud', async () => {
+    picked = { ...pdf, size: 10 * 1024 * 1024 + 1 };
+    render(<ApplyScreen />);
+    await screen.findByText("Driver's licence");
+    fireEvent.click(screen.getByLabelText(`Choose a file: ${DOCS[0]}`));
+    await screen.findByText('id.pdf is too large. Use PDF, JPEG, PNG, WebP or HEIC, up to 10 MB.');
+    expect(screen.queryByText(`Attached for ${DOCS[0]}: id.pdf`)).toBeNull();
+  });
+
+  it('answers a request for more information with a reply and an optional file', async () => {
+    routes['/roles/applicable'] = applicable({ status: 'PENDING', canApply: false });
+    routes['/roles/applications'] = [{ id: 'a1', roleCode: 'DELIVERY_DRIVER', status: 'MORE_INFO_REQUIRED', reviews: [{ note: 'Licence photo is blurry' }] }];
+    render(<ApplyScreen />);
+    await screen.findByText('Reviewer: Licence photo is blurry');
+    type('Your reply to the reviewer', 'Here is a clearer one');
+    press('Send reply');
+    await waitFor(() => expect(sent).toEqual([{ method: 'POST', path: '/roles/applications/a1/more-info', body: { message: 'Here is a clearer one', documentKeys: [] } }]));
+  });
+});
+
+describe('photos', () => {
+  const jpg = { uri: 'file:///me.jpg', fileName: 'me.jpg', mimeType: 'image/jpeg', fileSize: 1000 };
+
+  it('a profile photo is uploaded and attached to the profile', async () => {
+    routes['/driver/profile'] = profile;
+    picked = jpg;
+    render(<ProfileScreen />);
+    await screen.findByText('Add profile photo');
+    press('Add profile photo');
+    await screen.findByText('Profile photo saved.');
+    expect(uploads[0]!.path).toBe('/driver/profile/photo/upload?filename=me.jpg');
+    expect(sent).toEqual([{ method: 'PATCH', path: '/driver/profile', body: { profilePhotoKey: 'key-1' } }]);
+  });
+
+  it('a HEIC photo is refused out loud, because the photo routes do not take it', async () => {
+    routes['/driver/profile'] = profile;
+    picked = { ...jpg, fileName: 'me.heic', mimeType: 'image/heic' };
+    render(<ProfileScreen />);
+    await screen.findByText('Add profile photo');
+    press('Add profile photo');
+    await screen.findByText('me.heic is not a supported type. Use JPEG, PNG or WebP, up to 8 MB.');
+    expect(uploads).toEqual([]);
+    expect(sent).toEqual([]);
+  });
+
+  it('a vehicle photo goes with the next save, with a warning that it replaces what is on file', async () => {
+    routes['/driver/vehicles'] = [vehicle];
+    picked = jpg;
+    render(<VehiclesScreen />);
+    await screen.findByText('2018 Toyota Hilux');
+    press('Edit');
+    screen.getByText(/New photos replace the ones on file\./);
+    press('Add vehicle photo');
+    await screen.findByText(/1 ready to save/);
+    press('Save vehicle');
+    await waitFor(() => expect(sent).toEqual([{ method: 'PATCH', path: '/driver/vehicles/v1', body: { photoKeys: ['key-1'] } }]));
+  });
+});
+
+describe('where an applicant starts', () => {
+  const role = (roleCode: string) => ({ roleCode, status: 'APPROVED', label: roleCode, isSelectable: true });
+
+  it('Account offers the application to someone who is not a driver, and not to an approved driver', () => {
+    roles = [role('CUSTOMER')];
+    render(<Account />);
+    press('Deliver with BML');
+    expect(pushed).toEqual(['/driver-setup/apply']);
+    cleanup();
+    roles = [role('CUSTOMER'), role('DELIVERY_DRIVER')];
+    render(<Account />);
+    expect(screen.queryByText('Deliver with BML')).toBeNull();
   });
 });
