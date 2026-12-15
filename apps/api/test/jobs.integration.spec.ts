@@ -196,6 +196,43 @@ describe('employer + job lifecycle + public', () => {
     const bad = await post(emp.cookies, 'employer/jobs', { title: `Bogus ${uniq()}`, jobCategoryId: 'not-a-real-id', employmentType: 'FULL_TIME', description: 'x'.repeat(30) });
     expect(bad.status).toBe(400);
   });
+
+  /**
+   * MDF-1774: jobCategoryId never got the '' -> null treatment every other
+   * optional field in jobCore gets from optText. A cleared category select
+   * sending '' (rather than omitting the field) failed jobCategoryIdSchema's
+   * own strict id-shape check and surfaced as a confusing "Invalid cuid2" —
+   * exactly Edward's reported error text, reproduced here at the HTTP
+   * boundary rather than only at the schema level.
+   */
+  it("MDF-1774: an empty-string jobCategoryId is treated as 'no category', not rejected", async () => {
+    const emp = await makeEmployer();
+    const create = await post(emp.cookies, 'employer/jobs', {
+      title: `Cleared Category ${uniq()}`,
+      jobCategoryId: '',
+      employmentType: 'FULL_TIME',
+      description: 'No category selected on purpose. '.repeat(2),
+    });
+    expect(create.status).toBe(201);
+    // serializeFull echoes the joined category relation as `category`, not a
+    // raw `jobCategoryId` -- null here means the relation resolved to none.
+    expect(create.body.category).toBeNull();
+    expect((await ctx.prisma.jobListing.findUniqueOrThrow({ where: { id: create.body.id } })).jobCategoryId).toBeNull();
+
+    // Same treatment on edit: clearing a previously-set category with '' nulls
+    // it out instead of failing.
+    const withCategory = await post(emp.cookies, 'employer/jobs', {
+      title: `Then Cleared ${uniq()}`,
+      jobCategoryId: 'jobcat_other',
+      employmentType: 'FULL_TIME',
+      description: 'Has a category, then clears it. '.repeat(2),
+    });
+    expect(withCategory.status).toBe(201);
+    const cleared = await patch(emp.cookies, `employer/jobs/${withCategory.body.id}`, { jobCategoryId: '' });
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.category).toBeNull();
+    expect((await ctx.prisma.jobListing.findUniqueOrThrow({ where: { id: withCategory.body.id } })).jobCategoryId).toBeNull();
+  });
 });
 
 describe('applications: submit rules + pipeline + privacy', () => {
