@@ -54,8 +54,8 @@
  * (admin/users/test-flag + POST /wallet/top-up, both already covered by
  * wallet-activation.integration.spec.ts) — never a direct balance write, per
  * this card's explicit boundary. No production data, no real money:
- * WALLET_MONEY_MOVEMENT_ENABLED stays false and every fixture account here is
- * isTest.
+ * FinancialActivationService.assertRealMoneyAllowed fails closed and every
+ * fixture account here is isTest.
  *
  * A note on `-t` filtering, since root CLAUDE.md warns against it for an
  * integration spec whose tests share state: that warning does not apply to

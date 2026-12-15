@@ -50,6 +50,3 @@ export type WalletTransactionStatus = (typeof WALLET_TRANSACTION_STATUSES)[numbe
 /** Supported settlement currency. BZD is primary. */
 export const CURRENCIES = ['BZD', 'USD'] as const;
 export type Currency = (typeof CURRENCIES)[number];
-
-/** Whether any real-money movement is permitted. Hard-off during foundation phases. */
-export const WALLET_MONEY_MOVEMENT_ENABLED = false;
