@@ -285,6 +285,62 @@ describe('DISPATCH-6 (3): the driver\'s own tab badge must not show a phantom jo
   });
 });
 
+describe('MDF-1721: the Active list must agree with the Active count, not just the reverse', () => {
+  /**
+   * `makeStaleCompletedLeg` above leaves the shipment's `customerUserId`
+   * null, so every query through `notOwnLeg()` (`{ shipment: { customerUserId:
+   * { not: userId } } }`) already excludes that row on its own — SQL's
+   * `<> value` is never true against NULL, so the row never reaches the
+   * terminal-status guard this card is actually about. That made DISPATCH-6
+   * (3)'s `counts().active === 0` assertion pass for the wrong reason: a
+   * real shipment always carries a `customerUserId` (nulled only by an
+   * account deletion, via `onDelete: SetNull`), so this fixture needs one
+   * to mean what its test claims. Reported separately rather than changed
+   * here — `makeStaleCompletedLeg` is shared by DISPATCH-6 (1)/(2), which
+   * query different services with no such filter, and are unaffected.
+   */
+  async function makeStaleCompletedLegForRealCustomer(driverProfileId: string, customerUserId: string) {
+    const s = uniq();
+    const shipment = await ctx.prisma.shipment.create({
+      data: {
+        reference: `S1721-${s}`, service: 'DOOR_TO_DOOR', status: 'DELIVERED',
+        description: 'One box', pieces: 1, customerUserId,
+      },
+    });
+    return ctx.prisma.shipmentLeg.create({
+      data: {
+        shipmentId: shipment.id, sequence: 1, kind: 'DIRECT', mode: 'LAND', status: 'COMPLETED',
+        assignedDriverProfileId: driverProfileId, courierStatus: 'ARRIVING', completedAt: new Date(),
+        handoffVerificationStatus: 'VERIFIED',
+      },
+    });
+  }
+
+  it('GET driver/jobs?scope=active excludes a COMPLETED leg with a stale ARRIVING courierStatus, matching driver/jobs/counts', async () => {
+    const { driverProfileId } = await makeDriver('BELIZE');
+    const { userId: customerUserId } = await fundedCustomer();
+    await makeStaleCompletedLegForRealCustomer(driverProfileId, customerUserId);
+    const driverCookies = await cookiesForDriver(driverProfileId);
+
+    const counts = await get(driverCookies, 'driver/jobs/counts');
+    expect(counts.status).toBe(200);
+    expect(counts.body.active).toBe(0);
+
+    // DISPATCH-6 (3) above already proved the count side (with a fixture that,
+    // as the comment above explains, happened to pass for an unrelated
+    // reason). This is the side nobody ever checked with a row the
+    // terminal-status guard actually sees: the badge says 0, but the list
+    // itself has no equivalent guard (`legScope`'s 'active' case filters on
+    // courierStatus alone) — so the same stale row shows up under the Active
+    // tab the driver actually opens. A finished leg with a stale
+    // courierStatus is not "active work"; the list must refuse it exactly
+    // like the count does.
+    const activeTab = await get(driverCookies, 'driver/jobs?scope=active');
+    expect(activeTab.status).toBe(200);
+    expect(activeTab.body).toHaveLength(0);
+  });
+});
+
 describe('MDF-1074 (feed classification): a flagged shipment leg must actually appear in the tab its own count badge says it is in', () => {
   it('GET driver/jobs?scope=active includes a flagged courier leg, matching driver/jobs/counts\' own active figure — legScope had drifted from deliveryScope (MDF-927), which already includes EXCEPTION', async () => {
     await setDispatch(3);

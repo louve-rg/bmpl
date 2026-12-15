@@ -529,13 +529,35 @@ function deliveryScope(scope: DriverDeliveryView | 'open' | 'all'): Prisma.Order
   }
 }
 
+/**
+ * MDF-1721: a leg whose own `status` has already reached COMPLETED or
+ * CANCELLED is done, whatever its driver-facing `courierStatus` still says —
+ * a staff/terminal handoff (or any other terminal write that does not also
+ * clear `courierStatus`) can leave it stale at whatever it held a moment
+ * before (typically ARRIVING). `counts()` above already guards every
+ * non-completed bucket against exactly this (its own DISPATCH-6 comment);
+ * `legScope`'s `available`/`assigned`/`active`/`open` cases — every case
+ * that pulls a leg in by an still-open `courierStatus` value — had no
+ * equivalent, so the SAME stale row that the badge correctly hid still
+ * surfaced in the Active tab's own list. Deliberately NOT applied to
+ * `completed` or the default fallback: a leg that finished through the
+ * normal path has `courierStatus: 'DELIVERED'` alongside `status:
+ * 'COMPLETED'` (set together, in the same write, by
+ * `ShipmentService.completeLeg`) — excluding on terminal `status` there
+ * would hide every real completion, not just a stale one.
+ */
+const NOT_STALE_TERMINAL: Prisma.ShipmentLegWhereInput = { status: { notIn: [...TERMINAL_LEG_STATUSES] } };
+
 /** The same shapes over `courierStatus`, so both kinds land in the same tabs. */
 function legScope(scope: DriverDeliveryView | 'open' | 'all'): Prisma.ShipmentLegWhereInput {
   switch (scope) {
     case 'available':
-      return { courierStatus: 'ASSIGNED', acceptedAt: null };
+      return { courierStatus: 'ASSIGNED', acceptedAt: null, ...NOT_STALE_TERMINAL };
     case 'assigned':
-      return { OR: [{ courierStatus: 'ASSIGNED', acceptedAt: { not: null } }, { courierStatus: 'DRIVER_ACCEPTED' }] };
+      return {
+        OR: [{ courierStatus: 'ASSIGNED', acceptedAt: { not: null } }, { courierStatus: 'DRIVER_ACCEPTED' }],
+        ...NOT_STALE_TERMINAL,
+      };
     case 'active':
       // MDF-1074: this had drifted from deliveryScope('active') below, which
       // already includes EXCEPTION (MDF-927) — this one did not. The result
@@ -546,11 +568,11 @@ function legScope(scope: DriverDeliveryView | 'open' | 'all'): Prisma.ShipmentLe
       // cosmetic mismatch: DRIVER_VIEW_STATUSES.active in driver-queue.ts
       // already names EXCEPTION as belonging here; this filter just never
       // matched what that shared mapping already said.
-      return { courierStatus: { in: ['PICKUP_CONFIRMED', 'IN_TRANSIT', 'ARRIVING', 'EXCEPTION'] as never } };
+      return { courierStatus: { in: ['PICKUP_CONFIRMED', 'IN_TRANSIT', 'ARRIVING', 'EXCEPTION'] as never }, ...NOT_STALE_TERMINAL };
     case 'completed':
       return { courierStatus: 'DELIVERED' };
     case 'open':
-      return { courierStatus: { in: OPEN as never } };
+      return { courierStatus: { in: OPEN as never }, ...NOT_STALE_TERMINAL };
     default:
       return { courierStatus: { not: null } };
   }
