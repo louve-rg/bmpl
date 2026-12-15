@@ -48,7 +48,8 @@ beforeEach(() => {
 });
 
 const row = (o: Record<string, unknown> = {}) => ({ id: 'e1', shipmentReference: 'BML-1', vendorOrderId: null, currency: 'BZD', grossMinor: 700, adjustmentsMinor: 0, netMinor: 700, status: 'POSTED', calculatedAt: '2026-12-01T10:00:00.000Z', postedAt: '2026-12-02T10:00:00.000Z', ...o });
-const earnings = (rows: unknown[]) => ({ totals: { postedMinor: 700, pendingMinor: 300, completedDeliveries: 1 }, earnings: rows });
+// The wire shape: flat fields are null once two currencies are present; byCurrency is what a total is a total of.
+const earnings = (rows: unknown[], byCurrency: unknown[] = [{ currency: 'BZD', pendingMinor: 300, postedMinor: 700 }], flat: unknown = { pendingMinor: 300, postedMinor: 700 }) => ({ totals: { ...(flat as object), byCurrency, completedDeliveries: 1 }, earnings: rows });
 
 describe('earnings', () => {
   it('shows the server’s totals and each row in its own currency', async () => {
@@ -59,11 +60,20 @@ describe('earnings', () => {
     screen.getByText('BZ$3');
   });
 
-  it('shows no total when the rows are in different currencies', async () => {
-    routes['/driver/earnings'] = earnings([row(), row({ id: 'e2', currency: 'USD', netMinor: 300 })]);
+  it('shows one figure per currency for a driver paid in two, never a sum, a zero or a blank', async () => {
+    routes['/driver/earnings'] = earnings(
+      [row(), row({ id: 'e2', currency: 'USD', netMinor: 300 })],
+      [
+        { currency: 'BZD', pendingMinor: 500, postedMinor: 8800 },
+        { currency: 'USD', pendingMinor: 700, postedMinor: 1200 },
+      ],
+      { pendingMinor: null, postedMinor: null },
+    );
     render(<EarningsScreen />);
-    await screen.findByText('Your earnings are in more than one currency (BZD, USD), so no single total is shown.');
-    expect(screen.queryByText(/Posted to wallet:/)).toBeNull();
+    await screen.findByText('Posted to wallet: BZ$88 · US$12');
+    screen.getByText('Pending: BZ$5 · US$7');
+    expect(screen.queryByText(/more than one currency/)).toBeNull();
+    expect(screen.queryByText(/NaN|Price not available|BZ\$100|US\$100/)).toBeNull();
     screen.getByText('US$3');
   });
 
