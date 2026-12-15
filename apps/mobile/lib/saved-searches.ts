@@ -1,5 +1,6 @@
 import { DISTRICT_LABELS, PROPERTY_TYPE_LABELS, normalizePropertySearch } from '@bmpl/shared';
 import type { ApiClient } from './http';
+import { currencyMark } from './marketplace';
 import type { PropertyFilters } from './realestate';
 
 /**
@@ -41,7 +42,9 @@ export function describeSavedFilters(filters: Record<string, unknown>): string {
   if (s('district')) parts.push((DISTRICT_LABELS as Record<string, string>)[s('district')] ?? s('district'));
   if (s('locality')) parts.push(s('locality'));
   if (s('priceMin') || s('priceMax')) {
-    const cur = s('currency') === 'USD' ? 'US$' : 'BZ$';
+    // The search's own currency. One saved without any shows its numbers bare: no currency is assumed.
+    const code = s('currency');
+    const cur = code === 'BZD' || code === 'USD' ? currencyMark(code) : code ? `${code} ` : '';
     const lo = s('priceMin') ? `${cur}${Number(s('priceMin')).toLocaleString('en-US')}` : '';
     const hi = s('priceMax') ? `${cur}${Number(s('priceMax')).toLocaleString('en-US')}` : '';
     parts.push(lo && hi ? `${lo}–${hi}` : lo ? `from ${lo}` : `up to ${hi}`);
