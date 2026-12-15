@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import type { PassengerAffiliationInviteInput, PassengerAffiliationRequestInput } from '@bmpl/validation';
 import { Prisma } from '@bmpl/database';
-import type { PassengerFleetAffiliation } from '@bmpl/database';
+import type { PassengerFleetAffiliation, PassengerAffiliationStatus } from '@bmpl/database';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -11,6 +11,12 @@ interface Actor {
   ipAddress?: string | null;
   sessionId?: string | null;
 }
+
+// MDF-9 (WS4 ruling, owner directive 2026-11-28): mirrors
+// TerminalCompanyInvite's own unanswered-invite TTL (terminal.service.ts's
+// INVITE_TTL_MS) — the one other precedent in this schema for how long an
+// unanswered ask between two existing accounts stays live.
+const FLEET_AFFILIATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * Fleet affiliation with MUTUAL CONSENT — the owner's rule,
@@ -182,7 +188,13 @@ export class PassengerAffiliationService {
         // second invite — the directory must not offer them in the first
         // place. Uses the same relation and status the write side already
         // checks (refuseIfPending); no second notion of "pending".
-        affiliations: { none: { providerProfileId: provider.id, status: 'PENDING' } },
+        //
+        // MDF-9: a PENDING row past its own expiresAt no longer counts as
+        // "awaiting" here either — read-only, no write needed, since
+        // refuseIfPending (on the write this exclusion guards against)
+        // retires the stale row itself the moment anyone actually asks
+        // again.
+        affiliations: { none: { providerProfileId: provider.id, status: 'PENDING', expiresAt: { gt: new Date() } } },
       },
       select: { id: true, displayName: true, homeDistrict: true, availability: true, isActive: true },
       orderBy: { displayName: 'asc' },
@@ -200,7 +212,8 @@ export class PassengerAffiliationService {
         isTest: driver.isTest,
         businessName: { contains: q, mode: 'insensitive' },
         user: { roles: { some: { roleCode: 'PASSENGER_PROVIDER', status: 'APPROVED' } } },
-        affiliations: { none: { driverProfileId: driver.id, status: 'PENDING' } },
+        // MDF-9: same stale-row exclusion as the driver search above.
+        affiliations: { none: { driverProfileId: driver.id, status: 'PENDING', expiresAt: { gt: new Date() } } },
       },
       select: { id: true, businessName: true, district: true, isActive: true },
       orderBy: { businessName: 'asc' },
@@ -307,6 +320,7 @@ export class PassengerAffiliationService {
     });
     if (!asn) throw new NotFoundException('Affiliation not found.');
     if (asn.status !== 'PENDING') throw new BadRequestException('This invitation can no longer be accepted.');
+    if (await this.retireIfExpired(asn)) throw new BadRequestException('This invitation has expired. Ask the operator to send a new one.');
     if (asn.initiatedBy !== 'PROVIDER') {
       // THE consent rule. A driver answering their own ask would make the
       // affiliation unilateral.
@@ -326,6 +340,7 @@ export class PassengerAffiliationService {
     });
     if (!asn) throw new NotFoundException('Affiliation not found.');
     if (asn.status !== 'PENDING') throw new BadRequestException('This request can no longer be approved.');
+    if (await this.retireIfExpired(asn)) throw new BadRequestException('This request has expired. The driver can ask again.');
     if (asn.initiatedBy !== 'DRIVER') {
       // THE consent rule, mirrored: an operator answering their own invite
       // would put a driver in a fleet the driver never agreed to.
@@ -405,6 +420,7 @@ export class PassengerAffiliationService {
   async decline(actor: Actor, affiliationId: string, as: 'DRIVER' | 'PROVIDER') {
     const asn = await this.ownAffiliationOrThrow(actor.userId, affiliationId, as);
     if (asn.status !== 'PENDING') throw new BadRequestException('This affiliation can no longer be declined.');
+    if (await this.retireIfExpired(asn)) throw new BadRequestException('This affiliation already expired.');
     if (asn.initiatedBy === as) {
       throw new BadRequestException('You initiated this; withdraw it instead of declining it.');
     }
@@ -417,6 +433,7 @@ export class PassengerAffiliationService {
   async withdraw(actor: Actor, affiliationId: string, as: 'DRIVER' | 'PROVIDER') {
     const asn = await this.ownAffiliationOrThrow(actor.userId, affiliationId, as);
     if (asn.status !== 'PENDING') throw new BadRequestException('This affiliation can no longer be withdrawn.');
+    if (await this.retireIfExpired(asn)) throw new BadRequestException('This affiliation already expired.');
     if (asn.initiatedBy !== as) {
       throw new BadRequestException('Only the side that initiated can withdraw; decline it instead.');
     }
@@ -499,13 +516,39 @@ export class PassengerAffiliationService {
    * one whole one when neither party ever answered the other. The second
    * asker is refused and answers the existing ask with the proper verb
    * (accept / approve / decline) — which is a real consent to the same thing.
+   *
+   * MDF-9: a PENDING row whose `expiresAt` has passed is retired here too,
+   * the same self-healing write `retireIfExpired` does elsewhere — needed
+   * because the partial unique index (migration 20261104093000) is scoped
+   * to `status = 'PENDING'` regardless of `expiresAt`, so a stale row left
+   * untouched would still collide with the fresh ask `createAsk` is about
+   * to insert.
    */
   private async refuseIfPending(providerProfileId: string, driverProfileId: string) {
     const pending = await this.prisma.passengerFleetAffiliation.findFirst({
       where: { providerProfileId, driverProfileId, status: 'PENDING' },
-      select: { id: true },
+      select: { id: true, status: true, expiresAt: true },
     });
-    if (pending) throw new BadRequestException('An affiliation between you is already awaiting an answer.');
+    if (!pending) return;
+    if (await this.retireIfExpired(pending)) return;
+    throw new BadRequestException('An affiliation between you is already awaiting an answer.');
+  }
+
+  /**
+   * MDF-9 (WS4 ruling): the one place that decides a PENDING row is stale
+   * and writes EXPIRED onto it. Conditional on `status: 'PENDING'`, so two
+   * callers racing to retire the same row settle it exactly once — the
+   * same shape as every other conditional write in this service. Returns
+   * whether the row was (or already is) expired, so each caller can give
+   * its own verb-specific refusal message rather than a generic one.
+   */
+  private async retireIfExpired(asn: { id: string; status: PassengerAffiliationStatus; expiresAt: Date | null }): Promise<boolean> {
+    if (asn.status !== 'PENDING' || asn.expiresAt == null || asn.expiresAt.getTime() > Date.now()) return false;
+    await this.prisma.passengerFleetAffiliation.updateMany({
+      where: { id: asn.id, status: 'PENDING' },
+      data: { status: 'EXPIRED', endedAt: new Date(), endedBy: null },
+    });
+    return true;
   }
 
   /**
@@ -525,7 +568,9 @@ export class PassengerAffiliationService {
     isTest: boolean;
   }) {
     try {
-      return await this.prisma.passengerFleetAffiliation.create({ data });
+      return await this.prisma.passengerFleetAffiliation.create({
+        data: { ...data, expiresAt: new Date(Date.now() + FLEET_AFFILIATION_TTL_MS) },
+      });
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
         throw new BadRequestException('An affiliation between you is already awaiting an answer.');
@@ -580,6 +625,7 @@ export class PassengerAffiliationService {
       acceptedAt: a.acceptedAt,
       endedAt: a.endedAt,
       endedBy: a.endedBy,
+      expiresAt: a.expiresAt,
       createdAt: a.createdAt,
     };
   }
