@@ -87,7 +87,8 @@ export default function CheckoutScreen() {
   const feeMinor = delivering ? (quote?.deliveryFeeMinor ?? null) : 0;
   const totalMinor = cart ? (feeMinor != null ? cart.subtotalMinor + feeMinor : null) : null;
   const shownTotal = cart ? (totalMinor ?? cart.subtotalMinor) : 0;
-  const canAfford = affordability(shownTotal, wallet, cart?.currency ?? 'BZD');
+  // No cart, no currency: nothing to compare, and no currency is assumed in its place.
+  const canAfford = cart ? affordability(shownTotal, wallet, cart.currency) : { known: false as const };
   const undeliverable = (quote?.vendors ?? []).filter((q) => q.deliveryMethod === 'DELIVERY' && !q.deliverable);
 
   async function submit(payWithWallet: boolean) {

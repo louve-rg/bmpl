@@ -18,7 +18,12 @@ describe('describing and re-running', () => {
   it('names the currency of a price range', () => {
     expect(describeSavedFilters({ priceMax: '250000', currency: 'BZD' })).toBe('up to BZ$250,000');
     expect(describeSavedFilters({ priceMin: '1000', priceMax: '2000', currency: 'USD' })).toBe('US$1,000–US$2,000');
+    expect(describeSavedFilters({ priceMax: '250000', currency: 'CAD' })).toBe('up to CAD 250,000');
     expect(describeSavedFilters({})).toBe('All properties');
+  });
+  it('assumes no currency for a saved price range that names none', () => {
+    expect(describeSavedFilters({ priceMin: '1000', priceMax: '2000' })).toBe('1,000–2,000');
+    expect(describeSavedFilters({ priceMax: '250000' })).toBe('up to 250,000');
   });
   it('round-trips what the phone can express and flags what only web could save', () => {
     const saved = { purpose: 'FOR_RENT', district: 'CAYO', priceMax: '900', currency: 'USD', locality: 'San Ignacio', amenities: 'pool' };
