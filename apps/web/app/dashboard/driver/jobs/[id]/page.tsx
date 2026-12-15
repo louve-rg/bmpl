@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { api, type ApiError } from '../../../../../lib/api';
+import { driverFee } from '../../../../../lib/driver-fee';
 import { uploadFile } from '../../../../../lib/uploads';
 import { jobMapPoints, pickupView, type PickupLocation } from '../../../../../lib/driver-job';
 import { ExpandableRouteMap } from '../../../../../components/maps/ExpandableRouteMap';
@@ -33,9 +34,6 @@ function errMessage(e: unknown): string {
 }
 function errStatus(e: unknown): number | undefined {
   return (e as ApiError)?.status;
-}
-function money(minor: number): string {
-  return `$${(minor / 100).toFixed(2)}`;
 }
 function formatDate(iso?: string | null): string {
   if (!iso) return '';
@@ -82,6 +80,7 @@ interface JobDetail {
   orderNumber: string;
   vendor: { businessName: string };
   feeMinor: number;
+  currency: string | null;
   estimate?: string | null;
   instructions?: string | null;
   deliveryAddress: Address;
@@ -264,7 +263,7 @@ export default function DriverJobDetailPage() {
       <Card className="p-4 sm:p-6">
         <div className="mb-3 flex items-center justify-between">
           <h2 className="bmpl-eyebrow">Items</h2>
-          <span className="text-sm font-semibold text-[color:var(--bmpl-text)]">Fee {money(job.feeMinor)}</span>
+          <span className="text-sm font-semibold text-[color:var(--bmpl-text)]">Fee {driverFee(job.feeMinor, job.currency)}</span>
         </div>
         {job.items.length === 0 ? (
           <p className="text-sm text-[color:var(--bmpl-text-muted)]">No items listed.</p>

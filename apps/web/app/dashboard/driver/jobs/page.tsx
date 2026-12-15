@@ -12,6 +12,7 @@ import {
   type DriverJobKind,
 } from '@bmpl/shared';
 import { api, type ApiError } from '../../../../lib/api';
+import { driverFee } from '../../../../lib/driver-fee';
 import { formatWindow } from '../../../../lib/availability-window';
 import { Alert, Button, Card, EmptyState, PageHeader, Spinner, StatusBadge } from '../../../../components/ui';
 import { DeliveryQueue } from '../../../../components/driver/DeliveryQueue';
@@ -25,9 +26,6 @@ function errMessage(e: unknown): string {
 }
 function errStatus(e: unknown): number | undefined {
   return (e as ApiError)?.status;
-}
-function money(minor: number): string {
-  return `$${(minor / 100).toFixed(2)}`;
 }
 function formatDate(iso?: string | null): string {
   if (!iso) return '';
@@ -80,6 +78,8 @@ interface JobSummary {
   statusLabel: string;
   view: DriverDeliveryView | null;
   feeMinor: number;
+  /** null for a shipment leg until MDF-1758. */
+  currency: string | null;
   assignedAt: string | null;
   acceptedAt: string | null;
   completedAt: string | null;
@@ -507,7 +507,7 @@ function JobCardBody({ job, view }: { job: JobSummary; view: DriverDeliveryView 
             </p>
           </div>
           <div className="shrink-0 text-right">
-            <p className="text-base font-bold tabular-nums text-[color:var(--bmpl-text)]">{money(job.feeMinor)}</p>
+            <p className="text-base font-bold tabular-nums text-[color:var(--bmpl-text)]">{driverFee(job.feeMinor, job.currency)}</p>
             <p className="mt-0.5 text-xs text-[color:var(--bmpl-text-faint)]">fee</p>
           </div>
         </div>
