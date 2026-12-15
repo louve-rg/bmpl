@@ -20,6 +20,7 @@
  */
 
 import type { DeliveryStatus } from './dispatch';
+import type { Currency } from './wallet';
 
 /* ------------------------------------------------------------- job kinds */
 
@@ -116,6 +117,15 @@ export interface DriverJobSummary {
   /** "3 items", "1 parcel" — what am I moving. */
   load: string;
   feeMinor: number;
+  /**
+   * MDF-1757: the fee's own currency. A MARKETPLACE job's fee is reached one
+   * hop from `OrderDelivery.vendorOrderId`, a required relation, so it is
+   * always populated. A shipment leg's `priceMinor` has no currency anywhere
+   * it can reach yet — `Shipment.vendorOrderId` is OPTIONAL, so a directly
+   * booked parcel has no vendor order to borrow one from — null here until
+   * that schema gap (MDF-1758) is closed, never a guessed BZD.
+   */
+  currency: Currency | null;
   assignedAt: Date | string | null;
   acceptedAt: Date | string | null;
   completedAt: Date | string | null;

@@ -74,9 +74,10 @@ interface DeliveryOrder {
   customerId: string;
   customerCookies: string[];
 }
-async function makeDeliveryOrder(vendor: Vendor, opts: { qty?: number; district?: string } = {}): Promise<DeliveryOrder> {
+async function makeDeliveryOrder(vendor: Vendor, opts: { qty?: number; district?: string; currency?: 'BZD' | 'USD' } = {}): Promise<DeliveryOrder> {
   const qty = opts.qty ?? 2;
   const district = opts.district ?? 'BELIZE';
+  const currency = opts.currency ?? 'BZD';
   const s = uniq();
   const { userId: customerId, cookies: customerCookies } = await registerCustomer(`cust_${s}@example.bz`);
   // Simulate the checkout reservation (M10 reserves at order creation).
@@ -98,6 +99,7 @@ async function makeDeliveryOrder(vendor: Vendor, opts: { qty?: number; district?
           vendorProfileId: vendor.vendorProfileId,
           status: 'PENDING',
           deliveryMethod: 'DELIVERY',
+          currency,
           itemCount: qty,
           subtotalMinor: BigInt(1000 * qty),
           items: { create: { productId: vendor.productId, productTitle: 'Prod', unitPriceMinor: 1000n, quantity: qty, subtotalMinor: BigInt(1000 * qty) } },
@@ -171,9 +173,9 @@ async function makeDriver(
 }
 
 /** Drive a fresh delivery all the way to ASSIGNED with an eligible driver. */
-async function assignedDelivery(district = 'BELIZE') {
+async function assignedDelivery(district = 'BELIZE', currency?: 'BZD' | 'USD') {
   const vendor = await makeVendor();
-  const order = await makeDeliveryOrder(vendor, { district });
+  const order = await makeDeliveryOrder(vendor, { district, currency });
   const driver = await makeDriver({ districts: [district] });
   const res = await post(adminCookies, `admin/deliveries/${order.deliveryId}/assign`, { driverProfileId: driver.driverProfileId, vehicleId: driver.vehicleId });
   expect(res.status).toBe(201);
@@ -1056,5 +1058,31 @@ describe('MDF-646 / DISPATCH-5: a sweep tick that read a now-stale driver must n
     delivery = await ctx.prisma.orderDelivery.findUniqueOrThrow({ where: { id: order.deliveryId } });
     expect(delivery.assignedDriverProfileId).toBeNull();
     expect(delivery.status).toBe('DRIVER_DECLINED');
+  });
+});
+
+describe('MDF-1757: a delivery fee reports its own currency, one hop from vendorOrderId', () => {
+  it('the driver job feed and the single-job detail carry a USD vendor order\'s real currency, not BZD', async () => {
+    const { order, driver } = await assignedDelivery('BELIZE', 'USD');
+
+    const feed = await get(driver.cookies, 'driver/jobs?scope=all');
+    const row = (feed.body as Array<{ id: string; currency: string | null }>).find((j) => j.id === order.deliveryId);
+    expect(row).toBeDefined();
+    expect(row!.currency).toBe('USD');
+
+    const detail = await get(driver.cookies, `driver/jobs/${order.deliveryId}`);
+    expect(detail.body.currency).toBe('USD');
+  });
+
+  it('claimable carries the same USD currency for a dispatch-exhausted delivery', async () => {
+    const vendor = await makeVendor();
+    const order = await makeDeliveryOrder(vendor, { district: 'BELIZE', currency: 'USD' });
+    const driver = await makeDriver({ districts: ['BELIZE'] });
+    await ctx.prisma.orderDelivery.update({ where: { id: order.deliveryId }, data: { dispatchExhaustedAt: new Date() } });
+
+    const claimable = await get(driver.cookies, 'driver/jobs/claimable');
+    const row = (claimable.body as Array<{ id: string; currency: string | null }>).find((j) => j.id === order.deliveryId);
+    expect(row).toBeDefined();
+    expect(row!.currency).toBe('USD');
   });
 });

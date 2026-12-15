@@ -75,6 +75,7 @@ const POOL_DELIVERY_INCLUDE = {
     select: {
       orderNumber: true,
       itemCount: true,
+      currency: true,
       vendorProfile: {
         select: {
           businessName: true,
@@ -499,6 +500,7 @@ export class UnclaimedJobsService {
       dropoff: place('ADDRESS', null, dropoff),
       load: `${d.vendorOrder.itemCount} ${d.vendorOrder.itemCount === 1 ? 'item' : 'items'}`,
       feeMinor: Number(d.feeMinor),
+      currency: d.vendorOrder.currency,
       // Nobody holds this job: there is no assignment, no acceptance and no
       // offer clock on it. Stated as null rather than omitted so the shape is
       // the same one every other driver list returns.
@@ -549,6 +551,9 @@ export class UnclaimedJobsService {
       dropoff: kind === 'FIRST_MILE' ? hubEnd(l.destinationHub) : recipientEnd,
       load: s.description || `${pieces} ${pieces === 1 ? 'parcel' : 'parcels'}`,
       feeMinor: Number(l.priceMinor),
+      // No currency reachable for a shipment leg yet (MDF-1758 schema gap) —
+      // see DriverJobSummary's own doc comment.
+      currency: null,
       assignedAt: null,
       acceptedAt: null,
       completedAt: null,
