@@ -159,8 +159,8 @@ export function PropertiesScreen({ initial }: { initial?: PropertyFilters } = {}
         <Chips label="Type" options={PROPERTY_TYPES} value={propertyType} onChange={setPropertyType} text={typeLabel} />
         <Chips label="District" options={DISTRICTS} value={district} onChange={setDistrict} text={(d) => DISTRICT_LABELS[d]} />
         <View style={{ flexDirection: 'row', marginTop: 8 }}>
-          <TextInput placeholder="Min price" value={priceMin} onChangeText={setPriceMin} keyboardType="numeric" accessibilityLabel="Minimum price" style={{ ...field, marginRight: 8 }} />
-          <TextInput placeholder="Max price" value={priceMax} onChangeText={setPriceMax} keyboardType="numeric" accessibilityLabel="Maximum price" style={field} />
+          <TextInput placeholder={`Min price (${currency === 'USD' ? 'US$' : 'BZ$'})`} value={priceMin} onChangeText={setPriceMin} keyboardType="numeric" accessibilityLabel="Minimum price" style={{ ...field, marginRight: 8 }} />
+          <TextInput placeholder={`Max price (${currency === 'USD' ? 'US$' : 'BZ$'})`} value={priceMax} onChangeText={setPriceMax} keyboardType="numeric" accessibilityLabel="Maximum price" style={field} />
         </View>
         {hasPrice ? <Chips label="Currency" options={['BZD', 'USD'] as const} value={currency} onChange={(c) => setCurrency(c ?? 'BZD')} text={(c) => (c === 'USD' ? 'US$' : 'BZ$')} /> : null}
         <TextInput placeholder="Bedrooms (minimum)" value={bedrooms} onChangeText={setBedrooms} keyboardType="numeric" accessibilityLabel="Minimum bedrooms" style={{ ...field, flex: 0, marginTop: 8 }} />
