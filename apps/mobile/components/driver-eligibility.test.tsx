@@ -16,6 +16,8 @@ vi.mock('../lib/api', () => ({
   },
 }));
 
+vi.mock('expo-router', () => ({ useRouter: () => ({ push: () => {} }) }));
+
 import { DriverEligibility, ELIGIBLE_COPY, OFFLINE_COPY } from './driver-eligibility';
 import { DriverAvailability } from './driver-availability';
 
