@@ -1,8 +1,9 @@
 -- Three money-bearing shipping rows that had no currency of their own
 -- (MDF-1758).
 --
--- Decided by the product owner (see hive/decisions.md, 2026-12-15), not
--- invented here: every other money-bearing table in this schema already
+-- Decided by Michael under delegated engineering authority (see
+-- hive/decisions.md, 2026-12-15, not an owner ruling), not invented here:
+-- every other money-bearing table in this schema already
 -- carries a Currency column beside its own amount — Order.currency,
 -- VendorOrder.currency, Payment.currency, and so on, all
 -- Currency @default(BZD). These three were the exceptions, each for a
