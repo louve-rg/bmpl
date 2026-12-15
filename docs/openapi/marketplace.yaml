@@ -248,6 +248,82 @@ components:
         metaTitle: { type: string }
         metaDescription: { type: string }
         searchKeywords: { type: array, items: { type: string } }
+    ProductModerationStatus:
+      type: string
+      enum: [DRAFT, PENDING_REVIEW, PUBLISHED, REJECTED, SUSPENDED, ARCHIVED]
+    OwnProduct:
+      type: object
+      description: >-
+        `ProductsService.ownShape()` — the vendor-owner product shape, exactly
+        as returned by `POST /vendor/products`. `GET /vendor/products`, `GET
+        /vendor/products/{id}` and `PATCH /vendor/products/{id}` spread this
+        same shape plus extra computed fields (see ProductsController), so
+        their actual responses are a superset of this schema, not this schema
+        verbatim.
+      properties:
+        id: { type: string }
+        title: { type: string }
+        slug: { type: string }
+        description: { type: [string, "null"] }
+        sku: { type: string }
+        barcode: { type: [string, "null"] }
+        brand: { type: [string, "null"] }
+        status: { $ref: "#/components/schemas/ProductModerationStatus" }
+        priceMinor: { type: integer }
+        salePriceMinor: { type: [integer, "null"] }
+        currency: { type: string, enum: [BZD, USD] }
+        weightGrams: { type: [integer, "null"] }
+        lengthMm: { type: [integer, "null"] }
+        widthMm: { type: [integer, "null"] }
+        heightMm: { type: [integer, "null"] }
+        featured: { type: boolean }
+        metaTitle: { type: [string, "null"] }
+        metaDescription: { type: [string, "null"] }
+        searchKeywords: { type: array, items: { type: string } }
+        categoryId: { type: string }
+        category:
+          type: object
+          properties: { name: { type: string }, slug: { type: string } }
+        rejectionReason: { type: [string, "null"] }
+        publishedAt: { type: [string, "null"], format: date-time }
+        updatedAt: { type: string, format: date-time }
+    OwnProductStock:
+      type: object
+      properties:
+        available: { type: [integer, "null"] }
+        unlimited: { type: boolean }
+        status: { type: string, enum: [IN_STOCK, LOW_STOCK, OUT_OF_STOCK, UNTRACKED] }
+    OwnProductListItem:
+      description: >-
+        `GET /vendor/products` list row — OwnProduct plus primaryImageUrl and
+        stock. Deliberately not given its own `type: object` line: the actual
+        handler (`listOwn`) spreads ownShape() rather than calling it
+        directly, so the drift checker cannot resolve the code side either;
+        forcing a resolution here would only risk comparing against an
+        incomplete key set.
+      allOf:
+        - $ref: "#/components/schemas/OwnProduct"
+        - type: object
+          properties:
+            primaryImageUrl: { type: [string, "null"] }
+            stock: { $ref: "#/components/schemas/OwnProductStock" }
+    OwnProductDetail:
+      description: >-
+        `GET /vendor/products/{id}` and `PATCH /vendor/products/{id}` — OwnProduct
+        plus tags and (GET only) images. Same deliberate omission of a `type:
+        object` line as OwnProductListItem, for the same reason (the handler
+        spreads ownShape() rather than calling it directly).
+      allOf:
+        - $ref: "#/components/schemas/OwnProduct"
+        - type: object
+          properties:
+            tags: { type: array, items: { type: string } }
+            images: { type: array, items: { type: object }, description: "GET only; PATCH's response has no images field" }
+    DeletedProductId:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string }
     ImagePresign:
       type: object
       required: [fileName, contentType, sizeBytes]
@@ -618,16 +694,16 @@ paths:
   /vendor/profile/banner/confirm:
     post: { tags: [Vendor], summary: Confirm banner upload, security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: OK } } }
   /vendor/products:
-    get: { tags: [Vendor], summary: List own products, security: [{ cookieAuth: [] }], responses: { "200": { description: OK } } }
-    post: { tags: [Vendor], summary: Create product (DRAFT), security: [{ cookieAuth: [], csrfToken: [] }], requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/CreateProduct" } } } }, responses: { "201": { description: Created }, "400": { $ref: "#/components/responses/ValidationError" }, "409": { $ref: "#/components/responses/Conflict" } } }
+    get: { tags: [Vendor], summary: List own products, security: [{ cookieAuth: [] }], responses: { "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/OwnProductListItem" } } } } } } }
+    post: { tags: [Vendor], summary: Create product (DRAFT), security: [{ cookieAuth: [], csrfToken: [] }], requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/CreateProduct" } } } }, responses: { "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/OwnProduct" } } } }, "400": { $ref: "#/components/responses/ValidationError" }, "409": { $ref: "#/components/responses/Conflict" } } }
   /vendor/products/{id}:
-    get: { tags: [Vendor], summary: Own product detail, parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [] }], responses: { "200": { description: OK }, "404": { $ref: "#/components/responses/NotFound" } } }
-    patch: { tags: [Vendor], summary: Update product, parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "200": { description: OK } } }
-    delete: { tags: [Vendor], summary: Delete a DRAFT product, parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "200": { description: OK }, "409": { $ref: "#/components/responses/Conflict" } } }
+    get: { tags: [Vendor], summary: Own product detail, parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [] }], responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/OwnProductDetail" } } } }, "404": { $ref: "#/components/responses/NotFound" } } }
+    patch: { tags: [Vendor], summary: Update product, parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/OwnProductDetail" } } } } } }
+    delete: { tags: [Vendor], summary: Delete a DRAFT product, parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/DeletedProductId" } } } }, "409": { $ref: "#/components/responses/Conflict" } } }
   /vendor/products/{id}/archive:
-    post: { tags: [Vendor], summary: Archive product, parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: ARCHIVED } } }
+    post: { tags: [Vendor], summary: Archive product, parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: "ARCHIVED — same OwnProductDetail shape as GET, re-fetched after the transition (ProductsService.ownTransition)", content: { application/json: { schema: { $ref: "#/components/schemas/OwnProductDetail" } } } } } }
   /vendor/products/{id}/unarchive:
-    post: { tags: [Vendor], summary: Unarchive to DRAFT, parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: DRAFT } } }
+    post: { tags: [Vendor], summary: Unarchive, back to PUBLISHED, parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: "PUBLISHED — unarchive goes straight back live, not to DRAFT (ProductsService.unarchive); same OwnProductDetail shape as GET, re-fetched after the transition", content: { application/json: { schema: { $ref: "#/components/schemas/OwnProductDetail" } } } } } }
   /vendor/products/{productId}/images:
     get: { tags: [Vendor], summary: List images, parameters: [ { $ref: "#/components/parameters/productId" } ], security: [{ cookieAuth: [] }], responses: { "200": { description: OK } } }
   /vendor/products/{productId}/images/upload:
