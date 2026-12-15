@@ -5,6 +5,8 @@ const calls: string[] = [];
 let job: Record<string, unknown> = {};
 let codeReply: unknown;
 
+vi.mock('expo-document-picker', () => ({}));
+vi.mock('expo-image-picker', () => ({}));
 vi.mock('expo-router', () => ({
   Redirect: () => null,
   useRouter: () => ({ replace: () => {} }),

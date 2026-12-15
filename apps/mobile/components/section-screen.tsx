@@ -9,6 +9,7 @@ const DRIVER_SETUP = [
   ['My details and licence', '/driver-setup/profile'],
   ['My vehicles', '/driver-setup/vehicles'],
   ['Areas I cover', '/driver-setup/areas'],
+  ['My earnings', '/earnings'],
 ] as const;
 
 /**
