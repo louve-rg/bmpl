@@ -2326,7 +2326,7 @@ paths:
             application/json:
               schema:
                 type: array
-                items: { $ref: "#/components/schemas/ProviderProfile" }
+                items: { $ref: "#/components/schemas/ProviderProfileDirectory" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
   # ---- Carrier operational status lifecycle (MDF-COURIER D1/D5) ----
@@ -3527,6 +3527,7 @@ components:
         longitude: { type: [number, "null"] }
         modes: { type: array, items: { $ref: "#/components/schemas/TransportMode" } }
         instructions: { type: [string, "null"] }
+        hours: { $ref: "#/components/schemas/HubHoursStatus" }
     HubInput:
       type: object
       description: Required fields apply to create; PATCH takes any subset
@@ -3795,6 +3796,24 @@ components:
         cancelledAt: { type: [string, "null"], format: date-time }
         cancellationReason: { type: [string, "null"] }
         exceptionReason: { type: [string, "null"] }
+        returnShipment:
+          description: "BMPL-367. Null unless this shipment's fate was settled by a return."
+          oneOf: [ { $ref: "#/components/schemas/ShipmentRef" }, { type: "null" } ]
+        rerouteShipment:
+          description: "BMPL-367. Null unless this shipment's fate was settled by a reroute."
+          oneOf: [ { $ref: "#/components/schemas/ShipmentRef" }, { type: "null" } ]
+        collectionCode:
+          type: [string, "null"]
+          description: "TERM-12/MDF-645. Live only while AWAITING_COLLECTION and uncollected; null for STAFF always."
+        collectionHoldMessage:
+          type: [string, "null"]
+          description: "MDF-926. The plain-language counterpart to collectionCode going null because the PIN is locked; null for every other reason and for STAFF."
+        collectionVerificationStatus:
+          description: "TERM-12 follow-up. STAFF-only; null for CUSTOMER."
+          oneOf: [ { $ref: "#/components/schemas/CollectionVerificationStatus" }, { type: "null" } ]
+        collectionPinAttemptsRemaining:
+          type: [integer, "null"]
+          description: "STAFF-only; null for CUSTOMER. Remaining attempts, not the raw counter."
         origin: { $ref: "#/components/schemas/ShipmentEnd" }
         destination: { $ref: "#/components/schemas/ShipmentEnd" }
         currentLegSequence: { type: [integer, "null"] }
@@ -3815,6 +3834,15 @@ components:
               role: { type: string, enum: [SENDER, RECIPIENT] }
               startTime: { type: string, example: "09:00" }
               endTime: { type: string, example: "17:00" }
+    ShipmentRef:
+      type: object
+      description: "BMPL-367. A pointer to the shipment that settled this one's return or reroute."
+      properties:
+        id: { type: string }
+        reference: { type: string }
+    CollectionVerificationStatus:
+      type: string
+      enum: [PENDING, VERIFIED, OVERRIDDEN, FAILED]
     RecipientTrackingView:
       type: object
       description: >-
@@ -4098,12 +4126,15 @@ components:
     ProviderProfile:
       type: object
       description: >-
-        The carrier organization. `activeMembers` appears on the admin
-        directory only. `status`/`statusReason`/`statusChangedAt`/
-        `canResubmit` were missing from this schema until the operational
-        status lifecycle (MDF-COURIER D1/D5) was documented — they are
-        present on every real response that returns this shape, including
-        the carrier's own profile reads, not only the lifecycle writes.
+        The carrier organization, exactly as `serializeProfile` returns it —
+        every self-service read/write and every admin lifecycle transition
+        (approve/reject/suspend/reinstate/revoke/reopen/reapply) returns this
+        shape, never the richer directory one. `status`/`statusReason`/
+        `statusChangedAt`/`canResubmit` were missing from this schema until
+        the operational status lifecycle (MDF-COURIER D1/D5) was documented —
+        they are present on every real response that returns this shape,
+        including the carrier's own profile reads, not only the lifecycle
+        writes.
       properties:
         id: { type: string }
         businessName: { type: string }
@@ -4117,7 +4148,7 @@ components:
         operatingLicenceExpiry: { type: [string, "null"], format: date-time }
         isActive: { type: boolean }
         isTest: { type: boolean }
-        activeMembers: { type: integer }
+        createdAt: { type: string, format: date-time }
         status: { type: string, enum: [PENDING, APPROVED, REJECTED, SUSPENDED, REVOKED] }
         statusReason:
           type: [string, "null"]
@@ -4130,6 +4161,23 @@ components:
         canResubmit:
           type: boolean
           description: "True exactly when status is REJECTED — the one status the carrier may move out of themselves (POST /shipping/provider/profile/resubmit)."
+    ProviderProfileDirectory:
+      allOf: [ { $ref: "#/components/schemas/ProviderProfile" } ]
+      description: >-
+        MDF-500 (Oscar, admin console). The admin directory's own richer
+        shape (`ShippingProviderService.listProviders`) — every self-service
+        and lifecycle route above returns plain `ProviderProfile`; only this
+        directory read composes it with these three extra fields.
+      properties:
+        activeMembers: { type: integer }
+        statusGateEligible:
+          type: boolean
+          description: >-
+            Whether this org's status, AND-gated with its SHIPPING_PROVIDER
+            role status (D1b), currently blocks new work — the one
+            eligibility gate the admin console could not compute client-side
+            the way it already does for isActive/isTest.
+        statusGateReason: { type: [string, "null"] }
     ProviderMember:
       type: object
       description: A carrier organization's own membership row, admin or self-service view.
@@ -4242,6 +4290,9 @@ components:
         sequence: { type: integer }
         status: { $ref: "#/components/schemas/CourierStatus" }
         statusLabel: { type: string }
+        legStatus:
+          allOf: [ { $ref: "#/components/schemas/LegStatus" } ]
+          description: "This leg's own status column — separate from courierStatus above. Additive: an older client that does not read it is unaffected."
         view: { type: string }
         nextActionLabel: { type: [string, "null"] }
         mode: { $ref: "#/components/schemas/TransportMode" }
@@ -4301,6 +4352,16 @@ components:
         completedAt: { type: [string, "null"], format: date-time }
         queuePosition: { type: [integer, "null"] }
         pinAttemptsRemaining: { type: integer }
+        requiresPickupPin:
+          type: boolean
+          description: >-
+            SHIPPING-E2E. True only on a leg that genuinely enforces a pickup
+            code and has not already satisfied it. Never the PIN value
+            itself.
+        pickupPhotoUrls:
+          type: array
+          items: { type: string }
+          description: Signed download URLs for pickup-evidence photos the courier took on this leg.
         availabilityWindows:
           type: array
           description: >-
