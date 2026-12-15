@@ -11,6 +11,7 @@ import {
   type District,
   type DriverAvailability,
 } from '@bmpl/shared';
+import { MAX_VEHICLE_PHOTO_KEYS } from '@bmpl/validation';
 import type {
   DriverAvailabilityInput,
   DriverProfileInput,
@@ -270,8 +271,22 @@ export class DriverService {
 
   async updateVehicle(userId: string, vehicleId: string, dto: DriverVehicleUpdateInput) {
     const p = await this.ownProfileOrThrow(userId);
-    await this.ownedVehicle(p.id, vehicleId);
-    const photoKeys = dto.photoKeys ? await this.resolveKeys(userId, dto.photoKeys, STORAGE_PREFIX.driverVehiclePhoto(userId)) : undefined;
+    const existing = await this.ownedVehicle(p.id, vehicleId);
+    // MDF-1735: merge, never replace. The client is only ever handed presigned
+    // display URLs for existing photos, never the raw keys back, so it cannot
+    // resend "everything plus the new one" — every PATCH here is "add this
+    // photo," same shape as the pickup-photo fix in shipment-driver.service.ts
+    // (MDF-55). Dedupe, and cap at MAX_VEHICLE_PHOTO_KEYS TOTAL rather than per
+    // call, so a caller can't bypass the schema's cap by calling repeatedly.
+    let photoKeys: string[] | undefined;
+    if (dto.photoKeys) {
+      const resolved = await this.resolveKeys(userId, dto.photoKeys, STORAGE_PREFIX.driverVehiclePhoto(userId));
+      const merged = [...existing.photoKeys, ...resolved.filter((k) => !existing.photoKeys.includes(k))];
+      if (merged.length > MAX_VEHICLE_PHOTO_KEYS) {
+        throw new BadRequestException(`A vehicle can carry at most ${MAX_VEHICLE_PHOTO_KEYS} photos in total.`);
+      }
+      photoKeys = merged;
+    }
     return this.prisma.$transaction(async (tx) => {
       if (dto.isPrimary) await tx.driverVehicle.updateMany({ where: { driverProfileId: p.id, isPrimary: true, id: { not: vehicleId } }, data: { isPrimary: false } });
       // Editing regulated fields resets moderation to PENDING (re-review required).
@@ -308,7 +323,7 @@ export class DriverService {
   }
 
   private async ownedVehicle(driverProfileId: string, vehicleId: string) {
-    const v = await this.prisma.driverVehicle.findUnique({ where: { id: vehicleId }, select: { driverProfileId: true } });
+    const v = await this.prisma.driverVehicle.findUnique({ where: { id: vehicleId }, select: { driverProfileId: true, photoKeys: true } });
     if (!v || v.driverProfileId !== driverProfileId) throw new NotFoundException('Vehicle not found.');
     return v;
   }

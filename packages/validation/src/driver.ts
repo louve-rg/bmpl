@@ -35,6 +35,9 @@ export const driverProfileUpdateSchema = driverProfileSchema
   .refine((v) => Object.keys(v).length > 0, { message: 'No fields to update.' });
 export type DriverProfileUpdateInput = z.infer<typeof driverProfileUpdateSchema>;
 
+/** A vehicle carries at most this many photos, total — not per call (MDF-1735, same reasoning as MAX_PICKUP_PHOTO_KEYS). */
+export const MAX_VEHICLE_PHOTO_KEYS = 8;
+
 /** A driver vehicle (normalized; no JSON blobs for core fields). */
 export const driverVehicleSchema = z.object({
   type: z.enum(VEHICLE_TYPES),
@@ -48,7 +51,7 @@ export const driverVehicleSchema = z.object({
   insuranceProvider: z.string().trim().max(120).optional(),
   insurancePolicyNumber: z.string().trim().max(80).optional(),
   insuranceExpiry: z.coerce.date().optional(),
-  photoKeys: z.array(storageKey).max(8).optional(),
+  photoKeys: z.array(storageKey).max(MAX_VEHICLE_PHOTO_KEYS).optional(),
   isPrimary: z.boolean().optional(),
 });
 export type DriverVehicleInput = z.infer<typeof driverVehicleSchema>;
