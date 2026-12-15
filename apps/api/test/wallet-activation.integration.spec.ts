@@ -553,6 +553,49 @@ describe('the boundaries around other people\u2019s money', () => {
     expect(after.isTest).toBe(false);
   });
 
+  it('will not let a users.suspend-only administrator designate test accounts either (MDF-1219)', async () => {
+    // Before this card, users.suspend ALONE was enough — an admin holding
+    // only that permission could silently move a real customer onto the
+    // simulation boundary, or a test account off it. The route now also
+    // requires wallet.credit_test, the same gate that already restricts
+    // crediting test money, since flipping isTest is the other half of the
+    // same boundary crossing (CLAUDE.md s4/s5).
+    const suspendOnly = await seedLimitedAdmin(ctx.prisma, `suspendonly_${uniq()}@example.com`, ['users.suspend']);
+    const login = await request(ctx.server).post('/api/auth/login').send({ email: suspendOnly.email, password: suspendOnly.password });
+    const cookies = cookiesOf(login);
+
+    const victim = await registerCustomer(`victim2_${uniq()}@example.com`);
+    const res = await post(cookies, 'admin/users/test-flag', { userId: victim.userId, isTest: true, reason: 'nope' });
+    expect(res.status).toBe(403);
+
+    const after = await ctx.prisma.user.findUniqueOrThrow({ where: { id: victim.userId }, select: { isTest: true } });
+    expect(after.isTest).toBe(false);
+
+    // Positive control (CLAUDE.md s12 — a refusal alone does not prove WHICH
+    // permission was missing): the SAME admin, granted wallet.credit_test on
+    // top of their existing users.suspend, succeeds at the exact same call.
+    // Without this pairing, the 403 above could just as easily mean the
+    // route rejects every limited admin outright, which would prove nothing
+    // about wallet.credit_test specifically.
+    await ctx.prisma.adminPermissionGrant.create({ data: { userId: suspendOnly.id, permission: 'wallet.credit_test' } });
+    const retry = await post(cookies, 'admin/users/test-flag', { userId: victim.userId, isTest: true, reason: 'now granted' });
+    expect(retry.status).toBe(201);
+    const afterGrant = await ctx.prisma.user.findUniqueOrThrow({ where: { id: victim.userId }, select: { isTest: true } });
+    expect(afterGrant.isTest).toBe(true);
+  });
+
+  it('will not let a wallet.credit_test-only administrator designate test accounts without users.suspend too (MDF-1219)', async () => {
+    // Both permissions are required (an AND, not an OR) — users.suspend is
+    // not narrowed or bypassed by adding wallet.credit_test alongside it.
+    const creditOnly = await seedLimitedAdmin(ctx.prisma, `creditonly_${uniq()}@example.com`, ['wallet.credit_test']);
+    const login = await request(ctx.server).post('/api/auth/login').send({ email: creditOnly.email, password: creditOnly.password });
+    const cookies = cookiesOf(login);
+
+    const victim = await registerCustomer(`victim3_${uniq()}@example.com`);
+    const res = await post(cookies, 'admin/users/test-flag', { userId: victim.userId, isTest: true, reason: 'nope' });
+    expect(res.status).toBe(403);
+  });
+
   it('never alters the balance of a real customer who was not part of any of this', async () => {
     // The plain-language version of the rule: a real person's financial records
     // are not touched to make a simulation work.
