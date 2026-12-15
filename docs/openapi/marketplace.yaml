@@ -664,6 +664,188 @@ components:
         locations: { type: array, items: { $ref: "#/components/schemas/VendorOwnLocation" } }
         openingHours: { type: array, items: { $ref: "#/components/schemas/VendorOwnOpeningHoursRow" } }
         hoursExceptions: { type: array, items: { $ref: "#/components/schemas/VendorOwnHoursExceptionRow" } }
+    JobReportRow:
+      type: object
+      description: JobReportsService.adminList() — one row per job report, a top-level `.map()` of a clean literal.
+      properties:
+        id: { type: string }
+        jobId: { type: string }
+        reason: { type: string, enum: [SCAM, MISLEADING, DISCRIMINATION, ILLEGAL, PRIVACY, DUPLICATE, EXPIRED, OTHER] }
+        note: { type: [string, "null"] }
+        status: { type: string, enum: [OPEN, ACTIONED, DISMISSED] }
+        createdAt: { type: string, format: date-time }
+        job:
+          type: object
+          properties:
+            id: { type: string }
+            title: { type: string }
+            slug: { type: string }
+            status: { type: string }
+    JobAdminAnalyticsOverview:
+      type: object
+      description: "JobAnalyticsService.adminOverview() — platform-wide, isTest employers excluded throughout so totals never drift from the public job total."
+      properties:
+        activeJobs: { type: integer }
+        moderationBacklog: { type: integer, description: "SUBMITTED + UNDER_REVIEW" }
+        openReports: { type: integer }
+        applications: { type: integer }
+        hires: { type: integer }
+        applicationConversion: { type: number, description: "hires/applications as a percentage, 2 decimals; 0 when applications is 0" }
+        approvedEmployers: { type: integer }
+        byCategory:
+          type: array
+          items: { type: object, properties: { category: { type: string, description: "'Uncategorized' when jobCategoryId is null or the category was deleted" }, count: { type: integer } } }
+          description: Sorted by count descending.
+        byDistrict:
+          type: array
+          items: { type: object, properties: { district: { type: string, description: "'Unspecified' when null" }, count: { type: integer } } }
+          description: Sorted by count descending.
+    JobCategoryRow:
+      type: object
+      description: The full JobCategory row.
+      properties:
+        id: { type: string }
+        name: { type: string }
+        slug: { type: string }
+        isVisible: { type: boolean }
+        sortOrder: { type: integer }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    JobCard:
+      type: object
+      description: "JobsService.card() — the compact shape shared by every job list (own and admin) and spread (`...this.card(j)`) as the base of JobAdminDetail below."
+      properties:
+        id: { type: string }
+        title: { type: string }
+        slug: { type: string }
+        employmentType: { type: string }
+        workArrangement: { type: string }
+        district: { type: [string, "null"] }
+        city: { type: [string, "null"] }
+        salary:
+          type: [object, "null"]
+          description: Null when salaryVisibility is HIDDEN, or neither min nor max is set.
+          properties:
+            minMinor: { type: [integer, "null"] }
+            maxMinor: { type: [integer, "null"] }
+            period: { type: [string, "null"] }
+            visibility: { type: string }
+        applicationDeadline: { type: [string, "null"], format: date-time }
+        publishedAt: { type: [string, "null"], format: date-time }
+        createdAt: { type: string, format: date-time }
+    JobAdminListRow:
+      description: "JobsService.adminList() — each row is a top-level `.map()` of `{ ...this.card(j), status, company, applicationCount, reportCount, moderationReason }`. Omits type:object deliberately (allOf is involved — see MDF-1765's standing rule): the per-item literal spreads JobCard, so this is never itself the single flat key set a resolver could match."
+      allOf:
+        - $ref: "#/components/schemas/JobCard"
+        - type: object
+          properties:
+            status: { type: string }
+            company: { type: string }
+            applicationCount: { type: integer }
+            reportCount: { type: integer }
+            moderationReason: { type: [string, "null"] }
+    JobAdminDetail:
+      description: "JobsService.serializeFull(jobId, true) — admin/employer full detail. Omits type:object (allOf is involved, same standing rule as JobAdminListRow)."
+      allOf:
+        - $ref: "#/components/schemas/JobCard"
+        - type: object
+          properties:
+            status: { type: string }
+            moderationReason: { type: [string, "null"], description: "Only present when called with privileged=true (admin/employer); the public detail view calls this with privileged=false, which sets this key to undefined (omitted from the JSON, not null) — see JobDiscoveryService for that route." }
+            company: { type: object, properties: { name: { type: string }, slug: { type: string } } }
+            category: { type: [object, "null"], properties: { name: { type: string }, slug: { type: string } } }
+            remoteEligible: { type: boolean }
+            description: { type: string }
+            responsibilities: { type: [string, "null"] }
+            requirements: { type: [string, "null"] }
+            preferredQualifications: { type: [string, "null"] }
+            experienceLevel: { type: [string, "null"] }
+            educationLevel: { type: [string, "null"] }
+            openings: { type: integer }
+            startDate: { type: [string, "null"], format: date-time }
+            applicationMethod: { type: string }
+            externalUrl: { type: [string, "null"] }
+            applicationEmail: { type: [string, "null"] }
+            skills: { type: array, items: { type: object, properties: { name: { type: string }, required: { type: boolean } } } }
+            benefits: { type: array, items: { type: string } }
+            questions:
+              type: array
+              items:
+                type: object
+                properties:
+                  id: { type: string }
+                  prompt: { type: string }
+                  type: { type: string }
+                  required: { type: boolean }
+                  options: { type: [array, "null"], items: { type: string } }
+    JobAdminEmployerRow:
+      type: object
+      description: EmployerAdminService.list() — a top-level `.map()` of a clean literal, no spread.
+      properties:
+        id: { type: string }
+        companyName: { type: string }
+        slug: { type: string }
+        industry: { type: [string, "null"] }
+        district: { type: [string, "null"], enum: [BELIZE, CAYO, COROZAL, ORANGE_WALK, STANN_CREEK, TOLEDO, null] }
+        approvalStatus: { type: string, enum: [DRAFT, PENDING, APPROVED, REJECTED, SUSPENDED] }
+        isTest: { type: boolean }
+        jobCount: { type: integer }
+        createdAt: { type: string, format: date-time }
+    JobAdminEmployerDetail:
+      type: object
+      description: >-
+        EmployerAdminService.detail() — `{ ...e, logoKey: undefined, bannerKey:
+        undefined, jobCount, jobsByStatus }`, where `e` is the full raw
+        EmployerProfile row plus its own `_count: { jobs }`. logoKey/bannerKey
+        are explicitly set to undefined, which JSON serialization drops
+        entirely — they are never sent, not sent as null. Note the apparent
+        redundancy this spread leaves in: `_count.jobs` and the added
+        `jobCount` carry the SAME number, under two different keys, because
+        `_count` is never stripped from the spread.
+      properties:
+        id: { type: string }
+        isTest: { type: boolean }
+        userId: { type: string }
+        companyName: { type: string }
+        legalName: { type: [string, "null"] }
+        slug: { type: string }
+        description: { type: [string, "null"] }
+        industry: { type: [string, "null"] }
+        companySize: { type: [string, "null"] }
+        contactEmail: { type: string }
+        contactPhone: { type: [string, "null"] }
+        website: { type: [string, "null"] }
+        district: { type: [string, "null"], enum: [BELIZE, CAYO, COROZAL, ORANGE_WALK, STANN_CREEK, TOLEDO, null] }
+        addressLine1: { type: [string, "null"] }
+        addressLine2: { type: [string, "null"] }
+        city: { type: [string, "null"] }
+        approvalStatus: { type: string, enum: [DRAFT, PENDING, APPROVED, REJECTED, SUSPENDED] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        _count:
+          type: object
+          description: "Left in by the spread, unstripped — see this schema's own description."
+          properties:
+            jobs: { type: integer }
+        jobCount: { type: integer, description: "Same value as _count.jobs above." }
+        jobsByStatus:
+          type: array
+          items: { type: object, properties: { status: { type: string }, count: { type: integer } } }
+    JobAdminEmployerTestModeAck:
+      type: object
+      description: "EmployerAdminService.setTestMode() — two return statements, identically shaped (id, companyName, isTest) either way: the early exit when isTest already matches, and the post-update return."
+      required: [id, companyName, isTest]
+      properties:
+        id: { type: string }
+        companyName: { type: string }
+        isTest: { type: boolean }
+    JobAdminEmployerDeleteAck:
+      type: object
+      description: EmployerAdminService.remove().
+      required: [deleted, id]
+      properties:
+        deleted: { type: boolean, const: true }
+        id: { type: string }
     DeliveryQuoteVendor:
       type: object
       description: One cart vendor's delivery quote, or its PICKUP placeholder when the customer chose pickup for that storefront.
@@ -2613,33 +2795,199 @@ paths:
   /employer/analytics:
     get: { tags: [Jobs], summary: "Employer's own job/application analytics overview", security: [{ cookieAuth: [] }], responses: { "200": { description: OK } } }
   /admin/jobs:
-    get: { tags: [Jobs], summary: "Job moderation queue", parameters: [ { name: status, in: query, schema: { type: string } }, { name: reported, in: query, schema: { type: boolean } } ], security: [{ cookieAuth: [] }], responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Forbidden" } }, description: "Requires jobs.read" }
+    get:
+      tags: [Jobs]
+      summary: Job moderation queue
+      parameters: [ { name: status, in: query, schema: { type: string } }, { name: reported, in: query, schema: { type: boolean } } ]
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/JobAdminListRow" } }
+        "403": { $ref: "#/components/responses/Forbidden" }
+      description: "Requires jobs.read"
   /admin/jobs/reports:
-    get: { tags: [Jobs], summary: "Job report queue", security: [{ cookieAuth: [] }], responses: { "200": { description: OK } }, description: "Requires jobs.read" }
+    get:
+      tags: [Jobs]
+      summary: Job report queue
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/JobReportRow" } }
+      description: "Requires jobs.read"
   /admin/jobs/reports/{id}/resolve:
-    post: { tags: [Jobs], summary: "Resolve a job report", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: OK } }, description: "Requires jobs.moderate; body { status (ACTIONED|DISMISSED), note? }" }
+    post:
+      tags: [Jobs]
+      summary: Resolve a job report
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OkResponse" }
+      description: "Requires jobs.moderate; body { status (ACTIONED|DISMISSED), note? }"
   /admin/jobs/analytics:
-    get: { tags: [Jobs], summary: "Belize Connect admin analytics", security: [{ cookieAuth: [] }], responses: { "200": { description: OK } }, description: "Requires jobs.read; read-only aggregation" }
+    get:
+      tags: [Jobs]
+      summary: Belize Connect admin analytics
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobAdminAnalyticsOverview" }
+      description: "Requires jobs.read; read-only aggregation"
   /admin/jobs/categories:
-    get: { tags: [Jobs], summary: "All job categories, including hidden (admin)", security: [{ cookieAuth: [] }], responses: { "200": { description: OK } }, description: "Requires jobs.read" }
-    post: { tags: [Jobs], summary: "Create a job category", security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: OK } }, description: "Requires job_categories.manage; body { name, isVisible?, sortOrder? }" }
+    get:
+      tags: [Jobs]
+      summary: All job categories, including hidden (admin)
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/JobCategoryRow" } }
+      description: "Requires jobs.read"
+    post:
+      tags: [Jobs]
+      summary: Create a job category
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobCategoryRow" }
+      description: "Requires job_categories.manage; body { name, isVisible?, sortOrder? }"
   /admin/jobs/categories/{id}:
-    patch: { tags: [Jobs], summary: "Update a job category", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "200": { description: OK } }, description: "Requires job_categories.manage; body { name, isVisible?, sortOrder? }" }
+    patch:
+      tags: [Jobs]
+      summary: Update a job category
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/JobCategoryRow" } }
+      description: "Requires job_categories.manage; body { name, isVisible?, sortOrder? }. Returns the full refreshed category list, not the one updated row — JobsService.updateCategory() ends `return this.listCategories(true)`."
   /admin/jobs/employers:
-    get: { tags: [Jobs], summary: "Employer companies (suspend/restore via /:id/suspend|restore)", security: [{ cookieAuth: [] }], responses: { "200": { description: OK } }, description: "Requires employers.read; approval itself is via the role-application queue" }
+    get:
+      tags: [Jobs]
+      summary: Employer companies (suspend/restore via /:id/suspend|restore)
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/JobAdminEmployerRow" } }
+      description: "Requires employers.read; approval itself is via the role-application queue"
   /admin/jobs/employers/{id}:
-    get: { tags: [Jobs], summary: "Employer company detail (admin)", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [] }], responses: { "200": { description: OK }, "404": { $ref: "#/components/responses/NotFound" } }, description: "Requires employers.read" }
-    delete: { tags: [Jobs], summary: "Delete an employer company profile (BMPL-148)", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "200": { description: OK }, "400": { description: "Refused: not flagged isTest and has job listings/applications — suspend instead" }, "404": { $ref: "#/components/responses/NotFound" } }, description: "Requires employers.moderate; cascades the employer's jobs/applications, refused unless isTest or nothing posted yet" }
+    get:
+      tags: [Jobs]
+      summary: Employer company detail (admin)
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobAdminEmployerDetail" }
+        "404": { $ref: "#/components/responses/NotFound" }
+      description: "Requires employers.read"
+    delete:
+      tags: [Jobs]
+      summary: Delete an employer company profile (BMPL-148)
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobAdminEmployerDeleteAck" }
+        "400": { description: "Refused: not flagged isTest and has job listings/applications — suspend instead" }
+        "404": { $ref: "#/components/responses/NotFound" }
+      description: "Requires employers.moderate; cascades the employer's jobs/applications, refused unless isTest or nothing posted yet"
   /admin/jobs/employers/{id}/suspend:
-    post: { tags: [Jobs], summary: "Suspend an employer company", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: OK } }, description: "Requires employers.moderate; body { reason? }; takes their published listings offline" }
+    post:
+      tags: [Jobs]
+      summary: Suspend an employer company
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobAdminEmployerDetail" }
+      description: "Requires employers.moderate; body { reason? }; takes their published listings offline. EmployerAdminService.setApproval() ends `return this.detail(id)`."
   /admin/jobs/employers/{id}/restore:
-    post: { tags: [Jobs], summary: "Restore a suspended employer company", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: OK } }, description: "Requires employers.moderate" }
+    post:
+      tags: [Jobs]
+      summary: Restore a suspended employer company
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobAdminEmployerDetail" }
+      description: "Requires employers.moderate. Same setApproval()->detail() chain as suspend, above."
   /admin/jobs/employers/{id}/test-mode:
-    patch: { tags: [Jobs], summary: "Flag an employer company as a SIMULATION account, or back to real (BMPL-148)", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "200": { description: OK }, "400": { description: "Already has real job application(s); create a separate employer for simulations" } }, description: "Requires employers.moderate; body { isTest, reason? }" }
+    patch:
+      tags: [Jobs]
+      summary: Flag an employer company as a SIMULATION account, or back to real (BMPL-148)
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobAdminEmployerTestModeAck" }
+        "400": { description: "Already has real job application(s); create a separate employer for simulations" }
+      description: "Requires employers.moderate; body { isTest, reason? }"
   /admin/jobs/{id}:
-    get: { tags: [Jobs], summary: "Admin detail of a single job listing", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [] }], responses: { "200": { description: OK }, "404": { $ref: "#/components/responses/NotFound" } }, description: "Requires jobs.read" }
+    get:
+      tags: [Jobs]
+      summary: Admin detail of a single job listing
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobAdminDetail" }
+        "404": { $ref: "#/components/responses/NotFound" }
+      description: "Requires jobs.read"
   /admin/jobs/{id}/moderate:
-    post: { tags: [Jobs], summary: "Moderate a job", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: OK } }, description: "Requires jobs.moderate; body { action (APPROVE|REJECT|REQUEST_INFO|UNPUBLISH|SUSPEND|ARCHIVE), reason? }" }
+    post:
+      tags: [Jobs]
+      summary: Moderate a job
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobAdminDetail" }
+      description: "Requires jobs.moderate; body { action (APPROVE|REJECT|REQUEST_INFO|UNPUBLISH|SUSPEND|ARCHIVE), reason? }. JobsService.moderate() ends `return this.adminDetail(jobId)`, which itself ends `return this.serializeFull(jobId, true)` — same JobAdminDetail shape, two hops down."
   # ---- Real Estate · public browse (M25) ----
   /properties:
     get: { tags: [RealEstate], summary: "Public property search", parameters: [ { name: q, in: query, schema: { type: string } }, { name: purpose, in: query, schema: { type: string } }, { name: propertyType, in: query, schema: { type: string } }, { name: district, in: query, schema: { type: string } }, { name: locality, in: query, schema: { type: string } }, { name: priceMin, in: query, schema: { type: number }, description: "in the listing's own currency, major units" }, { name: priceMax, in: query, schema: { type: number } }, { name: bedrooms, in: query, schema: { type: integer } }, { name: bathrooms, in: query, schema: { type: integer } }, { name: minPropertySize, in: query, schema: { type: number }, description: "requires areaUnit (#944)" }, { name: minLandSize, in: query, schema: { type: number }, description: "requires areaUnit (#944)" }, { name: areaUnit, in: query, schema: { type: string, enum: [SQ_FT, SQ_M, ACRE, HECTARE] }, description: "required when minPropertySize or minLandSize is given; a listing with no stored areaUnit never matches a size filter (#944)" }, { name: furnishing, in: query, schema: { type: string } }, { name: amenities, in: query, schema: { type: string }, description: "comma-separated" }, { name: availableNow, in: query, schema: { type: boolean } }, { name: reference, in: query, schema: { type: string } }, { name: parking, in: query, schema: { type: integer } }, { name: currency, in: query, schema: { type: string, enum: [BZD, USD] } }, { name: agentSlug, in: query, schema: { type: string } }, { name: agencySlug, in: query, schema: { type: string } }, { name: includeSold, in: query, schema: { type: boolean } }, { name: sort, in: query, schema: { type: string, enum: [relevance, newest, price_asc, price_desc, property_size, land_size, most_viewed] } }, { name: page, in: query, schema: { type: integer } } ], responses: { "200": { description: "{ total, page, pageSize, items }" } }, description: "PUBLISHED + UNDER_OFFER listings only (sold excluded unless includeSold)" }
