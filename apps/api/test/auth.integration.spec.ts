@@ -519,7 +519,7 @@ describe('change password', () => {
     expect(res.status).toBe(401);
   });
 
-  it('signs out everywhere, including the session that made the change itself', async () => {
+  it('MDF-23: signs out every OTHER session, but the session making the change itself survives', async () => {
     const email = 'change-sessions@example.bz';
     const oldPassword = 'OldPass12345';
     const newPassword = 'NewPass67890';
@@ -536,19 +536,15 @@ describe('change password', () => {
       .set('Cookie', cookies)
       .send({ currentPassword: oldPassword, newPassword });
     expect(change.status).toBe(201);
+    expect(change.body).toEqual({ ok: true });
+    // Nothing to clear — the acting session is still valid, so the response
+    // sends no cookie mutation at all.
+    expect(cookiesOf(change)).toHaveLength(0);
 
-    // The cookies the change-password response itself sent back clear the
-    // now-dead access token (web client stops offering it on the next call).
-    // A CLEARED cookie has an empty value, which cookieValue's `[^;]+` never
-    // matches — so "undefined" here is itself the assertion, not a skipped one.
-    const cleared = cookiesOf(change);
-    expect(cleared.some((c) => c.startsWith('access_token='))).toBe(true);
-    expect(cookieValue(cleared, 'access_token')).toBeUndefined();
-
-    // The session that MADE the change is dead too, not just other sessions.
+    // The session that MADE the change is still alive.
     const afterSelf = await request(ctx.server).get('/api/me').set('Cookie', [`access_token=${access}`]);
-    expect(afterSelf.status).toBe(401);
-    // The unrelated second session is dead as well.
+    expect(afterSelf.status).toBe(200);
+    // The unrelated second session is dead.
     const afterOther = await request(ctx.server).get('/api/me').set('Cookie', [`access_token=${secondAccess}`]);
     expect(afterOther.status).toBe(401);
   });

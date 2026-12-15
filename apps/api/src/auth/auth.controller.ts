@@ -166,8 +166,11 @@ export class AuthController {
 
   /**
    * Authenticated password change. Requires the caller's CURRENT password
-   * (not just a live session) and invalidates every session on success — a
-   * stolen cookie/refresh token must not survive its own password change.
+   * (not just a live session) and invalidates every OTHER session on
+   * success — a stolen cookie/refresh token must not survive its own
+   * password change — while the session making this very call stays signed
+   * in (MDF-23): it is the legitimate holder's own proof of consent, not
+   * the thing this defends against, so there is nothing to clear here.
    * Rate-limited the same as the other sensitive auth routes.
    */
   @StrictThrottle()
@@ -176,12 +179,8 @@ export class AuthController {
     @CurrentUser() user: AuthContext,
     @Body(ZodBody(changePasswordSchema)) body: ChangePasswordInput,
     @Req() req: Request,
-    @Res({ passthrough: true }) res: Response,
   ) {
-    await this.auth.changePassword(user.userId, body, requestMeta(req));
-    // The session this very request authenticated with was just revoked too
-    // — clear the cookies so the browser doesn't keep offering a dead one.
-    clearAuthCookies(res, this.env);
+    await this.auth.changePassword(user.userId, user.sessionId, body, requestMeta(req));
     return { ok: true };
   }
 

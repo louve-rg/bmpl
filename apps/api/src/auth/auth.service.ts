@@ -348,6 +348,7 @@ export class AuthService {
    */
   async changePassword(
     userId: string,
+    sessionId: string,
     input: ChangePasswordInput,
     meta: RequestMeta,
   ): Promise<void> {
@@ -370,7 +371,13 @@ export class AuthService {
         tx,
       );
     });
-    // A stolen session/refresh token must not survive its own password change.
-    await this.sessions.revokeAllForUser(userId);
+    // MDF-23: a stolen session/refresh token must not survive its own
+    // password change — but the session MAKING this authenticated change is
+    // the legitimate holder's own proof of consent (the current-password
+    // check above), not the thing this defends against, so it is the one
+    // exception. `revokeOthersForUser` also audits the bulk revoke on its
+    // own (SESSIONS_REVOKED_OTHERS), alongside this method's PASSWORD_CHANGED
+    // row — two true audit facts, not a duplicate of one.
+    await this.sessions.revokeOthersForUser(userId, sessionId, { ipAddress: meta.ipAddress });
   }
 }
