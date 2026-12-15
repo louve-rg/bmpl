@@ -34,8 +34,16 @@ interface Earning {
   postedAt: string | null;
 }
 
+interface CurrencyTotal {
+  currency: string;
+  pendingMinor: number;
+  postedMinor: number;
+}
+
 interface EarningsResponse {
-  totals: { pendingMinor: number; postedMinor: number; completedDeliveries: number };
+  // The API also sends flat pendingMinor/postedMinor, null once two currencies
+  // are present. Only byCurrency says what a total is a total of.
+  totals: { byCurrency: CurrencyTotal[]; completedDeliveries: number };
   earnings: Earning[];
 }
 
@@ -51,7 +59,7 @@ type EarningDetail = Earning & { snapshot?: Snapshot | null };
 /* --------------------------------------------------------------- helpers */
 
 function money(n: number, currency = 'BZD'): string {
-  return `${currency === 'USD' ? 'US$' : '$'}${(n / 100).toFixed(2)}`;
+  return `${currency === 'USD' ? 'US$' : 'BZ$'}${(n / 100).toFixed(2)}`;
 }
 function errMessage(e: unknown): string {
   return (e as ApiError)?.message ?? 'Something went wrong.';
@@ -133,9 +141,9 @@ export default function DriverEarningsPage() {
       {!loading && !forbidden && data && (
         <>
           <div className="grid gap-4 sm:grid-cols-3">
-            <TotalCard label="Completed deliveries" value={String(data.totals.completedDeliveries)} tone="brand" />
-            <TotalCard label="Pending" value={money(data.totals.pendingMinor)} tone="warning" />
-            <TotalCard label="Posted to wallet" value={money(data.totals.postedMinor)} tone="success" />
+            <TotalCard label="Completed deliveries" values={[String(data.totals.completedDeliveries)]} tone="brand" />
+            <TotalCard label="Pending" values={data.totals.byCurrency.map((t) => money(t.pendingMinor, t.currency))} tone="warning" />
+            <TotalCard label="Posted to wallet" values={data.totals.byCurrency.map((t) => money(t.postedMinor, t.currency))} tone="success" />
           </div>
 
           <Card className="p-0 overflow-hidden">
@@ -157,14 +165,19 @@ export default function DriverEarningsPage() {
   );
 }
 
-function TotalCard({ label, value, tone }: { label: string; value: string; tone: 'brand' | 'warning' | 'success' }) {
+/** One line per currency; a dash when there is none, because a zero would have to name one. */
+function TotalCard({ label, values, tone }: { label: string; values: string[]; tone: 'brand' | 'warning' | 'success' }) {
   return (
     <Card className="p-5">
       <div className="flex items-center justify-between">
         <p className="text-xs font-semibold uppercase tracking-wide text-[color:var(--bmpl-text-muted)]">{label}</p>
         <Badge tone={tone}>{tone === 'brand' ? 'Total' : tone === 'success' ? 'Posted' : 'Pending'}</Badge>
       </div>
-      <p className="mt-1.5 text-3xl font-bold text-[color:var(--bmpl-text)]">{value}</p>
+      {(values.length ? values : ['—']).map((v, i) => (
+        <p key={i} className="mt-1.5 text-3xl font-bold text-[color:var(--bmpl-text)]">
+          {v}
+        </p>
+      ))}
     </Card>
   );
 }
