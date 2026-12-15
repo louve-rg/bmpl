@@ -1294,7 +1294,13 @@ export class ShipmentService {
    * instead of "not found" is a way to enumerate references and ids. Each caller passes its own message (they
    * differ per route and clients may read them) and calls this at the point where it fetched the row, before
    * anything is read from or written to it. setAvailabilityWindows is NOT this check (sender OR recipient)
-   * and stays inline.
+   * and stays inline. updateRecipientContact is also NOT this check, deliberately: it has no staff bypass
+   * (MDF-1436) — its inline `shipment.customerUserId !== userId` is the sender-only predicate on purpose,
+   * and must stay inline for that reason. Swapping it for a call to this helper would silently grant
+   * staff the ability to edit a customer's recipient contact details — a privilege expansion arrived at
+   * as a tidy-up, with nothing in the diff that looks like a permission change. Whether staff should be
+   * able to do that is a product question, not settled here; the narrower, no-bypass behaviour is the
+   * current and intended one.
    */
   private ownShipment<T extends { customerUserId: string | null }>(shipment: T | null, viewer: { userId: string; isStaff?: boolean }, notFound: string): T {
     if (!shipment || (!viewer.isStaff && shipment.customerUserId !== viewer.userId)) throw new NotFoundException(notFound);
@@ -4963,6 +4969,9 @@ export class ShipmentService {
    */
   async updateRecipientContact(reference: string, userId: string, input: UpdateRecipientContactInput) {
     const shipment = await this.prisma.shipment.findUnique({ where: { reference }, include: SHIPMENT_INCLUDE });
+    // Intentionally narrower than ownShipment() (:1299) — no staff bypass. This is the sender's own
+    // self-service correction, not a staff action, so the check stays inline rather than calling a
+    // helper that would let staff through too. See ownShipment()'s own comment for why. (MDF-1436)
     if (!shipment || shipment.customerUserId !== userId) throw new NotFoundException('No shipment with that reference.');
     if (!RECIPIENT_CONTACT_EDITABLE_STATUSES.includes(shipment.status)) {
       throw new BadRequestException('This shipment is already finished, so its recipient contact details can no longer be changed.');
