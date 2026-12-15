@@ -13,7 +13,15 @@ import {
   TRANSPORT_MODES,
   UNLOCATABLE_ADDRESS_MESSAGE,
 } from '@bmpl/shared';
-import { cuidSchema, districtSchema, isLocatable, phoneSchema, queryBooleanSchema, timeOfDaySchema } from './common';
+import {
+  cuidSchema,
+  districtSchema,
+  isLocatable,
+  phoneSchema,
+  PLATFORM_MONEY_CEILING_MINOR,
+  queryBooleanSchema,
+  timeOfDaySchema,
+} from './common';
 
 /**
  * Multi-leg shipping input.
@@ -71,7 +79,7 @@ const hubBase = z.object({
   // field was missing entirely, which meant the admin Terminals screen's
   // "Courier rate" control was stripped to nothing by this very schema and no
   // hub could EVER be priced through the product.
-  courierFeeMinor: z.coerce.number().int().min(0).max(100_000_000).optional(),
+  courierFeeMinor: z.coerce.number().int().min(0).max(PLATFORM_MONEY_CEILING_MINOR).optional(),
   isActive: z.boolean().optional(),
   // Simulation infrastructure, exactly as courier lanes already accept: this
   // endpoint is admin-only (logistics.manage), so the flag is admin-set, never
@@ -104,7 +112,7 @@ const routeBase = z.object({
   operatedByProviderId: cuidSchema.nullable().optional(),
   scheduleNote: z.string().trim().max(200).optional(),
   durationMinutes: z.coerce.number().int().min(1).max(60 * 24 * 7),
-  priceMinor: z.coerce.number().int().min(0).max(100_000_000),
+  priceMinor: z.coerce.number().int().min(0).max(PLATFORM_MONEY_CEILING_MINOR),
   isActive: z.boolean().optional(),
   // Admin-set simulation flag, consistent with hubs and courier lanes.
   isTest: z.boolean().optional(),
@@ -144,7 +152,7 @@ const courierLaneBase = z.object({
   destinationCity: z.string().trim().min(2, 'Name the town we deliver to.').max(80),
   // Minor units. 0 is allowed and MEANS "not priced yet" — a quote says so
   // out loud rather than quietly shipping for free.
-  priceMinor: z.coerce.number().int().min(0).max(100_000_000).optional(),
+  priceMinor: z.coerce.number().int().min(0).max(PLATFORM_MONEY_CEILING_MINOR).optional(),
   durationMinutes: z.coerce.number().int().min(0).max(60 * 24).optional(),
   note: z.string().trim().max(200).optional(),
   isActive: z.boolean().optional(),

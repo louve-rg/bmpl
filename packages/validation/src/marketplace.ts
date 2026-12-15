@@ -13,7 +13,13 @@ import {
   VENDOR_APPROVAL_STATUSES,
   isWithinBelize,
 } from '@bmpl/shared';
-import { isLocatable, optionalTrimmedText, queryBooleanSchema, timeOfDaySchema } from './common';
+import {
+  isLocatable,
+  optionalTrimmedText,
+  PLATFORM_MONEY_CEILING_MINOR,
+  queryBooleanSchema,
+  timeOfDaySchema,
+} from './common';
 
 /**
  * Phase 2 marketplace validation building blocks.
@@ -37,7 +43,7 @@ export const moneyMinorSchema = z.coerce
   .number()
   .int('Amount must be a whole number of cents.')
   .min(0, 'Amount cannot be negative.')
-  .max(100_000_000, 'Amount is too large.');
+  .max(PLATFORM_MONEY_CEILING_MINOR, 'Amount is too large.');
 
 /** Optional money (nullable) — used for sale prices / variant overrides. */
 export const optionalMoneyMinorSchema = moneyMinorSchema.nullish();
