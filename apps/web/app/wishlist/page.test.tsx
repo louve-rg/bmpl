@@ -24,7 +24,6 @@ vi.mock('../../lib/saved', () => ({
     recentlyViewed: (...args: unknown[]) => recentlyViewed(...args),
     clearRecentlyViewed: (...args: unknown[]) => clearRecentlyViewed(...args),
   },
-  money: (c: number) => `$${(c / 100).toFixed(2)}`,
   notifySavedChanged: () => {},
   invalidateSaved: () => {},
 }));
@@ -185,5 +184,18 @@ describe('WishlistPage — remove-item pop-up', () => {
     expect(dialog()).not.toBeNull();
     expect(dialog()!.textContent).toContain('Could not remove this item right now.');
     expect(el.textContent).toContain('Hand-Carved Coconut Bowl');
+  });
+});
+
+describe('WishlistPage — prices name the product\'s own currency (MDF-1750)', () => {
+  it.each([
+    ['BZD', 'BZ$25.00'],
+    ['USD', 'US$25.00'],
+  ])('shows a %s product as %s, never a bare $', async (currency, expected) => {
+    list.mockResolvedValue({ items: [savedItem({ product: { ...savedItem().product, currency } })] });
+    recentlyViewed.mockResolvedValue({ items: [] });
+    const el = await mount();
+    expect(el.textContent).toContain(expected);
+    expect(el.textContent).not.toMatch(/(^|[^A-Z])\$25\.00/);
   });
 });

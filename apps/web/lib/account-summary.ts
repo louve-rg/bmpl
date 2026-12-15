@@ -67,9 +67,9 @@ export function netSince(rows: MoneyRow[], since: Date, cap: number): { minor: n
  * Money as the app shows it elsewhere (same rule as the earnings page), with thousands
  * separators (display only). The value and its rounding are unchanged: toFixed(2) of the major amount.
  */
-export function moneyLabel(minor: number, currency = 'BZD'): string {
+export function moneyLabel(minor: number, currency: string): string {
   const [whole, cents] = (Math.abs(minor) / 100).toFixed(2).split('.');
   const sign = minor < 0 ? '-' : '';
   const grouped = whole!.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  return (currency === 'USD' ? 'US$' : '$') + sign + grouped + '.' + cents;
+  return (currency === 'USD' ? 'US$' : 'BZ$') + sign + grouped + '.' + cents;
 }

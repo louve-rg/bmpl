@@ -4,10 +4,10 @@ import { EnlargeableImage } from './EnlargeableImage';
 import { StarRating } from '../reviews/StarRating';
 import { ReviewList } from '../reviews/ReviewList';
 import { SaveButton } from '../saved/SaveButton';
+import { money } from '../../lib/money';
 import { vendorClosedBadge, type VendorHoursExceptionPublic, type VendorWeeklyHour } from '../../lib/vendor-hours';
 
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const money = (c: number) => `$${(c / 100).toFixed(2)}`;
 
 export interface Storefront {
   businessName: string;
@@ -40,7 +40,7 @@ export interface Storefront {
    *  `createdByUserId`, see vendor.service.ts's STOREFRONT_INCLUDE. Optional
    *  for the same reason as `openingHours` above. */
   hoursExceptions?: VendorHoursExceptionPublic[];
-  featuredProducts: Array<{ id: string; title: string; slug: string; priceMinor: number; salePriceMinor: number | null; category: { name: string }; primaryImageUrl: string | null }>;
+  featuredProducts: Array<{ id: string; title: string; slug: string; priceMinor: number; currency: string; salePriceMinor: number | null; category: { name: string }; primaryImageUrl: string | null }>;
   categories: Array<{ name: string; slug: string }>;
 }
 
@@ -162,11 +162,11 @@ export function StorefrontView({ store }: { store: Storefront }) {
                       <p className="text-sm font-bold text-belize-navy">
                         {p.salePriceMinor != null ? (
                           <>
-                            <span className="text-belize-blue">{money(p.salePriceMinor)}</span>{' '}
-                            <span className="text-xs font-normal text-slate-600 line-through">{money(p.priceMinor)}</span>
+                            <span className="text-belize-blue">{money(p.salePriceMinor, p.currency)}</span>{' '}
+                            <span className="text-xs font-normal text-slate-600 line-through">{money(p.priceMinor, p.currency)}</span>
                           </>
                         ) : (
-                          money(p.priceMinor)
+                          money(p.priceMinor, p.currency)
                         )}
                       </p>
                     </Link>

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { api, type ApiError } from '../../../lib/api';
+import { money } from '../../../lib/money';
 import {
   Card,
   PageHeader,
@@ -49,9 +50,6 @@ type SettlementDetail = Settlement & { snapshot?: Snapshot | null };
 
 /* --------------------------------------------------------------- helpers */
 
-function money(n: number, currency: string): string {
-  return `${currency === 'USD' ? 'US$' : 'BZ$'}${(n / 100).toFixed(2)}`;
-}
 function errMessage(e: unknown): string {
   return (e as ApiError)?.message ?? 'Something went wrong.';
 }

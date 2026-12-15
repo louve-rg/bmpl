@@ -6,7 +6,8 @@ import {
   WORK_ARRANGEMENT_LABELS,
   type SeekerEmploymentStatus,
 } from '@bmpl/shared';
-import { fmtDateOnly, money, type EmployerApplicantProfile } from '../../lib/jobs';
+import { fmtDateOnly, type EmployerApplicantProfile } from '../../lib/jobs';
+import { money } from '../../lib/money';
 import { Card } from '../ui';
 
 // Same wording as the seeker's own profile page (dashboard/jobs/profile).
@@ -46,10 +47,12 @@ export function ApplicantProfileSection({ profile }: { profile: EmployerApplican
   add('Available from', profile.availabilityDate ? fmtDateOnly(profile.availabilityDate) : null);
   // The server sends null for the figure unless the seeker consented to show
   // it, so presence is the whole rule: trust the server, no second gate here.
-  if (profile.salaryExpectMinor != null) {
+  // The currency travels with the figure (both null unless the seeker consented);
+  // a figure without its currency is not shown rather than shown as a guess.
+  if (profile.salaryExpectMinor != null && profile.salaryCurrency != null) {
     add(
       'Salary expectation',
-      `${money(profile.salaryExpectMinor)}${profile.salaryPeriod ? ` ${SALARY_PERIOD_LABELS[profile.salaryPeriod]}` : ''}`,
+      `${money(profile.salaryExpectMinor, profile.salaryCurrency)}${profile.salaryPeriod ? ` ${SALARY_PERIOD_LABELS[profile.salaryPeriod]}` : ''}`,
     );
   }
   const categories = profile.workCategories.map((w) => w.jobCategory.name);

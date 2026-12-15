@@ -6,7 +6,6 @@ import type { ApiError } from '../../lib/api';
 /* Money helpers — the API speaks integer cents; the UI speaks dollars.
    Re-exported from lib/money-input so every money field converts identically. */
 export { centsToDollars, dollarsToCentsOrNull as dollarsToCents } from '../../lib/money-input';
-export const money = (c: number | null): string => (c == null ? '—' : `$${(c / 100).toFixed(2)}`);
 
 /** Normalize an unknown throw into an ApiError-ish shape. */
 export function asApiError(e: unknown): ApiError {

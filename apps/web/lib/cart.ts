@@ -116,5 +116,4 @@ export const ISSUE_LABELS: Record<CartIssue, string> = {
  * never asserts a currency the data did not give it. BZD reads BZ$, USD reads US$; there is no
  * conversion anywhere.
  */
-export const money = (c: number, currency: string): string =>
-  `${currency === 'USD' ? 'US$' : 'BZ$'}${(c / 100).toFixed(2)}`;
+export { money } from './money';

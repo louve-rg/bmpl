@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { api, type ApiError } from '../../../lib/api';
+import { money } from '../../../lib/money';
 import { PageHeader, ButtonLink, Alert, Badge, EmptyState, Spinner, type Tone } from '../../../components/ui';
 
 type StockStatus = 'IN_STOCK' | 'LOW_STOCK' | 'OUT_OF_STOCK' | 'UNTRACKED';
@@ -12,11 +13,11 @@ interface ProductRow {
   sku: string;
   status: string;
   priceMinor: number;
+  currency: string;
   category: { name: string };
   stock: { available: number | null; unlimited: boolean; status: StockStatus };
 }
 
-const money = (c: number) => `$${(c / 100).toFixed(2)}`;
 const STATUS_TONE: Record<string, Tone> = {
   DRAFT: 'neutral',
   PENDING_REVIEW: 'warning',
@@ -117,7 +118,7 @@ export default function VendorProductsPage() {
                     <Link href={`/dashboard/products/${p.id}`} className="font-medium text-belize-navy hover:text-belize-blue">{p.title}</Link>
                     <p className="text-xs text-slate-500">{p.sku} · {p.category.name}</p>
                   </td>
-                  <td className="px-4 py-3 text-slate-600">{money(p.priceMinor)}</td>
+                  <td className="px-4 py-3 text-slate-600">{money(p.priceMinor, p.currency)}</td>
                   <td className="px-4 py-3">
                     <div className="flex items-center gap-2">
                       <Badge tone={STOCK_META[p.stock.status].tone}>{STOCK_META[p.stock.status].label}</Badge>
