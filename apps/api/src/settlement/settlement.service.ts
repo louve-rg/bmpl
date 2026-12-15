@@ -433,10 +433,16 @@ export class SettlementService {
       });
       return { settled: true, settlementId: result.settlementId };
     } catch (e) {
-      // Idempotent replay: another settlement already posted this reference.
+      // Idempotent replay: another settlement already POSTED this reference.
+      // Must check status, not mere existence (MDF-1766) — a stale FAILED row
+      // from an earlier attempt on this same vendorOrderId (unique) collides
+      // here too, since retry() is not the only caller: if this were ever
+      // called a second time without retry()'s own delete-the-FAILED-row-first
+      // step, treating any existing row as a win would report settled:true
+      // with no money ever moved and the row left FAILED.
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
         const existing = await this.prisma.vendorSettlement.findUnique({ where: { vendorOrderId } });
-        if (existing) return { settled: true, settlementId: existing.id };
+        if (existing?.status === 'POSTED') return { settled: true, settlementId: existing.id };
       }
       // Genuine failure: record a FAILED settlement (no ledger entries were written
       // — the whole tx rolled back) and alert admins. Escrow is preserved.
