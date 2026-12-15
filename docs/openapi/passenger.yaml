@@ -1670,6 +1670,13 @@ components:
     CancellationParty:
       type: string
       enum: [PASSENGER, DRIVER, PROVIDER, ADMIN, SYSTEM]
+    CancellationCategory:
+      type: string
+      enum: [RIDER_CHANGED_PLANS, OPERATOR_UNABLE_TO_FULFIL, SCHEDULE_CHANGE, POLICY_OR_ELIGIBILITY, OTHER]
+      description: >-
+        The one fact of a cancellation safe to hand back to a rider — drawn
+        from a fixed, pre-approved set, never the free-text
+        `cancellationReason` a staff member or operator wrote.
     VehicleType:
       type: string
       enum: [CAR, SUV, VAN, MINIBUS, BUS, BOAT, MOTORCYCLE, OTHER]
@@ -1773,7 +1780,24 @@ components:
         cancelledBy:
           oneOf: [ { $ref: "#/components/schemas/CancellationParty" }, { type: "null" } ]
         cancellationReason: { type: [string, "null"] }
+        cancellationCategory:
+          oneOf: [ { $ref: "#/components/schemas/CancellationCategory" }, { type: "null" } ]
         createdAt: { type: string, format: date-time }
+        pickup:
+          oneOf: [ { $ref: "#/components/schemas/BookingStop" }, { type: "null" } ]
+        dropoff:
+          oneOf: [ { $ref: "#/components/schemas/BookingStop" }, { type: "null" } ]
+    BookingStop:
+      type: object
+      description: "Null when this booking was never pinned on this end."
+      properties:
+        district: { $ref: "#/components/schemas/District" }
+        city: { type: [string, "null"] }
+        address: { type: [string, "null"] }
+        landmark: { type: [string, "null"] }
+        instructions: { type: [string, "null"] }
+        latitude: { type: [number, "null"] }
+        longitude: { type: [number, "null"] }
     PassengerDriverProfileInput:
       type: object
       description: Required fields apply to PUT; PATCH takes any subset. `isTest` is never accepted.
@@ -2102,6 +2126,7 @@ components:
         endedAt: { type: [string, "null"], format: date-time }
         endedBy:
           oneOf: [ { $ref: "#/components/schemas/AffiliationParty" }, { type: "null" } ]
+        expiresAt: { type: [string, "null"], format: date-time, description: "MDF-9: a PENDING row past this no longer counts as live." }
         createdAt: { type: string, format: date-time }
     ProviderAffiliation:
       allOf: [ { $ref: "#/components/schemas/Affiliation" } ]
