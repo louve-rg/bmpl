@@ -31,12 +31,23 @@
  * keys, resolves the matching real route in apps/api/src, and — ONLY when
  * that route's handler is a PURE SINGLE-STATEMENT PASSTHROUGH
  * (`methodName(...) { return this.<prop>.<serviceMethod>(...); }`) to a
- * service method whose own body's last top-level `return` is a literal
- * object (`return { a, b, c }`) or an array of one (`rows.map((r) => ({ a,
- * b, c }))`) — compares the two TOP-LEVEL key sets. Nothing deeper: a
- * property's own type, required-ness, or nested shape is out of scope, by
- * your own instruction (top-level keys only, if full comparison is not
- * tractable — it is not, see below).
+ * service method whose own top-level `return`(s) resolve, within
+ * MAX_EXTRA_HOPS (today: 1) further bare `this.<method>(...)` calls on that
+ * SAME class, to a literal object (`return { a, b, c }`) or an array of one
+ * (`rows.map((r) => ({ a, b, c }))`, or `rows.map((r) => this.serialize(r))`
+ * if `serialize`'s own return is itself a literal) — compares the two
+ * TOP-LEVEL key sets. MDF-1749 added the one extra hop: the checker
+ * originally stopped at the FIRST call a service method's return made to
+ * another method, which is exactly how 22 real documentation defects
+ * (`GET /shipping/hubs` missing `hours`, three `/shipping/provider/profile`
+ * routes documenting a field — `activeMembers` — they never return while
+ * omitting one — `createdAt` — they always do, and 18 more) sat invisible to
+ * this REQUIRED check for as long as the gap existed. The hop count is
+ * capped on purpose, not raised further just because it would catch more:
+ * see MAX_EXTRA_HOPS's own comment. Nothing deeper than top-level keys
+ * either way: a property's own type, required-ness, or nested shape is out
+ * of scope, by your own instruction (top-level keys only, if full
+ * comparison is not tractable — it is not, see below).
  *
  * WHAT THIS DELIBERATELY DOES NOT CHECK, AND WHY:
  *   - Free-text shape descriptions, e.g. marketplace.yaml's
@@ -61,13 +72,15 @@
  *     UNCHECKABLE, not guessed at.
  *   - Any response whose handler is not a pure one-hop passthrough: a
  *     controller method that builds its own response object, composes two
- *     service calls, or whose service method's return is anything other
- *     than a literal object or `.map()` of one (a spread, a ternary, a call
- *     to a third helper, a class instance) is UNCHECKABLE. This IS most of
- *     the surface — see the measured counts below — because most handlers
- *     in this codebase are not that simple. A narrower, correct check on a
- *     real subset beats a parser that silently assumes shapes it never
- *     actually read.
+ *     service calls, or whose service method's return — after following at
+ *     most MAX_EXTRA_HOPS further bare `this.<method>(...)` calls on that
+ *     same class — is still anything other than a literal object or
+ *     `.map()` of one (a spread, a ternary, a call that is not bare `this.
+ *     method(...)`, a call past the hop budget, a class instance) is
+ *     UNCHECKABLE. This IS most of the surface — see the measured counts
+ *     below — because most handlers in this codebase are not that simple.
+ *     A narrower, correct check on a real subset beats a parser that
+ *     silently assumes shapes it never actually read.
  *   - Property TYPES, nesting, optionality, non-2xx responses, request
  *     bodies, and every other OpenAPI field — key NAMES only.
  *
@@ -685,13 +698,71 @@ function topLevelReturns(body) {
   return found;
 }
 
+// MDF-1749: how many extra hops, past the controller->service hop
+// resolveCodeShape already follows, classifyReturnExpr will chase through a
+// bare `this.<method>(...)` call before giving up. ONE, deliberately, not
+// more: widening coverage is the point, but a cap that keeps growing is a
+// parser quietly promising to understand arbitrarily deep code, which is
+// exactly the kind of false precision this script's own header refuses to
+// offer elsewhere (see WHAT THIS DELIBERATELY DOES NOT CHECK). One hop
+// already resolves the common case this codebase actually has — a service
+// method whose own return is itself one more call to a same-class helper
+// (`rows.map((h) => this.hubOut(h))`, `return this.serialize(s, {...})`) —
+// and still refuses anything past that, same as it always has.
+const MAX_EXTRA_HOPS = 1;
+
+/** Resolves a bare `this.<method>(...)` call — the WHOLE expression, no
+ *  trailing chain — by finding `<method>` on `ctx.selfClassName` (the same
+ *  class whose body this expression came from) and classifying ITS own
+ *  top-level return(s) the same way, one hop deeper (`ctx.depth + 1`).
+ *  Returns null for anything that is not that exact shape, or once
+ *  MAX_EXTRA_HOPS is already spent — the caller falls through to its
+ *  existing UNCHECKABLE in either case. This is the SAME one-hop machinery
+ *  resolveCodeShape already uses for controller->service; the only new
+ *  thing here is that a SERVICE method's own return can need it too — the
+ *  real case that motivated this: `LogisticsNetworkService.publicHubs`
+ *  returns `this.hubsForSide(false)`, a second bare call, before reaching
+ *  a literal `hubs.map((h) => ({ ... }))` inside `hubsForSide` itself. */
+function tryResolveThisCall(trimmed, ctx) {
+  if (!ctx || ctx.depth >= MAX_EXTRA_HOPS) return null;
+  const m = /^this\.(\w+)\(([\s\S]*)\)$/.exec(trimmed);
+  if (!m) return null;
+  // Confirm the matched `(...)` really runs to the END of the expression —
+  // `this.x(a).y(b)` would otherwise match too (capturing `a).y(b` as the
+  // "arguments"), misreading a real two-call chain as a single bare call.
+  const closeIdx = findMatchingClose(trimmed, trimmed.indexOf('('));
+  if (closeIdx !== trimmed.length - 1) return null;
+  const [, methodName] = m;
+  const entry = ctx.classIndex.get(ctx.selfClassName);
+  if (!entry) return null;
+  const body = extractMethodBody(entry, methodName);
+  if (!body) return null;
+  const returns = topLevelReturns(body);
+  if (returns.length === 0) return null;
+  const deeper = { ...ctx, depth: ctx.depth + 1 };
+  const classified = returns.map((r) => classifyReturnExpr(r, deeper));
+  const first = classified[0];
+  const allSame = classified.every((c) => {
+    if (c.kind !== first.kind) return false;
+    if (c.kind === 'UNCHECKABLE') return true;
+    return c.keys.length === first.keys.length && c.keys.every((k) => first.keys.includes(k));
+  });
+  if (!allSame) {
+    return { kind: 'UNCHECKABLE', reason: `followed this.${methodName}(), but it has multiple differently-shaped top-level returns` };
+  }
+  return first;
+}
+
 /** Classifies a returned expression's shape: a literal object's keys, or an
- *  array-of-literal-object's keys via a trailing `.map((...) => (<obj>))`
- *  or `.map((...) => { return <obj>; })`. Spread (`...x`) anywhere makes the
- *  whole thing UNCHECKABLE — we cannot name a spread's contributed keys. */
-function classifyReturnExpr(expr) {
+ *  array-of-literal-object's keys via a trailing `.map((...) => (<obj>))`,
+ *  `.map((...) => { return <obj>; })`, or — one hop further, see
+ *  tryResolveThisCall above — `.map((...) => this.<method>(...))`. Spread
+ *  (`...x`) anywhere makes the whole thing UNCHECKABLE — we cannot name a
+ *  spread's contributed keys. `ctx` carries the class/hop-budget state
+ *  tryResolveThisCall needs; resolveCodeShape seeds it at depth 0. */
+function classifyReturnExpr(expr, ctx) {
   if (!expr) return { kind: 'UNCHECKABLE', reason: 'no top-level return found' };
-  const trimmed = expr.trim();
+  const trimmed = expr.trim().replace(/;\s*$/, '');
   // An object literal is unambiguous regardless of what a NESTED property's
   // own value does (e.g. `{ roles: user.roles.map(r => r.code) }` is still
   // an OBJECT return — the map lives inside one property's value, not at
@@ -713,8 +784,16 @@ function classifyReturnExpr(expr) {
   if (mapMatch) {
     const afterArrow = trimmed.slice(mapMatch[0].length).trim();
     const objExpr = afterArrow.startsWith('(') && afterArrow[1] === '{' ? afterArrow.slice(1) : afterArrow;
+    if (objExpr.startsWith('{')) {
+      const closeIdx = findMatchingClose(objExpr, 0);
+      return classifyObjectLiteral(closeIdx !== -1 ? objExpr.slice(0, closeIdx + 1) : objExpr, 'ARRAY');
+    }
+    const followedArray = tryResolveThisCall(objExpr.replace(/;\s*$/, '').trim(), ctx);
+    if (followedArray) return { ...followedArray, kind: 'ARRAY' };
     return classifyObjectLiteral(objExpr, 'ARRAY');
   }
+  const followed = tryResolveThisCall(trimmed, ctx);
+  if (followed) return followed;
   return { kind: 'UNCHECKABLE', reason: 'return is not a literal object or a top-level .map() of one (a variable, call, or ternary)' };
 }
 
@@ -766,7 +845,10 @@ function resolveCodeShape(route, classIndex) {
   if (!serviceMethodBody) return { kind: 'UNCHECKABLE', reason: `service method '${serviceClassName}.${serviceMethod}' body not found` };
   const returnExprs = topLevelReturns(serviceMethodBody);
   if (returnExprs.length === 0) return { kind: 'UNCHECKABLE', reason: 'no top-level return found' };
-  const classified = returnExprs.map(classifyReturnExpr);
+  // depth: 0 — MAX_EXTRA_HOPS past THIS point is what tryResolveThisCall
+  // spends; the controller->service hop above is free, not counted against it.
+  const ctx = { classIndex, selfClassName: serviceClassName, depth: 0 };
+  const classified = returnExprs.map((r) => classifyReturnExpr(r, ctx));
   const first = classified[0];
   const allSame = classified.every((c) => {
     if (c.kind !== first.kind) return false;
