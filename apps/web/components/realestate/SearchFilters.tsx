@@ -17,18 +17,8 @@ import {
   type AreaUnit,
 } from '@bmpl/shared';
 import { Button, Input, Label, Select } from '../ui';
-import { invalidNumericFields, normalizeSearch } from '../../lib/property-search';
+import { invalidNumericFields, normalizeSearch, NUMERIC_FIELD_LABELS } from '../../lib/property-search';
 import { PROPERTY_SORT_LABELS } from '../../lib/realestate';
-
-const NUMERIC_FIELD_LABELS: Record<string, string> = {
-  priceMin: 'Min. price',
-  priceMax: 'Max. price',
-  bedrooms: 'Min. bedrooms',
-  bathrooms: 'Min. bathrooms',
-  parking: 'Min. parking spaces',
-  minPropertySize: 'Min. floor area',
-  minLandSize: 'Min. lot size',
-};
 
 export interface PropertyFilterValues {
   q?: string;

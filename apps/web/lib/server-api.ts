@@ -46,13 +46,18 @@ export async function serverGet<T>(path: string): Promise<T | null> {
  */
 export async function serverGetSafe<T>(
   path: string,
-): Promise<{ ok: true; data: T } | { ok: false; notFound: boolean }> {
+): Promise<{ ok: true; data: T } | { ok: false; notFound: boolean; rejected?: string }> {
   try {
     const res = await fetch(`${API_URL}/api${path}`, {
       headers: { cookie: cookies().toString() },
       cache: 'no-store',
     });
     if (res.ok) return { ok: true, data: (await res.json()) as T };
+    // A 400 carries the API's own explanation of what was wrong with the request.
+    if (res.status === 400) {
+      const body = (await res.json().catch(() => null)) as { message?: unknown } | null;
+      if (typeof body?.message === 'string') return { ok: false, notFound: false, rejected: body.message };
+    }
     return { ok: false, notFound: res.status === 404 };
   } catch {
     return { ok: false, notFound: false };
