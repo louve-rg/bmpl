@@ -6,9 +6,20 @@
 FROM node:24-bookworm-slim AS base
 ENV PNPM_HOME=/pnpm PATH=/pnpm:$PATH
 # openssl: required by Prisma. python3/make/g++: for the argon2 native build.
+# MDF-1666: a stale/briefly-unavailable apt mirror fails this with exit 100
+# and nothing about the change is wrong — same class as the Playwright
+# --with-deps flakiness ci.yml retries elsewhere. Retry 3 times with 15s/30s
+# backoff, re-running `apt-get update` before each attempt so a refreshed
+# mirror index is picked up on retry; the package list itself is untouched.
 RUN corepack enable \
- && apt-get update \
- && apt-get install -y --no-install-recommends openssl ca-certificates python3 make g++ \
+ && for attempt in 1 2 3; do \
+      apt-get update \
+        && apt-get install -y --no-install-recommends openssl ca-certificates python3 make g++ \
+        && break; \
+      echo "apt-get install attempt $attempt failed" >&2; \
+      [ "$attempt" = 3 ] && exit 1; \
+      sleep $((attempt * 15)); \
+    done \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 
