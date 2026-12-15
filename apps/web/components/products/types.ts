@@ -27,6 +27,7 @@ export interface Variant {
 
 export interface ManageView {
   productTitle: string;
+  currency: string;
   options: ProductOption[];
   variants: Variant[];
 }

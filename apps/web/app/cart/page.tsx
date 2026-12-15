@@ -155,7 +155,7 @@ export default function CartPage() {
                     <Link href={`/store/${v.slug}`} className="font-semibold text-belize-navy hover:text-belize-blue">
                       {v.businessName}
                     </Link>
-                    <span className="text-sm text-slate-500">{money(v.subtotalMinor)}</span>
+                    <span className="text-sm text-slate-500">{money(v.subtotalMinor, cart.currency)}</span>
                   </header>
                   <ul className="divide-y divide-slate-100">
                     {v.items.map((item) => (
@@ -191,7 +191,7 @@ export default function CartPage() {
                   <div className="flex justify-between border-t border-slate-100 pt-2">
                     <dt className="text-slate-500">Subtotal</dt>
                     <dd className="text-base font-bold text-belize-navy">
-                      {money(cart.subtotalMinor)} {cart.currency}
+                      {money(cart.subtotalMinor, cart.currency)} {cart.currency}
                     </dd>
                   </div>
                 </dl>
@@ -257,9 +257,9 @@ function CartRow({
         {disp.secondary.length > 0 && <p className="text-xs text-slate-500">{secondaryLine(disp.secondary)}</p>}
         {disp.family && <p className="text-xs text-slate-600">{disp.family}</p>}
         <p className="mt-1 text-sm">
-          <span className="font-semibold text-belize-navy">{money(item.unitPriceMinor)}</span>
+          <span className="font-semibold text-belize-navy">{money(item.unitPriceMinor, item.currency)}</span>
           {item.priceChanged && (
-            <span className="ml-2 text-xs text-slate-600 line-through">{money(item.unitPriceMinorSnapshot)}</span>
+            <span className="ml-2 text-xs text-slate-600 line-through">{money(item.unitPriceMinorSnapshot, item.currency)}</span>
           )}
           {item.priceChanged && <span className="ml-1 text-xs font-medium text-belize-blue">price updated</span>}
         </p>
@@ -320,7 +320,7 @@ function CartRow({
         </div>
       </div>
 
-      <div className="text-right text-sm font-semibold text-belize-navy">{money(item.lineSubtotalMinor)}</div>
+      <div className="text-right text-sm font-semibold text-belize-navy">{money(item.lineSubtotalMinor, item.currency)}</div>
     </li>
   );
 }

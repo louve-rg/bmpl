@@ -21,7 +21,7 @@ vi.mock('../../lib/api', () => ({
 }));
 
 function manageView(overrides: Partial<ManageView> = {}): ManageView {
-  return { productTitle: 'Test product', options: [], variants: [], ...overrides };
+  return { productTitle: 'Test product', currency: 'BZD', options: [], variants: [], ...overrides };
 }
 
 function productInvRow(overrides: Partial<InvRow> = {}): InvRow {

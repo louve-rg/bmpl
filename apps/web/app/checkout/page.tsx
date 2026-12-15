@@ -107,12 +107,12 @@ function CheckoutItem({ it }: { it: CartLine }) {
         ))}
         <dt className="text-xs uppercase tracking-wide text-slate-600">Cost</dt>
         <dd className="text-slate-700">
-          {money(it.unitPriceMinor)} <span className="text-slate-600">BZD</span>
+          {money(it.unitPriceMinor, it.currency)} <span className="text-slate-600">{it.currency}</span>
         </dd>
         <dt className="text-xs uppercase tracking-wide text-slate-600">Quantity</dt>
         <dd className="text-slate-700">×{it.quantity}</dd>
       </dl>
-      <span className="shrink-0 text-right font-semibold text-belize-navy">{money(it.lineSubtotalMinor)}</span>
+      <span className="shrink-0 text-right font-semibold text-belize-navy">{money(it.lineSubtotalMinor, it.currency)}</span>
     </li>
   );
 }
@@ -390,7 +390,7 @@ export default function CheckoutPage() {
                   <Card key={v.vendorProfileId} className="p-4">
                     <div className="flex items-center justify-between gap-3 border-b border-slate-100 pb-3">
                       <span className="min-w-0 break-words font-semibold text-belize-navy">{v.businessName}</span>
-                      <span className="shrink-0 text-sm text-slate-500">{money(v.subtotalMinor)}</span>
+                      <span className="shrink-0 text-sm text-slate-500">{money(v.subtotalMinor, cart.currency)}</span>
                     </div>
                     <ul className="divide-y divide-slate-100 text-sm">
                       {v.items.map((it) => (
@@ -420,7 +420,7 @@ export default function CheckoutPage() {
                       q.deliverable ? (
                         <>
                           <p className="mt-2 text-xs font-medium text-slate-500">
-                            Delivery: <span className="text-belize-navy">{q.freeApplied ? 'Free' : money(q.feeMinor)}</span>
+                            Delivery: <span className="text-belize-navy">{q.freeApplied ? 'Free' : money(q.feeMinor, cart.currency)}</span>
                             {estText(q.estimate) ? ` · Est. ${estText(q.estimate)}` : ''}
                           </p>
                           {/* Edward REQ 5: "closing soon" — open right now, but the
@@ -446,7 +446,7 @@ export default function CheckoutPage() {
                           {q.reason === 'PICKUP_ONLY'
                             ? 'This store does not offer delivery — choose Pickup.'
                             : q.reason === 'BELOW_MINIMUM'
-                              ? `Below this store's delivery minimum${q.minimumOrderMinor != null ? ` (${money(q.minimumOrderMinor)})` : ''}.`
+                              ? `Below this store's delivery minimum${q.minimumOrderMinor != null ? ` (${money(q.minimumOrderMinor, cart.currency)})` : ''}.`
                               : `This store does not deliver to ${address.district.replace('_', ' ')}.`}
                         </p>
                       )
@@ -497,19 +497,19 @@ export default function CheckoutPage() {
                 <h2 className="text-lg font-semibold text-belize-navy">Order summary</h2>
                 <dl className="mt-4 space-y-2 text-sm">
                   <div className="flex justify-between"><dt className="text-slate-500">Items</dt><dd className="font-medium">{cart.itemCount}</dd></div>
-                  <div className="flex justify-between"><dt className="text-slate-500">Subtotal</dt><dd className="font-medium text-belize-navy">{money(cart.subtotalMinor)}</dd></div>
+                  <div className="flex justify-between"><dt className="text-slate-500">Subtotal</dt><dd className="font-medium text-belize-navy">{money(cart.subtotalMinor, cart.currency)}</dd></div>
                   {anyDelivery && (
                     <div className="flex justify-between">
                       <dt className="text-slate-500">Delivery</dt>
                       <dd className="font-medium text-belize-navy">
-                        {deliveryFeeMinor == null ? '…' : deliveryFeeMinor === 0 ? 'Free' : money(deliveryFeeMinor)}
+                        {deliveryFeeMinor == null ? '…' : deliveryFeeMinor === 0 ? 'Free' : money(deliveryFeeMinor, cart.currency)}
                       </dd>
                     </div>
                   )}
                   <div className="flex justify-between border-t border-slate-100 pt-2">
                     <dt className="text-slate-500">Total</dt>
                     <dd className="text-base font-bold text-belize-navy">
-                      {totalMinor == null ? money(cart.subtotalMinor) : money(totalMinor)} {cart.currency}
+                      {totalMinor == null ? money(cart.subtotalMinor, cart.currency) : money(totalMinor, cart.currency)} {cart.currency}
                     </dd>
                   </div>
                 </dl>
@@ -552,7 +552,7 @@ export default function CheckoutPage() {
                   }
                   className="mt-4 min-h-[48px] w-full"
                 >
-                  {placing ? 'Paying…' : `Pay ${totalMinor == null ? money(cart.subtotalMinor) : money(totalMinor)} with wallet`}
+                  {placing ? 'Paying…' : `Pay ${totalMinor == null ? money(cart.subtotalMinor, cart.currency) : money(totalMinor, cart.currency)} with wallet`}
                 </Button>
 
                 {/* Placing without paying still exists — a vendor may agree to

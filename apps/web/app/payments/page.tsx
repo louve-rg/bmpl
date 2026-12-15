@@ -60,7 +60,7 @@ export default function PaymentsPage() {
                     </div>
                     <div className="flex items-center gap-3">
                       <PaymentStatusBadge status={p.status} />
-                      <span className="font-semibold text-[color:var(--bmpl-text)]">{money(p.amountMinor)}</span>
+                      <span className="font-semibold text-[color:var(--bmpl-text)]">{money(p.amountMinor, p.currency)}</span>
                     </div>
                   </Card>
                 </Link>

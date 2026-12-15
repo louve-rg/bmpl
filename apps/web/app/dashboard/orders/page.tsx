@@ -70,10 +70,10 @@ export default function VendorOrdersPage() {
                   </td>
                   <td className="px-4 py-3 text-slate-600">{o.customerName}</td>
                   <td className="px-4 py-3"><DeliveryBadge method={o.deliveryMethod} /></td>
-                  <td className="px-4 py-3 text-slate-600">{o.deliveryFeeMinor != null ? money(o.deliveryFeeMinor) : '—'}</td>
+                  <td className="px-4 py-3 text-slate-600">{o.deliveryFeeMinor != null ? money(o.deliveryFeeMinor, o.currency) : '—'}</td>
                   <td className="px-4 py-3">{o.deliveryStatus ? <StatusBadge status={o.deliveryStatus} /> : <span className="text-[color:var(--bmpl-text-muted-strong)]">—</span>}</td>
                   <td className="px-4 py-3 text-slate-600">{o.itemCount}</td>
-                  <td className="px-4 py-3 font-semibold text-belize-navy">{money(o.subtotalMinor)}</td>
+                  <td className="px-4 py-3 font-semibold text-belize-navy">{money(o.subtotalMinor, o.currency)}</td>
                   <td className="px-4 py-3"><OrderStatusBadge status={o.status} /></td>
                 </tr>
               ))}

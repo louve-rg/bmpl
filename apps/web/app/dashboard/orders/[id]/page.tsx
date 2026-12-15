@@ -138,7 +138,7 @@ export default function VendorOrderDetailPage() {
                   <DeliveryStatusBadge delivery={vo.delivery} />
                 </div>
                 <p className="mt-1 text-[color:var(--bmpl-text-muted)]">
-                  {vo.delivery.freeApplied ? 'Free delivery' : money(vo.delivery.feeMinor)}
+                  {vo.delivery.freeApplied ? 'Free delivery' : money(vo.delivery.feeMinor, vo.currency)}
                   {vo.delivery.estimate && (
                     <> · Est. {vo.delivery.estimate.label ?? `${vo.delivery.estimate.minHours}–${vo.delivery.estimate.maxHours} h`}</>
                   )}
@@ -192,9 +192,9 @@ export default function VendorOrderDetailPage() {
                       {it.variantTitle && <span className="text-slate-500"> · {it.variantTitle}</span>}
                     </td>
                     <td className="px-4 py-3 text-slate-500">{it.sku ?? '—'}</td>
-                    <td className="px-4 py-3 text-slate-600">{money(it.unitPriceMinor)}</td>
+                    <td className="px-4 py-3 text-slate-600">{money(it.unitPriceMinor, it.currency)}</td>
                     <td className="px-4 py-3 text-slate-600">{it.quantity}</td>
-                    <td className="px-4 py-3 font-semibold text-belize-navy">{money(it.subtotalMinor)}</td>
+                    <td className="px-4 py-3 font-semibold text-belize-navy">{money(it.subtotalMinor, it.currency)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -204,7 +204,7 @@ export default function VendorOrderDetailPage() {
           <div className="mt-4 flex justify-end">
             <Card className="flex w-full max-w-xs justify-between p-4 text-sm">
               <span className="font-semibold text-[color:var(--bmpl-text)]">Store subtotal</span>
-              <span className="font-bold text-[color:var(--bmpl-text)]">{money(vo.subtotalMinor)} {vo.currency}</span>
+              <span className="font-bold text-[color:var(--bmpl-text)]">{money(vo.subtotalMinor, vo.currency)} {vo.currency}</span>
             </Card>
           </div>
         </>

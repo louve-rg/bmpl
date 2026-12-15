@@ -233,9 +233,9 @@ export default function OrderDetailPage() {
                         <div className="min-w-0 flex-1">
                           <p className="font-medium text-[color:var(--bmpl-text)]">{it.productTitle}</p>
                           {it.variantTitle && <p className="text-xs text-[color:var(--bmpl-text-muted)]">{it.variantTitle}</p>}
-                          <p className="text-xs text-[color:var(--bmpl-text-muted)]">{money(it.unitPriceMinor)} × {it.quantity}</p>
+                          <p className="text-xs text-[color:var(--bmpl-text-muted)]">{money(it.unitPriceMinor, it.currency)} × {it.quantity}</p>
                         </div>
-                        <span className="text-sm font-semibold text-[color:var(--bmpl-text)]">{money(it.subtotalMinor)}</span>
+                        <span className="text-sm font-semibold text-[color:var(--bmpl-text)]">{money(it.subtotalMinor, it.currency)}</span>
                       </li>
                     ))}
                   </ul>
@@ -243,7 +243,7 @@ export default function OrderDetailPage() {
                     <div className="space-y-1 border-t border-slate-100 px-4 py-2 text-xs text-[color:var(--bmpl-text-muted-strong)]">
                       <div className="flex flex-wrap items-center gap-2">
                         <DeliveryStatusBadge delivery={vo.delivery} />
-                        <span>{vo.delivery.freeApplied ? 'Free delivery' : money(vo.delivery.feeMinor)}</span>
+                        <span>{vo.delivery.freeApplied ? 'Free delivery' : money(vo.delivery.feeMinor, vo.currency)}</span>
                         {vo.delivery.estimate && (
                           <span>
                             · Est. {vo.delivery.estimate.label ?? `${vo.delivery.estimate.minHours}–${vo.delivery.estimate.maxHours} h`}
@@ -262,7 +262,7 @@ export default function OrderDetailPage() {
                     <MessageButton kind="vendor-order" id={vo.id} />
                     <div className="flex items-center gap-2 text-sm">
                       <span className="text-[color:var(--bmpl-text-muted)]">Store subtotal</span>
-                      <span className="font-semibold text-[color:var(--bmpl-text)]">{money(vo.subtotalMinor)}</span>
+                      <span className="font-semibold text-[color:var(--bmpl-text)]">{money(vo.subtotalMinor, vo.currency)}</span>
                     </div>
                   </div>
                 </Card>
@@ -271,18 +271,18 @@ export default function OrderDetailPage() {
 
             <div className="mt-6 flex justify-end">
               <Card className="w-full max-w-xs p-4 text-sm">
-                <div className="flex justify-between"><span className="text-[color:var(--bmpl-text-muted)]">Subtotal</span><span className="font-medium">{money(order.subtotalMinor)}</span></div>
+                <div className="flex justify-between"><span className="text-[color:var(--bmpl-text-muted)]">Subtotal</span><span className="font-medium">{money(order.subtotalMinor, order.currency)}</span></div>
                 <div className="mt-1 flex justify-between">
                   <span className="text-[color:var(--bmpl-text-muted)]">Delivery</span>
                   <span className="font-medium">
                     {order.vendorOrders.some((vo) => vo.deliveryMethod === 'DELIVERY')
                       ? order.deliveryFeeMinor === 0
                         ? 'Free'
-                        : money(order.deliveryFeeMinor)
+                        : money(order.deliveryFeeMinor, order.currency)
                       : '—'}
                   </span>
                 </div>
-                <div className="mt-1 flex justify-between border-t border-slate-100 pt-2 text-base"><span className="font-semibold text-[color:var(--bmpl-text)]">Total</span><span className="font-bold text-[color:var(--bmpl-text)]">{money(order.totalMinor)} {order.currency}</span></div>
+                <div className="mt-1 flex justify-between border-t border-slate-100 pt-2 text-base"><span className="font-semibold text-[color:var(--bmpl-text)]">Total</span><span className="font-bold text-[color:var(--bmpl-text)]">{money(order.totalMinor, order.currency)} {order.currency}</span></div>
               </Card>
             </div>
           </>

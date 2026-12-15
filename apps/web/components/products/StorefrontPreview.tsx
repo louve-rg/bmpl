@@ -159,6 +159,7 @@ export function StorefrontPreview({
           selection={selection}
           selectedId={selectedVariant?.id ?? null}
           fallbackPriceMinor={fallbackPriceMinor}
+          currency={view.currency}
           onSelect={(v) => setSelection(selectionForVariant(view.options, v))}
         />
       )}
@@ -169,7 +170,7 @@ export function StorefrontPreview({
           <p key={s} className="text-sm text-slate-600">{s}</p>
         ))}
         {disp.family && <p className="text-sm text-slate-500">{disp.family}</p>}
-        <p className="mt-1 text-xl font-bold text-belize-navy">{money(effectivePrice)}</p>
+        <p className="mt-1 text-xl font-bold text-belize-navy">{money(effectivePrice, view.currency)}</p>
         <p className="mt-2">
           <PreviewBadge state={state} />
         </p>
