@@ -103,23 +103,23 @@ function BookingRow({ booking: b, onChanged }: { booking: RiderBooking; onChange
                 {b.seats} seat{b.seats === 1 ? '' : 's'}
               </Badge>
             </div>
-            {journey && <p className="mt-1 text-sm text-slate-600">{journey}</p>}
+            {journey && <p className="mt-1 text-sm text-[color:var(--bmpl-text-secondary)]">{journey}</p>}
             {b.scheduledDepartureAt && (
               <p className="mt-1 text-sm text-[color:var(--bmpl-text-muted)]">Departs {new Date(b.scheduledDepartureAt).toLocaleString()}</p>
             )}
-            {view.detail && <p className="mt-1 text-xs text-slate-600">{view.detail}</p>}
+            {view.detail && <p className="mt-1 text-xs text-[color:var(--bmpl-text-secondary)]">{view.detail}</p>}
             {/* MDF-549 gap B: the rider who places a pin could never see it
                 again -- a booking with neither stays silent, same as the
                 admin and driver views, since absent pins are the normal
                 case on a scheduled route, not a gap to explain here. */}
             {b.pickup && (
-              <p className="mt-1 text-xs text-slate-600">
+              <p className="mt-1 text-xs text-[color:var(--bmpl-text-secondary)]">
                 Pickup: {tripBookingEndLine(b.pickup)}
                 {b.pickup.instructions && ` — ${b.pickup.instructions}`}
               </p>
             )}
             {b.dropoff && (
-              <p className="mt-1 text-xs text-slate-600">
+              <p className="mt-1 text-xs text-[color:var(--bmpl-text-secondary)]">
                 Drop-off: {tripBookingEndLine(b.dropoff)}
                 {b.dropoff.instructions && ` — ${b.dropoff.instructions}`}
               </p>
