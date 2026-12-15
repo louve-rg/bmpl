@@ -52,6 +52,16 @@ export interface RoleDefinition {
   autoGranted: boolean;
   /** Documents the applicant is expected to upload (labels only). */
   requiredDocuments: string[];
+  /**
+   * MDF-1322/MDF-1567: taken off the application surface because nothing
+   * behind it is built yet — not deleted, not a rejection of anyone who
+   * already held it. `code` stays in `ROLE_CODES` (it mirrors the Prisma
+   * `RoleCode` enum, which cannot drop a value) and any already-APPROVED
+   * holder is untouched; only new applications stop. Reversible by flipping
+   * this back once the role has somewhere to send someone. Absent/false
+   * means offered normally — only set `true` on a role actually withdrawn.
+   */
+  withdrawn?: boolean;
   /** Which platform service this role belongs to (for grouping in UI). */
   service:
     | 'core'
@@ -174,6 +184,15 @@ export const ROLE_DEFINITIONS: Record<RoleCode, RoleDefinition> = {
     autoGranted: false,
     requiredDocuments: ['Business registration'],
     service: 'marketing',
+    // MDF-1322/MDF-1567: withdrawn. No endpoint anywhere accepts this role —
+    // not even the one marketing module that exists, which requires owning a
+    // vendor store, employer company, agency or property, and this role
+    // creates none of those — so an approved applicant reached nothing at
+    // all. Collecting a business-registration document for a capability we
+    // do not provide is a false promise; removing the offer is the honest
+    // fix. An advertiser with no store/company/agency/property is a new
+    // product scope with its own targeting model, not a wiring job.
+    withdrawn: true,
   },
   SUPPORT_AGENT: {
     code: 'SUPPORT_AGENT',
@@ -207,10 +226,14 @@ export const ROLE_DEFINITIONS: Record<RoleCode, RoleDefinition> = {
   },
 };
 
-/** Roles a customer can apply for from the web/mobile app. */
+/** Roles a customer can apply for from the web/mobile app. A withdrawn role
+ *  (MDF-1322) is excluded here, not deleted from `ROLE_CODES` — see
+ *  `RoleDefinition.withdrawn`. */
 export const APPLICABLE_ROLE_CODES: RoleCode[] = ROLE_CODES.filter(
-  (code) => !ROLE_DEFINITIONS[code].autoGranted && !ROLE_DEFINITIONS[code].isAdminRole,
+  (code) => !ROLE_DEFINITIONS[code].autoGranted && !ROLE_DEFINITIONS[code].isAdminRole && !ROLE_DEFINITIONS[code].withdrawn,
 );
+
+export const roleIsWithdrawn = (code: RoleCode): boolean => ROLE_DEFINITIONS[code].withdrawn === true;
 
 /** Staff/admin roles — assigned internally, never applied for by customers. */
 export const ADMIN_ROLE_CODES: RoleCode[] = ROLE_CODES.filter(
