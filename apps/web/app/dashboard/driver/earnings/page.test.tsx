@@ -39,7 +39,8 @@ async function mount() {
 
 function earningsResponse(overrides: Record<string, unknown> = {}) {
   return {
-    totals: { pendingMinor: 0, postedMinor: 0, completedDeliveries: 0 },
+    // The API's shape for a driver with no earnings: no currency, so no flat figure.
+    totals: { pendingMinor: null, postedMinor: null, byCurrency: [], completedDeliveries: 0 },
     earnings: [],
     ...overrides,
   };
@@ -85,17 +86,23 @@ describe('a 403 shows the server own reason, not one hardcoded sentence', () => 
 });
 
 describe('the success path renders real figures from the API, nothing hardcoded', () => {
-  it('shows the real (zero) totals and the empty state when there are no earnings yet', async () => {
+  it('claims no currency and no figure when there are no earnings yet', async () => {
     apiGet.mockResolvedValue(earningsResponse());
     await mount();
     expect(container!.textContent).toContain('No earnings yet');
-    expect(container!.textContent).toContain('$0.00');
+    expect(container!.textContent).toContain('—');
+    expect(container!.textContent).not.toContain('$');
   });
 
   it('shows real totals and a real earnings row', async () => {
     apiGet.mockResolvedValue(
       earningsResponse({
-        totals: { pendingMinor: 500, postedMinor: 8800, completedDeliveries: 2 },
+        totals: {
+          pendingMinor: 500,
+          postedMinor: 8800,
+          byCurrency: [{ currency: 'BZD', pendingMinor: 500, postedMinor: 8800 }],
+          completedDeliveries: 2,
+        },
         earnings: [
           {
             id: 'e1',
@@ -114,10 +121,51 @@ describe('the success path renders real figures from the API, nothing hardcoded'
       }),
     );
     await mount();
-    expect(container!.textContent).toContain('$5.00'); // pending total
-    expect(container!.textContent).toContain('$88.00'); // posted total
+    expect(container!.textContent).toContain('BZ$5.00'); // pending total
+    expect(container!.textContent).toContain('BZ$88.00'); // posted total
     expect(container!.textContent).toContain('2'); // completed deliveries
     expect(container!.textContent).toContain('#vo-12345'); // real order id, sliced
     expect(container!.textContent).toContain('$8.80'); // the row's own net
+  });
+});
+
+describe('totals are labelled with the currency the data gave (MDF-1740)', () => {
+  it('labels a US$-only driver in US$', async () => {
+    apiGet.mockResolvedValue(
+      earningsResponse({
+        totals: {
+          pendingMinor: 500,
+          postedMinor: 8800,
+          byCurrency: [{ currency: 'USD', pendingMinor: 500, postedMinor: 8800 }],
+          completedDeliveries: 2,
+        },
+      }),
+    );
+    await mount();
+    expect(container!.textContent).toContain('US$5.00');
+    expect(container!.textContent).toContain('US$88.00');
+    expect(container!.textContent).not.toContain('BZ$');
+  });
+
+  it('shows one subtotal per currency, never a sum or a zero, when the flat fields are null', async () => {
+    apiGet.mockResolvedValue(
+      earningsResponse({
+        totals: {
+          pendingMinor: null,
+          postedMinor: null,
+          byCurrency: [
+            { currency: 'BZD', pendingMinor: 500, postedMinor: 8800 },
+            { currency: 'USD', pendingMinor: 700, postedMinor: 1200 },
+          ],
+          completedDeliveries: 3,
+        },
+      }),
+    );
+    await mount();
+    const text = container!.textContent!;
+    for (const figure of ['BZ$5.00', 'BZ$88.00', 'US$7.00', 'US$12.00']) expect(text).toContain(figure);
+    expect(text).not.toContain('0.00');
+    expect(text).not.toContain('NaN');
+    expect(text).not.toContain('100.00'); // 88 + 12, the sum that has no currency
   });
 });
