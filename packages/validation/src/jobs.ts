@@ -142,7 +142,15 @@ export type UpsertEmployerProfileInput = z.infer<typeof upsertEmployerProfileSch
 // ===========================================================================
 const jobCore = {
   title: text(3, 160),
-  jobCategoryId: jobCategoryIdSchema.nullable().optional(),
+  // MDF-1774: every other optional field in this object goes through optText,
+  // which coerces an empty string to null before validation — the one way a
+  // form clears an optional field. jobCategoryId never got that treatment, so
+  // '' (a cleared select) fell straight into jobCategoryIdSchema's own strict
+  // id-shape check and failed it, surfacing as a confusing "Invalid cuid2".
+  // jobCategoryIdSchema itself stays exactly as strict (its own unit tests in
+  // jobs.test.ts still expect '' to fail there) — this only teaches jobCore's
+  // field that '' means "no category", same as its siblings.
+  jobCategoryId: jobCategoryIdSchema.or(z.literal('')).nullable().optional().transform((v) => (v === '' ? null : v)),
   employmentType: z.enum(EMPLOYMENT_TYPES),
   workArrangement: z.enum(WORK_ARRANGEMENTS).nullable().optional(),
   district: district.nullable().optional(),
