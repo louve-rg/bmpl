@@ -666,6 +666,339 @@ components:
       type: object
       properties:
         helpful: { type: boolean }
+    DeliveryStatus:
+      type: string
+      description: Shared by OrderDelivery.status and ShipmentLeg.courierStatus.
+      enum: [PENDING_ASSIGNMENT, ASSIGNED, DRIVER_ACCEPTED, DRIVER_DECLINED, PICKUP_CONFIRMED, IN_TRANSIT, ARRIVING, DELIVERED, EXCEPTION, CANCELLED]
+    DriverJobKind:
+      type: string
+      enum: [MARKETPLACE, DIRECT, FIRST_MILE, LAST_MILE]
+    DriverJobPlace:
+      type: object
+      description: One end (pickup or dropoff) of a DriverJobSummary. name/phone/address/pinnedLocation are gated on acceptance for an ADDRESS end (a private door); always populated for a HUB (a public terminal).
+      properties:
+        name: { type: [string, "null"] }
+        area: { type: [string, "null"], description: "City, District — always safe to show, pre- or post-acceptance." }
+        kind: { type: string, enum: [ADDRESS, HUB] }
+        address: { type: [string, "null"] }
+        phone: { type: [string, "null"] }
+        pinnedLocation:
+          type: [object, "null"]
+          properties: { latitude: { type: number }, longitude: { type: number } }
+        navigationUrl: { type: [string, "null"] }
+    DriverJobSummary:
+      type: object
+      description: One job in the unified driver feed (DriverJobFeedService) — a MARKETPLACE OrderDelivery or a shipment courier leg, projected into one vocabulary. See @bmpl/shared driver-job.ts.
+      properties:
+        id: { type: string }
+        kind: { $ref: "#/components/schemas/DriverJobKind" }
+        kindLabel: { type: string }
+        view: { type: [string, "null"], enum: [available, assigned, active, completed, null] }
+        status: { $ref: "#/components/schemas/DeliveryStatus" }
+        statusLabel: { type: string }
+        reference: { type: string }
+        pickup: { $ref: "#/components/schemas/DriverJobPlace" }
+        dropoff: { $ref: "#/components/schemas/DriverJobPlace" }
+        load: { type: string, description: "\"3 items\" / \"1 parcel\" — what is being moved." }
+        feeMinor: { type: integer }
+        currency:
+          type: [string, "null"]
+          enum: [BZD, USD, null]
+          description: "Always populated for MARKETPLACE (one hop from the required vendorOrderId relation); null for a shipment leg until MDF-1758 gives priceMinor a currency to reach."
+        assignedAt: { type: [string, "null"], format: date-time }
+        acceptedAt: { type: [string, "null"], format: date-time }
+        completedAt: { type: [string, "null"], format: date-time }
+        offerExpiresAt: { type: [string, "null"], format: date-time }
+        queuePosition: { type: [integer, "null"] }
+        isTest: { type: boolean }
+        availabilityWindows:
+          type: array
+          description: "Omitted entirely for a MARKETPLACE job. Present (possibly empty) on a shipment leg, filtered to the role(s) that leg's own task governs (SENDER for FIRST_MILE/DIRECT, RECIPIENT for LAST_MILE/DIRECT)."
+          items:
+            type: object
+            properties: { role: { type: string, enum: [SENDER, RECIPIENT] }, startTime: { type: string }, endTime: { type: string } }
+    UnclaimedJobClaimInfo:
+      type: object
+      description: EDW-P3 — what the server decided about an exhausted job for the one driver asking. Never recomputed client-side.
+      properties:
+        dispatchExhaustedAt: { type: string, format: date-time }
+        youPassed: { type: boolean, description: This driver explicitly declined this exact job; they may still claim it. }
+        inAvailableJobs: { type: boolean, description: False only when youPassed is true. }
+        claimPath: { type: string, description: "POST here with no body to take the job — root-relative, without the /api prefix." }
+    UnclaimedJob:
+      type: object
+      description: >-
+        DriverJobSummary plus a claim block. Given a literal type: object
+        here (unlike OwnProductListItem/OwnProductDetail's deliberate
+        omission) because the handler side never reaches a resolvable
+        literal anyway — UnclaimedJobsService.unclaimed() returns `(await
+        this.pool(userId)).jobs`, a property access on an awaited call, not
+        a bare this-call or an object literal — so this schema's own
+        resolvability cannot produce a false match either way.
+      allOf:
+        - $ref: "#/components/schemas/DriverJobSummary"
+        - type: object
+          required: [claim]
+          properties:
+            claim: { $ref: "#/components/schemas/UnclaimedJobClaimInfo" }
+    DriverJobCounts:
+      type: object
+      description: Tab badge counts, both job kinds combined (DriverJobFeedService.counts / DriverJobService.viewCounts).
+      required: [available, assigned, active, completed]
+      properties:
+        available: { type: integer }
+        assigned: { type: integer }
+        active: { type: integer }
+        completed: { type: integer }
+    DriverNextAction:
+      type: object
+      properties:
+        kind: { type: string, enum: [ACCEPT, CONFIRM_PICKUP, IN_TRANSIT, ARRIVING, DELIVER, NONE] }
+        label: { type: string }
+    DriverQueueRoute:
+      type: object
+      properties:
+        recommendedOrder: { type: array, items: { type: string }, description: Job ids in the recommended running order. }
+        totalDistanceKm: { type: [number, "null"] }
+        totalMinutes: { type: [number, "null"] }
+        precision: { type: string, enum: [EXACT, DISTRICT, UNKNOWN], description: The weakest precision anywhere in the route — never a live ETA, there is no traffic feed or GPS in BML. }
+        disclosure: { type: string, description: Human-readable caveat for the precision above (ROUTE_ESTIMATE_DISCLOSURE). }
+    DriverQueueItem:
+      description: >-
+        One GET /driver/jobs/queue item. Handler-side this spreads a
+        DriverJobSummary (`...i.job`) plus the fields below, rather than
+        constructing a named shape directly — no literal `type: object` here
+        for the same reason as OwnProductListItem/OwnProductDetail in
+        marketplace.yaml: forcing a resolution would risk comparing against
+        an incomplete key set.
+      properties:
+        position: { type: integer }
+        recommendedPosition: { type: [integer, "null"] }
+        stopKind: { type: string, enum: [PICKUP, DROPOFF] }
+        stopLabel: { type: string, description: "\"Collect · Store to customer\" / \"Deliver\"." }
+        stopArea: { type: [string, "null"] }
+        legDistanceKm: { type: [number, "null"] }
+        legMinutes: { type: [number, "null"] }
+        estimatePrecision: { type: string, enum: [EXACT, DISTRICT, UNKNOWN] }
+        nextAction: { $ref: "#/components/schemas/DriverNextAction" }
+        nextActionLabel: { type: [string, "null"] }
+        canReorder: { type: boolean }
+        reorderBlockedReason: { type: [string, "null"] }
+    DriverQueueResponse:
+      type: object
+      description: GET /driver/jobs/queue (DriverJobFeedService.queue) — both job kinds, one recommended order.
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/DriverQueueItem" } }
+        followsRecommendation: { type: boolean, description: True when the driver's own order already matches the recommendation. }
+        route: { $ref: "#/components/schemas/DriverQueueRoute" }
+    DriverLegacyQueueItem:
+      type: object
+      description: >-
+        PUT /driver/jobs/queue's response item (DriverJobService.queue,
+        reached via DriverJobService.reorderQueue) — the pre-EDW-P3,
+        MARKETPLACE-only summarize() shape, narrower than DriverQueueItem
+        above (no shipment-leg fields, no stopLabel/nextActionLabel). The two
+        "queue" methods are genuinely different implementations on different
+        services; GET and PUT of the same path do not return the same shape.
+      properties:
+        id: { type: string }
+        status: { $ref: "#/components/schemas/DeliveryStatus" }
+        statusLabel: { type: string }
+        view: { type: [string, "null"], enum: [available, assigned, active, completed, null] }
+        orderNumber: { type: string }
+        vendor: { type: string }
+        pickupArea: { type: [string, "null"] }
+        itemCount: { type: integer }
+        city: { type: [string, "null"] }
+        district: { type: [string, "null"] }
+        feeMinor: { type: integer }
+        assignedAt: { type: [string, "null"], format: date-time }
+        acceptedAt: { type: [string, "null"], format: date-time }
+        deliveredAt: { type: [string, "null"], format: date-time }
+        offerExpiresAt: { type: [string, "null"], format: date-time }
+        queuePosition: { type: [integer, "null"] }
+        position: { type: integer }
+        recommendedPosition: { type: [integer, "null"] }
+        stopKind: { type: string, enum: [PICKUP, DROPOFF] }
+        stopArea: { type: [string, "null"] }
+        legDistanceKm: { type: [number, "null"] }
+        legMinutes: { type: [number, "null"] }
+        estimatePrecision: { type: string, enum: [EXACT, DISTRICT, UNKNOWN] }
+        nextAction: { $ref: "#/components/schemas/DriverNextAction" }
+        canReorder: { type: boolean }
+        reorderBlockedReason: { type: [string, "null"] }
+    DriverQueueResponseLegacy:
+      type: object
+      description: PUT /driver/jobs/queue's full response shape.
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/DriverLegacyQueueItem" } }
+        followsRecommendation: { type: boolean }
+        route: { $ref: "#/components/schemas/DriverQueueRoute" }
+    DriverClaimLegAck:
+      type: object
+      description: "A light ack, not the full job — the detail lives behind the (separate) shipping-jobs surface, the only place allowed to serve a leg's addresses/contacts."
+      required: [ok, legId, courierStatus]
+      properties:
+        ok: { type: boolean, enum: [true] }
+        legId: { type: string }
+        courierStatus: { type: string, enum: [ASSIGNED] }
+    DriverDeclineAck:
+      type: object
+      required: [ok, status]
+      properties:
+        ok: { type: boolean, enum: [true] }
+        status: { type: string, enum: [DRIVER_DECLINED] }
+    DeliveryEstimateWindow:
+      type: object
+      properties:
+        minHours: { type: [integer, "null"] }
+        maxHours: { type: [integer, "null"] }
+        label: { type: [string, "null"] }
+    DeliveryVendorRef:
+      type: object
+      properties: { businessName: { type: string }, slug: { type: string } }
+    DeliveryDriverSummary:
+      type: object
+      description: Display name only — never legal name, phone, documents, or emergency contact.
+      properties:
+        displayName: { type: string }
+        ratingAverage: { type: [number, "null"] }
+        completedDeliveries: { type: integer }
+        initials: { type: string }
+        avatarUrl: { type: [string, "null"] }
+    DeliveryVehicleSummary:
+      type: object
+      properties:
+        type: { type: string }
+        make: { type: [string, "null"] }
+        model: { type: [string, "null"] }
+        color: { type: [string, "null"] }
+        licencePlate: { type: string }
+    DeliveryTimelineEntryDriver:
+      type: object
+      description: redactedTimeline() — the DRIVER/CUSTOMER audience's timeline strips every actor's free-text `note`; ADMIN/VENDOR get the unfiltered version with note included.
+      properties:
+        event: { type: string }
+        fromStatus: { type: [string, "null"] }
+        toStatus: { type: [string, "null"] }
+        actorRole: { type: string }
+        createdAt: { type: string, format: date-time }
+    DeliveryTimestamps:
+      type: object
+      properties:
+        assignedAt: { type: [string, "null"], format: date-time }
+        acceptedAt: { type: [string, "null"], format: date-time }
+        pickupConfirmedAt: { type: [string, "null"], format: date-time }
+        inTransitAt: { type: [string, "null"], format: date-time }
+        arrivingAt: { type: [string, "null"], format: date-time }
+        deliveredAt: { type: [string, "null"], format: date-time }
+        cancelledAt: { type: [string, "null"], format: date-time }
+        exceptionAt: { type: [string, "null"], format: date-time }
+    DriverDeliveryAddress:
+      type: object
+      description: Pre-acceptance, every field but city/district/country is null (area-only); full once the driver has accepted (addressUnlocked true on DriverJobDetail).
+      properties:
+        fullName: { type: [string, "null"] }
+        phone: { type: [string, "null"] }
+        addressLine1: { type: [string, "null"] }
+        addressLine2: { type: [string, "null"] }
+        city: { type: [string, "null"] }
+        district: { type: [string, "null"] }
+        country: { type: [string, "null"] }
+    DriverPickupLocation:
+      type: object
+      description: The vendor's own collection point — never gated on acceptance (a business address, not a customer's home).
+      properties:
+        label: { type: [string, "null"] }
+        addressLine1: { type: [string, "null"] }
+        addressLine2: { type: [string, "null"] }
+        city: { type: [string, "null"] }
+        district: { type: [string, "null"] }
+        pinnedLocation:
+          type: [object, "null"]
+          properties: { latitude: { type: number }, longitude: { type: number } }
+        navigationUrl: { type: [string, "null"] }
+        pickupInstructions: { type: [string, "null"], description: Gated on acceptance. }
+    DeliveryLineItem:
+      type: object
+      properties:
+        productTitle: { type: string }
+        variantTitle: { type: [string, "null"] }
+        quantity: { type: integer }
+    DriverJobDetail:
+      type: object
+      description: >-
+        DeliveryCoreService.serialize(d, 'DRIVER') — the real shape behind GET
+        /driver/jobs/{id} and every driver transition response (accept,
+        decline [light ack only, see DriverDeclineAck], claim,
+        confirm-pickup, in-transit, arriving, report-exception,
+        confirm-delivery, pod/confirm). Handler-side this is `{...base,
+        ...driverFields}`, a spread over a shared base shape also used by the
+        CUSTOMER/VENDOR/ADMIN audiences. Given a literal type: object here
+        (unlike OwnProductListItem/OwnProductDetail's deliberate omission)
+        because every one of the eight consuming routes independently fails
+        to reach a resolvable literal on the code side too — either directly
+        on this spread, or earlier, on a hop-budget limit getting here — so
+        this schema's own resolvability cannot produce a false match either
+        way; see MDF-1765 batch 3's report for the per-route breakdown.
+      properties:
+        id: { type: string }
+        status: { $ref: "#/components/schemas/DeliveryStatus" }
+        statusLabel: { type: string }
+        stage:
+          type: [string, "null"]
+          enum: [AWAITING_VENDOR, AWAITING_DISPATCH, OFFERED, null]
+          description: Honest pre-dispatch stage; null once a driver accepts, from which point statusLabel alone is truthful.
+        stageLabel: { type: [string, "null"] }
+        vendorOrderId: { type: string }
+        vendorOrderNumber: { type: string }
+        orderNumber: { type: string }
+        feeMinor: { type: [integer, "null"] }
+        currency: { type: string, enum: [BZD, USD] }
+        freeApplied: { type: boolean }
+        estimate: { oneOf: [{ $ref: "#/components/schemas/DeliveryEstimateWindow" }, { type: "null" }] }
+        instructions: { type: [string, "null"] }
+        vendor: { $ref: "#/components/schemas/DeliveryVendorRef" }
+        driver: { oneOf: [{ $ref: "#/components/schemas/DeliveryDriverSummary" }, { type: "null" }] }
+        vehicle: { oneOf: [{ $ref: "#/components/schemas/DeliveryVehicleSummary" }, { type: "null" }] }
+        recipientName: { type: [string, "null"] }
+        timeline: { type: array, items: { $ref: "#/components/schemas/DeliveryTimelineEntryDriver" } }
+        timestamps: { $ref: "#/components/schemas/DeliveryTimestamps" }
+        placedAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+        deliveryAddress: { oneOf: [{ $ref: "#/components/schemas/DriverDeliveryAddress" }, { type: "null" }] }
+        addressUnlocked: { type: boolean, description: Whether deliveryAddress above is the full address or the area-only pre-acceptance view. }
+        pinnedLocation:
+          type: [object, "null"]
+          properties: { latitude: { type: number }, longitude: { type: number } }
+          description: The customer's exact pin, once this driver has accepted.
+        navigationUrl: { type: [string, "null"] }
+        deliveryInstructions: { type: [string, "null"], description: Post-acceptance only. }
+        isTest: { type: boolean }
+        pickupLocation: { oneOf: [{ $ref: "#/components/schemas/DriverPickupLocation" }, { type: "null" }] }
+        items: { type: array, items: { $ref: "#/components/schemas/DeliveryLineItem" } }
+        pickupVerified: { type: boolean }
+        deliveryVerified: { type: boolean }
+        podPhotoUrls: { type: array, items: { type: string } }
+        requiresPickupPin: { type: boolean }
+        requiresDeliveryPin: { type: boolean }
+        exceptionReason: { type: [string, "null"], description: "MDF-927 — the driver's own report, read back to the driver who wrote it." }
+    DriverPodPresign:
+      type: object
+      description: "StorageService.presignUpload — a presigned PUT, not JSON upload. @deprecated on the service: prefer POST .../pod/upload, which proxies the browser PUT server-side (the direct cross-origin PUT fails as \"Load failed\")."
+      required: [uploadUrl, key, expiresIn]
+      properties:
+        uploadUrl: { type: string }
+        key: { type: string }
+        expiresIn: { type: integer, description: Seconds. }
+    DriverPodUpload:
+      type: object
+      description: "UploadIngestService.image() — the real response shape. The path's prior prose claimed { storageKey }, which this field set does not contain; corrected to match the code (doc-only fix, no application code touched)."
+      required: [key, contentType, sizeBytes]
+      properties:
+        key: { type: string }
+        contentType: { type: string }
+        sizeBytes: { type: integer }
 paths:
   /marketplace/categories:
     get:
@@ -1317,40 +1650,40 @@ paths:
   /admin/deliveries/{id}/pins:
     get: { tags: [Dispatch], summary: "Reveal pickup + delivery PINs (admin override)", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [] }], responses: { "200": { description: OK } }, description: "Requires deliveries.verify; PINs never appear in general payloads" }
   /driver/jobs:
-    get: { tags: [Dispatch], summary: "The driver's own assigned jobs (scope=active|completed|all)", security: [{ cookieAuth: [] }], responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Forbidden" } }, description: "Requires APPROVED DELIVERY_DRIVER role. Each job's feeMinor carries its own currency (MDF-1757) — always populated for a MARKETPLACE job (one hop from the required vendorOrderId relation), null for a shipment leg until MDF-1758 gives one a currency to reach." }
+    get: { tags: [Dispatch], summary: "The driver's own assigned jobs (scope=available|assigned|active|completed|open|all)", security: [{ cookieAuth: [] }], responses: { "200": { description: OK, content: { application/json: { schema: { type: array, items: { oneOf: [ { $ref: "#/components/schemas/DriverJobSummary" }, { $ref: "#/components/schemas/UnclaimedJob" } ] } } } } }, "403": { $ref: "#/components/responses/Forbidden" } }, description: "Requires APPROVED DELIVERY_DRIVER role. Each job's feeMinor carries its own currency (MDF-1757) — always populated for a MARKETPLACE job (one hop from the required vendorOrderId relation), null for a shipment leg until MDF-1758 gives one a currency to reach. scope=available additionally appends the EDW-P3 unclaimed pool (UnclaimedJob — DriverJobSummary plus a claim block), so this array is a mix of the two item shapes for that one scope only." }
   /driver/jobs/counts:
-    get: { tags: [Dispatch], summary: "Per-view job counts for the feed's tab badges", security: [{ cookieAuth: [] }], responses: { "200": { description: OK } } }
+    get: { tags: [Dispatch], summary: "Per-view job counts for the feed's tab badges", security: [{ cookieAuth: [] }], responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/DriverJobCounts" } } } } } }
   /driver/jobs/queue:
-    get: { tags: [Dispatch], summary: "The actionable queue plus a recommended running order", security: [{ cookieAuth: [] }], responses: { "200": { description: OK } } }
-    put: { tags: [Dispatch], summary: "Set the driver's own display order for the queue", security: [{ cookieAuth: [], csrfToken: [] }], responses: { "200": { description: OK } }, description: "body { deliveryIds }; writes display sequence only — cannot reassign, re-status or skip a step" }
+    get: { tags: [Dispatch], summary: "The actionable queue plus a recommended running order", security: [{ cookieAuth: [] }], responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/DriverQueueResponse" } } } } } }
+    put: { tags: [Dispatch], summary: "Set the driver's own display order for the queue", security: [{ cookieAuth: [], csrfToken: [] }], responses: { "200": { description: "OK — NOTE: this PUT is served by a different service (DriverJobService) than the GET above (DriverJobFeedService) and returns its own, narrower, MARKETPLACE-only shape; see DriverQueueResponseLegacy's own description.", content: { application/json: { schema: { $ref: "#/components/schemas/DriverQueueResponseLegacy" } } } } }, description: "body { deliveryIds }; writes display sequence only — cannot reassign, re-status or skip a step" }
   /driver/jobs/claimable:
-    get: { tags: [Dispatch], summary: "Deliveries automatic dispatch has already given up on, narrowed to this driver's own eligibility (MDF-18)", security: [{ cookieAuth: [] }], responses: { "200": { description: OK } }, description: "Declared before {id} in the controller so it is never swallowed as a delivery id. The same per-driver concurrent-job cap the dispatch engine's own ranker enforces (DispatchSettings.maxConcurrentPerDriver) is re-checked here — empty once that cap is reached, not an error. Each job's feeMinor carries its own currency (MDF-1757), same rule as the feed above." }
+    get: { tags: [Dispatch], summary: "Deliveries automatic dispatch has already given up on, narrowed to this driver's own eligibility (MDF-18)", security: [{ cookieAuth: [] }], responses: { "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/UnclaimedJob" } } } } } }, description: "Declared before {id} in the controller so it is never swallowed as a delivery id. The same per-driver concurrent-job cap the dispatch engine's own ranker enforces (DispatchSettings.maxConcurrentPerDriver) is re-checked here — empty once that cap is reached, not an error. Each job's feeMinor carries its own currency (MDF-1757), same rule as the feed above. EDW-P3: covers both MARKETPLACE deliveries and shipment courier legs." }
   /driver/jobs/{id}:
-    get: { tags: [Dispatch], summary: "Own job detail (404 for another driver's job)", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [] }], responses: { "200": { description: OK }, "404": { $ref: "#/components/responses/NotFound" } }, description: "feeMinor carries its own currency (MDF-1757), read one hop from the delivery's required vendorOrderId relation." }
+    get: { tags: [Dispatch], summary: "Own job detail (404 for another driver's job)", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [] }], responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/DriverJobDetail" } } } }, "404": { $ref: "#/components/responses/NotFound" } }, description: "feeMinor carries its own currency (MDF-1757), read one hop from the delivery's required vendorOrderId relation." }
   /driver/jobs/{id}/accept:
-    post: { tags: [Dispatch], summary: "Accept the assignment", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: Accepted }, "400": { description: "Illegal transition" } } }
+    post: { tags: [Dispatch], summary: "Accept the assignment", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: Accepted, content: { application/json: { schema: { $ref: "#/components/schemas/DriverJobDetail" } } } }, "400": { description: "Illegal transition" } } }
   /driver/jobs/{id}/decline:
-    post: { tags: [Dispatch], summary: "Decline (reason required); returns the job to the pool", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: Declined }, "400": { description: "Missing reason / illegal transition" } } }
+    post: { tags: [Dispatch], summary: "Decline (reason required); returns the job to the pool", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: "Declined — a light ack, not the job detail (the job has left this driver's feed)", content: { application/json: { schema: { $ref: "#/components/schemas/DriverDeclineAck" } } } }, "400": { description: "Missing reason / illegal transition" } } }
   /driver/jobs/{id}/claim:
-    post: { tags: [Dispatch], summary: "Claim a delivery automatic dispatch has already given up on (MDF-18)", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: Claimed }, "400": { description: "No longer claimable / illegal transition" } }, description: "Same eligibility + concurrent-job-cap check as GET .../claimable, re-verified at claim time rather than trusted from the earlier read." }
+    post: { tags: [Dispatch], summary: "Claim a delivery automatic dispatch has already given up on (MDF-18)", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: Claimed, content: { application/json: { schema: { $ref: "#/components/schemas/DriverJobDetail" } } } }, "400": { description: "No longer claimable / illegal transition" } }, description: "Same eligibility + concurrent-job-cap check as GET .../claimable, re-verified at claim time rather than trusted from the earlier read." }
   /driver/jobs/legs/{id}/claim:
-    post: { tags: [Dispatch], summary: "Claim a shipment courier leg automatic dispatch has already given up on (EDW-P3)", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: Claimed }, "400": { description: "No longer claimable / illegal transition" } }, description: "The courier-leg half of /driver/jobs/{id}/claim above — a distinct route because a leg id and a delivery id address different tables." }
+    post: { tags: [Dispatch], summary: "Claim a shipment courier leg automatic dispatch has already given up on (EDW-P3)", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: "Claimed — a light ack, not the full job; the acceptance-gated detail lives behind GET /driver/shipping-jobs/{id}", content: { application/json: { schema: { $ref: "#/components/schemas/DriverClaimLegAck" } } } }, "400": { description: "No longer claimable / illegal transition" } }, description: "The courier-leg half of /driver/jobs/{id}/claim above — a distinct route because a leg id and a delivery id address different tables." }
   /driver/jobs/{id}/confirm-pickup:
-    post: { tags: [Dispatch], summary: "Confirm pickup with the vendor-held PIN (rate-limited; finalizes inventory once)", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: "Picked up" }, "400": { description: "Wrong/locked PIN or illegal transition" } }, description: "body { pin }" }
+    post: { tags: [Dispatch], summary: "Confirm pickup with the vendor-held PIN (rate-limited; finalizes inventory once)", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: "Picked up", content: { application/json: { schema: { $ref: "#/components/schemas/DriverJobDetail" } } } }, "400": { description: "Wrong/locked PIN or illegal transition" } }, description: "body { pin }" }
   /driver/jobs/{id}/in-transit:
-    post: { tags: [Dispatch], summary: "Mark on the way", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: "In transit" }, "400": { description: "Illegal transition" } } }
+    post: { tags: [Dispatch], summary: "Mark on the way", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: "In transit", content: { application/json: { schema: { $ref: "#/components/schemas/DriverJobDetail" } } } }, "400": { description: "Illegal transition" } } }
   /driver/jobs/{id}/arriving:
-    post: { tags: [Dispatch], summary: "Mark arriving", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: Arriving }, "400": { description: "Illegal transition" } } }
+    post: { tags: [Dispatch], summary: "Mark arriving", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: Arriving, content: { application/json: { schema: { $ref: "#/components/schemas/DriverJobDetail" } } } }, "400": { description: "Illegal transition" } } }
   /driver/jobs/{id}/report-exception:
-    post: { tags: [Dispatch], summary: "Driver reports a job already in hand (PICKUP_CONFIRMED / IN_TRANSIT / ARRIVING) could not be completed (MDF-927)", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: "EXCEPTION — returns the job detail" }, "400": { description: "Illegal transition" }, "409": { description: "The delivery changed state before the report landed — reload and retry" } }, description: "body { reason }, mandatory — the driver's own account of what went wrong, not a staff-entered one. Best-effort admin alert on success; a failed alert never rolls back the report." }
+    post: { tags: [Dispatch], summary: "Driver reports a job already in hand (PICKUP_CONFIRMED / IN_TRANSIT / ARRIVING) could not be completed (MDF-927)", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: "EXCEPTION — returns the job detail", content: { application/json: { schema: { $ref: "#/components/schemas/DriverJobDetail" } } } }, "400": { description: "Illegal transition" }, "409": { description: "The delivery changed state before the report landed — reload and retry" } }, description: "body { reason }, mandatory — the driver's own account of what went wrong, not a staff-entered one. Best-effort admin alert on success; a failed alert never rolls back the report." }
   /driver/jobs/{id}/confirm-delivery:
-    post: { tags: [Dispatch], summary: "Complete delivery with the recipient PIN + recipient name (rate-limited)", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: Delivered }, "400": { description: "Wrong/locked PIN or illegal transition" } }, description: "body { pin, recipientName, notes?, podPhotoKeys? }" }
+    post: { tags: [Dispatch], summary: "Complete delivery with the recipient PIN + recipient name (rate-limited)", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: Delivered, content: { application/json: { schema: { $ref: "#/components/schemas/DriverJobDetail" } } } }, "400": { description: "Wrong/locked PIN or illegal transition" } }, description: "body { pin, recipientName, notes?, podPhotoKeys? }" }
   /driver/jobs/{id}/pod/presign:
-    post: { tags: [Dispatch], summary: "Presigned private PUT for a proof-of-delivery photo (rate-limited)", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: OK } }, description: "body { fileName, contentType, sizeBytes }" }
+    post: { tags: [Dispatch], summary: "Presigned private PUT for a proof-of-delivery photo (rate-limited)", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/DriverPodPresign" } } } } }, description: "body { fileName, contentType, sizeBytes }. @deprecated on the service — see DriverPodPresign's own description." }
   /driver/jobs/{id}/pod/upload:
-    post: { tags: [Dispatch], summary: "Server-side POD photo upload (rate-limited)", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: "{ storageKey }" } }, description: "Raw file bytes as the request body, not JSON — the caller-side alternative to presign/confirm above" }
+    post: { tags: [Dispatch], summary: "Server-side POD photo upload (rate-limited)", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: "{ key, contentType, sizeBytes } — corrected from the prior \"{ storageKey }\" prose, which named a field the real response does not have (doc-only fix)", content: { application/json: { schema: { $ref: "#/components/schemas/DriverPodUpload" } } } } }, description: "Raw file bytes as the request body, not JSON — the caller-side alternative to presign/confirm above" }
   /driver/jobs/{id}/pod/confirm:
-    post: { tags: [Dispatch], summary: "Attach uploaded POD photo keys before completion", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: OK } }, description: "body { photoKeys }" }
+    post: { tags: [Dispatch], summary: "Attach uploaded POD photo keys before completion", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/DriverJobDetail" } } } } }, description: "body { photoKeys }" }
   /deliveries/{id}:
     get: { tags: [Dispatch], summary: "Customer delivery tracking for their own order", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [] }], responses: { "200": { description: OK }, "404": { $ref: "#/components/responses/NotFound" } }, description: "Carries stage/stageLabel (pre-dispatch truth: AWAITING_VENDOR / AWAITING_DISPATCH / OFFERED; null once a driver accepts) alongside status/statusLabel — so do the vendor and admin delivery detail reads." }
   /deliveries/{id}/pin:
