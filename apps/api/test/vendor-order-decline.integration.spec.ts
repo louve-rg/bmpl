@@ -80,6 +80,15 @@ const decline = (c: string[], vendorOrderId: string, reason?: string) => post(c,
 const inventoryOf = (productId: string) => ctx.prisma.inventory.findFirstOrThrow({ where: { productId } });
 const deliveryOf = (vendorOrderId: string) => ctx.prisma.orderDelivery.findFirstOrThrow({ where: { vendorOrderId } });
 const vendorOrderRow = (id: string) => ctx.prisma.vendorOrder.findUniqueOrThrow({ where: { id } });
+// Same shape as settlement.integration.spec.ts's own acctBalance/escrow helpers
+// -- a vendor-order decline must move no money, and the only honest proof of
+// that is reading the ledger itself, not just the vendor-order's own status.
+const acctBalance = async (accountId: string) => {
+  const rows = await ctx.prisma.walletLedgerEntry.findMany({ where: { accountId }, select: { direction: true, amountMinor: true } });
+  return rows.reduce((s, e) => s + (e.direction === 'CREDIT' ? e.amountMinor : -e.amountMinor), 0n);
+};
+const escrowAcctId = async () => (await ctx.prisma.walletAccount.findFirstOrThrow({ where: { type: 'SYSTEM_ESCROW', userId: null, currency: 'BZD' } })).id;
+const customerWalletAcctId = async (userId: string) => (await ctx.prisma.walletAccount.findFirstOrThrow({ where: { userId, type: 'USER', currency: 'BZD' } })).id;
 
 beforeAll(async () => {
   ctx = await bootApp();
@@ -203,6 +212,15 @@ describe('a vendor declines their own vendor-order', () => {
     const voA = order.vendorOrders.find((v) => v.vendorProfileId === vendorA.vendorProfileId)!;
     const voB = order.vendorOrders.find((v) => v.vendorProfileId === vendorB.vendorProfileId)!;
 
+    // MDF-1730: this spec's own header says decline "moves no money" --
+    // previously asserted only by implication (no refund/wallet endpoint was
+    // ever called), never by reading the ledger itself. A positive-control
+    // proof needs the ACTUAL balances, not just the absence of a call.
+    const custWalletId = await customerWalletAcctId(order.userId);
+    const escrowId = await escrowAcctId();
+    const custBalanceBefore = await acctBalance(custWalletId);
+    const escrowBalanceBefore = await acctBalance(escrowId);
+
     expect((await decline(vendorA.vendorCookies, voA.id)).status).toBe(201);
 
     expect((await vendorOrderRow(voA.id)).status).toBe('CANCELLED');
@@ -210,6 +228,11 @@ describe('a vendor declines their own vendor-order', () => {
     expect((await inventoryOf(vendorB.productId)).reserved).toBe(2); // untouched
     const afterOrder = await ctx.prisma.order.findUniqueOrThrow({ where: { id: orderId } });
     expect(afterOrder.status).not.toBe('CANCELLED');
+
+    // No money moved: the customer's hold is still exactly what it was, and
+    // escrow has not released a single cent for the declined vendor-order.
+    expect(await acctBalance(custWalletId)).toBe(custBalanceBefore);
+    expect(await acctBalance(escrowId)).toBe(escrowBalanceBefore);
 
     // Still fulfillable: vendor B can proceed normally.
     expect((await post(vendorB.vendorCookies, `vendor/orders/${voB.id}/start-preparing`)).status).toBe(201);
