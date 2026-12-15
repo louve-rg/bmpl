@@ -434,6 +434,18 @@ describe('account suspension', () => {
     expect(suspended).toBeTruthy();
     expect(restored).toBeTruthy();
   });
+
+  it('users/restore rejects a wrong-shaped body cleanly instead of reaching Prisma (MDF-1220)', async () => {
+    // Every neighbour route (suspend, test-flag) validates its body with
+    // ZodBody; this one didn't. A malformed userId used to fall through to
+    // Prisma's own query validation — an ungraceful 500, not a bypass, but
+    // still inconsistent with the rest of this controller.
+    const res = await request(ctx.server)
+      .post('/api/admin/users/restore')
+      .set('Cookie', adminCookies)
+      .send({ userId: { not: 'a string' } });
+    expect(res.status).toBe(400);
+  });
 });
 
 describe('admin permission changes (BMPL-232)', () => {

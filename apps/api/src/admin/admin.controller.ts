@@ -7,6 +7,7 @@ import {
   reviewApproveSchema,
   reviewMoreInfoSchema,
   reviewRejectSchema,
+  restoreUserSchema,
   revokeRoleSchema,
   setAdminPermissionsSchema,
   suspendRoleSchema,
@@ -178,7 +179,7 @@ export class AdminController {
   restoreUser(
     @CurrentUser() user: AuthContext,
     @Req() req: Request,
-    @Body() body: { userId: string },
+    @Body(ZodBody(restoreUserSchema)) body: { userId: string },
   ) {
     return this.admin.restoreUser(this.actor(user, req), body.userId);
   }

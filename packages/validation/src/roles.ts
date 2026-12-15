@@ -63,3 +63,7 @@ export const suspendUserSchema = z.object({
   userId: cuidSchema,
   reason: z.string().trim().min(1, 'A reason is required.').max(2000),
 });
+
+export const restoreUserSchema = z.object({
+  userId: cuidSchema,
+});
