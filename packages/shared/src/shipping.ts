@@ -341,3 +341,32 @@ export function isLegActionable(legs: readonly LegView[], sequence: number): boo
     .filter((l) => l.sequence < sequence && l.status !== 'CANCELLED')
     .every((l) => l.status === 'COMPLETED');
 }
+
+/**
+ * MDF-1709: has this LINE_HAUL leg's carrier physically arrived at the
+ * destination terminal with nobody having yet recorded the custody handoff?
+ *
+ * `arriveLeg` deliberately stamps `arrivedAt` without advancing `status`
+ * (handoff is a separate, staff-verified event — see shipment.service.ts's
+ * own `arriveLeg` comment), so `status` alone cannot tell "still in transit"
+ * apart from "landed, sitting at the terminal" for this leg kind.
+ * `deriveShipmentStatus` above already makes this exact distinction for the
+ * shipment's own customer-facing status (AT_DESTINATION_HUB); this is the
+ * per-LEG equivalent, so admin's leg-level label can read in agreement with
+ * the shipment-level one instead of falling back to a generic "in progress"
+ * reading that implies movement which is not, in fact, happening — the
+ * actual root cause behind Edward's repeated "shipment silently
+ * disappears" report (terminal operating hours are unrelated: hours are
+ * read only by ShipmentDispatchService.dispatchLeg, which is never called
+ * for a leg that has not yet been released by this handoff in the first
+ * place).
+ *
+ * Deliberately narrow: only the kind and the exact gap this card
+ * investigated. FIRST_MILE's own analogous "driver is physically at the
+ * origin terminal, not yet handed off" moment is represented differently
+ * (`courierStatus: 'ARRIVING'`, no separate `arrivedAt` column) and is not
+ * part of what was reported or tested here.
+ */
+export function legAwaitingHandoff(leg: { kind: string; status: string; arrivedAt?: Date | string | null }): boolean {
+  return leg.kind === 'LINE_HAUL' && leg.status === 'IN_PROGRESS' && leg.arrivedAt != null;
+}
