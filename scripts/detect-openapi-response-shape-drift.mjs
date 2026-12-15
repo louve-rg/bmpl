@@ -573,7 +573,25 @@ function buildSchemasIndex(lines) {
         return lm && lm[1].length === directChildIndent ? lm : null;
       })
       .find((x) => x);
-    const isObject = !!typeMatch && typeMatch[2] === 'object';
+    // MDF-1770 (encountered on rebase, MDF-1767): a schema can carry BOTH a
+    // direct-child `type: object` AND a direct-child `allOf:` at once —
+    // `RouteScheduleExceptionWriteResult` does exactly this, `type: object`
+    // added deliberately (its own description says why: the code side's
+    // top-level spread fails regardless of this schema's shape) alongside
+    // `allOf: [$ref: Base, { type: object, properties: { ... } }]`. The
+    // `type:` check above has no opinion about allOf, so it was reporting
+    // isObject=true and extractPropertiesKeys(body) was finding only the
+    // FIRST properties: block in the body — the one nested inside the
+    // allOf's inline second member — and silently dropping every property
+    // the allOf's $ref'd first member contributes. Same wrong-partial-result
+    // shape the comment above already fixed for the no-own-type-line case;
+    // a direct-child `allOf:` must refuse resolution exactly as a bare
+    // allOf-with-no-type-line already does, regardless of a sibling `type:`.
+    const hasDirectChildAllOf = body.some((l) => {
+      const lm = /^(\s*)allOf:\s*$/.exec(l);
+      return lm && lm[1].length === directChildIndent;
+    });
+    const isObject = !!typeMatch && typeMatch[2] === 'object' && !hasDirectChildAllOf;
     const keys = isObject ? extractPropertiesKeys(body) : null;
     index.set(name, { isObject, keys });
     i = j;
