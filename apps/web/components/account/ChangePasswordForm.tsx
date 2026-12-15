@@ -1,20 +1,15 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import { api, errorMessage } from '../../lib/api';
-import { FormError } from '../auth/AuthShell';
+import { FormError, FormSuccess } from '../auth/AuthShell';
 import { Button, Card, Field, Input } from '../ui';
 
 /**
- * MDF-925 / Pam's MDF-923 contract: POST /auth/change-password revokes
- * EVERY session for the account, including the one that made this call,
- * and clears the web auth cookies -- the person is signed out everywhere
- * and must sign in again. That consequence has to be stated before they
- * submit, not discovered when the page goes dead, so there is no "saved"
- * message rendered here -- success navigates straight to /login, which
- * shows its own confirmation, rather than leaving this now-unauthenticated
- * page up with a toast on it.
+ * MDF-1751 / MDF-23: POST /auth/change-password revokes every OTHER session
+ * for the account and keeps the one making the call signed in. So success is
+ * shown here, in place, and says plainly that other devices were signed out;
+ * the person is not sent to /login.
  *
  * The two 400 shapes the contract defines (a bare current-password refusal,
  * and the standard Zod {message, errors[]} shape) are already told apart by
@@ -31,14 +26,16 @@ import { Button, Card, Field, Input } from '../ui';
  * -- checked both) -- this is a new, isolated addition for this form only.
  */
 export function ChangePasswordForm() {
-  const router = useRouter();
   const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   async function onSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError(null);
-    const form = new FormData(e.currentTarget);
+    setDone(false);
+    const formEl = e.currentTarget;
+    const form = new FormData(formEl);
     const newPassword = form.get('newPassword');
     const confirmPassword = form.get('confirmPassword');
     if (newPassword !== confirmPassword) {
@@ -51,8 +48,9 @@ export function ChangePasswordForm() {
         currentPassword: form.get('currentPassword'),
         newPassword,
       });
-      router.push('/login?reason=password-changed');
-      router.refresh();
+      formEl.reset();
+      setDone(true);
+      setSubmitting(false);
     } catch (err) {
       setError(errorMessage(err, 'Unable to change your password.'));
       setSubmitting(false);
@@ -63,9 +61,11 @@ export function ChangePasswordForm() {
     <Card className="p-6">
       <form onSubmit={onSubmit} className="space-y-4">
         <FormError message={error} />
+        <FormSuccess
+          message={done ? 'Your password was changed. Your other devices were signed out; you stay signed in here.' : null}
+        />
         <p className="text-sm text-[color:var(--bmpl-text-muted-strong)]">
-          Changing your password signs you out of every device, including this one. You will need to sign in again
-          afterward.
+          Changing your password signs you out of your other devices. You stay signed in here.
         </p>
         <Field label="Current password" htmlFor="currentPassword">
           <Input id="currentPassword" name="currentPassword" type="password" autoComplete="current-password" required />

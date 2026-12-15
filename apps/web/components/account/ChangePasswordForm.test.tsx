@@ -67,18 +67,19 @@ function submit() {
 }
 
 /**
- * MDF-923 contract: POST /auth/change-password revokes every session,
- * including the caller's own, and clears the web auth cookies. The two
- * things that must never happen are a "saved" message left sitting on this
- * now-dead authenticated page, and a submit that doesn't warn what's about
- * to happen.
+ * MDF-23 / MDF-1751 contract: POST /auth/change-password revokes every OTHER
+ * session and keeps the caller's own signed in. So the form must stay on the
+ * page, confirm in place, and tell the person their other devices were signed
+ * out -- never send them to /login.
  */
 describe('ChangePasswordForm (MDF-925/MDF-923)', () => {
-  it('warns about being signed out everywhere before any submission happens', async () => {
+  it('says other devices get signed out, and this one does not, before any submission happens', async () => {
     mount();
     await flush();
 
-    expect(container!.textContent).toContain('signs you out of every device, including this one');
+    expect(container!.textContent).toContain('signs you out of your other devices');
+    expect(container!.textContent).toContain('You stay signed in here');
+    expect(container!.textContent).not.toContain('including this one');
     expect(apiPost).not.toHaveBeenCalled();
   });
 
@@ -97,7 +98,7 @@ describe('ChangePasswordForm (MDF-925/MDF-923)', () => {
     });
   });
 
-  it('on success, navigates to /login with a reason -- never shows a success message on this page', async () => {
+  it('on success, stays signed in on this page and says other devices were signed out', async () => {
     mount();
     await flush();
     setValue('currentPassword', 'old-password-1');
@@ -106,10 +107,12 @@ describe('ChangePasswordForm (MDF-925/MDF-923)', () => {
     submit();
     await flush();
 
-    expect(router.push).toHaveBeenCalledWith('/login?reason=password-changed');
-    expect(router.refresh).toHaveBeenCalled();
-    expect(container!.textContent).not.toContain('saved');
-    expect(container!.textContent).not.toContain('success');
+    expect(router.push).not.toHaveBeenCalled();
+    expect(container!.textContent).toContain('Your password was changed');
+    expect(container!.textContent).toContain('Your other devices were signed out');
+    const button = container!.querySelector('button[type="submit"]') as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    expect((container!.querySelector('[name="newPassword"]') as HTMLInputElement).value).toBe('');
   });
 
   it('refuses a mismatched confirmation client-side, without ever calling the API', async () => {
