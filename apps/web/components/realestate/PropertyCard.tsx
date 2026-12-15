@@ -1,3 +1,4 @@
+import { Bath, BedDouble, House, MapPin, Ruler, type LucideIcon } from 'lucide-react';
 import Link from 'next/link';
 import { LISTING_PURPOSE_LABELS, PROPERTY_TYPE_LABELS } from '@bmpl/shared';
 import { Badge, EmptyState } from '../ui';
@@ -27,12 +28,10 @@ export function PropertyBadges({
   );
 }
 
-function Feature({ icon, children }: { icon: string; children: React.ReactNode }) {
+function Feature({ icon: Icon, children }: { icon: LucideIcon; children: React.ReactNode }) {
   return (
     <span className="inline-flex items-center gap-1">
-      <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden>
-        <path d={icon} />
-      </svg>
+      <Icon className="h-3.5 w-3.5" aria-hidden />
       {children}
     </span>
   );
@@ -59,9 +58,7 @@ export function PropertyCard({ property, showSave = true }: { property: Property
             />
           ) : (
             <div className="flex h-full w-full items-center justify-center text-slate-300">
-              <svg viewBox="0 0 24 24" className="h-12 w-12" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden>
-                <path d="M3 10.5 12 4l9 6.5M5 9.5V20h14V9.5M9 20v-6h6v6" />
-              </svg>
+              <House className="h-12 w-12" strokeWidth={1.25} aria-hidden />
             </div>
           )}
           <div className="absolute left-3 top-3">
@@ -84,16 +81,16 @@ export function PropertyCard({ property, showSave = true }: { property: Property
           </h3>
         </Link>
         <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
-          <Feature icon="M12 21s-7-5.5-7-11a7 7 0 0 1 14 0c0 5.5-7 11-7 11Z M12 10a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z">
+          <Feature icon={MapPin}>
             {locationLabel(property.location)}
           </Feature>
           <span>{PROPERTY_TYPE_LABELS[property.propertyType]}</span>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
-          {property.bedrooms != null && <Feature icon="M3 12V6h18v6M3 12v6M21 12v6M3 16h18M6 9h5M13 9h5">{property.bedrooms} bd</Feature>}
-          {property.bathrooms != null && <Feature icon="M4 12h16v3a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4v-3ZM6 12V6a2 2 0 0 1 4 0">{property.bathrooms} ba</Feature>}
+          {property.bedrooms != null && <Feature icon={BedDouble}>{property.bedrooms} bd</Feature>}
+          {property.bathrooms != null && <Feature icon={Bath}>{property.bathrooms} ba</Feature>}
           {area != null && (
-            <Feature icon="M4 4h16v16H4V4Zm0 6h16M10 4v16">
+            <Feature icon={Ruler}>
               {area.toLocaleString()} {areaUnitLabel(property.areaUnit)}
             </Feature>
           )}

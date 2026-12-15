@@ -1,5 +1,6 @@
 'use client';
 
+import { Check, Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { COMPARE_EVENT, readCompare, toggleSlug, writeCompare } from '../../lib/property-compare';
 
@@ -31,13 +32,14 @@ export function CompareButton({ slug, className = '' }: { slug: string; classNam
         type="button"
         onClick={click}
         aria-pressed={on}
-        className={`rounded-bmpl-md border px-2.5 py-1 text-xs font-medium transition ${
+        className={`inline-flex items-center gap-1 rounded-bmpl-md border px-2.5 py-1 text-xs font-medium transition ${
           on
             ? 'border-belize-blue bg-belize-blue text-white'
             : 'border-slate-300 bg-white text-slate-700 hover:border-belize-light/60'
         }`}
       >
-        {on ? '✓ Comparing' : '+ Compare'}
+        {on ? <Check className="h-3.5 w-3.5" aria-hidden /> : <Plus className="h-3.5 w-3.5" aria-hidden />}
+        {on ? 'Comparing' : 'Compare'}
       </button>
       {full && (
         <p className="mt-1 text-xs text-amber-700" role="status">

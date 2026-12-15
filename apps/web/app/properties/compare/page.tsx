@@ -1,3 +1,4 @@
+import { Check, X } from 'lucide-react';
 import Link from 'next/link';
 import { LISTING_PURPOSE_LABELS } from '@bmpl/shared';
 import { Header } from '../../../components/landing/Header';
@@ -135,7 +136,12 @@ export default async function ComparePage({ searchParams }: { searchParams: { sl
                             <td key={p.id} className="p-3">
                               <span className={p.amenities.includes(a) ? 'text-emerald-700' : 'text-slate-600'}>
                                 <span className="sr-only">{p.amenities.includes(a) ? 'Has: ' : 'Does not list: '}</span>
-                                {p.amenities.includes(a) ? '✓' : '✕'} {a}
+                                {p.amenities.includes(a) ? (
+                                  <Check className="mr-1 inline h-4 w-4 align-text-bottom" aria-hidden />
+                                ) : (
+                                  <X className="mr-1 inline h-4 w-4 align-text-bottom" aria-hidden />
+                                )}
+                                {a}
                               </span>
                             </td>
                           ))}
