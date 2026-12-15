@@ -26,7 +26,8 @@ import { MessagingService } from '../messaging/messaging.service';
 import { StorageService } from '../storage/storage.service';
 import { UploadIngestService } from '../storage/upload-ingest.service';
 import { ShipmentService } from './shipment.service';
-import { ShipmentDispatchService } from './shipment-dispatch.service';
+import { ShipmentDispatchService, legOriginCity, legOriginDistrict } from './shipment-dispatch.service';
+import { DriverService } from '../driver/driver.service';
 
 interface Actor {
   userId: string;
@@ -117,6 +118,7 @@ export class ShipmentDriverService {
     private readonly messaging: MessagingService,
     private readonly storage: StorageService,
     private readonly ingest: UploadIngestService,
+    private readonly drivers: DriverService,
   ) {}
 
   private async myProfileId(userId: string): Promise<string> {
@@ -155,6 +157,21 @@ export class ShipmentDriverService {
     // message the named, actionable one assertNotException gives.
     this.assertNotException(leg);
     this.assertAction('ACCEPT', leg.courierStatus);
+
+    // MDF-1178: same re-check driver-jobs.service.ts's accept() now does —
+    // eligibility is enforced at assignment and at the engine's own offer
+    // step, but was never re-checked here, so a driver who went OFFLINE, or
+    // whose vehicle was REJECTED, after being offered this leg could still
+    // accept it directly.
+    const district = legOriginDistrict(leg, leg.shipment.originDistrict);
+    if (!district) throw new BadRequestException('This leg has no district to find a driver in.');
+    const eligibility = await this.drivers.assignmentEligibility(profileId, district, leg.assignedVehicleId ?? undefined, {
+      isTestDelivery: leg.shipment.isTest,
+      city: legOriginCity(leg, leg.shipment.originCity),
+    });
+    if (!eligibility.eligible) {
+      throw new BadRequestException(`You can no longer accept this job: ${eligibility.reasons.join('; ')}.`);
+    }
 
     const won = await this.prisma.$transaction(async (tx) => {
       // Conditional write, exactly as delivery acceptance does it: the sweeper

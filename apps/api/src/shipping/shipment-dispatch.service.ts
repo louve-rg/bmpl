@@ -57,6 +57,16 @@ export function legOriginDistrict(
   return leg.kind === 'FIRST_MILE' || leg.kind === 'DIRECT' ? shipmentOriginDistrict : (leg.originHub?.district ?? null);
 }
 
+/** City counterpart to {@link legOriginDistrict} — same branching, the city
+ *  half. Optional, unlike the district: a missing city falls back to
+ *  district-only eligibility rather than being treated as a non-match. */
+export function legOriginCity(
+  leg: { kind: string; originHub: { city: string } | null },
+  shipmentOriginCity: string | null,
+): string | null {
+  return (leg.kind === 'FIRST_MILE' || leg.kind === 'DIRECT' ? shipmentOriginCity : leg.originHub?.city) ?? null;
+}
+
 /**
  * Offering a courier leg to a driver.
  *
@@ -901,7 +911,7 @@ export class ShipmentDispatchService {
 
   /** Same location as districtFor, the city half — optional, unlike the district. */
   private cityFor(leg: { kind: string; originHub: { city: string } | null; shipment: { originCity: string | null } }): string | null {
-    return (leg.kind === 'FIRST_MILE' || leg.kind === 'DIRECT' ? leg.shipment.originCity : leg.originHub?.city) ?? null;
+    return legOriginCity(leg, leg.shipment.originCity);
   }
 
   /* ---------------------------------------------------------- the sweeper */

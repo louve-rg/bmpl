@@ -396,6 +396,21 @@ export class DriverJobService {
     if (d.status === 'DRIVER_ACCEPTED') return this.core.serialize(d, 'DRIVER'); // idempotent
     this.core.assertAction('ACCEPT', d.status);
 
+    // MDF-1178: eligibility is enforced at assignment, at the engine's own
+    // offer step and at claim() — but was never re-checked here, so a driver
+    // who went OFFLINE, or whose vehicle was REJECTED, after being offered
+    // this delivery could still accept it directly. Same authority
+    // (DriverService.assignmentEligibility) every other assignment path
+    // already funnels through, re-run against the driver's CURRENT state.
+    const district = this.core.districtOrThrow(d);
+    const eligibility = await this.drivers.assignmentEligibility(profileId, district, d.assignedVehicleId ?? undefined, {
+      isTestDelivery: d.vendorOrder.order.isTest,
+      city: this.core.cityOf(d),
+    });
+    if (!eligibility.eligible) {
+      throw new BadRequestException(`You can no longer accept this delivery: ${eligibility.reasons.join('; ')}.`);
+    }
+
     const won = await this.prisma.$transaction(async (tx) => {
       // Conditional write, NOT an unconditional update by id. Automatic dispatch
       // introduced a second writer: the sweeper can expire this offer and hand the
