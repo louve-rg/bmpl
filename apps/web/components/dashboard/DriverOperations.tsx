@@ -141,7 +141,7 @@ function OfferCard({ job }: { job: DriverJobSummary }) {
         <Badge tone="warning">Awaiting your response</Badge>
       </div>
       <JobLine job={job} />
-      <p className="mt-2 text-xs text-slate-500">
+      <p className="mt-2 text-xs text-[color:var(--bmpl-text-muted)]">
         If you don’t respond, this offer passes to another driver.
       </p>
       <Link href={`/dashboard/driver/jobs/${job.id}`} className="mt-3 block">
@@ -156,10 +156,10 @@ function OfferCard({ job }: { job: DriverJobSummary }) {
 function JobLine({ job }: { job: DriverJobSummary }) {
   return (
     <div className="mt-1.5 min-w-0">
-      <p className="truncate font-semibold text-belize-navy">
+      <p className="truncate font-semibold">
         {job.vendor} <span className="font-normal text-[color:var(--bmpl-text-muted-strong)]">·</span> {job.orderNumber}
       </p>
-      <p className="truncate text-sm text-slate-500">
+      <p className="truncate text-sm text-[color:var(--bmpl-text-muted)]">
         {job.destination ?? 'Destination unavailable'}
         {job.estimateLabel ? ` · ${job.estimateLabel}` : ''}
       </p>
