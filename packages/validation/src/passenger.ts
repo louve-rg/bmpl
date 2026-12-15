@@ -8,7 +8,7 @@ import {
   UNLOCATABLE_ADDRESS_MESSAGE,
   isWithinBelize,
 } from '@bmpl/shared';
-import { isLocatable, optionalTrimmedText } from './common';
+import { isLocatable, optionalTrimmedText, PLATFORM_MONEY_CEILING_MINOR } from './common';
 
 /**
  * Passenger transportation — supply side (S1).
@@ -144,7 +144,7 @@ export const passengerRouteSchema = z.object({
    * multiplies or charges with this number — whether it is per seat or per
    * booking is commercial policy nobody has set.
    */
-  baseFareMinor: z.coerce.number().int().min(0).max(100_000_000).optional(),
+  baseFareMinor: z.coerce.number().int().min(0).max(PLATFORM_MONEY_CEILING_MINOR).optional(),
   stops: passengerRouteStopsSchema.optional(),
 });
 export type PassengerRouteInput = z.infer<typeof passengerRouteSchema>;

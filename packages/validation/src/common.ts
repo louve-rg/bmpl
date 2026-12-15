@@ -33,6 +33,24 @@ export const roleStatusSchema = z.enum(ROLE_STATUSES);
 export const cuidSchema = z.string().cuid2().or(z.string().cuid());
 export const uuidSchema = z.string().uuid();
 
+/**
+ * Operational ceiling for a single transactional money amount, in minor units
+ * (BZD cents): BZD 1,000,000.00 (MDF-1719). Before this constant,
+ * `marketplace.ts`'s `moneyMinorSchema`, `shipping.ts`'s courier-leg and
+ * delivery-quote prices, and `passenger.ts`'s base fare each wrote the same
+ * `100_000_000` literal independently — one person raising or lowering it
+ * for one of them would have no way to know the others existed, let alone
+ * that they were meant to match. This is the one shared value for amounts
+ * that move real value through the platform (a price, a fare, a wallet
+ * transfer) — it is deliberately NOT used for `adminTestCreditSchema`'s
+ * `ADMIN_TEST_CREDIT_MAX_MINOR` or `walletTopUpSchema`'s single-request cap
+ * in `admin.ts`/`marketplace.ts`, which are each their own smaller,
+ * intentionally-documented policy, nor for `realestate.ts`/`marketing.ts`'s
+ * listing-price fields, which describe a property or a budget rather than
+ * moving money through the wallet ledger.
+ */
+export const PLATFORM_MONEY_CEILING_MINOR = 100_000_000;
+
 /** HH:MM 24-hour time. Shared by vendor and hub opening hours — one format,
  *  not two that could quietly drift apart. */
 export const timeOfDaySchema = z
