@@ -61,6 +61,19 @@ const put = (c: string[], p: string, b: object | string) => request(ctx.server).
 const post = (c: string[], p: string, b: object | string) => request(ctx.server).post(`/api/${p}`).set('Cookie', c).send(b);
 const patch = (c: string[], p: string, b: object | string) => request(ctx.server).patch(`/api/${p}`).set('Cookie', c).send(b);
 const get = (c: string[], p: string) => request(ctx.server).get(`/api/${p}`).set('Cookie', c);
+const uploadRaw = (c: string[], p: string, buf: Buffer) =>
+  request(ctx.server).post(`/api/${p}`).set('Cookie', c).set('Content-Type', 'image/png').send(buf);
+// 1x1 transparent PNG — same fixture shape as shipping-pickup-photo.integration.spec.ts.
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+  'base64',
+);
+/** Uploads a PNG through the driver's own vehicle-photo route; returns its storage key. */
+async function uploadVehiclePhoto(cookies: string[]) {
+  const r = await uploadRaw(cookies, 'driver/vehicles/photo/upload', PNG);
+  expect(r.status).toBe(201);
+  return r.body.key as string;
+}
 
 beforeAll(async () => {
   ctx = await bootApp();
@@ -132,6 +145,51 @@ describe('vehicles', () => {
     const other = await registerCustomer('drv_veh_other@example.bz');
     await put(other.cookies, 'driver/profile', profilePayload());
     await patch(other.cookies, `driver/vehicles/${vehicleId}`, { color: 'Red' }).expect(404);
+  });
+});
+
+/**
+ * MDF-1735: VehicleManager.tsx's `photoKeys` state starts at `[]` on every
+ * form mount and only ever holds photos uploaded THIS session — the client
+ * is never given the vehicle's existing raw storage keys back (only
+ * presigned, short-lived display URLs), so it cannot resend "everything
+ * plus the new one." A PATCH after adding one photo to a vehicle that
+ * already had two used to overwrite the whole column with just the new
+ * key, wiping the other two. Reproduced here by replaying the exact
+ * request shape the component sends — add should merge, not replace, same
+ * reasoning and shape as shipment-driver.service.ts's pickup-photo fix
+ * (MDF-55).
+ */
+describe('MDF-1735: editing a vehicle adds a photo, it does not replace the set', () => {
+  it('a PATCH carrying only a newly uploaded key keeps the vehicle\'s earlier photos too', async () => {
+    const { cookies } = await registerCustomer('drv_veh_photo@example.bz');
+    await put(cookies, 'driver/profile', profilePayload());
+
+    const keyA = await uploadVehiclePhoto(cookies);
+    const keyB = await uploadVehiclePhoto(cookies);
+    const created = await post(cookies, 'driver/vehicles', vehiclePayload({ photoKeys: [keyA, keyB] }));
+    expect(created.status).toBe(201);
+    expect(created.body.photoUrls).toHaveLength(2);
+
+    // Exactly what the browser sends: only the key just uploaded, never A or B.
+    const keyC = await uploadVehiclePhoto(cookies);
+    const updated = await patch(cookies, `driver/vehicles/${created.body.id}`, { photoKeys: [keyC] });
+    expect(updated.status).toBe(200);
+    expect(updated.body.photoUrls).toHaveLength(3);
+
+    const list = await get(cookies, 'driver/vehicles');
+    const v = list.body.find((x: { id: string }) => x.id === created.body.id);
+    expect(v.photoUrls).toHaveLength(3);
+  });
+
+  it('re-sending an already-stored key does not duplicate it', async () => {
+    const { cookies } = await registerCustomer('drv_veh_photo_dup@example.bz');
+    await put(cookies, 'driver/profile', profilePayload());
+
+    const keyA = await uploadVehiclePhoto(cookies);
+    const created = await post(cookies, 'driver/vehicles', vehiclePayload({ photoKeys: [keyA] }));
+    const updated = await patch(cookies, `driver/vehicles/${created.body.id}`, { photoKeys: [keyA] });
+    expect(updated.body.photoUrls).toHaveLength(1);
   });
 });
 
