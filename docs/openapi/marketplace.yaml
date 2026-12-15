@@ -726,15 +726,16 @@ components:
         inAvailableJobs: { type: boolean, description: False only when youPassed is true. }
         claimPath: { type: string, description: "POST here with no body to take the job — root-relative, without the /api prefix." }
     UnclaimedJob:
-      type: object
       description: >-
-        DriverJobSummary plus a claim block. Given a literal type: object
-        here (unlike OwnProductListItem/OwnProductDetail's deliberate
-        omission) because the handler side never reaches a resolvable
-        literal anyway — UnclaimedJobsService.unclaimed() returns `(await
-        this.pool(userId)).jobs`, a property access on an awaited call, not
-        a bare this-call or an object literal — so this schema's own
-        resolvability cannot produce a false match either way.
+        DriverJobSummary plus a claim block. Omitted type: object (matching
+        DriverQueueItem's precedent below, not DriverJobDetail's), per the
+        standing rule: when allOf is involved, always omit, regardless of
+        what the handler looks like today. A direct-child type: object next
+        to allOf, once a future resolver widening makes that handler
+        resolve, is read as a FALSE MISMATCH rather than staying
+        UNCHECKABLE — the asymmetry (a missed check is honest; a false
+        mismatch on a required gate blocks every merge in the repo) is why
+        this is never conditioned on the handler's current shape.
       allOf:
         - $ref: "#/components/schemas/DriverJobSummary"
         - type: object
