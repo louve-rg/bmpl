@@ -90,6 +90,12 @@ describe('vendor delivery configuration', () => {
     const est = await request(ctx.server).put('/api/vendor/delivery/estimate').set('Cookie', vendor.cookies).send({ minHours: 24, maxHours: 72, label: '1–3 days' });
     expect(est.status).toBe(200);
     expect(est.body.estimate).toMatchObject({ minHours: 24, maxHours: 72 });
+
+    // MDF-1758: the rate's own currency — not yet surfaced in the response
+    // shape above (out of scope for this card), but the column exists and
+    // defaults correctly for a rate nobody asked to price in anything but BZD.
+    const rate = await ctx.prisma.deliveryRate.findFirstOrThrow({ where: { zone: { vendorProfileId: vendor.vpId } } });
+    expect(rate.currency).toBe('BZD');
   });
 
   it('rejects a second zone overlapping the same district', async () => {
