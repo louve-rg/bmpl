@@ -134,6 +134,14 @@ export const NOTIFICATION_EVENTS = [
   'ADMIN_ORDER_EXCEPTION',
   'ADMIN_FAILED_DELIVERY',
   'ADMIN_SECURITY_ALERT',
+  // MDF-1763: the global wallet ledger failed to net to zero for a currency.
+  // Deliberately its own event, not a reuse of ADMIN_ORDER_EXCEPTION — that
+  // code names one vendor-order's settlement failing, a different and much
+  // narrower thing than the whole ledger disagreeing with itself. Reusing it
+  // here would be exactly the BMPL-214 disease (JOB_REPORTED,
+  // PROPERTY_LISTING_REPORTED, REVIEW_REPORTED below) this file already
+  // fixed once for unrelated alerts.
+  'ADMIN_LEDGER_IMBALANCE',
   // messaging (M17)
   'MESSAGE_RECEIVED',
   'MESSAGE_ATTACHMENT',

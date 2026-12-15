@@ -11,9 +11,11 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { bootApp, cookiesOf, resetDb, seedRoles, seedSuperAdmin, seedLimitedAdmin, type TestContext } from './helpers';
 import { ENV } from '../src/config/config.module';
+import { SettlementReconciliationScheduler } from '../src/settlement/settlement-reconciliation.scheduler';
 
 let ctx: TestContext;
 let adminCookies: string[];
+let adminUserId: string;
 let categoryId: string;
 let seq = 0;
 const uniq = () => `${(seq += 1).toString(36)}${Date.now().toString(36)}`;
@@ -235,6 +237,7 @@ beforeAll(async () => {
   await resetDb(ctx.prisma);
   await seedRoles(ctx.prisma); // seeds SYSTEM_ESCROW / SYSTEM_PLATFORM_FEES / SYSTEM_TOPUP_CLEARING
   const admin = await seedSuperAdmin(ctx.prisma);
+  adminUserId = admin.id;
   adminCookies = await login(admin.email, admin.password);
   categoryId = (await post(adminCookies, 'admin/categories', { name: `Cat ${uniq()}` })).body.id;
 });
@@ -887,6 +890,66 @@ describe('reads, permissions, reconciliation, fee config', () => {
 
     const after = await get(adminCookies, 'admin/settlements/reconciliation');
     expect(after.body.failedSettlements - before.body.failedSettlements).toBe(1);
+  });
+
+  /**
+   * MDF-1763: reconciliation()'s balanced:false reached nobody automatically
+   * — the only caller was this admin endpoint, read on demand. These prove
+   * SettlementReconciliationScheduler.checkNow() (the piece that closes that
+   * gap) actually alerts on a real imbalance and stays silent otherwise.
+   */
+  it('MDF-1763: does not alert when the ledger is balanced', async () => {
+    const before = await ctx.prisma.notification.count({ where: { event: 'ADMIN_LEDGER_IMBALANCE' } });
+    const scheduler = ctx.app.get(SettlementReconciliationScheduler);
+    const result = await scheduler.checkNow();
+    expect(result.alerted).toBe(false);
+    expect(await ctx.prisma.notification.count({ where: { event: 'ADMIN_LEDGER_IMBALANCE' } })).toBe(before);
+  });
+
+  it('MDF-1763: alerts admins, with the amount and direction, when a currency genuinely does not net to zero — and never auto-corrects it', async () => {
+    const s = uniq();
+    const escrowUsd = await ctx.prisma.walletAccount.findFirstOrThrow({ where: { type: 'SYSTEM_ESCROW', userId: null, currency: 'USD' } });
+    const imbalancedTx = await ctx.prisma.walletTransaction.create({
+      data: { type: 'ESCROW_HOLD', status: 'POSTED', currency: 'USD', isTest: false, reference: `mdf1763-imbalance-${s}`, postedAt: new Date() },
+    });
+    // A single-sided entry is the only way to construct a real imbalance —
+    // postTransaction (the one sanctioned posting path) refuses one via
+    // assertBalanced. This bypasses it on purpose, directly via Prisma, the
+    // same documented-workaround class every other reconciliation fixture in
+    // this file already uses to fabricate a specific DB state.
+    const entry = await ctx.prisma.walletLedgerEntry.create({
+      data: { transactionId: imbalancedTx.id, accountId: escrowUsd.id, direction: 'CREDIT', amountMinor: 777n },
+    });
+
+    try {
+      const priorIds = new Set((await ctx.prisma.notification.findMany({ where: { event: 'ADMIN_LEDGER_IMBALANCE' }, select: { id: true } })).map((n) => n.id));
+      const scheduler = ctx.app.get(SettlementReconciliationScheduler);
+      const result = await scheduler.checkNow();
+      expect(result.alerted).toBe(true);
+
+      const fresh = await ctx.prisma.notification.findMany({ where: { event: 'ADMIN_LEDGER_IMBALANCE' }, include: { recipients: true } });
+      const notification = fresh.find((n) => !priorIds.has(n.id));
+      expect(notification).toBeDefined();
+      expect(notification!.category).toBe('ADMIN_ALERT');
+      expect(notification!.recipients.some((r) => r.userId === adminUserId)).toBe(true);
+      expect(notification!.data).toMatchObject({ imbalanced: [{ currency: 'USD', globalLedgerNetMinor: 777 }] });
+
+      // Never auto-corrected: the imbalance is still there after the check ran.
+      const stillBroken = await get(adminCookies, 'admin/settlements/reconciliation');
+      const usdRow = stillBroken.body.byCurrency.find((c: ReconRow) => c.currency === 'USD');
+      expect(usdRow).toMatchObject({ balanced: false, globalLedgerNetMinor: 777 });
+    } finally {
+      // This DB is shared across every test in this file (and, via the
+      // worktree's bmpl_test_*, across files run in the same pass) — leaving
+      // USD imbalanced would poison every reconciliation assertion after
+      // this one, including the USD fixture earlier in this same file.
+      await ctx.prisma.walletLedgerEntry.delete({ where: { id: entry.id } });
+      await ctx.prisma.walletTransaction.delete({ where: { id: imbalancedTx.id } });
+    }
+
+    const restored = await get(adminCookies, 'admin/settlements/reconciliation');
+    const usdAfterCleanup = restored.body.byCurrency.find((c: ReconRow) => c.currency === 'USD');
+    expect(usdAfterCleanup?.balanced ?? true).toBe(true);
   });
 
   it('customer can read their own order settlement status', async () => {
