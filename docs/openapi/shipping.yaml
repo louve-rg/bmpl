@@ -641,6 +641,18 @@ paths:
                   messages:
                     type: array
                     items: { type: object }
+                  nextCursor:
+                    type: string
+                    description: >-
+                      MDF-1770: present only when more, older messages exist
+                      beyond this page's window (MessagingService.getConversation
+                      — `...(hasMore && oldest ? { nextCursor: ... } : {})`).
+                      Omitted entirely on the default, cursor-less call, never
+                      sent as null. Pass back as this route's own cursor
+                      parameter — except this route takes none: paging an
+                      opened courier conversation further back is done via
+                      GET /conversations/{id}, the same thread this POST
+                      upserts the caller into.
         "400":
           description: No courier conversation is open for this shipment yet (no driver has accepted the current last-mile or direct leg)
           content:
@@ -1521,10 +1533,10 @@ paths:
             schema: { $ref: "#/components/schemas/SetRouteWeeklyScheduleRequest" }
       responses:
         "200":
-          description: The updated schedule
+          description: "The updated schedule, plus any accepted shipments this write put at risk (MDF-1770)"
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/RouteSchedule" }
+              schema: { $ref: "#/components/schemas/RouteScheduleWriteResult" }
         "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -1548,10 +1560,10 @@ paths:
                 reason: { type: string, maxLength: 300 }
       responses:
         "201":
-          description: The exception
+          description: "The exception, plus any accepted shipments this write put at risk (MDF-1770)"
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/RouteScheduleException" }
+              schema: { $ref: "#/components/schemas/RouteScheduleExceptionWriteResult" }
         "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -1566,10 +1578,10 @@ paths:
         - { name: exceptionId, in: path, required: true, schema: { type: string } }
       responses:
         "200":
-          description: Removed
+          description: "Removed — this can also reinstate a NOT_OPERATING default and put accepted shipments at risk, same as the writes above (MDF-1770)"
           content:
             application/json:
-              schema: { type: object, properties: { removed: { type: boolean, const: true } } }
+              schema: { $ref: "#/components/schemas/RouteScheduleExceptionRemoveResult" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { description: "Exception not found, or belongs to a different route" }
@@ -2132,10 +2144,10 @@ paths:
             schema: { $ref: "#/components/schemas/SetRouteWeeklyScheduleRequest" }
       responses:
         "200":
-          description: The updated schedule
+          description: "The updated schedule, plus any accepted shipments this write put at risk (MDF-1770)"
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/RouteSchedule" }
+              schema: { $ref: "#/components/schemas/RouteScheduleWriteResult" }
         "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { description: "Not a route any of my organizations operate" }
@@ -2158,10 +2170,10 @@ paths:
                 reason: { type: string, maxLength: 300 }
       responses:
         "201":
-          description: The exception
+          description: "The exception, plus any accepted shipments this write put at risk (MDF-1770)"
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/RouteScheduleException" }
+              schema: { $ref: "#/components/schemas/RouteScheduleExceptionWriteResult" }
         "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { description: "Not a route any of my organizations operate" }
@@ -2175,10 +2187,10 @@ paths:
         - { name: exceptionId, in: path, required: true, schema: { type: string } }
       responses:
         "200":
-          description: Removed
+          description: "Removed — this can also reinstate a NOT_OPERATING default and put accepted shipments at risk, same as the writes above (MDF-1770)"
           content:
             application/json:
-              schema: { type: object, properties: { removed: { type: boolean, const: true } } }
+              schema: { $ref: "#/components/schemas/RouteScheduleExceptionRemoveResult" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { description: "Exception not found, or its route is not one of my organizations'" }
   /shipping/provider/routes/{id}/claim:
@@ -3707,6 +3719,68 @@ components:
         date: { type: string, format: date }
         status: { $ref: "#/components/schemas/ServiceOperatingStatus" }
         reason: { type: [string, "null"] }
+    AffectedAcceptedLeg:
+      type: object
+      description: >-
+        MDF-528 (owner ruling): an ACCEPTED, not-yet-departed LINE_HAUL leg on
+        this route that a schedule write just put at risk of a NOT_OPERATING
+        day/date (LogisticsNetworkService.affectedAcceptedLegs). Allow-and-
+        surface, never blocked — the write still goes through; this is what
+        names which shipments it put at risk, and admins are also alerted
+        (ROUTE_SCHEDULE_CHANGED) when the array is non-empty.
+      properties:
+        legId: { type: string }
+        shipmentId: { type: string }
+        reference: { type: string }
+        scheduledDepartureAt: { type: string, format: date-time }
+    RouteScheduleWriteResult:
+      type: object
+      description: >-
+        MDF-1770. PUT .../routes/{id}/schedule's real response
+        (LogisticsNetworkService.setWeeklySchedule) — the schedule GET
+        returns, plus affectedAcceptedLegs, which GET itself never carries.
+        Deliberately NOT a change to RouteSchedule itself, which both the GET
+        routes and this schema's own allOf below still use unmodified. Given
+        type:object here (rather than omitted, per the AdminReviewRow
+        convention) because the code side independently fails on its own
+        top-level spread (`{...schedule, affectedAcceptedLegs}`) regardless
+        of this schema's shape — see MDF-1765 batch 3's note on the same
+        choice for DriverJobDetail/UnclaimedJob.
+      allOf:
+        - $ref: "#/components/schemas/RouteSchedule"
+        - type: object
+          required: [affectedAcceptedLegs]
+          properties:
+            affectedAcceptedLegs: { type: array, items: { $ref: "#/components/schemas/AffectedAcceptedLeg" } }
+    RouteScheduleExceptionWriteResult:
+      type: object
+      description: >-
+        MDF-1770. POST .../schedule/exceptions's real response
+        (LogisticsNetworkService.addScheduleException) — the exception row,
+        plus affectedAcceptedLegs. Deliberately NOT a change to
+        RouteScheduleException itself, which is also the item type inside
+        RouteSchedule.exceptions, where no such field exists per row.
+      allOf:
+        - $ref: "#/components/schemas/RouteScheduleException"
+        - type: object
+          required: [affectedAcceptedLegs]
+          properties:
+            affectedAcceptedLegs: { type: array, items: { $ref: "#/components/schemas/AffectedAcceptedLeg" } }
+    RouteScheduleExceptionRemoveResult:
+      type: object
+      description: >-
+        MDF-1770. DELETE .../schedule/exceptions/{exceptionId}'s real response
+        (LogisticsNetworkService.removeScheduleException) — falling back to
+        the weekly default for that date can ALSO put accepted shipments at
+        risk, same as the two writes above.
+      required: [removed, affectedAcceptedLegs]
+      properties:
+        removed:
+          type: boolean
+          const: true
+        affectedAcceptedLegs:
+          type: array
+          items: { $ref: "#/components/schemas/AffectedAcceptedLeg" }
     SetRouteWeeklyScheduleRequest:
       type: object
       required: [days]
@@ -3875,6 +3949,17 @@ components:
             city: { type: string }
             address: { type: [string, "null"] }
             instructions: { type: [string, "null"] }
+        deliveryCodeEligible:
+          type: boolean
+          description: >-
+            MDF-1770. Whether this shipment has any live (non-CANCELLED)
+            LAST_MILE or DIRECT leg — the same leg condition
+            `revealDeliveryCode` checks before it will ever hand back a
+            code (`ShipmentService.recipientView` — mirrored from there so
+            the public tracking page can stop assuming every parcel ends
+            with a driver handoff code to ask for). Not derived from
+            `collectionHub`, which stays null until AWAITING_COLLECTION and
+            would hide this signal during transit.
         steps:
           type: array
           items:
