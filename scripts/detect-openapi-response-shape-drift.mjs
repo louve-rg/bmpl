@@ -31,23 +31,54 @@
  * keys, resolves the matching real route in apps/api/src, and — ONLY when
  * that route's handler is a PURE SINGLE-STATEMENT PASSTHROUGH
  * (`methodName(...) { return this.<prop>.<serviceMethod>(...); }`) to a
- * service method whose own top-level `return`(s) resolve, within
- * MAX_EXTRA_HOPS (today: 1) further bare `this.<method>(...)` calls on that
- * SAME class, to a literal object (`return { a, b, c }`) or an array of one
- * (`rows.map((r) => ({ a, b, c }))`, or `rows.map((r) => this.serialize(r))`
- * if `serialize`'s own return is itself a literal) — compares the two
+ * service method whose own top-level `return`(s) resolve — through any
+ * number of PURE TAIL DELEGATIONS for free (MDF-1767: a same-class method
+ * whose ENTIRE body is one `return this.<nextMethod>(...)` and nothing else
+ * contributes no shape of its own, so it IS that next method for shape
+ * purposes — `ReviewsService.create` ending in `return this.getById(...)`,
+ * which itself ends in `return this.serialize(...)`, is two such relays,
+ * chased transparently), plus MAX_EXTRA_HOPS (today: 1) further bare
+ * `this.<method>(...)` calls on that SAME class that DO add shape (a `.map()`
+ * wrap, or landing on a literal) — to a literal object (`return { a, b, c }`)
+ * or an array of one (`rows.map((r) => ({ a, b, c }))`, or
+ * `rows.map((r) => this.serialize(r))` if `serialize`'s own return is itself
+ * a literal), unwrapping one top-level `Promise.all(...)` around that `.map()`
+ * first if present (MDF-1767: `Promise.all(rows.map(...))` is still exactly
+ * an array-of-one-literal shape, just awaited explicitly; the `Promise.all`
+ * wrapper itself carries no shape information to lose) — compares the two
  * TOP-LEVEL key sets. MDF-1749 added the one extra hop: the checker
  * originally stopped at the FIRST call a service method's return made to
  * another method, which is exactly how 22 real documentation defects
  * (`GET /shipping/hubs` missing `hours`, three `/shipping/provider/profile`
  * routes documenting a field — `activeMembers` — they never return while
  * omitting one — `createdAt` — they always do, and 18 more) sat invisible to
- * this REQUIRED check for as long as the gap existed. The hop count is
- * capped on purpose, not raised further just because it would catch more:
- * see MAX_EXTRA_HOPS's own comment. Nothing deeper than top-level keys
- * either way: a property's own type, required-ness, or nested shape is out
- * of scope, by your own instruction (top-level keys only, if full
- * comparison is not tractable — it is not, see below).
+ * this REQUIRED check for as long as the gap existed. MDF-1767 then found
+ * that a CHAIN of such calls — each one individually a pure relay, adding
+ * no shape of its own — was still spending the same one-hop budget per link,
+ * so two relays in a row (one hop too many) stayed UNCHECKABLE for no
+ * reason tied to the actual risk the cap exists to bound; see the tail-
+ * delegation functions' own comments for why that chain is free while
+ * MAX_EXTRA_HOPS itself is not raised. The hop count for anything that DOES
+ * add shape is still capped on purpose, not raised further just because it
+ * would catch more: see MAX_EXTRA_HOPS's own comment. Nothing deeper than
+ * top-level keys either way: a property's own type, required-ness, or
+ * nested shape is out of scope, by your own instruction (top-level keys
+ * only, if full comparison is not tractable — it is not, see below).
+ *
+ * NOT RESOLVED, DELIBERATELY, BY MDF-1767 (each stays UNCHECKABLE, with a
+ * reason, rather than being forced): a bare-variable return (e.g.
+ * `return items;`) even when the variable carries an explicit TS type
+ * annotation naming its shape — resolving that safely would mean parsing TS
+ * type-literal syntax (optional `?:` markers, unions, nested object types),
+ * a materially different and larger parsing job than the object/array-
+ * literal parsing this script already does, for a small fraction of the
+ * UNCHECKABLE total; and a route whose handler proxies to a method on a
+ * constructor-injected service OTHER than the controller's own
+ * `this.<prop>.<serviceMethod>` — resolving that means following the
+ * injected type into a different file and repeating the same resolution
+ * there, which multiplies the surface this script has to trust being
+ * right. Both were named and measured, not silently skipped — see the
+ * MDF-1767 PR description for the counts.
  *
  * WHAT THIS DELIBERATELY DOES NOT CHECK, AND WHY:
  *   - Free-text shape descriptions, e.g. marketplace.yaml's
@@ -700,31 +731,35 @@ function topLevelReturns(body) {
 
 // MDF-1749: how many extra hops, past the controller->service hop
 // resolveCodeShape already follows, classifyReturnExpr will chase through a
-// bare `this.<method>(...)` call before giving up. ONE, deliberately, not
-// more: widening coverage is the point, but a cap that keeps growing is a
-// parser quietly promising to understand arbitrarily deep code, which is
-// exactly the kind of false precision this script's own header refuses to
-// offer elsewhere (see WHAT THIS DELIBERATELY DOES NOT CHECK). One hop
-// already resolves the common case this codebase actually has — a service
-// method whose own return is itself one more call to a same-class helper
+// bare `this.<method>(...)` call that ADDS SHAPE (a `.map()` wrap, or a
+// landing on a literal) before giving up. ONE, deliberately, not more:
+// widening coverage is the point, but a cap that keeps growing is a parser
+// quietly promising to understand arbitrarily deep code, which is exactly
+// the kind of false precision this script's own header refuses to offer
+// elsewhere (see WHAT THIS DELIBERATELY DOES NOT CHECK). One hop already
+// resolves the common case this codebase actually has — a service method
+// whose own return is itself one more call to a same-class helper
 // (`rows.map((h) => this.hubOut(h))`, `return this.serialize(s, {...})`) —
 // and still refuses anything past that, same as it always has.
+//
+// MDF-1767: this cap does NOT count a PURE TAIL DELEGATION — see
+// resolveSelfMethodReturn below — because a pure relay adds no shape of its
+// own to spend a hop understanding. It is still exactly as narrow as before:
+// raising this number would let the checker follow a SECOND hop that still
+// has to be interpreted (another `.map()`, another literal choice); the tail-
+// delegation chase never interprets anything except the final landing
+// method's own return, which is still charged against this same cap.
 const MAX_EXTRA_HOPS = 1;
 
 /** Resolves a bare `this.<method>(...)` call — the WHOLE expression, no
- *  trailing chain — by finding `<method>` on `ctx.selfClassName` (the same
- *  class whose body this expression came from) and classifying ITS own
- *  top-level return(s) the same way, one hop deeper (`ctx.depth + 1`).
- *  Returns null for anything that is not that exact shape, or once
- *  MAX_EXTRA_HOPS is already spent — the caller falls through to its
- *  existing UNCHECKABLE in either case. This is the SAME one-hop machinery
- *  resolveCodeShape already uses for controller->service; the only new
- *  thing here is that a SERVICE method's own return can need it too — the
- *  real case that motivated this: `LogisticsNetworkService.publicHubs`
- *  returns `this.hubsForSide(false)`, a second bare call, before reaching
- *  a literal `hubs.map((h) => ({ ... }))` inside `hubsForSide` itself. */
+ *  trailing chain — to its ultimate shape, by chasing PURE TAIL DELEGATIONS
+ *  (MDF-1767) for free and then spending at most MAX_EXTRA_HOPS on whatever
+ *  method actually adds shape. See resolveSelfMethodReturn for the real
+ *  logic; this wrapper only validates the call syntax itself. Returns null
+ *  for anything that is not that exact bare-call shape — the caller falls
+ *  through to its existing UNCHECKABLE in that case. */
 function tryResolveThisCall(trimmed, ctx) {
-  if (!ctx || ctx.depth >= MAX_EXTRA_HOPS) return null;
+  if (!ctx) return null;
   const m = /^this\.(\w+)\(([\s\S]*)\)$/.exec(trimmed);
   if (!m) return null;
   // Confirm the matched `(...)` really runs to the END of the expression —
@@ -733,12 +768,62 @@ function tryResolveThisCall(trimmed, ctx) {
   const closeIdx = findMatchingClose(trimmed, trimmed.indexOf('('));
   if (closeIdx !== trimmed.length - 1) return null;
   const [, methodName] = m;
+  return resolveSelfMethodReturn(methodName, ctx, new Set());
+}
+
+/** Resolves `this.<methodName>(...)`'s own shape by reading ITS body on the
+ *  SAME class (`ctx.selfClassName`) and classifying its top-level return(s).
+ *
+ *  MDF-1767's tail-delegation chase lives here: a method whose ENTIRE body
+ *  has exactly ONE top-level return, and that return is — in its turn —
+ *  nothing but another bare `this.<nextMethod>(...)` call (the identical
+ *  shape `tryResolveThisCall` already validates) contributes no shape of its
+ *  own. For shape purposes "it IS the method it delegates to", so it is
+ *  followed and recursed into AT NO HOP COST, however many times this
+ *  repeats. `ReviewsService.create` -> `return this.getById(...)` ->
+ *  (getById's one return) `return this.serialize(...)` is exactly two such
+ *  relays: neither `create` nor `getById` does anything to the shape, only
+ *  `serialize`'s own literal return does, and THAT is what finally gets
+ *  compared.
+ *
+ *  Once a method's return is NOT itself a solo bare-call this way — because
+ *  it has more than one top-level return, or its one return is a literal, a
+ *  `.map()`, or anything else — it is the landing method: MAX_EXTRA_HOPS is
+ *  checked here (not before), and if there is still budget, its return(s)
+ *  are classified one hop deeper exactly as before MDF-1767. A method with
+ *  MULTIPLE top-level returns is never treated as a free relay candidate
+ *  even if every branch happens to be a bare call — that one-return
+ *  restriction is deliberate, not a parsing limitation: a method that
+ *  branches is doing real control-flow work, and the existing
+ *  all-branches-must-agree check below is where that belongs, at normal hop
+ *  cost, not folded into the free-relay fast path.
+ *
+ *  `visited` guards a call-graph cycle (two methods relaying to each other).
+ *  This should not occur in a real passthrough service; it is cheap
+ *  insurance against an infinite loop if it ever does, not a feature. */
+function resolveSelfMethodReturn(methodName, ctx, visited) {
+  if (visited.has(methodName)) {
+    return { kind: 'UNCHECKABLE', reason: `this.${methodName}() forms a self-referential tail-delegation cycle` };
+  }
+  visited.add(methodName);
   const entry = ctx.classIndex.get(ctx.selfClassName);
   if (!entry) return null;
   const body = extractMethodBody(entry, methodName);
   if (!body) return null;
   const returns = topLevelReturns(body);
   if (returns.length === 0) return null;
+  if (returns.length === 1) {
+    const soleTrimmed = returns[0].trim().replace(/;\s*$/, '');
+    const relayMatch = /^this\.(\w+)\(([\s\S]*)\)$/.exec(soleTrimmed);
+    if (relayMatch) {
+      const relayCloseIdx = findMatchingClose(soleTrimmed, soleTrimmed.indexOf('('));
+      if (relayCloseIdx === soleTrimmed.length - 1) {
+        // Pure tail delegation — no shape contributed, no hop spent.
+        return resolveSelfMethodReturn(relayMatch[1], ctx, visited);
+      }
+    }
+  }
+  if (ctx.depth >= MAX_EXTRA_HOPS) return null;
   const deeper = { ...ctx, depth: ctx.depth + 1 };
   const classified = returns.map((r) => classifyReturnExpr(r, deeper));
   const first = classified[0];
@@ -773,6 +858,20 @@ function classifyReturnExpr(expr, ctx) {
   // nested map at all, but a sibling case elsewhere in this codebase would
   // have silently misclassified if this ordering were reversed).
   if (trimmed.startsWith('{')) return classifyObjectLiteral(trimmed, 'OBJECT');
+  // MDF-1767: `Promise.all(rows.map(...))` is still exactly an array-of-one
+  // return, just awaited explicitly instead of left as an array of promises
+  // — the wrapper itself carries no shape of its own to lose. Unwrap ONLY
+  // when the matched `(...)` runs to the literal end of the expression (the
+  // same anti-chain guard used everywhere else in this file), then classify
+  // the inner expression exactly as if `Promise.all(...)` were never there.
+  const promiseAllMatch = /^Promise\.all\(/.exec(trimmed);
+  if (promiseAllMatch) {
+    const openIdx = trimmed.indexOf('(');
+    const closeIdx = findMatchingClose(trimmed, openIdx);
+    if (closeIdx === trimmed.length - 1) {
+      return classifyReturnExpr(trimmed.slice(openIdx + 1, closeIdx), ctx);
+    }
+  }
   const blanked = blankAll(trimmed);
   // Anchored at the START of the expression: only a `.map(` that is part of
   // the OUTERMOST call chain (e.g. `rows.map(...)`, `this.x.rows.map(...)`)
