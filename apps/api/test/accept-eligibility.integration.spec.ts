@@ -47,8 +47,8 @@ interface Driver {
   driverProfileId: string;
   vehicleId: string;
 }
-/** An approved, ONLINE driver with one APPROVED vehicle, serving BELIZE. */
-async function makeDriver(): Promise<Driver> {
+/** An approved, ONLINE driver with one APPROVED vehicle, serving `district`. */
+async function makeDriver(district: string = 'BELIZE'): Promise<Driver> {
   const s = uniq();
   const { cookies, userId } = await registerUser(`aedrv_${s}@example.bz`);
   await ctx.prisma.userRole.upsert({
@@ -84,7 +84,7 @@ async function makeDriver(): Promise<Driver> {
       approvalStatus: 'APPROVED',
     },
   });
-  await ctx.prisma.driverServiceArea.create({ data: { driverProfileId: profile.id, district: 'BELIZE', isActive: true } });
+  await ctx.prisma.driverServiceArea.create({ data: { driverProfileId: profile.id, district: district as never, isActive: true } });
   return { cookies, userId, driverProfileId: profile.id, vehicleId: vehicle.id };
 }
 
@@ -319,7 +319,9 @@ describe('MDF-1178 — shipping courier leg accept() re-checks eligibility', () 
     await seedNetwork();
     const shipment = await bookShipment();
     const firstMile = (await legsOf(shipment.id)).find((l) => l.kind === 'FIRST_MILE')!;
-    const driver = await makeDriver();
+    // A FIRST_MILE leg's district is the SHIPMENT's own origin district
+    // (STANN_CREEK/Placencia here), not a hub — legOriginDistrict.
+    const driver = await makeDriver('STANN_CREEK');
     expect((await assignLeg(firstMile.id, driver)).status).toBe(201);
 
     await ctx.prisma.driverProfile.update({ where: { id: driver.driverProfileId }, data: { availability: 'OFFLINE' } });
@@ -338,7 +340,7 @@ describe('MDF-1178 — shipping courier leg accept() re-checks eligibility', () 
     await seedNetwork();
     const shipment = await bookShipment();
     const firstMile = (await legsOf(shipment.id)).find((l) => l.kind === 'FIRST_MILE')!;
-    const driver = await makeDriver();
+    const driver = await makeDriver('STANN_CREEK');
     expect((await assignLeg(firstMile.id, driver)).status).toBe(201);
 
     await ctx.prisma.driverVehicle.update({ where: { id: driver.vehicleId }, data: { approvalStatus: 'REJECTED' } });
