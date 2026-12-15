@@ -464,17 +464,23 @@ paths:
       tags: [ShipmentRecipient]
       summary: Every shipment the caller has claimed as recipient, newest first (BMPL-179)
       description: >-
-        Authenticated, any account, no role required. Returns the exact same
-        allowlisted `RecipientTrackingView` `GET /shipping/track/{token}`
-        already returns for each shipment, scoped to what this account has
+        MDF-1771 corrected. Authenticated, any account, no role required.
+        Returns the same allowlisted `RecipientTrackingView` fields as
+        `GET /shipping/track/{token}`, scoped to what this account has
         claimed (`recipientUserId`), newest first, up to 50
         (`ShipmentService.listIncoming`). Claiming only changes WHERE this
         view can be read from, never WHAT is in it: sender identity/address,
         money, the parcel description, the handoff code, custody actor
-        names and driver identity are all still absent. Also absent: the
-        pickup photo (BMPL-178) — widening the recipient's view to include
-        it is an approved but UNBUILT follow-up, not live on this or any
-        recipient-facing surface today.
+        names and driver identity are all still absent, same as the token
+        route. UNLIKE the token route, this one also attaches a pickup
+        photo per step, where one exists (`handoffPhotoKeys`) — see
+        `steps[].pickupPhotoUrls` on `RecipientTrackingView`. Linking as
+        recipient is what unlocks it: Ruling 7 approved recipient access
+        to the sender's own pickup-photo set "once a real recipient
+        audience exists," and this claimed/authenticated surface is that
+        audience; the anonymous token route never routes through it, since
+        a token proves possession, not identity. This is live and
+        unconditional (no flag) — it is NOT an unbuilt follow-up.
       responses:
         "200":
           description: The caller's claimed shipments
@@ -487,8 +493,9 @@ paths:
       tags: [ShipmentRecipient]
       summary: One claimed shipment by reference, the recipient's own view (BMPL-179)
       description: >-
-        Same allowlist and the same absences as `GET /shipping/incoming`
-        above — one row instead of the list. Scoped by `recipientUserId`,
+        Same allowlist, same absences, and the same pickup-photo-per-step
+        attachment as `GET /shipping/incoming` above — one row instead of
+        the list. Scoped by `recipientUserId`,
         never by reference alone: a reference is customer-facing and
         effectively guessable-adjacent (sequential-ish, read aloud at a
         collection desk), so a reference that exists but was never claimed
@@ -3972,6 +3979,18 @@ components:
               completed: { type: boolean }
               isCurrent: { type: boolean }
               completedAt: { type: [string, "null"], format: date-time }
+              pickupPhotoUrls:
+                type: array
+                items: { type: string }
+                description: >-
+                  MDF-1771. Only present on GET /shipping/incoming and
+                  GET /shipping/incoming/{reference} — the linked, claimed
+                  recipient's own view (ShipmentService.attachPickupPhotos,
+                  live, unconditional, no flag). Absent on the anonymous
+                  GET /shipping/track/{token} view, which never attaches it
+                  (a token proves possession, not identity — the same line
+                  this allowlist already draws elsewhere). Empty array, not
+                  omitted, when this step's leg has no handoff photo.
     ShipmentEnd:
       type: object
       properties:
