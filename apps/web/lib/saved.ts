@@ -167,4 +167,3 @@ export function invalidateSaved(): void {
   savedInFlight = null;
 }
 
-export const money = (c: number): string => `$${(c / 100).toFixed(2)}`;

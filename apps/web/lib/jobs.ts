@@ -505,7 +505,6 @@ export interface Conversation {
 
 /* --------------------------------------------------------------- helpers */
 
-export const money = (c: number): string => `$${(c / 100).toFixed(2)}`;
 
 export const districtLabel = (d: District | null | undefined): string =>
   d ? DISTRICT_LABELS[d] : '';

@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { Alert, Badge, Button, Card, StatusBadge } from '../ui';
+import { money } from '../../lib/money';
 
 export interface DriverJobSummary {
   id: string;
@@ -40,7 +41,6 @@ export interface DriverOperationsView {
   unreadNotifications: number;
 }
 
-const money = (minor: number, currency: string): string => `${currency === 'USD' ? 'US$' : 'BZ$'}${(minor / 100).toFixed(2)}`;
 
 /**
  * The driver's operations header (M26.3 · Part 5).

@@ -87,3 +87,25 @@ describe('StorefrontView', () => {
     expect(el.textContent).not.toContain('Closed now');
   });
 });
+
+describe('StorefrontView featured product prices (MDF-1750)', () => {
+  it('names each product\'s own currency, never a bare $', () => {
+    const store = baseStore();
+    store.featuredProducts = [
+      { id: 'p1', title: 'Soap', slug: 'soap', priceMinor: 1000, currency: 'USD', salePriceMinor: null, category: { name: 'Home' }, primaryImageUrl: null },
+      { id: 'p2', title: 'Candle', slug: 'candle', priceMinor: 2000, currency: 'BZD', salePriceMinor: 1500, category: { name: 'Home' }, primaryImageUrl: null },
+    ];
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    act(() => {
+      root.render(<StorefrontView store={store} />);
+    });
+    expect(container.textContent).toContain('US$10.00');
+    expect(container.textContent).toContain('BZ$15.00');
+    expect(container.textContent).toContain('BZ$20.00');
+    expect(container.textContent).not.toMatch(/(^|[^A-Z])\$\d/);
+    act(() => root.unmount());
+    container.remove();
+  });
+});

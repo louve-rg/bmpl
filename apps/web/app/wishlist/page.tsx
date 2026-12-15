@@ -13,13 +13,13 @@ import {
 } from '../../components/ui';
 import {
   savedApi,
-  money,
   notifySavedChanged,
   invalidateSaved,
   type SavedItem,
   type ViewedItem,
 } from '../../lib/saved';
 import { cartApi, notifyCartChanged } from '../../lib/cart';
+import { money } from '../../lib/money';
 import { variantDisplay, secondaryLine } from '../../lib/variant-display';
 import type { ApiError } from '../../lib/api';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
@@ -359,11 +359,11 @@ function WishlistCard({
       <p className="mt-1.5 text-sm">
         {m.salePriceMinor != null ? (
           <>
-            <span className="font-bold text-belize-blue">{money(m.salePriceMinor)}</span>{' '}
-            <span className="text-slate-600 line-through">{money(m.priceMinor)}</span>
+            <span className="font-bold text-belize-blue">{money(m.salePriceMinor, p.currency)}</span>{' '}
+            <span className="text-slate-600 line-through">{money(m.priceMinor, p.currency)}</span>
           </>
         ) : (
-          <span className="font-bold text-belize-navy">{money(m.priceMinor)}</span>
+          <span className="font-bold text-belize-navy">{money(m.priceMinor, p.currency)}</span>
         )}
       </p>
 
@@ -417,11 +417,11 @@ function MiniCard({ item }: { item: ViewedItem }) {
       <p className="mt-0.5 text-sm font-bold text-belize-navy">
         {p.salePriceMinor != null ? (
           <>
-            <span className="text-belize-blue">{money(p.salePriceMinor)}</span>{' '}
-            <span className="text-xs font-normal text-slate-600 line-through">{money(p.priceMinor)}</span>
+            <span className="text-belize-blue">{money(p.salePriceMinor, p.currency)}</span>{' '}
+            <span className="text-xs font-normal text-slate-600 line-through">{money(p.priceMinor, p.currency)}</span>
           </>
         ) : (
-          money(p.priceMinor)
+          money(p.priceMinor, p.currency)
         )}
       </p>
     </Link>
