@@ -400,10 +400,43 @@ function parseOperations(lines) {
   return ops;
 }
 
+/** Given text that starts at (or before) a "200"/"201" key's own flow-style
+ *  value (`"200": { ... }`), finds that value and brace-matches it.
+ *  Newline-agnostic: findMatchingClose only tracks braces/quotes, never line
+ *  breaks, so a flow value spanning more than one physical line (legal
+ *  YAML, just rare here) is handled the same way as one that is not. Shared
+ *  by every place a 200/201's flow value needs extracting (MDF-1773): a
+ *  fully-flow operation, a flow-valued `responses:` inside an otherwise
+ *  block operation, and a flow-valued individual response code inside an
+ *  otherwise block `responses:`. */
+function extractFlowResponseCode(text) {
+  for (const code of ['"200"', '"201"']) {
+    const codeIdx = text.indexOf(code + ':');
+    if (codeIdx === -1) continue;
+    const valueBraceStart = text.indexOf('{', codeIdx);
+    if (valueBraceStart === -1) continue;
+    const valueBraceEnd = findMatchingClose(text, valueBraceStart);
+    if (valueBraceEnd === -1) continue;
+    return text.slice(valueBraceStart + 1, valueBraceEnd);
+  }
+  return null;
+}
+
 /** Extract the raw lines of the "200" or "201" response sub-block within one
- *  operation's own line range. Handles both a flow one-liner (the whole
- *  operation is `method: { ... }` on a single line) and a block-style
- *  `responses:` -> `"200":` -> ... nested structure. */
+ *  operation's own line range. Handles a flow one-liner (the whole operation
+ *  is `method: { ... }` on a single line), a block-style `responses:` ->
+ *  `"200":` -> ... nested structure, and (MDF-1773) the two ways those
+ *  styles mix within an otherwise block-style operation: a `responses:` key
+ *  given a fully flow-style value, and an individual "200"/"201" key given a
+ *  flow-style value on its own line. YAML allows mixing block and flow per
+ *  key freely, and this repo's authors do, routinely — the original parser
+ *  assumed one style held uniformly at each level, so either mix made the
+ *  response vanish ENTIRELY (not UNCHECKABLE, just absent, with zero trace
+ *  in a REQUIRED check) instead of being read. Confirmed on main before this
+ *  fix: 49 of 596 real 200/201 responses were silently invisible this way,
+ *  including routes with a fully resolvable schema (e.g. POST /checkout's
+ *  201, `$ref: '#/components/schemas/Order'`) that this gate had never once
+ *  examined. */
 function extractResponseBlock(lines, op) {
   if (op.flow) {
     const line = lines[op.startLine];
@@ -416,20 +449,13 @@ function extractResponseBlock(lines, op) {
     const braceEnd = findMatchingClose(rest, braceStart);
     if (braceEnd === -1) return null;
     const responsesText = rest.slice(braceStart + 1, braceEnd);
-    for (const code of ['"200"', '"201"']) {
-      const codeIdx = responsesText.indexOf(code + ':');
-      if (codeIdx === -1) continue;
-      const valueBraceStart = responsesText.indexOf('{', codeIdx);
-      if (valueBraceStart === -1) continue;
-      const valueBraceEnd = findMatchingClose(responsesText, valueBraceStart);
-      if (valueBraceEnd === -1) continue;
-      return { joined: responsesText.slice(valueBraceStart + 1, valueBraceEnd), rawLines: null };
-    }
-    return null;
+    const found = extractFlowResponseCode(responsesText);
+    return found === null ? null : { joined: found, rawLines: null };
   }
   // block style
   const opLines = lines.slice(op.startLine, op.endLine + 1);
   const respRe = /^(\s*)responses:\s*$/;
+  const respFlowRe = /^\s*responses:\s*\{/;
   let respIdx = -1;
   let respIndent = 0;
   for (let i = 0; i < opLines.length; i += 1) {
@@ -439,25 +465,35 @@ function extractResponseBlock(lines, op) {
       respIndent = m[1].length;
       break;
     }
+    if (respFlowRe.test(opLines[i])) {
+      const found = extractFlowResponseCode(opLines.slice(i).join('\n'));
+      return found === null ? null : { joined: found, rawLines: null };
+    }
   }
   if (respIdx === -1) return null;
   for (const code of ['"200"', "'200'", '"201"', "'201'"]) {
     const codeRe = new RegExp(`^\\s{${respIndent + 2}}${code.replace(/'/g, "['\"]")}:\\s*$`);
+    const codeFlowRe = new RegExp(`^\\s{${respIndent + 2}}${code.replace(/'/g, "['\"]")}:\\s*\\{`);
     for (let i = respIdx + 1; i < opLines.length; i += 1) {
-      if (!codeRe.test(opLines[i])) continue;
-      const codeIndent = respIndent + 2;
-      let j = i + 1;
-      while (j < opLines.length) {
-        const line = opLines[j];
-        if (line.trim().length === 0) {
+      if (codeRe.test(opLines[i])) {
+        const codeIndent = respIndent + 2;
+        let j = i + 1;
+        while (j < opLines.length) {
+          const line = opLines[j];
+          if (line.trim().length === 0) {
+            j += 1;
+            continue;
+          }
+          const lineIndent = line.match(/^ */)[0].length;
+          if (lineIndent <= codeIndent) break;
           j += 1;
-          continue;
         }
-        const lineIndent = line.match(/^ */)[0].length;
-        if (lineIndent <= codeIndent) break;
-        j += 1;
+        return { joined: opLines.slice(i + 1, j).join('\n'), rawLines: opLines.slice(i + 1, j) };
       }
-      return { joined: opLines.slice(i + 1, j).join('\n'), rawLines: opLines.slice(i + 1, j) };
+      if (codeFlowRe.test(opLines[i])) {
+        const found = extractFlowResponseCode(opLines.slice(i).join('\n'));
+        return found === null ? null : { joined: found, rawLines: null };
+      }
     }
   }
   return null;
