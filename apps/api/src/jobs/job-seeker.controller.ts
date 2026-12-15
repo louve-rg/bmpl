@@ -33,7 +33,11 @@ import { JobReportsService } from './job-reports.service';
 // is granted APPROVED in the same transaction as account creation and no code path
 // ever revokes it, so every account already satisfies this — it is deliberately not
 // a narrower gate than "signed in." Each handler's own userId scoping is the real check.
-@Roles('CUSTOMER')
+// JOB_SEEKER is also accepted (MDF-3): an admin suspending CUSTOMER is a marketplace
+// sanction, not a ban from everything — full user suspension is the ban-from-everything
+// tool — so looking for work must survive it for anyone who already holds an approved
+// JOB_SEEKER role.
+@Roles('CUSTOMER', 'JOB_SEEKER')
 @Controller('job-seeker')
 export class JobSeekerController {
   constructor(
