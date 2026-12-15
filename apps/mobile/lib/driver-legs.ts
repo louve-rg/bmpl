@@ -49,6 +49,8 @@ export interface JobSummary {
   statusLabel: string;
   view: JobView | null;
   feeMinor: number;
+  /** When an unanswered offer lapses; null once accepted, and for work with no deadline. */
+  offerExpiresAt?: string | null;
   availabilityWindows?: Array<{ role: 'SENDER' | 'RECIPIENT'; startTime: string; endTime: string }>;
   claim?: { claimPath: string };
 }

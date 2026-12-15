@@ -1,0 +1,98 @@
+import { useEffect } from 'react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+
+const calls: string[] = [];
+const lists: Record<string, unknown> = {};
+
+vi.mock('expo-router', () => ({
+  Redirect: () => null,
+  useRouter: () => ({ push: () => {} }),
+  useFocusEffect: (cb: () => void) => useEffect(cb, [cb]),
+}));
+vi.mock('../lib/auth-context', () => ({ useAuth: () => ({ me: { id: 'u1', roles: [] } }) }));
+vi.mock('../lib/api', () => ({
+  mobileApi: {
+    get: async (path: string) => {
+      calls.push(path);
+      if (path === '/driver/profile') return null;
+      if (path === '/driver/eligibility') return { eligible: true, reasons: [], reasonDetails: [] };
+      // What the server's badge route would say: it counts work this screen does not show.
+      if (path === '/driver/jobs/counts') return { assigned: 7, active: 7, available: 7, completed: 7 };
+      const scope = path.split('scope=')[1]!;
+      const v = lists[scope] ?? [];
+      if (v instanceof Error) throw v;
+      return v;
+    },
+  },
+}));
+
+import Jobs from '../app/jobs/index';
+
+const EXPIRES = '2026-12-20T18:30:00.000Z';
+const job = (id: string, over: Record<string, unknown> = {}) => ({ id, kind: 'FIRST_MILE', kindLabel: 'Shipping pickup', reference: `REF-${id}`, pickup: { name: null, area: 'Town' }, dropoff: { name: 'Hub', area: null }, load: '1 parcel', status: 'ASSIGNED', statusLabel: 'Offered', view: 'available', feeMinor: 100, offerExpiresAt: null, ...over });
+const market = (id: string) => job(id, { kind: 'MARKETPLACE' });
+const claimable = (id: string) => job(id, { claim: { claimPath: `/driver/jobs/legs/${id}/claim` } });
+const tabs = () => screen.getAllByRole('tab').map((t) => t.textContent);
+const tab = (name: RegExp) => screen.getByRole('tab', { name });
+const deadline = () => screen.queryByText(/^Offer expires /);
+
+beforeEach(() => {
+  cleanup();
+  calls.length = 0;
+  for (const k of Object.keys(lists)) delete lists[k];
+});
+
+describe('driver job list', () => {
+  it('each tab badge counts the jobs that tab shows, not the ones it hides', async () => {
+    lists.assigned = [job('a1', { view: 'assigned' }), market('m1')];
+    lists.active = [market('m2')];
+    lists.available = [job('o1'), job('o2'), claimable('c1'), market('m3')];
+    render(<Jobs />);
+    await screen.findByText('REF-a1');
+    expect(tabs()).toEqual(['Assigned (1)', 'Active (0)', 'Offered (2)', 'Completed (0)']);
+  });
+
+  it('does not say there is nothing and then that there is more', async () => {
+    lists.assigned = [market('m1'), market('m2')];
+    render(<Jobs />);
+    expect(await screen.findByText(/^2 jobs here are marketplace deliveries or unclaimed work/)).toBeTruthy();
+    expect(screen.queryByText(/^Nothing /)).toBeNull();
+    expect(screen.queryByText(/more job/)).toBeNull();
+  });
+
+  it('opens on the first tab with work it can actually show', async () => {
+    lists.active = [market('m1')];
+    lists.available = [job('o1')];
+    render(<Jobs />);
+    expect(await screen.findByText('REF-o1')).toBeTruthy();
+  });
+
+  it('shows when an offer expires, on the offered tab only', async () => {
+    lists.available = [job('o1', { offerExpiresAt: EXPIRES })];
+    lists.assigned = [job('a1', { view: 'assigned', offerExpiresAt: EXPIRES })];
+    render(<Jobs />);
+    await screen.findByText('REF-a1');
+    expect(deadline()).toBeNull();
+    fireEvent.click(tab(/^Offered/));
+    await screen.findByText('REF-o1');
+    const when = new Date(EXPIRES).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    expect(deadline()!.textContent).toBe(`Offer expires ${when}`);
+  });
+
+  it('invents no deadline when the server sends none', async () => {
+    lists.available = [job('o1')];
+    render(<Jobs />);
+    await screen.findByText('REF-o1');
+    expect(deadline()).toBeNull();
+  });
+
+  it('keeps the open list when another tab cannot be counted, and shows no number for it', async () => {
+    lists.assigned = [job('a1', { view: 'assigned' })];
+    lists.completed = new Error('boom');
+    render(<Jobs />);
+    await screen.findByText('REF-a1');
+    expect(tabs()).toEqual(['Assigned (1)', 'Active (0)', 'Offered (0)', 'Completed']);
+    expect(screen.queryByText('boom')).toBeNull();
+  });
+});
