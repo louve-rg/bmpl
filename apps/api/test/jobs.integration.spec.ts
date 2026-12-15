@@ -301,13 +301,45 @@ describe('employer reads the applicant profile: application-bound, visibility-ga
     return { emp, seeker, appId };
   }
 
-  it('PRIVATE (the schema default) withholds the profile, and the rest of the response is unchanged', async () => {
-    const { emp, appId } = await applyWithVisibility(); // no visibility set -> schema default PRIVATE
+  it('PRIVATE withholds the profile, and the rest of the response is unchanged', async () => {
+    const { emp, appId } = await applyWithVisibility('PRIVATE');
     const r = await get(emp.cookies, `employer/applications/${appId}`);
     expect(r.status).toBe(200);
     expect(r.body.applicantProfile).toBeUndefined();
     expect(r.body.status).toBe('SUBMITTED');
     expect(r.body.applicant.name).toBeTruthy();
+  });
+
+  it('MDF-1621: a brand-new profile with no explicit visibility carries the new default, EMPLOYERS_ONLY — visible to an employer holding its application, invisible to one who does not', async () => {
+    const { emp, appId } = await applyWithVisibility(); // no visibility set -> schema default EMPLOYERS_ONLY
+    const r = await get(emp.cookies, `employer/applications/${appId}`);
+    expect(r.status).toBe(200);
+    expect(r.body.applicantProfile).toBeTruthy();
+    expect(r.body.applicantProfile.skills.some((s: { name: string }) => s.name === 'Welding')).toBe(true);
+
+    const stranger = await makeEmployer();
+    expect((await get(stranger.cookies, `employer/applications/${appId}`)).status).toBe(404);
+  });
+
+  it('MDF-1621: an already-stored PRIVATE profile is untouched by the new default — a later, unrelated profile edit does not flip it', async () => {
+    const { emp, seeker, appId } = await applyWithVisibility('PRIVATE');
+
+    // An unrelated field update (no visibility in the body) must leave the
+    // stored PRIVATE value exactly as it was — the column default applies
+    // only at INSERT, and the service passes visibility: undefined through
+    // to Prisma when the DTO omits it, which Prisma treats as "don't touch
+    // this field" on an update. This is the owner's approval condition for
+    // MDF-1621: no existing profile changes.
+    const upd = await request(ctx.server)
+      .put('/api/job-seeker/profile')
+      .set('Cookie', seeker.cookies)
+      .send({ preferredName: 'Visibility Test Seeker (edited)' });
+    expect(upd.status).toBe(200);
+    expect(upd.body.visibility).toBe('PRIVATE');
+
+    const r = await get(emp.cookies, `employer/applications/${appId}`);
+    expect(r.status).toBe(200);
+    expect(r.body.applicantProfile).toBeUndefined();
   });
 
   it('EMPLOYERS_ONLY returns the real structured profile', async () => {
