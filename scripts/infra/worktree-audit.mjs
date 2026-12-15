@@ -157,12 +157,21 @@ function recentlyModified(dir, minutes) {
   return found;
 }
 
+// Shells (bash/cmd/powershell/conhost/WindowsTerminal) are excluded: this
+// very audit, and the agent harness running it, constantly leave wrapper
+// processes whose OWN command line echoes back whatever path was just typed
+// or checked (confirmed by direct reproduction -- a debug probe for path X
+// matched because the shell invoking the probe itself had X in its command
+// line, not because anything was actually using X). Only real workers
+// (a dev server, an editor, a watch process) are a genuine "still in use"
+// signal, and none of those are shells.
+const SHELL_PROCESS_NAMES = new Set(['bash.exe', 'sh.exe', 'cmd.exe', 'powershell.exe', 'pwsh.exe', 'conhost.exe', 'windowsterminal.exe']);
 let _commandLinesCache = null;
 function allProcessCommandLines() {
   if (_commandLinesCache) return _commandLinesCache;
   try {
     const out = execSync(
-      'powershell -NoProfile -Command "Get-CimInstance Win32_Process | Select-Object -ExpandProperty CommandLine"',
+      'powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.Name -notin @(\'bash.exe\',\'sh.exe\',\'cmd.exe\',\'powershell.exe\',\'pwsh.exe\',\'conhost.exe\',\'WindowsTerminal.exe\') } | Select-Object -ExpandProperty CommandLine"',
       { encoding: 'utf8', maxBuffer: 1024 * 1024 * 16 },
     );
     _commandLinesCache = out.split('\n').map((l) => l.trim().toLowerCase()).filter(Boolean);
@@ -178,6 +187,64 @@ function processReferencesPath(dir) {
 
 function idFromPath(p) {
   return path.basename(p);
+}
+
+// A ghost has no .git, so there is no commit to check ancestry for. The
+// equivalent, stronger guarantee: export origin/main's tracked tree once and
+// compare every one of its files byte-for-byte against the ghost. If every
+// tracked file matches, the ghost holds nothing -- committed or still only
+// on disk -- that isn't already safely in origin/main, so deleting it loses
+// nothing, regardless of what its git history once was. Any mismatch (a
+// locally-edited tracked file, a missing one) fails the check and the ghost
+// is left alone for a human to look at.
+let _originMainExportDir = null;
+function originMainExportDir() {
+  if (_originMainExportDir) return _originMainExportDir;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'infra-origin-main-'));
+  const tarPath = path.join(dir, 'origin-main.tar');
+  execFileSync('git', ['-C', ROOT, 'archive', '--format=tar', '-o', tarPath, 'origin/main']);
+  // --force-local: GNU tar (the git-for-windows build on PATH here) otherwise
+  // parses a drive letter like "C:\..." as a "host:path" remote-archive spec.
+  execFileSync('tar', ['--force-local', '-xf', tarPath, '-C', dir]);
+  fs.unlinkSync(tarPath);
+  _originMainExportDir = dir;
+  return dir;
+}
+function ghostMatchesOriginMainExactly(ghostDir) {
+  const exportDir = originMainExportDir();
+  let mismatch = null;
+  function walk(relDir) {
+    if (mismatch) return;
+    const full = path.join(exportDir, relDir);
+    let entries;
+    try {
+      entries = fs.readdirSync(full, { withFileTypes: true });
+    } catch (e) {
+      mismatch = `cannot read exported ${relDir}: ${e.message}`;
+      return;
+    }
+    for (const e of entries) {
+      if (mismatch) return;
+      const relPath = path.join(relDir, e.name);
+      if (e.isDirectory()) {
+        walk(relPath);
+        continue;
+      }
+      const ghostFile = path.join(ghostDir, relPath);
+      if (!fs.existsSync(ghostFile)) {
+        mismatch = `missing in ghost: ${relPath}`;
+        return;
+      }
+      const a = fs.readFileSync(path.join(exportDir, relPath));
+      const b = fs.readFileSync(ghostFile);
+      if (!a.equals(b)) {
+        mismatch = `content differs: ${relPath}`;
+        return;
+      }
+    }
+  }
+  walk('.');
+  return { identical: !mismatch, mismatch };
 }
 
 function removeTreeLongPathSafe(dir) {
@@ -249,13 +316,11 @@ function main() {
     let reason = '';
     let safe = row.cls === 'MERGED' || row.cls === 'PUSHED';
     if (row.kind === 'ghost') {
-      // No commit to check -- a ghost by definition has already lost its
-      // git identity. Its branch (if any survives in git's branch list by
-      // name match) is checked separately; otherwise treat as merged-unknown
-      // and fall back to the filesystem/process/grace checks only, never
-      // as proof of safety by itself.
-      safe = true;
-      reason = 'ghost directory (no .git; git already forgot it)';
+      const { identical, mismatch } = ghostMatchesOriginMainExactly(row.path);
+      safe = identical;
+      reason = identical
+        ? 'ghost verified byte-identical to origin/main on every tracked file -- nothing would be lost'
+        : `UNSAFE: ghost differs from origin/main (${mismatch}) -- left alone, needs a human look`;
     } else {
       reason = row.cls;
     }
