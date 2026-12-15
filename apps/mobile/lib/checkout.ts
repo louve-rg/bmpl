@@ -11,7 +11,7 @@
 import { DISTRICT_LABELS, UNLOCATABLE_ADDRESS_MESSAGE, type District } from '@bmpl/shared';
 import { ApiError, type ApiClient } from './http';
 import type { CartView } from './cart';
-import { formatPrice } from './marketplace';
+import { currencyMark, formatPrice } from './marketplace';
 import type { OrderView } from './orders';
 import { fingerprint, type createAttemptKeys } from './attempt-key';
 
@@ -177,6 +177,12 @@ export async function placeOrder(
 /** Same comparison web's `affordability` makes; the server still decides. */
 export function affordability(totalMinor: number, wallet: WalletSummary | null, currency: string) {
   if (!wallet) return { known: false as const };
+  if (wallet.currency !== currency) {
+    return {
+      known: false as const,
+      message: `Your wallet balance is in ${currencyMark(wallet.currency)} and this order is in ${currencyMark(currency)}, so we can’t compare them here.`,
+    };
+  }
   const short = totalMinor - wallet.availableMinor;
   return {
     known: true as const,
