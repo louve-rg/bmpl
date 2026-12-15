@@ -17,8 +17,15 @@ interface Earning {
   calculatedAt: string;
   postedAt: string | null;
 }
+interface CurrencyTotal {
+  currency: string;
+  pendingMinor: number;
+  postedMinor: number;
+}
 interface Earnings {
-  totals: { pendingMinor: number; postedMinor: number; completedDeliveries: number };
+  // The API also sends flat pendingMinor/postedMinor, null once two currencies
+  // are present. Only byCurrency says what a total is a total of (as on web).
+  totals: { byCurrency: CurrencyTotal[]; completedDeliveries: number };
   earnings: Earning[];
 }
 
@@ -28,25 +35,21 @@ const STATUS: Record<string, string> = { PENDING: 'Pending', POSTED: 'Posted to 
 export default function EarningsScreen() {
   const res = useResource<Earnings>(() => mobileApi.get<Earnings>('/driver/earnings'), (d) => d.earnings.length === 0);
   const rows = res.data?.earnings ?? [];
-  // The server's totals are plain sums with no currency. They mean something only if every row shares one.
-  const currencies = [...new Set(rows.map((r) => r.currency))];
-  const only = currencies.length === 1 ? currencies[0]! : null;
+  // One figure per currency, each in its own; never summed or converted across currencies.
+  const perCurrency = (pick: (t: CurrencyTotal) => number) =>
+    (res.data?.totals.byCurrency ?? []).map((t) => formatPrice(pick(t), t.currency)).join(' · ') || '—';
 
   return (
     <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ padding: 16 }}>
       <AsyncView resolved={res} onRetry={() => void res.reload()} empty={{ title: 'No earnings yet', body: 'They appear here once a completed delivery is settled.' }}>
-        {only && res.data ? (
+        {res.data ? (
           <Card>
             <SectionLabel>Totals</SectionLabel>
-            <Text style={{ color: colors.text }}>Posted to wallet: {formatPrice(res.data.totals.postedMinor, only)}</Text>
-            <Text style={{ color: colors.text }}>Pending: {formatPrice(res.data.totals.pendingMinor, only)}</Text>
+            <Text style={{ color: colors.text }}>Posted to wallet: {perCurrency((t) => t.postedMinor)}</Text>
+            <Text style={{ color: colors.text }}>Pending: {perCurrency((t) => t.pendingMinor)}</Text>
             <Text style={{ color: colors.text }}>Completed deliveries: {res.data.totals.completedDeliveries}</Text>
           </Card>
-        ) : (
-          <Card>
-            <Text style={{ color: colors.text }}>Your earnings are in more than one currency ({currencies.join(', ')}), so no single total is shown.</Text>
-          </Card>
-        )}
+        ) : null}
         {rows.map((e) => (
           <Card key={e.id}>
             <Text style={{ color: colors.text, fontWeight: '700' }}>{formatPrice(e.netMinor, e.currency)}</Text>
