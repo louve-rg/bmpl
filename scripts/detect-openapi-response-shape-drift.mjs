@@ -76,9 +76,11 @@
  * that admits it did not look (same principle as this family's own
  * UNPARSEABLE-ROUTE/UNKNOWN exit code 2 elsewhere).
  *
- * NOT WIRED INTO CI in this PR, deliberately — see the PR description for
- * why (a newly strict check reddening every open PR is its own incident;
- * gating is a separate decision once the backlog below is known).
+ * WIRED INTO CI as the "OpenAPI response shape drift" job in
+ * .github/workflows/ci.yml, and REQUIRED in GitHub branch protection on
+ * main — confirmed via `gh api repos/louve-rg/bmpl/branches/main/protection`
+ * (2026-12-14), which lists it among main's required status checks. A real
+ * mismatch here fails the merge gate like any other required check.
  *
  * Exit codes:
  *   0  OK      zero MISMATCH among everything this script could check
