@@ -457,6 +457,52 @@ describe('admin platform analytics (analytics.read)', () => {
     expect(entry).toMatchObject({ vendorProfileId: v.vendorProfileId, orders: 1, revenueMinor: real.subtotal });
   });
 
+  /**
+   * MDF-1755: `reviewAgg` (analytics.service.ts, feeding `reviewCount`/
+   * `avgRating`) had no test filter at all — never in the original MDF-777
+   * audit, so it sat unfixed while nine other reads around it were cleared.
+   * `Review` has no isTest of its own; the fix filters through `reviewer`,
+   * the one real relation it has, same mechanism `totalCustomers` already
+   * uses (isTest derived from the author's own User row).
+   */
+  it('MDF-1755: reviewCount/avgRating exclude a simulation reviewer\'s review and still include a real one', async () => {
+    const before = await get(adminCookies, 'admin/analytics/overview');
+
+    const sim = await register(`rev_sim_${uniq()}@example.bz`);
+    expect((await post(adminCookies, 'admin/users/test-flag', { userId: sim.userId, isTest: true, reason: 'MDF-1755 analytics isolation test.' })).status).toBe(201);
+    await ctx.prisma.review.create({
+      data: {
+        reviewerId: sim.userId,
+        subjectType: 'VENDOR',
+        subjectId: `sim-subject-${uniq()}`,
+        contextType: 'VENDOR_ORDER',
+        contextId: `sim-context-${uniq()}`,
+        rating: 1,
+        body: 'Simulation review — must never move real platform metrics.',
+        status: 'PUBLISHED',
+      },
+    });
+    const midSim = await get(adminCookies, 'admin/analytics/overview');
+    expect(midSim.body.reviewCount - before.body.reviewCount).toBe(0);
+    expect(midSim.body.avgRating).toBe(before.body.avgRating);
+
+    const real = await register(`rev_real_${uniq()}@example.bz`);
+    await ctx.prisma.review.create({
+      data: {
+        reviewerId: real.userId,
+        subjectType: 'VENDOR',
+        subjectId: `real-subject-${uniq()}`,
+        contextType: 'VENDOR_ORDER',
+        contextId: `real-context-${uniq()}`,
+        rating: 5,
+        body: 'Real review — must count.',
+        status: 'PUBLISHED',
+      },
+    });
+    const after = await get(adminCookies, 'admin/analytics/overview');
+    expect(after.body.reviewCount - before.body.reviewCount).toBe(1);
+  });
+
   it('gates analytics behind analytics.read (customer 403, guest 401, limited admin 403)', async () => {
     const cust = await register(`c_${uniq()}@example.bz`);
     expect((await get(cust.cookies, 'admin/analytics/overview')).status).toBe(403);

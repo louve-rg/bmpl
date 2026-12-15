@@ -116,7 +116,14 @@ export class AnalyticsService {
         // relation on Product, so a plain filter is safe with no `isNot`
         // needed.
         this.prisma.product.count({ where: { status: 'PUBLISHED', vendorProfile: NOT_TEST } }),
-        this.prisma.review.aggregate({ where: { status: 'PUBLISHED' }, _count: true, _avg: { rating: true } }),
+        // MDF-1755: had no test filter at all — missed by the MDF-777 audit.
+        // Review carries no isTest of its own (subjectId/contextId are
+        // polymorphic strings, not FK relations Prisma can filter through);
+        // `reviewer` is the one real, required relation it has, and isTest is
+        // user-derived at the root everywhere else in this file (e.g. the
+        // CUSTOMER count two lines up), so filtering through the author is
+        // the same mechanism, not a new one.
+        this.prisma.review.aggregate({ where: { status: 'PUBLISHED', reviewer: NOT_TEST }, _count: true, _avg: { rating: true } }),
       ]);
     // MDF-1626-follow-up: a count (how many payments/orders) is currency-agnostic —
     // it is not a money amount, so summing it across currencies is not the blind-
