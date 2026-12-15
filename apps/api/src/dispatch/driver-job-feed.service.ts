@@ -193,14 +193,30 @@ export class DriverJobFeedService {
         where: {
           assignedDriverProfileId: profileId,
           ...notOwnLeg(userId),
-          courierStatus: { in: [...OPEN, 'DELIVERED'] as never },
-          // DISPATCH-6: a staff/terminal handoff can leave `courierStatus`
-          // stale (e.g. ARRIVING) on a leg whose own `status` already
-          // reached COMPLETED -- see `ShipmentService.completeLeg`. Without
-          // this guard the driver's own tab badge kept counting a finished
-          // leg as "active" forever: the same root cause as the dispatch
-          // load queries, one layer up in the UI the driver actually sees.
-          status: { notIn: [...TERMINAL_LEG_STATUSES] },
+          // MDF-1722: the DISPATCH-6 guard below only means anything for an
+          // OPEN courierStatus -- that is the value that can go stale (a
+          // staff/terminal handoff can leave it at whatever it held a
+          // moment before completion, typically ARRIVING, on a leg whose
+          // own `status` already reached COMPLETED). `courierStatus:
+          // 'DELIVERED'` cannot be stale the same way: it is written in the
+          // SAME conditional update as `status: 'COMPLETED'`
+          // (`ShipmentService.completeLeg`), so the two always agree, and a
+          // genuinely finished leg needs no status check to be trusted. The
+          // previous single `status: notIn TERMINAL` guard sat outside this
+          // OR and so applied to BOTH branches -- it excluded every
+          // DELIVERED row too, meaning the `completed` badge for shipment
+          // legs could never read above zero, ever.
+          OR: [
+            {
+              courierStatus: { in: [...OPEN] as never },
+              // DISPATCH-6: see above -- without this guard the driver's
+              // own tab badge kept counting a finished leg as "active"
+              // forever: the same root cause as the dispatch load queries,
+              // one layer up in the UI the driver actually sees.
+              status: { notIn: [...TERMINAL_LEG_STATUSES] },
+            },
+            { courierStatus: 'DELIVERED' },
+          ],
         },
         _count: { _all: true },
       }),
