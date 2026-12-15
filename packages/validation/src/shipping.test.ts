@@ -147,7 +147,7 @@ describe('createRouteSchema', () => {
   it('refuses a route with no carrier named — blank, whitespace-only, or omitted entirely', () => {
     expect(createRouteSchema.safeParse({ ...base, carrierName: '' }).success).toBe(false);
     expect(createRouteSchema.safeParse({ ...base, carrierName: '   ' }).success).toBe(false);
-    const { carrierName, ...withoutCarrier } = base;
+    const { carrierName: _carrierName, ...withoutCarrier } = base;
     expect(createRouteSchema.safeParse(withoutCarrier).success).toBe(false);
   });
 

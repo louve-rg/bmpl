@@ -33,7 +33,6 @@ export class ConsoleChannelProvider implements ChannelProvider {
   constructor(public readonly channel: NotificationChannel = 'EMAIL') {}
 
   async send(message: NotificationMessage, recipient: NotificationRecipient): Promise<void> {
-    // eslint-disable-next-line no-console
     console.info(
       `[notifications:${this.channel}] -> ${recipient.email ?? recipient.userId}: ${message.title}`,
     );
