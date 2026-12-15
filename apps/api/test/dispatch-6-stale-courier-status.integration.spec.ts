@@ -268,11 +268,44 @@ describe('DISPATCH-6 (2): a staff/terminal handoff leaves the driver immediately
 });
 
 describe('DISPATCH-6 (3): the driver\'s own tab badge must not show a phantom job either', () => {
+  /**
+   * MDF-1718: `makeStaleCompletedLeg` above leaves the shipment's
+   * `customerUserId` null. `DriverJobFeedService.counts()`'s own
+   * `notOwnLeg()` filter (`{ shipment: { customerUserId: { not: userId } } }`)
+   * already excludes a row with a null `customerUserId` on ordinary SQL
+   * NULL semantics (`NULL <> 'x'` is never true), regardless of what the
+   * terminal-status guard this test exists to prove does. Proved by
+   * deletion: stubbing out the `status: notIn TERMINAL_LEG_STATUSES` guard
+   * in `counts()` left this exact test passing — it was never exercising
+   * the guard at all. A real shipment always carries a `customerUserId`
+   * (nulled only by an account deletion, via `onDelete: SetNull`), so this
+   * local fixture sets one — the shared `makeStaleCompletedLeg` helper is
+   * untouched; DISPATCH-6 (1)/(2) above use it against different services
+   * with no such filter, and stay exactly as they were.
+   */
+  async function makeStaleCompletedLegForRealCustomer(driverProfileId: string, customerUserId: string) {
+    const s = uniq();
+    const shipment = await ctx.prisma.shipment.create({
+      data: {
+        reference: `S6R-${s}`, service: 'DOOR_TO_DOOR', status: 'DELIVERED',
+        description: 'One box', pieces: 1, customerUserId,
+      },
+    });
+    return ctx.prisma.shipmentLeg.create({
+      data: {
+        shipmentId: shipment.id, sequence: 1, kind: 'DIRECT', mode: 'LAND', status: 'COMPLETED',
+        assignedDriverProfileId: driverProfileId, courierStatus: 'ARRIVING', completedAt: new Date(),
+        handoffVerificationStatus: 'VERIFIED',
+      },
+    });
+  }
+
   it('GET driver/jobs/counts ignores a COMPLETED leg with a stale courierStatus (same root cause, one layer up in the UI)', async () => {
     const { driverProfileId } = await makeDriver('BELIZE');
-    await makeStaleCompletedLeg(driverProfileId);
-    await makeStaleCompletedLeg(driverProfileId);
-    await makeStaleCompletedLeg(driverProfileId);
+    const { userId: customerUserId } = await fundedCustomer();
+    await makeStaleCompletedLegForRealCustomer(driverProfileId, customerUserId);
+    await makeStaleCompletedLegForRealCustomer(driverProfileId, customerUserId);
+    await makeStaleCompletedLegForRealCustomer(driverProfileId, customerUserId);
     const driverCookies = await cookiesForDriver(driverProfileId);
 
     const res = await get(driverCookies, 'driver/jobs/counts');
@@ -282,6 +315,62 @@ describe('DISPATCH-6 (3): the driver\'s own tab badge must not show a phantom jo
     // land there, or the driver's app tells them they still have a job
     // they can never find.
     expect(res.body.active).toBe(0);
+  });
+});
+
+describe('MDF-1721: the Active list must agree with the Active count, not just the reverse', () => {
+  /**
+   * `makeStaleCompletedLeg` above leaves the shipment's `customerUserId`
+   * null, so every query through `notOwnLeg()` (`{ shipment: { customerUserId:
+   * { not: userId } } }`) already excludes that row on its own — SQL's
+   * `<> value` is never true against NULL, so the row never reaches the
+   * terminal-status guard this card is actually about. That made DISPATCH-6
+   * (3)'s `counts().active === 0` assertion pass for the wrong reason: a
+   * real shipment always carries a `customerUserId` (nulled only by an
+   * account deletion, via `onDelete: SetNull`), so this fixture needs one
+   * to mean what its test claims. Reported separately rather than changed
+   * here — `makeStaleCompletedLeg` is shared by DISPATCH-6 (1)/(2), which
+   * query different services with no such filter, and are unaffected.
+   */
+  async function makeStaleCompletedLegForRealCustomer(driverProfileId: string, customerUserId: string) {
+    const s = uniq();
+    const shipment = await ctx.prisma.shipment.create({
+      data: {
+        reference: `S1721-${s}`, service: 'DOOR_TO_DOOR', status: 'DELIVERED',
+        description: 'One box', pieces: 1, customerUserId,
+      },
+    });
+    return ctx.prisma.shipmentLeg.create({
+      data: {
+        shipmentId: shipment.id, sequence: 1, kind: 'DIRECT', mode: 'LAND', status: 'COMPLETED',
+        assignedDriverProfileId: driverProfileId, courierStatus: 'ARRIVING', completedAt: new Date(),
+        handoffVerificationStatus: 'VERIFIED',
+      },
+    });
+  }
+
+  it('GET driver/jobs?scope=active excludes a COMPLETED leg with a stale ARRIVING courierStatus, matching driver/jobs/counts', async () => {
+    const { driverProfileId } = await makeDriver('BELIZE');
+    const { userId: customerUserId } = await fundedCustomer();
+    await makeStaleCompletedLegForRealCustomer(driverProfileId, customerUserId);
+    const driverCookies = await cookiesForDriver(driverProfileId);
+
+    const counts = await get(driverCookies, 'driver/jobs/counts');
+    expect(counts.status).toBe(200);
+    expect(counts.body.active).toBe(0);
+
+    // DISPATCH-6 (3) above already proved the count side (with a fixture that,
+    // as the comment above explains, happened to pass for an unrelated
+    // reason). This is the side nobody ever checked with a row the
+    // terminal-status guard actually sees: the badge says 0, but the list
+    // itself has no equivalent guard (`legScope`'s 'active' case filters on
+    // courierStatus alone) — so the same stale row shows up under the Active
+    // tab the driver actually opens. A finished leg with a stale
+    // courierStatus is not "active work"; the list must refuse it exactly
+    // like the count does.
+    const activeTab = await get(driverCookies, 'driver/jobs?scope=active');
+    expect(activeTab.status).toBe(200);
+    expect(activeTab.body).toHaveLength(0);
   });
 });
 

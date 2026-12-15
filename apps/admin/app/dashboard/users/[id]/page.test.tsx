@@ -123,3 +123,15 @@ describe('UserDetailPage — wallet visibility, gated on wallet.read (MDF-499)',
     expect(container!.textContent).toContain('Could not load wallet status');
   });
 });
+
+describe('UserDetailPage — simulation designation needs both permissions the endpoint requires (MDF-1720)', () => {
+  it.each([
+    [['users.read', 'users.suspend', 'wallet.credit_test'], true],
+    [['users.read', 'users.suspend'], false],
+    [['users.read', 'wallet.credit_test'], false],
+  ])('%j -> control shown: %s', async (adminPermissions, shown) => {
+    stubFetch({ adminPermissions });
+    await mount();
+    expect(container!.textContent?.includes('Simulation designation')).toBe(shown);
+  });
+});

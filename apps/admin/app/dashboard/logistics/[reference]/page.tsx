@@ -125,6 +125,14 @@ interface Leg {
    * same cross-deploy reason as pickupPhotoUrls above.
    */
   awaitingReopening?: { nextOpenDate: string | null; nextOpenTime: string | null } | null;
+  /**
+   * MDF-1709: true only for a LINE_HAUL leg that has arrived at its
+   * destination terminal but whose custody handoff has not yet been
+   * recorded — a plain boolean (unlike awaitingReopening above, there is no
+   * internal detail to show alongside it). Optional for the same
+   * cross-deploy reason as the other newer fields on this interface.
+   */
+  awaitingHandoff?: boolean;
 }
 
 /**
@@ -717,6 +725,10 @@ export default function ShipmentOpsPage() {
                           // OpsLeg does, so legState() (which only needs to
                           // know whether it's active) gets a boolean here.
                           awaitingReopening: !!leg.awaitingReopening,
+                          // MDF-1709: a plain boolean on this endpoint already
+                          // (see the Leg interface comment above), unlike
+                          // awaitingReopening just above.
+                          awaitingHandoff: leg.awaitingHandoff,
                         });
                         return <Badge tone={state.tone}>{state.label}</Badge>;
                       })()}

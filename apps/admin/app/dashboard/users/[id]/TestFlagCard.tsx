@@ -6,7 +6,7 @@ import { Alert, Badge, Button, Card } from '../../../../components/ui';
 
 /**
  * TERM-SIM-DESIGNATE: `POST /admin/users/test-flag` (admin.controller.ts,
- * `users.suspend`, audited, `AdminService.setTestFlag`) has existed with no
+ * audited, `AdminService.setTestFlag`) has existed with no
  * caller anywhere in `apps/admin` or `apps/web` -- only API tests, seeds
  * and e2e drove it. An `isTest` account is the only kind that sees the
  * simulation network, so every hand-registered tester, Edward included,
@@ -19,11 +19,8 @@ import { Alert, Badge, Button, Card } from '../../../../components/ui';
  * current value would flip it blind -- a reason is required, and a real
  * success message names the outcome rather than a generic "done".
  *
- * Gated on `users.suspend`, same as `AccountActions` on this same page --
- * that is the permission the endpoint itself requires (`@RequirePermission
- * ('users.suspend')`); whether it is the RIGHT permission for this
- * operation is a product-design question left alone here, per the card's
- * own instruction.
+ * Gated on `users.suspend` AND `wallet.credit_test`, the pair the endpoint
+ * requires; the page decides and passes `canSet`.
  */
 export function TestFlagCard({
   userId,

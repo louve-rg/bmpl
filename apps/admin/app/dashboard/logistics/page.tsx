@@ -78,6 +78,15 @@ interface OpsLeg {
    */
   awaitingReopening?: boolean;
   /**
+   * MDF-1709: true only for a LINE_HAUL leg that has arrived at its
+   * destination terminal but whose custody handoff has not yet been
+   * recorded — unlike `awaitingReopening`, nothing retries this
+   * automatically, so it reads as an alarm needing a human. Optional for
+   * the same cross-deploy reason as the other newer fields on this
+   * interface. See `legAwaitingHandoff` (`@bmpl/shared`) for the exact rule.
+   */
+  awaitingHandoff?: boolean;
+  /**
    * DISPATCH-2/MDF-624: the raw instant this leg was manually assigned and
    * is still waiting for the driver to accept — null for every other state
    * (automatic offer, already accepted, never assigned, or any closed leg).
