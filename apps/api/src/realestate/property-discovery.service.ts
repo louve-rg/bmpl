@@ -89,7 +89,7 @@ export class PropertyDiscoveryService {
     if (query.minPropertySize != null && query.areaUnit) and.push(this.minSize('propertySize', query.minPropertySize, query.areaUnit));
     if (query.minLandSize != null && query.areaUnit) and.push(this.minSize('landSize', query.minLandSize, query.areaUnit));
     if (query.furnishing) and.push({ furnishing: query.furnishing as never });
-    if (query.amenities?.length) and.push({ amenities: { some: { name: { in: query.amenities } } } });
+    if (query.amenities?.length) and.push({ amenities: { some: { name: { in: query.amenities, mode: 'insensitive' } } } });
     if (query.availableNow) and.push({ OR: [{ availabilityDate: null }, { availabilityDate: { lte: new Date() } }] });
     if (query.reference) and.push({ reference: { equals: query.reference.trim(), mode: 'insensitive' } });
     if (query.parking != null) and.push({ parkingSpaces: { gte: query.parking } });
@@ -126,12 +126,16 @@ export class PropertyDiscoveryService {
     return { OR: AREA_UNITS.map((u) => ({ areaUnit: u, [field]: { gte: convertAreaFloor(threshold, unit, u) } })) };
   }
 
-  private orderBy(sort?: string): Prisma.PropertyListingOrderByWithRelationInput {
+  /**
+   * A price sort groups by currency first (BZD, then USD). There is no exchange rate in this product,
+   * so BZ$ and US$ amounts are never ranked against each other, and nothing is hidden or converted.
+   */
+  private orderBy(sort?: string): Prisma.PropertyListingOrderByWithRelationInput | Prisma.PropertyListingOrderByWithRelationInput[] {
     switch (sort) {
       case 'price_asc':
-        return { priceMinor: 'asc' };
+        return [{ currency: 'asc' }, { priceMinor: 'asc' }];
       case 'price_desc':
-        return { priceMinor: 'desc' };
+        return [{ currency: 'asc' }, { priceMinor: 'desc' }];
       case 'property_size':
         return { propertySize: { sort: 'desc', nulls: 'last' } };
       case 'land_size':

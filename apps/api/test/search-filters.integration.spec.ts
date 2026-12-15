@@ -140,3 +140,36 @@ describe('homes: malformed numeric query params are a 400, not a crash', () => {
     expect(ids(await guest('properties?bedrooms=2')).sort()).toEqual([fourBed, twoBed].sort());
   });
 });
+
+describe('homes: a price sort never ranks BZ$ against US$, and amenities ignore letter case', () => {
+  it('groups a price sort by currency (BZD then USD) and hides nothing', async () => {
+    const owner = await withRole('srt', 'PROPERTY_OWNER');
+    expect((await put(owner, 'property-owner/profile', { legalName: `Owner ${uniq()}` })).status).toBe(200);
+    const locality = `Sortville${uniq()}`;
+    const home = (currency: 'BZD' | 'USD', priceMinor: bigint) => publishHome(owner, { locality, currency, priceMinor });
+    // The cheap US$ listing is the trap: its raw number is below both BZ$ ones.
+    const usdLow = await home('USD', 10000000n);
+    const bzdLow = await home('BZD', 15000000n);
+    const usdHigh = await home('USD', 20000000n);
+    const bzdHigh = await home('BZD', 30000000n);
+
+    expect(ids(await guest(`properties?locality=${locality}&sort=price_asc`))).toEqual([bzdLow, bzdHigh, usdLow, usdHigh]);
+    expect(ids(await guest(`properties?locality=${locality}&sort=price_desc`))).toEqual([bzdHigh, bzdLow, usdHigh, usdLow]);
+  });
+
+  it('matches an amenity whatever its letter case, and only the whole name', async () => {
+    const owner = await withRole('amn', 'PROPERTY_OWNER');
+    expect((await put(owner, 'property-owner/profile', { legalName: `Owner ${uniq()}` })).status).toBe(200);
+    const locality = `Poolville${uniq()}`;
+    const pool = await publishHome(owner, { locality, amenities: { create: [{ name: 'Swimming Pool' }] } });
+    const search = async (amenities: string) => ids(await guest(`properties?locality=${locality}&amenities=${encodeURIComponent(amenities)}`));
+
+    expect(await search('swimming pool')).toEqual([pool]);
+    expect(await search('SWIMMING POOL')).toEqual([pool]);
+    expect(await search('Garden,swimming pool')).toEqual([pool]);
+    // Still a whole-name match: no partials, and typed wildcard characters are not wildcards.
+    expect(await search('swimming')).toEqual([]);
+    expect(await search('%')).toEqual([]);
+    expect(await search('swimming_pool')).toEqual([]);
+  });
+});
