@@ -351,6 +351,26 @@ export class WalletService {
           // lock has to sit inside this same transaction.
           true,
         );
+
+        // MDF-1730: the recipient previously learned about this only by
+        // noticing their balance changed. Same placement and reasoning as
+        // transferFunds' WALLET_TRANSFER_RECEIVED notification above — in-tx,
+        // recipient only (the administrator already gets a 2xx receipt for
+        // the action they just took), and naturally skipped on both replay
+        // paths below since this line is never reached for either.
+        await this.notifications.notifyUsers(
+          [userId],
+          {
+            type: 'SYSTEM',
+            category: 'PAYMENT',
+            event: 'WALLET_TEST_CREDIT_GRANTED',
+            title: 'Test credit added',
+            body: 'An administrator added test credit to your wallet.',
+            data: { walletTransactionId: txn.id },
+          },
+          tx,
+        );
+
         return { txn, walletId: wallet.id };
       })
       .catch(async (err: unknown) => {

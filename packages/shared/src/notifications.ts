@@ -107,6 +107,13 @@ export const NOTIFICATION_EVENTS = [
   // PAYMENT_AUTHORIZED above, which is a marketplace checkout; this is money
   // arriving from another user's wallet, not a purchase.
   'WALLET_TRANSFER_RECEIVED',
+  // MDF-1730: an administrator granted test/simulation credit to someone
+  // else's wallet. Recipient only, same shape as WALLET_TRANSFER_RECEIVED
+  // above — the administrator already gets a 2xx receipt for the action
+  // they just took. selfServiceTestCredit deliberately has NO event: there
+  // the actor and the recipient are the same person, so that same "the
+  // actor already has their receipt" rule means no notification is owed.
+  'WALLET_TEST_CREDIT_GRANTED',
   // vendor
   'VENDOR_NEW_ORDER',
   'VENDOR_APPROVED',

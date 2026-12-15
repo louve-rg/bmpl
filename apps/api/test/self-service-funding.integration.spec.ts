@@ -405,6 +405,30 @@ describe('self-service UAT wallet funding', () => {
     expect(other.body.reference).not.toBe(first.body.reference);
   });
 
+  // MDF-1730: the recipient previously learned about an admin-granted test
+  // credit only by noticing their balance changed. Same shape as the
+  // WALLET_TRANSFER_RECEIVED proof in wallet-transfer.integration.spec.ts:
+  // exactly one notification per post, and a replay must not notify again.
+  it('U · an admin test-credit grant notifies the recipient exactly once, and a replay does not notify again (MDF-1730)', async () => {
+    const me = await registerCustomer(`ssf_admin_notify_${uniq()}@example.bz`);
+    const key = `notify-${uniq()}`;
+
+    const notifications = () =>
+      ctx.prisma.notification.findMany({ where: { event: 'WALLET_TEST_CREDIT_GRANTED', recipients: { some: { userId: me.userId } } } });
+
+    const first = await post(admin, 'admin/wallet/test-credit', { userId: me.userId, amountMinor: 4_000, reason: 'MDF-1730 notification check', idempotencyKey: key });
+    expect(first.status).toBe(201);
+
+    const after = await notifications();
+    expect(after).toHaveLength(1);
+    expect(after[0]).toMatchObject({ category: 'PAYMENT', type: 'SYSTEM' });
+
+    // Same idempotencyKey — hits the P2002 replay branch, not a fresh post.
+    const replay = await post(admin, 'admin/wallet/test-credit', { userId: me.userId, amountMinor: 4_000, reason: 'MDF-1730 notification check', idempotencyKey: key });
+    expect(replay.status).toBe(201);
+    expect(await notifications()).toHaveLength(1);
+  });
+
   // THE test that distinguishes "bucketed reference" from "sliding-window
   // read under the lock": both P and Q above pass under either design, so
   // neither proves which one is actually running. A bucketed reference
