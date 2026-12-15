@@ -632,16 +632,22 @@ function resolveSpecShape(block, schemasIndex) {
 
 // ------------------------------------------------------------- code side
 
-const COMMENT_RE = /\/\/[^\n]*|\/\*[\s\S]*?\*\//g;
 const COMMENT_OR_STRING_RE = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`|\/\/[^\n]*|\/\*[\s\S]*?\*\//g;
 
 /** Replaces every comment with spaces of the same length (preserving offsets
  *  and line numbers). String/template literal CONTENT is left intact — this
  *  script needs to read route-path and class-name string arguments, and
  *  `findMatchingClose`/`splitTopLevel` already skip over quoted content on
- *  their own, so nothing downstream needs strings pre-blanked too. */
+ *  their own, so nothing downstream needs strings pre-blanked too.
+ *
+ *  Matches via COMMENT_OR_STRING_RE and keeps a string match untouched
+ *  instead of blanking it. A simpler comment-only regex has no idea a `//`
+ *  can start inside a string's own content (e.g. a `'https://...'` URL
+ *  literal, common in this codebase's services) and would blank straight
+ *  through to end of line whenever one appeared — silently eating any real
+ *  code that followed on the same line, not just the string itself. */
 function blankComments(src) {
-  return src.replace(COMMENT_RE, (m) => ' '.repeat(m.length));
+  return src.replace(COMMENT_OR_STRING_RE, (m) => (m[0] === '/' ? ' '.repeat(m.length) : m));
 }
 
 /** Replaces every string/template literal AND comment with spaces of the
