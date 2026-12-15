@@ -173,3 +173,34 @@ describe('homes: a price sort never ranks BZ$ against US$, and amenities ignore 
     expect(await search('swimming_pool')).toEqual([]);
   });
 });
+
+describe('homes: a listing can be priced in US$ (MDF-1608)', () => {
+  it('keeps the currency through create, search, price history and a currency change, converting nothing', async () => {
+    const owner = await withRole('usd', 'PROPERTY_OWNER');
+    expect((await put(owner, 'property-owner/profile', { legalName: `Owner ${uniq()}` })).status).toBe(200);
+    const locality = `Dollarville${uniq()}`;
+    const c = await post(owner, 'property-owner/listings', {
+      purpose: 'FOR_SALE', propertyType: 'HOUSE', title: `Villa ${uniq()}`,
+      description: 'A wonderful family home with a garden and sea views, close to town.',
+      priceMinor: 10000000, currency: 'USD', district: 'BELIZE', locality,
+    });
+    expect(c.status).toBe(201);
+    expect(c.body.currency).toBe('USD');
+    const id = c.body.id as string;
+    await post(owner, `property-owner/listings/${id}/submit`);
+    await post(admin, `admin/properties/${id}/moderate`, { action: 'APPROVE' });
+    expect(ids(await guest(`properties?locality=${locality}&currency=USD`))).toEqual([id]);
+    expect(ids(await guest(`properties?locality=${locality}&currency=BZD`))).toEqual([]);
+
+    // Same number, other currency: a different price, recorded as such.
+    const changed = await request(ctx.server).patch(`/api/property-owner/listings/${id}`).set('Cookie', owner).send({ currency: 'BZD' });
+    expect(changed.status).toBe(200);
+    expect(changed.body.currency).toBe('BZD');
+    expect(changed.body.priceMinor).toBe(10000000);
+    const history = await ctx.prisma.propertyPriceHistory.findMany({ where: { listingId: id }, orderBy: { createdAt: 'asc' } });
+    expect(history.map((h) => [h.currency, h.priceMinor])).toEqual([['USD', 10000000n], ['BZD', 10000000n]]);
+
+    const bad = await post(owner, 'property-owner/listings', { purpose: 'FOR_SALE', propertyType: 'HOUSE', title: 'Euro house', description: 'A wonderful family home with a garden and sea views.', priceMinor: 100, currency: 'EUR' });
+    expect(bad.status).toBe(400);
+  });
+});

@@ -497,6 +497,7 @@ export interface PropertyInput {
   title: string;
   description: string;
   priceMinor: number;
+  currency?: 'BZD' | 'USD';
   rentalPeriod?: RentalPeriod | null;
   negotiable?: boolean;
   district?: District | null;

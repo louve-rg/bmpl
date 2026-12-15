@@ -81,6 +81,7 @@ interface FormState {
   leaseTerm: string;
   condition: string;
   videoUrl: string;
+  currency: string;
 }
 
 function fromDetail(d?: ManagedProperty): FormState {
@@ -112,14 +113,15 @@ function fromDetail(d?: ManagedProperty): FormState {
     leaseTerm: d?.leaseTerm ?? '',
     condition: d?.condition ?? '',
     videoUrl: d?.videoUrl ?? '',
+    currency: d?.currency === 'USD' ? 'USD' : 'BZD',
   };
 }
 
 /**
  * Create / edit form for a property listing. Location deliberately excludes the exact
  * address — the public API never exposes it, so it is never captured or displayed here.
- * Amenities and utilities are managed as chip lists. Money is entered in BZ$ (converted
- * to minor units on submit).
+ * Amenities and utilities are managed as chip lists. Money is entered in the chosen currency
+ * (converted to minor units on submit, never between currencies).
  */
 export function PropertyForm({
   initial,
@@ -179,6 +181,7 @@ export function PropertyForm({
       leaseTerm: strOrNull(v.leaseTerm),
       condition: strOrNull(v.condition),
       videoUrl: strOrNull(v.videoUrl),
+      currency: v.currency as 'BZD' | 'USD',
       amenities,
       utilities,
     };
@@ -244,7 +247,13 @@ export function PropertyForm({
               ))}
             </Select>
           </Field>
-          <Field label="Price (BZ$)">
+          <Field label="Currency">
+            <Select value={v.currency} onChange={(e) => set('currency', e.target.value)}>
+              <option value="BZD">BZD — Belize dollars (BZ$)</option>
+              <option value="USD">USD — US dollars (US$)</option>
+            </Select>
+          </Field>
+          <Field label={`Price (${v.currency === 'USD' ? 'US$' : 'BZ$'})`}>
             <Input inputMode="decimal" value={v.price} onChange={(e) => set('price', e.target.value)} placeholder="0" />
           </Field>
           {v.purpose === 'FOR_RENT' && (
