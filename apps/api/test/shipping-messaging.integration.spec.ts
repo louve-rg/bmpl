@@ -894,14 +894,15 @@ describe('a delivered leg does not end the courier conversation (deliberate, pin
   });
 });
 
-describe('a replaced driver on a shipment-leg thread: close/reopen follow the current courier; read access is an open question (MDF-111)', () => {
+describe('a replaced driver on a shipment-leg thread: close/reopen AND read now all follow the current courier (MDF-1328, settling MDF-111)', () => {
   /**
    * Walks a last-mile leg to an accepted courier, links a recipient, then moves
    * the leg to a replacement courier. Reassignment is a direct field write, as in
    * the existing ex-driver test above; authorisation reads only that field.
    * The close and reopen assertions pin the fixed rule (the current courier may act;
-   * the replaced driver may not). The read-access assertion records current behaviour
-   * that is an open owner question (MDF-111), not a settled rule.
+   * the replaced driver may not). The read-access assertion used to record current
+   * behaviour that was an open owner question (MDF-111) — MDF-1328 settled it: a
+   * replaced driver loses read the same moment they lose send.
    */
   async function reassignedLastMile() {
     const firstDriver = await makeDriver();
@@ -923,9 +924,9 @@ describe('a replaced driver on a shipment-leg thread: close/reopen follow the cu
     return { thread, oldDriver, newDriver, recipient };
   }
 
-  it('open owner question (MDF-111): a replaced driver can still READ the thread, while being refused a SEND', async () => {
+  it('MDF-1328 (settles MDF-111): a replaced driver is refused BOTH a READ and a SEND', async () => {
     const { thread, oldDriver } = await reassignedLastMile();
-    expect((await get(oldDriver.cookies, `conversations/${thread.id}`)).status).toBe(200);
+    expect((await get(oldDriver.cookies, `conversations/${thread.id}`)).status).toBe(404);
     expect((await post(oldDriver.cookies, `conversations/${thread.id}/messages`, { body: 'still here' })).status).toBe(403);
   });
 
