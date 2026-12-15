@@ -72,7 +72,7 @@ async function makeDriver() {
       vehicleOwnership: 'OWNED', availability: 'ONLINE', isActive: true,
     },
   });
-  await ctx.prisma.driverVehicle.create({
+  const vehicle = await ctx.prisma.driverVehicle.create({
     data: {
       driverProfileId: profile.id, type: 'CAR', make: 'T', model: 'C',
       licencePlate: `MG-${s}`.slice(0, 18), registrationExpiry: FUTURE, insuranceExpiry: FUTURE,
@@ -82,7 +82,7 @@ async function makeDriver() {
   for (const d of ['BELIZE', 'STANN_CREEK']) {
     await ctx.prisma.driverServiceArea.create({ data: { driverProfileId: profile.id, district: d as never, isActive: true } });
   }
-  return { cookies, userId, driverProfileId: profile.id };
+  return { cookies, userId, driverProfileId: profile.id, vehicleId: vehicle.id };
 }
 
 async function seedNetwork() {
@@ -330,12 +330,17 @@ describe('one leg does not open a door onto another', () => {
 
     const last = (await legsOf(s.id)).find((l) => l.kind === 'LAST_MILE')!;
     // Whoever dispatch offered the last mile to — make it a DIFFERENT driver.
+    // assignedVehicleId must move with assignedDriverProfileId: real dispatch
+    // (shipment-dispatch.service.ts) always writes both in the same update, and
+    // MDF-1178's accept()-time eligibility re-check now verifies the vehicle
+    // belongs to the accepting driver, not just whoever dispatch originally
+    // offered the leg to.
     const lastDriver = await makeDriver();
     await ctx.prisma.shipmentLeg.update({
       where: { id: last.id },
-      data: { assignedDriverProfileId: lastDriver.driverProfileId, courierStatus: 'ASSIGNED', acceptedAt: null },
+      data: { assignedDriverProfileId: lastDriver.driverProfileId, assignedVehicleId: lastDriver.vehicleId, courierStatus: 'ASSIGNED', acceptedAt: null },
     });
-    await post(lastDriver.cookies, `driver/shipping-jobs/${last.id}/accept`);
+    expect((await post(lastDriver.cookies, `driver/shipping-jobs/${last.id}/accept`)).status).toBe(201);
     return { s, first, last, firstDriver, lastDriver };
   }
 
@@ -551,8 +556,10 @@ describe('a genuinely linked recipient can reach the same courier too (BMPL-359)
     for (const lh of rows.filter((l) => l.kind === 'LINE_HAUL')) await flyLineHaul(lh.id);
     const last = (await legsOf(s.id)).find((l) => l.kind === 'LAST_MILE')!;
     const lastDriver = await makeDriver();
-    await ctx.prisma.shipmentLeg.update({ where: { id: last.id }, data: { assignedDriverProfileId: lastDriver.driverProfileId, courierStatus: 'ASSIGNED', acceptedAt: null } });
-    await post(lastDriver.cookies, `driver/shipping-jobs/${last.id}/accept`);
+    // assignedVehicleId must move with assignedDriverProfileId — see
+    // twoLegShipment's comment above for why.
+    await ctx.prisma.shipmentLeg.update({ where: { id: last.id }, data: { assignedDriverProfileId: lastDriver.driverProfileId, assignedVehicleId: lastDriver.vehicleId, courierStatus: 'ASSIGNED', acceptedAt: null } });
+    expect((await post(lastDriver.cookies, `driver/shipping-jobs/${last.id}/accept`)).status).toBe(201);
     return { s, first, last, lastDriver };
   }
 
@@ -858,7 +865,9 @@ describe('a delivered leg does not end the courier conversation (deliberate, pin
     for (const lh of rows.filter((l) => l.kind === 'LINE_HAUL')) await flyLineHaul(lh.id);
     const last = (await legsOf(s.id)).find((l) => l.kind === 'LAST_MILE')!;
     const lastDriver = await makeDriver();
-    await ctx.prisma.shipmentLeg.update({ where: { id: last.id }, data: { assignedDriverProfileId: lastDriver.driverProfileId, courierStatus: 'ASSIGNED', acceptedAt: null } });
+    // assignedVehicleId must move with assignedDriverProfileId — see
+    // twoLegShipment's comment above for why.
+    await ctx.prisma.shipmentLeg.update({ where: { id: last.id }, data: { assignedDriverProfileId: lastDriver.driverProfileId, assignedVehicleId: lastDriver.vehicleId, courierStatus: 'ASSIGNED', acceptedAt: null } });
     await driveLeg(lastDriver, last.id);
     expect((await ctx.prisma.shipmentLeg.findUniqueOrThrow({ where: { id: last.id } })).status).toBe('COMPLETED');
     const thread = (await threadFor(last.id))!;
@@ -913,7 +922,9 @@ describe('a replaced driver on a shipment-leg thread: close/reopen follow the cu
     for (const lh of rows.filter((l) => l.kind === 'LINE_HAUL')) await flyLineHaul(lh.id);
     const last = (await legsOf(s.id)).find((l) => l.kind === 'LAST_MILE')!;
     const oldDriver = await makeDriver();
-    await ctx.prisma.shipmentLeg.update({ where: { id: last.id }, data: { assignedDriverProfileId: oldDriver.driverProfileId, courierStatus: 'ASSIGNED', acceptedAt: null } });
+    // assignedVehicleId must move with assignedDriverProfileId — see
+    // twoLegShipment's comment above for why.
+    await ctx.prisma.shipmentLeg.update({ where: { id: last.id }, data: { assignedDriverProfileId: oldDriver.driverProfileId, assignedVehicleId: oldDriver.vehicleId, courierStatus: 'ASSIGNED', acceptedAt: null } });
     expect((await post(oldDriver.cookies, `driver/shipping-jobs/${last.id}/accept`)).status).toBe(201);
     const thread = (await threadFor(last.id))!;
     const recipient = await registerMatchingRecipient(`charac_r_${uniq()}@example.com`);
