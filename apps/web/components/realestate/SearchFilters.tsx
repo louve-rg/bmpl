@@ -17,7 +17,7 @@ import {
   type AreaUnit,
 } from '@bmpl/shared';
 import { Button, Input, Label, Select } from '../ui';
-import { invalidNumericFields, normalizeSearch, NUMERIC_FIELD_LABELS } from '../../lib/property-search';
+import { invalidNumericFields, isPriceSort, searchQuery, NUMERIC_FIELD_LABELS } from '../../lib/property-search';
 import { PROPERTY_SORT_LABELS } from '../../lib/realestate';
 
 export interface PropertyFilterValues {
@@ -65,7 +65,7 @@ export function SearchFilters({ initial }: { initial: PropertyFilterValues }) {
       return;
     }
     const p = new URLSearchParams();
-    for (const [k, val] of Object.entries(normalizeSearch(v as Record<string, string | undefined>))) {
+    for (const [k, val] of Object.entries(searchQuery(v as Record<string, string | undefined>))) {
       p.set(k, val);
     }
     p.set('page', '1');
@@ -144,7 +144,13 @@ export function SearchFilters({ initial }: { initial: PropertyFilterValues }) {
         </div>
         <div>
           <Label htmlFor="re-currency">Price currency</Label>
-          <Select id="re-currency" value={v.currency ?? 'BZD'} onChange={(e) => set('currency', e.target.value)}>
+          <Select
+            id="re-currency"
+            // A price search is in BZ$ unless US$ is chosen, so that is what the box shows for one.
+            value={v.currency ?? (v.priceMin || v.priceMax || isPriceSort(v.sort) ? 'BZD' : '')}
+            onChange={(e) => set('currency', e.target.value)}
+          >
+            <option value="">All currencies</option>
             <option value="BZD">BZD — Belize dollars (BZ$)</option>
             <option value="USD">USD — US dollars (US$)</option>
           </Select>

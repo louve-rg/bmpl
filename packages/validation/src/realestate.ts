@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   DISTRICTS,
+  CURRENCIES,
   LISTING_PURPOSES,
   PROPERTY_TYPES,
   FURNISHINGS,
@@ -97,6 +98,8 @@ const listingCore = {
   title: text(4, 180),
   description: text(20, 16000),
   priceMinor: moneyMinor,
+  /** What priceMinor is denominated in. Omitted means unchanged (BZD on a new listing). Never converted. */
+  currency: z.enum(CURRENCIES).optional(),
   rentalPeriod: z.enum(RENTAL_PERIODS).nullable().optional(),
   negotiable: z.boolean().optional(),
   district: district.nullable().optional(),
