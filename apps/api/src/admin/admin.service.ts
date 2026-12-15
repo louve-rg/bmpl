@@ -186,6 +186,27 @@ export class AdminService {
     const roleCode = application.roleCode as RoleCode;
 
     await this.prisma.$transaction(async (tx) => {
+      // MDF-301: a DELIVERY_DRIVER approval must not commit unless the
+      // applicant already has a DriverProfile row. Role approval and profile
+      // creation used to be two unrelated flows (the profile form at
+      // driver.service.ts's upsertProfile() is open to "any customer
+      // (applying)", independent of this application's lifecycle) that could
+      // complete in either order or never both — an account could become a
+      // fully APPROVED driver with no profile, and every driver page then
+      // refuses it (DriverService.ownProfileOrThrow). Checked inside the same
+      // transaction the approval itself commits in, so the two can never
+      // drift apart again: no profile, no commit, application stays decidable.
+      if (roleCode === 'DELIVERY_DRIVER') {
+        const profile = await tx.driverProfile.findUnique({
+          where: { userId: application.userId },
+          select: { id: true },
+        });
+        if (!profile) {
+          throw new BadRequestException(
+            'This applicant has not completed their driver profile (vehicle, licence, photo) yet — cannot approve until they do.',
+          );
+        }
+      }
       await tx.roleApplication.update({
         where: { id: applicationId },
         data: {

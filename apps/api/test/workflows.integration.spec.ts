@@ -269,6 +269,82 @@ describe('administrator approval workflow', () => {
   });
 });
 
+describe('MDF-301: DELIVERY_DRIVER approval requires an existing driver profile', () => {
+  /**
+   * Before this fix, role approval (admin.service.ts approve()) and
+   * driver-profile creation (driver.service.ts upsertProfile(), open to "any
+   * customer (applying)") were two unrelated flows with no ordering between
+   * them — an applicant could submit documents, be approved, and still have
+   * no DriverProfile row, because nothing ever required one to exist first.
+   * Reproduced against the unfixed code before this fix: the approve() call
+   * below committed a 201 with UserRole flipped to APPROVED and no profile
+   * row, which is exactly the account state that then refuses every driver
+   * page (DriverService.ownProfileOrThrow). Now approve() refuses to commit
+   * at all until a profile exists.
+   */
+  it('refuses to approve until the applicant has a driver profile, then succeeds once they add one', async () => {
+    const driverCookies = await registerCustomer('wf_driver_mdf301@example.bz');
+    const driverUser = await ctx.prisma.user.findUniqueOrThrow({ where: { email: 'wf_driver_mdf301@example.bz' } });
+    // DELIVERY_DRIVER requires approval, so it requires a verified email too
+    // (roleRequiresVerifiedEmail) — not what this test is about, so satisfied
+    // directly, same as the vendor fixture in beforeAll above.
+    await ctx.prisma.user.update({ where: { id: driverUser.id }, data: { emailVerifiedAt: new Date() } });
+
+    const presign = await request(ctx.server)
+      .post('/api/roles/applications/DELIVERY_DRIVER/documents/presign')
+      .set('Cookie', driverCookies)
+      .send({ fileName: 'licence.pdf', contentType: 'application/pdf', sizeBytes: DOC_BYTES.length });
+    expect(presign.status).toBe(201);
+    const uploadStatus = await putToPresigned(presign.body.uploadUrl, DOC_BYTES, 'application/pdf');
+    expect(uploadStatus).toBe(200);
+
+    const submit = await request(ctx.server)
+      .post('/api/roles/applications')
+      .set('Cookie', driverCookies)
+      .send({ roleCode: 'DELIVERY_DRIVER', documentKeys: [presign.body.key] });
+    expect(submit.status).toBe(201);
+    const driverApplicationId = submit.body.applicationId;
+
+    // No driver profile exists yet — approval must refuse, and must not
+    // leave the role or the application in a half-approved state.
+    const refused = await request(ctx.server)
+      .post('/api/admin/applications/approve')
+      .set('Cookie', adminCookies)
+      .send({ applicationId: driverApplicationId });
+    expect(refused.status).toBe(400);
+
+    const roleAfterRefusal = await ctx.prisma.userRole.findUniqueOrThrow({
+      where: { userId_roleCode: { userId: driverUser.id, roleCode: 'DELIVERY_DRIVER' } },
+    });
+    expect(roleAfterRefusal.status).toBe('PENDING');
+    const appAfterRefusal = await ctx.prisma.roleApplication.findUniqueOrThrow({ where: { id: driverApplicationId } });
+    expect(appAfterRefusal.status).toBe('PENDING'); // still decidable — the whole tx rolled back, not just the role
+
+    // The applicant completes their driver profile...
+    const profile = await request(ctx.server)
+      .put('/api/driver/profile')
+      .set('Cookie', driverCookies)
+      .send({
+        legalName: 'MDF Driver', displayName: 'MDF301', phone: '+5016001111', homeDistrict: 'BELIZE',
+        licenceNumber: 'DL-301', licenceExpiry: new Date(Date.now() + 365 * 86_400_000).toISOString(),
+        vehicleOwnership: 'OWNED', termsAccepted: true,
+      });
+    expect(profile.status).toBe(200);
+
+    // ...and now the identical approval succeeds.
+    const approved = await request(ctx.server)
+      .post('/api/admin/applications/approve')
+      .set('Cookie', adminCookies)
+      .send({ applicationId: driverApplicationId });
+    expect(approved.status).toBe(201);
+
+    const roleAfterApproval = await ctx.prisma.userRole.findUniqueOrThrow({
+      where: { userId_roleCode: { userId: driverUser.id, roleCode: 'DELIVERY_DRIVER' } },
+    });
+    expect(roleAfterApproval.status).toBe('APPROVED');
+  });
+});
+
 describe('role switching', () => {
   it('offers both CUSTOMER and VENDOR once approved', async () => {
     const me = await request(ctx.server).get('/api/me').set('Cookie', vendorCookies);
