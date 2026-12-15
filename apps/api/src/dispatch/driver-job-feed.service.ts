@@ -24,6 +24,7 @@ import {
 import type { Prisma } from '@bmpl/database';
 import { PrismaService } from '../prisma/prisma.service';
 import { UnclaimedJobsService } from './unclaimed-jobs.service';
+import { hubHoursStatusBatch, type HubHoursStatusOut } from '../shipping/hub-hours-batch';
 
 /** Statuses a driver still has work to do on. Shared by both job kinds. */
 const OPEN: DeliveryStatus[] = [...DRIVER_OPEN_STATUSES];
@@ -48,8 +49,8 @@ const DELIVERY_ROWS = {
 } satisfies Prisma.OrderDeliveryInclude;
 
 const LEG_ROWS = {
-  originHub: { select: { name: true, city: true, district: true, latitude: true, longitude: true } },
-  destinationHub: { select: { name: true, city: true, district: true, latitude: true, longitude: true } },
+  originHub: { select: { id: true, name: true, city: true, district: true, latitude: true, longitude: true } },
+  destinationHub: { select: { id: true, name: true, city: true, district: true, latitude: true, longitude: true } },
   shipment: {
     select: {
       reference: true,
@@ -111,6 +112,11 @@ function notOwnLeg(userId: string): Prisma.ShipmentLegWhereInput {
   return { shipment: { customerUserId: { not: userId } } };
 }
 
+/** Every hub id either end of any of these legs touches, deduped. */
+function legHubIds(legs: Array<{ originHub: { id: string } | null; destinationHub: { id: string } | null }>): string[] {
+  return [...new Set(legs.flatMap((l) => [l.originHub?.id, l.destinationHub?.id]).filter((id): id is string => !!id))];
+}
+
 @Injectable()
 export class DriverJobFeedService {
   constructor(
@@ -157,7 +163,13 @@ export class DriverJobFeedService {
       }),
     ]);
 
-    const jobs = [...deliveries.map((d) => this.fromDelivery(d)), ...legs.map((l) => this.fromLeg(l))];
+    // MDF-1776 item 2: this feed is a SEPARATE serializer from
+    // ShipmentDriverService (the single-leg detail, fixed already) — it has
+    // its own hubPlace() builder, so the fix there never reached this list.
+    // Resolved here too so a hub's hours are visible from offer time, not
+    // only after acceptance.
+    const hubHours = await hubHoursStatusBatch(this.prisma, legHubIds(legs));
+    const jobs = [...deliveries.map((d) => this.fromDelivery(d)), ...legs.map((l) => this.fromLeg(l, hubHours))];
     if (scope === 'available') {
       // Outstanding offers first — they are the only items with a clock on
       // them, and `compareDriverJobs` already sorts them that way — then the
@@ -261,6 +273,9 @@ export class DriverJobFeedService {
       }),
       this.prisma.driverProfile.findUnique({ where: { id: profileId }, select: { homeDistrict: true } }),
     ]);
+    // MDF-1776 item 2: same batched hours as list() above — this method has
+    // its own independent query, so it needs its own resolution.
+    const hubHours = await hubHoursStatusBatch(this.prisma, legHubIds(legs));
 
     const items: Routable[] = [
       ...deliveries.map((d) => ({
@@ -272,7 +287,7 @@ export class DriverJobFeedService {
         routable: d.acceptedAt != null && d.status !== 'ASSIGNED' && d.status !== 'EXCEPTION',
       })),
       ...legs.map((l) => ({
-        job: this.fromLeg(l),
+        job: this.fromLeg(l, hubHours),
         stop: this.legStop(l),
         // SHIP-S1B: same shape as the marketplace branch above, and for the
         // same reason — EXCEPTION has no legal next physical step, so
@@ -391,7 +406,7 @@ export class DriverJobFeedService {
     };
   }
 
-  private fromLeg(l: LegRow): DriverJobSummary {
+  private fromLeg(l: LegRow, hubHours: Map<string, HubHoursStatusOut>): DriverJobSummary {
     const kind = l.kind as DriverJobKind;
     const status = (l.courierStatus ?? 'PENDING_ASSIGNMENT') as DeliveryStatus;
     const s = l.shipment;
@@ -426,7 +441,10 @@ export class DriverJobFeedService {
     const recipientArea = doorPlace(s.destinationName, s.destinationPhone, s.destinationAddress, { city: s.destinationCity, district: s.destinationDistrict }, s.destinationLatitude, s.destinationLongitude);
     const door = kind === 'LAST_MILE' ? recipientArea : senderArea;
     // A hub is a public place — never gated, acceptance or not — unchanged.
-    const hubPlace = (h: { name: string | null; city: string | null; district: string | null; latitude: number | null; longitude: number | null } | null) => ({
+    // MDF-1776: its hours are the same public, display-only fact, resolved
+    // from the identical batch every row in this call shares — never a
+    // re-derivation, never a dispatch gate.
+    const hubPlace = (h: { id: string; name: string | null; city: string | null; district: string | null; latitude: number | null; longitude: number | null } | null) => ({
       kind: 'HUB' as const,
       name: h?.name ?? null,
       phone: null,
@@ -434,6 +452,7 @@ export class DriverJobFeedService {
       address: null,
       pinnedLocation: h?.latitude != null && h?.longitude != null ? { latitude: h.latitude, longitude: h.longitude } : null,
       navigationUrl: h?.latitude != null && h?.longitude != null ? mapsDirectionsUrl({ latitude: h.latitude, longitude: h.longitude }) : null,
+      hours: h ? (hubHours.get(h.id) ?? null) : null,
     });
     const hub = kind === 'FIRST_MILE' ? hubPlace(l.destinationHub) : hubPlace(l.originHub);
 

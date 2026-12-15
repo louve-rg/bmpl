@@ -10,6 +10,7 @@ import {
   VIEW_LABELS,
   formatFee,
   formatWindow,
+  hubHoursSummary,
   isLegSummary,
   type JobSummary,
   type JobView,
@@ -24,12 +25,23 @@ const dayAndTime = (iso: string) => new Date(iso).toLocaleString(undefined, { mo
 const timeOf = (d: Date) => d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 
 function Place({ label, p }: { label: string; p: JobSummary['pickup'] }) {
+  // MDF-1776: additive — "· Terminal" and hours only ever add to this line,
+  // never replace the name/area text that was already here.
+  const summary = p.kind === 'HUB' ? hubHoursSummary(p.hours ?? null) : null;
   return (
-    <Text style={{ color: colors.text, marginTop: 2 }}>
-      <Text style={{ color: colors.muted }}>{label} </Text>
-      {p.name ?? p.area ?? '—'}
-      {p.name && p.area ? `, ${p.area}` : ''}
-    </Text>
+    <View>
+      <Text style={{ color: colors.text, marginTop: 2 }}>
+        <Text style={{ color: colors.muted }}>{label} </Text>
+        {p.name ?? p.area ?? '—'}
+        {p.name && p.area ? `, ${p.area}` : ''}
+        {p.kind === 'HUB' ? <Text style={{ color: colors.muted }}> · Terminal</Text> : null}
+      </Text>
+      {summary ? (
+        <Text style={{ color: summary.tone === 'open' ? '#047857' : '#b45309', fontWeight: '600', fontSize: 13 }}>
+          {summary.text}
+        </Text>
+      ) : null}
+    </View>
   );
 }
 

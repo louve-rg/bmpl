@@ -21,6 +21,7 @@
 
 import type { DeliveryStatus } from './dispatch';
 import type { Currency } from './wallet';
+import type { HubHoursStatusView } from './hub-hours';
 
 /* ------------------------------------------------------------- job kinds */
 
@@ -88,6 +89,15 @@ export interface DriverJobPlace {
   pinnedLocation: { latitude: number; longitude: number } | null;
   /** A maps link built from `pinnedLocation`; null exactly when that is. */
   navigationUrl: string | null;
+  /**
+   * MDF-1776: a terminal's opening hours, resolved to the instant this job
+   * was read — the same fact the customer's own shipment view has carried
+   * since PR #1019, now also present here. Always null for an ADDRESS end
+   * (a private door has no opening hours to report). Absent (undefined) on
+   * a response from a deploy that predates this field — optional for the
+   * same cross-deploy reason `kind` above is.
+   */
+  hours?: HubHoursStatusView | null;
 }
 
 /**
