@@ -18,7 +18,7 @@ export interface ProductCardData {
   brand?: string | null;
   priceMinor: number;
   salePriceMinor: number | null;
-  currency?: string;
+  currency: string;
   featured?: boolean;
   ratingAverage?: number;
   ratingCount?: number;
@@ -60,11 +60,11 @@ export function ProductCard({ product: p, className = '' }: { product: ProductCa
         <p className="mt-1.5 text-sm">
           {p.salePriceMinor != null ? (
             <>
-              <span className="font-bold text-belize-blue">{money(p.salePriceMinor)}</span>{' '}
-              <span className="text-slate-600 line-through">{money(p.priceMinor)}</span>
+              <span className="font-bold text-belize-blue">{money(p.salePriceMinor, p.currency)}</span>{' '}
+              <span className="text-slate-600 line-through">{money(p.priceMinor, p.currency)}</span>
             </>
           ) : (
-            <span className="font-bold text-belize-navy">{money(p.priceMinor)}</span>
+            <span className="font-bold text-belize-navy">{money(p.priceMinor, p.currency)}</span>
           )}
         </p>
         {!p.inStock && (

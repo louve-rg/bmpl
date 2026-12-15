@@ -65,7 +65,7 @@ export default function OrdersPage() {
                     </div>
                     <div className="flex shrink-0 items-center gap-3">
                       <OrderStatusBadge status={o.status} />
-                      <span className="font-semibold text-[color:var(--bmpl-text)]">{money(o.totalMinor)}</span>
+                      <span className="font-semibold text-[color:var(--bmpl-text)]">{money(o.totalMinor, o.currency)}</span>
                     </div>
                   </Card>
                 </Link>

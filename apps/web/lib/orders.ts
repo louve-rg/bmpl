@@ -109,6 +109,7 @@ export interface OrderListItem {
   id: string;
   orderNumber: string;
   status: string;
+  currency: string;
   itemCount: number;
   totalMinor: number;
   placedAt: string;

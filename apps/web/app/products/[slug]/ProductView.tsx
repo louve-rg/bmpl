@@ -239,7 +239,7 @@ export function ProductView({ product }: { product: ProductDetail }) {
         ? 'Out of stock'
         : state === 'SELECT'
           ? 'Select options'
-          : `Add to cart · ${money(effectivePrice)}`;
+          : `Add to cart · ${money(effectivePrice, product.currency)}`;
 
   return (
     <>
@@ -256,6 +256,7 @@ export function ProductView({ product }: { product: ProductDetail }) {
             selection={selection}
             selectedId={selectedVariant?.id ?? null}
             fallbackPriceMinor={product.salePriceMinor ?? product.priceMinor}
+            currency={product.currency}
             onSelect={selectVariant}
           />
         )}
@@ -278,11 +279,11 @@ export function ProductView({ product }: { product: ProductDetail }) {
         <p className="mt-4 text-2xl">
           {compareAt != null ? (
             <>
-              <span className="font-bold text-belize-blue">{money(effectivePrice)}</span>{' '}
-              <span className="text-lg text-slate-600 line-through">{money(compareAt)}</span>
+              <span className="font-bold text-belize-blue">{money(effectivePrice, product.currency)}</span>{' '}
+              <span className="text-lg text-slate-600 line-through">{money(compareAt, product.currency)}</span>
             </>
           ) : (
-            <span className="font-bold text-belize-navy">{money(effectivePrice)}</span>
+            <span className="font-bold text-belize-navy">{money(effectivePrice, product.currency)}</span>
           )}
           <span className="ml-2 text-sm text-slate-600">{product.currency}</span>
         </p>

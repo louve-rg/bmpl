@@ -48,6 +48,7 @@ export function VariantLineup({
   selection,
   selectedId,
   fallbackPriceMinor,
+  currency,
   onSelect,
 }: {
   variants: VariantLike[];
@@ -56,6 +57,7 @@ export function VariantLineup({
   selection: Selection;
   selectedId: string | null;
   fallbackPriceMinor: number;
+  currency: string;
   onSelect: (v: VariantLike) => void;
 }) {
   const list = variantsForSelection(variants, selection);
@@ -105,7 +107,7 @@ export function VariantLineup({
               {lines.secondary.length > 0 && (
                 <p className="text-[11px] leading-snug text-slate-500">{lines.secondary.join(' · ')}</p>
               )}
-              <p className="mt-0.5 text-xs font-medium text-slate-700">{money(price)}</p>
+              <p className="mt-0.5 text-xs font-medium text-slate-700">{money(price, currency)}</p>
               {outOfStock && (
                 <p className="text-[10px] font-semibold uppercase tracking-wide text-red-500">Out of stock</p>
               )}
