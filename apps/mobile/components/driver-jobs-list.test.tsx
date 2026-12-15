@@ -87,6 +87,23 @@ describe('driver job list', () => {
     expect(deadline()).toBeNull();
   });
 
+  it('writes a fee in the currency the server named, and guesses none when it names none', async () => {
+    lists.available = [
+      job('o1', { feeMinor: 150000, currency: 'USD' }),
+      job('o2', { feeMinor: 150050, currency: 'BZD' }),
+      job('o3', { feeMinor: 150000, currency: null }),
+      job('o4', { feeMinor: 2500 }),
+    ];
+    render(<Jobs />);
+    await screen.findByText('REF-o1');
+    expect(screen.getByText('US$1,500')).toBeTruthy();
+    expect(screen.getByText('BZ$1,500.50')).toBeTruthy();
+    expect(screen.getByText('$1,500')).toBeTruthy();
+    expect(screen.getByText('$25')).toBeTruthy();
+    expect(screen.queryByText('BZ$25')).toBeNull();
+    expect(screen.queryByText('BZ$1,500')).toBeNull();
+  });
+
   it('keeps the open list when another tab cannot be counted, and shows no number for it', async () => {
     lists.assigned = [job('a1', { view: 'assigned' })];
     lists.completed = new Error('boom');

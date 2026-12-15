@@ -18,6 +18,7 @@ import {
   type DriverLegAction,
   type DriverLegActionPath,
 } from '@bmpl/shared';
+import { formatPrice } from './marketplace';
 
 export type LegKind = 'FIRST_MILE' | 'LAST_MILE';
 export type JobKind = 'MARKETPLACE' | 'DIRECT' | LegKind;
@@ -50,6 +51,8 @@ export interface JobSummary {
   statusLabel: string;
   view: JobView | null;
   feeMinor: number;
+  /** The fee's own currency. Null (or absent on an older API) for a shipment leg: none is reachable yet (MDF-1758). */
+  currency?: string | null;
   /** When an unanswered offer lapses; null once accepted, and for work with no deadline. */
   offerExpiresAt?: string | null;
   availabilityWindows?: Array<{ role: 'SENDER' | 'RECIPIENT'; startTime: string; endTime: string }>;
@@ -135,8 +138,14 @@ export function actionBody(action: LegAction, code: string, receivedBy: string):
 export const checkReason = (reason: string, min: number): string | null =>
   reason.trim().length >= min ? null : `Say what happened (at least ${min} characters).`;
 
-/** Fee as the API gave it, in Belize dollars. No conversion. */
-export const formatFee = (minor: number): string => formatBZD(minor);
+/**
+ * Fee as the API gave it, in the currency the API named for it (BZ$ / US$ /
+ * the code itself). When the API names none (a shipment leg, MDF-1758) the
+ * amount is shown with a bare "$" and no currency is guessed -- same as
+ * apps/web/lib/driver-fee.ts. No conversion, no exchange rate.
+ */
+export const formatFee = (minor: number, currency?: string | null): string =>
+  currency ? formatPrice(minor, currency) : `$${formatBZD(minor).replace('BZ$', '')}`;
 
 /** "HH:MM" Belize wall-clock -> "H:MM AM/PM". Never through Date (see apps/web lib/availability-window.ts). */
 export function formatClock(hhmm: string): string {
