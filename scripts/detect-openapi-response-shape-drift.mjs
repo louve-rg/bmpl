@@ -65,6 +65,71 @@
  * nested shape is out of scope, by your own instruction (top-level keys
  * only, if full comparison is not tractable — it is not, see below).
  *
+ * MDF-1767 ALSO widened what counts as "a literal object" once a shape has
+ * been reached, for a top-level SPREAD inside the `{ ... }` itself — the one
+ * case this script previously always refused outright, "its contributed keys
+ * cannot be named statically". Two narrow shapes are now read, and nothing
+ * else is attempted:
+ *   - `...this.<method>(...)`, the WHOLE spread expression and nothing more
+ *     — a private helper returning the response's own base shape, spread in
+ *     ahead of the literal's own extra keys (`return { ...this.xShape(p),
+ *     extra }`). Resolved with the SAME hop-budgeted machinery a bare
+ *     `this.<method>()` return already uses; a spread of a call still has to
+ *     be interpreted, so it is not free just because it is a spread.
+ *   - `...(<cond> ? { k: v } : {})`, the optional-field idiom — a ternary
+ *     between two object-literal branches where exactly one is completely
+ *     empty. `<cond>` is never interpreted; only one branch can ever run,
+ *     but the key is read off whichever side names it. A DELIBERATE CHOICE,
+ *     stated here because it was asked for explicitly: a conditionally
+ *     present key is counted as PART OF the shape, not excluded and not
+ *     specially marked. Reasoning — this script already treats
+ *     required-ness as out of scope (previous paragraph): a key that is
+ *     SOMETIMES absent at runtime is a runtime variant of the exact same
+ *     "not always required" fact a plain optional spec property already
+ *     represents, and `properties:` in OpenAPI lists a key's NAME whether or
+ *     not it is in `required:`. Treating a conditional key as present is
+ *     consistent with ignoring required-ness everywhere else in this file,
+ *     not an exception to it. Any other spread shape — a spread of a plain
+ *     variable, a spread of a call on something other than `this`, a
+ *     ternary where NEITHER or BOTH branches have keys — is still refused
+ *     exactly as before; this is not a general spread evaluator.
+ *
+ * MDF-1767 ALSO fixed a real bug in how a `.map()` callback's BLOCK body
+ * (`.map((r) => { const x = ...; return { ... }; })`, as opposed to the
+ * parenthesized object-literal form, `.map((r) => ({ ... }))`) was read: a
+ * bare `{` right after `=>` is ALWAYS a block in real JS — never an object
+ * literal, that ambiguity being exactly why the parenthesized form exists —
+ * but before this, both shapes fell into the same "starts with `{`" check,
+ * so a block's own preceding statements (a `const` line, say) were misread
+ * as object-literal MEMBERS and rejected as "a non-simple property", not
+ * because anyone meant to refuse the whole shape, just because nothing told
+ * the two apart. A block with exactly one top-level `return` is now read the
+ * same way a method's own preceding statements already are everywhere else
+ * in this file: they don't change the shape, so only the return's own
+ * expression is classified. A block with zero or more-than-one top-level
+ * return stays UNCHECKABLE, with its own named reason, rather than guessing
+ * which one is "the" shape.
+ *
+ * MDF-1767 ALSO fixed a real, live bug in the SPEC-side schema index
+ * (`buildSchemasIndex`) that this widening exposed, not introduced: a named
+ * schema combining `allOf: [{ $ref: Base }]` with its OWN sibling
+ * `properties:` (e.g. `ProviderAffiliation: { allOf: [{ $ref: Affiliation
+ * }], properties: { driver: { type: object, ... } } }`) has no `type:
+ * object` line of its own, so the index's search fell through to the FIRST
+ * `type: object` line found ANYWHERE in the schema's body — here, the
+ * NESTED one belonging to `driver`'s own inline sub-schema — and treated
+ * that as proof the whole thing was a resolvable object, extracting only
+ * `driver` (the sibling block's one key) while the allOf-referenced base
+ * schema's real fields were silently never read at all. This was invisible
+ * as long as the CODE side was also unresolvable (nothing to compare against
+ * yet) — the moment this PR's handler-side widening could finally see far
+ * enough to compare, it surfaced as 5 of 8 new MISMATCHes, all comparing a
+ * real, full key set against a false, partial one. This is a correctness fix
+ * to that EXISTING "needs a literal `type: object` line" rule — which this
+ * file already intended to refuse an allOf composition outright, see
+ * buildSchemasIndex's own comment — not a widening of allOf support itself,
+ * which stays the separate, out-of-scope card named below.
+ *
  * NOT RESOLVED, DELIBERATELY, BY MDF-1767 (each stays UNCHECKABLE, with a
  * reason, rather than being forced): a bare-variable return (e.g.
  * `return items;`) even when the variable carries an explicit TS type
@@ -482,8 +547,33 @@ function buildSchemasIndex(lines) {
       j += 1;
     }
     const body = lines.slice(i + 1, j);
-    const typeMatch = body.map((l) => /^\s*type:\s*(\w+)/.exec(l)).find((x) => x);
-    const isObject = !!typeMatch && typeMatch[1] === 'object';
+    // MDF-1767: the `type:` line must be a DIRECT CHILD of the schema name
+    // (the same indent as that schema's own `properties:`/`allOf:`/
+    // `description:` would be) — not just the first `type:` line found
+    // anywhere in the body. Before this, an allOf+sibling-properties schema
+    // (`ProviderAffiliation: { allOf: [...], properties: { driver: { type:
+    // object, ... } } }`) had no type: line of its own, so the scan fell
+    // through to the first one it could find at ANY depth — here, the
+    // `driver` property's own nested `type: object` — and silently treated
+    // THAT as proof the whole schema was a resolvable object, extracting
+    // only `driver` (the sibling block's one key) while the allOf-referenced
+    // base schema's real fields were never seen at all. That is not a
+    // widening of allOf support (still a separate, out-of-scope card, see
+    // the header) — it is this flag going from "accidentally true" to
+    // "correctly false", so the schema falls through to the UNCHECKABLE
+    // refusal this file already documents as the intended behavior for an
+    // allOf composition, instead of quietly resolving to the wrong, partial
+    // key set. Confirmed as a real, live bug, not a theoretical one: it
+    // surfaced as 5 of 8 new MISMATCHes the moment the handler side of this
+    // PR could finally see far enough to compare against it (see PR body).
+    const directChildIndent = nameIndent + 2;
+    const typeMatch = body
+      .map((l) => {
+        const lm = /^(\s*)type:\s*(\w+)/.exec(l);
+        return lm && lm[1].length === directChildIndent ? lm : null;
+      })
+      .find((x) => x);
+    const isObject = !!typeMatch && typeMatch[2] === 'object';
     const keys = isObject ? extractPropertiesKeys(body) : null;
     index.set(name, { isObject, keys });
     i = j;
@@ -840,11 +930,14 @@ function resolveSelfMethodReturn(methodName, ctx, visited) {
 
 /** Classifies a returned expression's shape: a literal object's keys, or an
  *  array-of-literal-object's keys via a trailing `.map((...) => (<obj>))`,
- *  `.map((...) => { return <obj>; })`, or — one hop further, see
- *  tryResolveThisCall above — `.map((...) => this.<method>(...))`. Spread
- *  (`...x`) anywhere makes the whole thing UNCHECKABLE — we cannot name a
- *  spread's contributed keys. `ctx` carries the class/hop-budget state
- *  tryResolveThisCall needs; resolveCodeShape seeds it at depth 0. */
+ *  `.map((...) => { ...; return <obj>; })` (MDF-1767: any statements before
+ *  the return, not just that one statement — see the block-body branch
+ *  below), or — one hop further, see tryResolveThisCall above —
+ *  `.map((...) => this.<method>(...))`. A top-level spread (`...x`) inside an
+ *  object literal is UNCHECKABLE unless it is the one narrow shape
+ *  classifyObjectLiteral itself knows how to read (see there). `ctx` carries
+ *  the class/hop-budget state tryResolveThisCall needs; resolveCodeShape
+ *  seeds it at depth 0. */
 function classifyReturnExpr(expr, ctx) {
   if (!expr) return { kind: 'UNCHECKABLE', reason: 'no top-level return found' };
   const trimmed = expr.trim().replace(/;\s*$/, '');
@@ -857,7 +950,7 @@ function classifyReturnExpr(expr, ctx) {
   // case caught: UsersController.me -> getMe's object literal contains no
   // nested map at all, but a sibling case elsewhere in this codebase would
   // have silently misclassified if this ordering were reversed).
-  if (trimmed.startsWith('{')) return classifyObjectLiteral(trimmed, 'OBJECT');
+  if (trimmed.startsWith('{')) return classifyObjectLiteral(trimmed, 'OBJECT', ctx);
   // MDF-1767: `Promise.all(rows.map(...))` is still exactly an array-of-one
   // return, just awaited explicitly instead of left as an array of promises
   // — the wrapper itself carries no shape of its own to lose. Unwrap ONLY
@@ -882,21 +975,137 @@ function classifyReturnExpr(expr, ctx) {
   const mapMatch = /^[\w.$[\]]*\.map\(\s*(?:async\s*)?\(?[^)]*\)?\s*=>\s*/.exec(blanked);
   if (mapMatch) {
     const afterArrow = trimmed.slice(mapMatch[0].length).trim();
-    const objExpr = afterArrow.startsWith('(') && afterArrow[1] === '{' ? afterArrow.slice(1) : afterArrow;
-    if (objExpr.startsWith('{')) {
+    // A `{` directly after `=>`, with NO wrapping paren, is never an object
+    // literal — JS itself resolves that ambiguity by always reading a bare
+    // `{` there as a BLOCK (the parenthesized form a few lines down is
+    // exactly how a real object literal is written to avoid this). Before
+    // MDF-1767 both shapes fell into the same "starts with `{`" branch and a
+    // block's own statements (a `const` above the `return`, say) were
+    // misread as object-literal members and rejected as non-simple
+    // properties — not by design, just because nothing told them apart.
+    if (afterArrow.startsWith('(') && afterArrow[1] === '{') {
+      const objExpr = afterArrow.slice(1);
       const closeIdx = findMatchingClose(objExpr, 0);
-      return classifyObjectLiteral(closeIdx !== -1 ? objExpr.slice(0, closeIdx + 1) : objExpr, 'ARRAY');
+      return classifyObjectLiteral(closeIdx !== -1 ? objExpr.slice(0, closeIdx + 1) : objExpr, 'ARRAY', ctx);
     }
-    const followedArray = tryResolveThisCall(objExpr.replace(/;\s*$/, '').trim(), ctx);
+    if (afterArrow.startsWith('{')) {
+      // MDF-1767 pattern 7: a genuine block body. Statements before the
+      // return don't change the shape — same reasoning tryResolveThisCall
+      // already relies on for a method's own preceding statements — so only
+      // the block's own top-level return(s) matter. More than one
+      // differently-reached top-level return, or none at all, stays
+      // UNCHECKABLE rather than guessing which one is "the" shape.
+      const closeIdx = findMatchingClose(afterArrow, 0);
+      const blockText = closeIdx !== -1 ? afterArrow.slice(0, closeIdx + 1) : afterArrow;
+      const blockInner = blockText.slice(1, -1);
+      const blockReturns = topLevelReturns({ text: blockInner, blanked: blankAll(blockInner) });
+      if (blockReturns.length === 0) {
+        return { kind: 'UNCHECKABLE', reason: '.map() callback block has no top-level return' };
+      }
+      if (blockReturns.length > 1) {
+        return { kind: 'UNCHECKABLE', reason: '.map() callback block has multiple top-level returns' };
+      }
+      const resolved = classifyReturnExpr(blockReturns[0], ctx);
+      return resolved.kind === 'UNCHECKABLE' ? resolved : { ...resolved, kind: 'ARRAY' };
+    }
+    const followedArray = tryResolveThisCall(afterArrow.replace(/;\s*$/, '').trim(), ctx);
     if (followedArray) return { ...followedArray, kind: 'ARRAY' };
-    return classifyObjectLiteral(objExpr, 'ARRAY');
+    return classifyObjectLiteral(afterArrow, 'ARRAY', ctx);
   }
   const followed = tryResolveThisCall(trimmed, ctx);
   if (followed) return followed;
   return { kind: 'UNCHECKABLE', reason: 'return is not a literal object or a top-level .map() of one (a variable, call, or ternary)' };
 }
 
-function classifyObjectLiteral(expr, kind) {
+/** Depth-aware scan for the first top-level occurrence of `char` at or after
+ *  `from` (same quote/bracket tracking `splitTopLevel` and `keyOf` already
+ *  use, factored out because MDF-1767 needed it for a third character —
+ *  `?` and `:`, to split a ternary — not just `,`). */
+function findTopLevelChar(str, char, from) {
+  let depth = 0;
+  let quote = null;
+  for (let i = from; i < str.length; i += 1) {
+    const ch = str[i];
+    if (quote) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '{' || ch === '[' || ch === '(') depth += 1;
+    else if (ch === '}' || ch === ']' || ch === ')') depth -= 1;
+    else if (ch === char && depth === 0) return i;
+  }
+  return -1;
+}
+
+/** MDF-1767 pattern 6 — the optional-field idiom: `<cond> ? { k: v } : {}` or
+ *  `<cond> ? {} : { k: v }`, a ternary with two object-literal branches where
+ *  exactly one is completely empty. Returns the non-empty branch's own text
+ *  (braces included), or null if `text` is not exactly this shape. `<cond>`
+ *  is never interpreted — only one branch can ever run, but for a STATIC
+ *  KEY-SET comparison (this script's only concern; required-ness is
+ *  explicitly out of scope, see the header) the key legitimately belongs to
+ *  the response's possible shape either way, so it is read off whichever
+ *  side names it, deliberately counted as present rather than excluded or
+ *  specially marked — see the header's own note on this choice. */
+function matchEmptyBranchTernary(text) {
+  const qIdx = findTopLevelChar(text, '?', 0);
+  if (qIdx === -1 || text[qIdx + 1] === '.') return null; // no top-level '?', or '?.' optional chaining
+  const cIdx = findTopLevelChar(text, ':', qIdx + 1);
+  if (cIdx === -1) return null;
+  const thenBranch = text.slice(qIdx + 1, cIdx).trim();
+  const elseBranch = text.slice(cIdx + 1).trim();
+  if (thenBranch === '{}' && elseBranch.startsWith('{')) return elseBranch;
+  if (elseBranch === '{}' && thenBranch.startsWith('{')) return thenBranch;
+  return null;
+}
+
+/** Resolves ONE top-level spread segment's contributed keys, for the two
+ *  narrow shapes MDF-1767 recognizes. Anything else returns null and the
+ *  caller keeps the pre-existing, deliberate "cannot name a spread's keys"
+ *  refusal — this is not a general spread evaluator.
+ *
+ *  PATTERN 6: `...(<cond> ? { k: v } : {})` — see matchEmptyBranchTernary.
+ *
+ *  PATTERN 5: `...this.<method>(...)`, the WHOLE spread expression and
+ *  nothing else — a private helper returning the response's own base shape,
+ *  spread in ahead of the literal's own additional keys (the real case:
+ *  `return { ...this.xShape(p), extra }`). A spread of a call is not free
+ *  just because it is a spread; it is resolved with the SAME hop-budgeted
+ *  machinery a bare `this.<method>()` return already uses — `ctx` carries
+ *  that state through unchanged, and MAX_EXTRA_HOPS is still what it was. */
+function resolveSpreadKeys(segment, ctx) {
+  let rest = segment.trim().slice(3).trim(); // strip leading '...'
+  if (rest.startsWith('(')) {
+    const closeIdx = findMatchingClose(rest, 0);
+    if (closeIdx === rest.length - 1) rest = rest.slice(1, closeIdx).trim();
+  }
+  const ternaryBranch = matchEmptyBranchTernary(rest);
+  if (ternaryBranch !== null) {
+    const closeIdx = findMatchingClose(ternaryBranch, 0);
+    if (closeIdx !== ternaryBranch.length - 1) return null;
+    const resolved = classifyObjectLiteral(ternaryBranch, 'OBJECT', ctx);
+    return resolved.kind === 'UNCHECKABLE' ? null : resolved.keys;
+  }
+  const callMatch = /^this\.(\w+)\(([\s\S]*)\)$/.exec(rest);
+  if (callMatch) {
+    const closeIdx = findMatchingClose(rest, rest.indexOf('('));
+    if (closeIdx === rest.length - 1) {
+      const resolved = resolveSelfMethodReturn(callMatch[1], ctx, new Set());
+      if (resolved && resolved.kind === 'OBJECT') return resolved.keys;
+    }
+  }
+  return null;
+}
+
+function classifyObjectLiteral(expr, kind, ctx) {
   const trimmed = expr.trim();
   if (!trimmed.startsWith('{')) return { kind: 'UNCHECKABLE', reason: 'return is not a literal object (a variable, call, or ternary)' };
   // `findMatchingClose` tracks quotes but has no idea `//` starts a comment —
@@ -909,14 +1118,24 @@ function classifyObjectLiteral(expr, kind) {
   if (braceEnd === -1) return { kind: 'UNCHECKABLE', reason: 'unbalanced object literal (parser gave up)' };
   const inner = scanOn.slice(1, braceEnd);
   const segments = splitTopLevel(inner);
-  if (segments.some((s) => s.trim().startsWith('...'))) {
-    return { kind: 'UNCHECKABLE', reason: 'object literal contains a spread — its contributed keys cannot be named statically' };
+  const ownSegments = [];
+  const spreadKeys = [];
+  for (const segment of segments) {
+    if (!segment.trim().startsWith('...')) {
+      ownSegments.push(segment);
+      continue;
+    }
+    const resolved = resolveSpreadKeys(segment, ctx);
+    if (resolved === null) {
+      return { kind: 'UNCHECKABLE', reason: 'object literal contains a spread — its contributed keys cannot be named statically' };
+    }
+    spreadKeys.push(...resolved);
   }
-  const keys = segments.map(keyOf);
+  const keys = ownSegments.map(keyOf);
   if (keys.some((k) => k === null)) {
     return { kind: 'UNCHECKABLE', reason: 'object literal has a non-simple property (computed or method-shorthand)' };
   }
-  return { kind, keys };
+  return { kind, keys: [...keys, ...spreadKeys] };
 }
 
 /** Resolves one route's real returned shape, only for the pure-passthrough
