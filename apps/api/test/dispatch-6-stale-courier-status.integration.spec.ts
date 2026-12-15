@@ -461,3 +461,76 @@ describe('MDF-1074 (feed classification): a flagged shipment leg must actually a
     expect(openTab.body).toHaveLength(1);
   });
 });
+
+describe('MDF-1721/MDF-1722: counts and the list agree by construction, across every bucket at once', () => {
+  /**
+   * `DriverJobFeedService.counts()`'s leg query used to carry its own,
+   * textually separate copy of the terminal-status guard `legScope()`
+   * applies to the list — identical today, but two independent places that
+   * happened to agree, which is exactly the shape that let MDF-1721 drift
+   * (the count excluded a stale-completed leg the list still returned).
+   * The fix calls `legScope('open')` / `legScope('completed')` directly
+   * from `counts()`, so there is one guard, not two, and this test is not
+   * "prove the two numbers match today" — it is "build one of every real
+   * bucket plus the stale-completed trap, and show the count for each
+   * bucket and the list under that bucket's own scope always report the
+   * same rows," the thing that can no longer fail to hold once there is
+   * only one function deciding both.
+   */
+  async function makeLeg(
+    driverProfileId: string,
+    customerUserId: string,
+    opts: { status: 'PENDING' | 'READY' | 'IN_PROGRESS' | 'COMPLETED'; courierStatus: string; acceptedAt?: Date | null },
+  ) {
+    const s = uniq();
+    const shipment = await ctx.prisma.shipment.create({
+      data: { reference: `S17X-${s}`, service: 'DOOR_TO_DOOR', status: 'DELIVERED', description: 'One box', pieces: 1, customerUserId },
+    });
+    return ctx.prisma.shipmentLeg.create({
+      data: {
+        shipmentId: shipment.id, sequence: 1, kind: 'DIRECT', mode: 'LAND',
+        status: opts.status as never,
+        assignedDriverProfileId: driverProfileId,
+        courierStatus: opts.courierStatus as never,
+        acceptedAt: opts.acceptedAt ?? null,
+        completedAt: opts.status === 'COMPLETED' ? new Date() : null,
+        handoffVerificationStatus: 'VERIFIED',
+      },
+    });
+  }
+
+  it('GET driver/jobs/counts and GET driver/jobs?scope=X report the exact same set of legs, bucket by bucket, including the stale-completed trap that must stay invisible to both', async () => {
+    const { driverProfileId } = await makeDriver('BELIZE');
+    const { userId: customerUserId } = await fundedCustomer();
+
+    // One real leg per bucket a driver can actually be in...
+    await makeLeg(driverProfileId, customerUserId, { status: 'READY', courierStatus: 'ASSIGNED', acceptedAt: null }); // available
+    await makeLeg(driverProfileId, customerUserId, { status: 'IN_PROGRESS', courierStatus: 'DRIVER_ACCEPTED', acceptedAt: new Date() }); // assigned
+    await makeLeg(driverProfileId, customerUserId, { status: 'IN_PROGRESS', courierStatus: 'IN_TRANSIT', acceptedAt: new Date() }); // active
+    await makeLeg(driverProfileId, customerUserId, { status: 'COMPLETED', courierStatus: 'DELIVERED', acceptedAt: new Date() }); // completed, real
+    // ...plus the one row that must be invisible on BOTH sides: a leg whose
+    // own status already reached COMPLETED but whose courierStatus is stuck
+    // at a pre-completion value (the DISPATCH-6/MDF-1721 trap).
+    await makeLeg(driverProfileId, customerUserId, { status: 'COMPLETED', courierStatus: 'ARRIVING', acceptedAt: new Date() });
+
+    const driverCookies = await cookiesForDriver(driverProfileId);
+    const counts = await get(driverCookies, 'driver/jobs/counts');
+    expect(counts.status).toBe(200);
+
+    for (const scope of ['available', 'assigned', 'active', 'completed'] as const) {
+      const list = await get(driverCookies, `driver/jobs?scope=${scope}`);
+      expect(list.status).toBe(200);
+      // The point of this test: not that each number happens to be right
+      // today, but that the count and the list it labels can never
+      // disagree — counts() now calls the exact same legScope(scope) the
+      // list itself is built from, so there is one guard deciding both,
+      // not two that must be kept in step by hand.
+      expect(list.body).toHaveLength(counts.body[scope]);
+    }
+    expect(counts.body.available).toBe(1);
+    expect(counts.body.assigned).toBe(1);
+    expect(counts.body.active).toBe(1);
+    // Not 2 — the stale-completed trap stays invisible on both sides.
+    expect(counts.body.completed).toBe(1);
+  });
+});

@@ -194,30 +194,26 @@ export class DriverJobFeedService {
         where: {
           assignedDriverProfileId: profileId,
           ...notOwnLeg(userId),
-          // MDF-1722: the DISPATCH-6 guard below only means anything for an
-          // OPEN courierStatus -- that is the value that can go stale (a
+          // MDF-1721/MDF-1722, factored so they cannot drift apart again:
+          // this used to re-derive its own OPEN/DELIVERED split with its own
+          // copy of the DISPATCH-6 terminal-status guard, textually
+          // identical to legScope() below but a second, independent copy of
+          // it -- the exact shape that let the two sides disagree once
+          // already (MDF-1721: a stale-courierStatus leg the count excluded
+          // but the list still returned). Calling legScope() here instead
+          // means there is only ONE guard, and the count can no longer say
+          // anything the list itself would not also say for the same rows.
+          // `open` covers every OPEN courierStatus guarded against a stale
+          // terminal `status` (the value that can go stale -- a
           // staff/terminal handoff can leave it at whatever it held a
           // moment before completion, typically ARRIVING, on a leg whose
-          // own `status` already reached COMPLETED). `courierStatus:
-          // 'DELIVERED'` cannot be stale the same way: it is written in the
-          // SAME conditional update as `status: 'COMPLETED'`
-          // (`ShipmentService.completeLeg`), so the two always agree, and a
-          // genuinely finished leg needs no status check to be trusted. The
-          // previous single `status: notIn TERMINAL` guard sat outside this
-          // OR and so applied to BOTH branches -- it excluded every
-          // DELIVERED row too, meaning the `completed` badge for shipment
-          // legs could never read above zero, ever.
-          OR: [
-            {
-              courierStatus: { in: [...OPEN] as never },
-              // DISPATCH-6: see above -- without this guard the driver's
-              // own tab badge kept counting a finished leg as "active"
-              // forever: the same root cause as the dispatch load queries,
-              // one layer up in the UI the driver actually sees.
-              status: { notIn: [...TERMINAL_LEG_STATUSES] },
-            },
-            { courierStatus: 'DELIVERED' },
-          ],
+          // own `status` already reached COMPLETED); `completed` is
+          // `courierStatus: 'DELIVERED'` alone, carrying no such guard,
+          // because DELIVERED is written in the SAME conditional update as
+          // `status: 'COMPLETED'` (`ShipmentService.completeLeg`), so the
+          // two always agree and a genuinely finished leg needs no status
+          // check to be trusted.
+          OR: [legScope('open'), legScope('completed')],
         },
         _count: { _all: true },
       }),
