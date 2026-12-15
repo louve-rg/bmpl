@@ -1197,3 +1197,22 @@ describe('enquiry thread handover when the lister changes', () => {
     expect(await messageAlerts(second.userId)).toBe(before + 1);
   });
 });
+
+describe('MDF-1719: an absurdly large priceMin/priceMax must 400, never 500', () => {
+  it('GET /properties?priceMax=<absurd digit string> is a 400, not a raw 500 from BigInt(Infinity)', async () => {
+    const res = await guest(`properties?priceMax=${'9'.repeat(320)}`);
+    expect(res.status).toBe(400);
+    expect(res.body.message).toContain('priceMax is too large.');
+  });
+
+  it('the same guard applies to priceMin', async () => {
+    const res = await guest(`properties?priceMin=${'9'.repeat(320)}`);
+    expect(res.status).toBe(400);
+  });
+
+  it('an ordinary price range still searches normally', async () => {
+    const res = await guest('properties?priceMin=100000&priceMax=500000');
+    expect(res.status).toBe(200);
+    expect(res.body).toHaveProperty('items');
+  });
+});

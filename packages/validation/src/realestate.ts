@@ -15,6 +15,7 @@ import {
   VIEWING_REQUEST_STATUSES,
   PROPERTY_REPORT_REASONS,
   belizeCalendarDate,
+  ABSOLUTE_MONEY_CEILING_MINOR,
 } from '@bmpl/shared';
 
 const CONTROL = new RegExp('[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F-\\u009F]', 'g');
@@ -23,19 +24,33 @@ const text = (min: number, max: number) => z.string().transform(clean).pipe(z.st
 const optText = (max: number) => z.string().transform(clean).pipe(z.string().max(max)).transform((s) => (s === '' ? null : s)).nullable().optional();
 const cuid = z.string().cuid2().or(z.string().cuid());
 const district = z.enum(DISTRICTS);
-const moneyMinor = z.coerce.number().int().min(0).max(100_000_000_000);
+const moneyMinor = z.coerce.number().int().min(0).max(ABSOLUTE_MONEY_CEILING_MINOR);
 const count = z.coerce.number().int().min(0).max(1000);
 const area = z.coerce.number().min(0).max(100_000_000);
+/** MDF-1719: priceMin/priceMax arrive in whole dollars, not minor units
+ *  (see the controller's `Math.round(n.priceMax * 100)` conversion below
+ *  them) — same ceiling as `moneyMinor` above, expressed in the field's
+ *  own unit. */
+const PRICE_FILTER_MAX_DOLLARS = ABSOLUTE_MONEY_CEILING_MINOR / 100;
 
 /**
  * GET /properties' numeric query params. Raw query values arrive as strings (or absent);
  * a non-numeric value must be a 400 here, never reach `Number()`/`BigInt()` downstream and
  * crash as a 500 (`BigInt(NaN)` throws). Each field keeps its own bound and message so the
  * error names the exact param that was wrong.
+ *
+ * MDF-1719: `priceMin`/`priceMax` used to have no upper bound at all. An
+ * absurdly long digit string (e.g. twenty 9s) passes `nonnegative()` —
+ * `Number()` on a string that long is `Infinity`, and `Infinity >= 0` is
+ * true — then reaches `property-discovery.service.ts`'s
+ * `BigInt(query.priceMax)`, which throws `RangeError: Infinity ... is not
+ * an integer` with nothing catching it: a real 500, not a 400. The `.max()`
+ * below refuses it here, as a validation error, before `Number()`'s own
+ * behavior at that scale can matter at all.
  */
 export const propertySearchNumericParamsSchema = z.object({
-  priceMin: z.coerce.number({ invalid_type_error: 'priceMin must be a number.' }).nonnegative('priceMin cannot be negative.').optional(),
-  priceMax: z.coerce.number({ invalid_type_error: 'priceMax must be a number.' }).nonnegative('priceMax cannot be negative.').optional(),
+  priceMin: z.coerce.number({ invalid_type_error: 'priceMin must be a number.' }).nonnegative('priceMin cannot be negative.').max(PRICE_FILTER_MAX_DOLLARS, 'priceMin is too large.').optional(),
+  priceMax: z.coerce.number({ invalid_type_error: 'priceMax must be a number.' }).nonnegative('priceMax cannot be negative.').max(PRICE_FILTER_MAX_DOLLARS, 'priceMax is too large.').optional(),
   bedrooms: z.coerce.number({ invalid_type_error: 'bedrooms must be a number.' }).int('bedrooms must be a whole number.').nonnegative('bedrooms cannot be negative.').optional(),
   bathrooms: z.coerce.number({ invalid_type_error: 'bathrooms must be a number.' }).int('bathrooms must be a whole number.').nonnegative('bathrooms cannot be negative.').optional(),
   minPropertySize: z.coerce.number({ invalid_type_error: 'minPropertySize must be a number.' }).positive('minPropertySize must be greater than zero.').optional(),
