@@ -6,7 +6,6 @@ import {
   VEHICLE_TYPES,
 } from '@bmpl/shared';
 
-const cuid = z.string().cuid2().or(z.string().cuid());
 const district = z.enum(DISTRICTS);
 const phone = z.string().trim().min(5).max(40);
 const storageKey = z.string().trim().min(1).max(512);

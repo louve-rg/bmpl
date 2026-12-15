@@ -3,7 +3,6 @@ import { REVIEW_MAX_RATING, REVIEW_MIN_RATING, REVIEW_REPORT_REASONS, REVIEW_SUB
 
 const cuid = z.string().cuid2().or(z.string().cuid());
 const storageKey = z.string().trim().min(1).max(512);
-// eslint-disable-next-line no-control-regex
 const CONTROL = new RegExp('[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F-\\u009F]', 'g');
 const text = (min: number, max: number) =>
   z.string().transform((s) => s.replace(CONTROL, '').trim()).pipe(z.string().min(min).max(max));

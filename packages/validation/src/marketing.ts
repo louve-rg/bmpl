@@ -19,11 +19,9 @@ import {
   COUPON_SCOPES,
   COUPON_STATUSES,
   COUPON_CODE_PATTERN,
-  MAX_PROMOTION_ASSETS,
   MAX_PROMOTION_TARGETS,
 } from '@bmpl/shared';
 
-// eslint-disable-next-line no-control-regex
 const CONTROL = new RegExp('[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F-\\u009F]', 'g');
 const clean = (s: string) => s.replace(CONTROL, '').trim();
 const text = (min: number, max: number) => z.string().transform(clean).pipe(z.string().min(min).max(max));
