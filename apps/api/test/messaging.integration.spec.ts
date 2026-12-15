@@ -561,9 +561,9 @@ describe('ATT-2: a real attachment round-trips the uploader\'s filename', () => 
   });
 });
 
-async function makeListing(): Promise<{ listingId: string; ownerUserId: string }> {
+async function makeListing(): Promise<{ listingId: string; ownerUserId: string; ownerCookies: string[] }> {
   const s = uniq();
-  const { userId: ownerUserId } = await registerCustomer(`req7own_${s}@example.bz`);
+  const { userId: ownerUserId, cookies: ownerCookies } = await registerCustomer(`req7own_${s}@example.bz`);
   await ctx.prisma.userRole.upsert({
     where: { userId_roleCode: { userId: ownerUserId, roleCode: 'PROPERTY_OWNER' } },
     create: { userId: ownerUserId, roleCode: 'PROPERTY_OWNER', status: 'APPROVED', approvedAt: new Date() },
@@ -573,7 +573,7 @@ async function makeListing(): Promise<{ listingId: string; ownerUserId: string }
   const listing = await ctx.prisma.propertyListing.create({
     data: { ownerProfileId: owner.id, purpose: 'FOR_SALE', propertyType: 'HOUSE', title: `House ${s}`, slug: `house-${s}`, reference: `REF-${s}`, description: 'A house', priceMinor: 100000n, status: 'PUBLISHED' },
   });
-  return { listingId: listing.id, ownerUserId };
+  return { listingId: listing.id, ownerUserId, ownerCookies };
 }
 
 describe('REQ7: one unresolvable conversation degrades its own row, never the whole list', () => {
@@ -615,6 +615,70 @@ describe('REQ7: one unresolvable conversation degrades its own row, never the wh
     expect(brokenRow.degraded).toBe(true);
     expect(brokenRow.contextLabel).toBe('Conversation unavailable');
     expect(brokenRow.lastMessage).toBeNull();
+  });
+
+  // MDF-1708 (Edward's report): the full round trip, not just the list
+  // shape — a customer inquires, the agent (listing owner) replies, and the
+  // customer must still be able to list, open, and reply, with an unrelated
+  // broken DELIVERY row sitting in their list the whole time. Covers both
+  // participants and both reads (list + detail), from fresh logins, so a
+  // regression in either direction (either side's read, or dedup across
+  // sessions) would fail this test, not just the list's shape.
+  it('a property inquiry survives list + open + reply on both sides, with a broken DELIVERY row in the customer list throughout', async () => {
+    const customerEmail = `req7e2e_${uniq()}@example.bz`;
+    const { userId: customerId, cookies: customerCookies } = await registerCustomer(customerEmail);
+    const { listingId, ownerCookies } = await makeListing();
+
+    const enq = await post(customerCookies, 'property-seeker/enquiries', { listingId, message: 'Is this still available?' });
+    expect(enq.status).toBe(201);
+    const enquiryId = enq.body.id;
+
+    // The same shape Edward's account hit: an unrelated, unresolvable
+    // DELIVERY conversation sitting in the customer's own list the whole
+    // time, alongside the inquiry.
+    const orphan = await ctx.prisma.conversation.create({
+      data: {
+        contextType: 'DELIVERY',
+        contextId: `missing-${uniq()}`,
+        pairing: 'CUSTOMER_DRIVER',
+        lastMessageAt: new Date(),
+        createdById: customerId,
+        participants: { create: { userId: customerId, role: 'CUSTOMER' } },
+      },
+    });
+
+    // The agent (listing owner) replies through the dedicated endpoint.
+    expect((await post(ownerCookies, `property-owner/enquiries/${enquiryId}/reply`, { message: 'Yes, still available!' })).status).toBe(201);
+
+    // Customer returns to Messages: the list must still load (200), carry
+    // the agent's reply, and degrade the unrelated broken row rather than
+    // failing the whole response.
+    const freshCustomerCookies = await login(customerEmail, 'CustomerPass123');
+    const list1 = await get(freshCustomerCookies, 'conversations');
+    expect(list1.status).toBe(200);
+    const propertyRow = list1.body.find((c: { contextType: string }) => c.contextType === 'PROPERTY_ENQUIRY');
+    expect(propertyRow).toBeTruthy();
+    expect(propertyRow.degraded).toBe(false);
+    expect(propertyRow.lastMessage.preview).toBe('Yes, still available!');
+    expect(list1.body.find((c: { id: string }) => c.id === orphan.id)?.degraded).toBe(true);
+
+    // Customer opens the conversation directly and sees the reply.
+    const detail1 = await get(freshCustomerCookies, `conversations/${propertyRow.id}`);
+    expect(detail1.status).toBe(200);
+    expect(detail1.body.messages.some((m: { body: string }) => m.body === 'Yes, still available!')).toBe(true);
+
+    // Customer replies back.
+    expect((await post(freshCustomerCookies, `conversations/${propertyRow.id}/messages`, { body: 'Great, can I view it this weekend?' })).status).toBe(201);
+
+    // The agent sees the customer's reply too, from their own fresh list and detail view.
+    const listerList = await get(ownerCookies, 'conversations');
+    expect(listerList.status).toBe(200);
+    const listerRow = listerList.body.find((c: { contextType: string }) => c.contextType === 'PROPERTY_ENQUIRY');
+    expect(listerRow).toBeTruthy();
+    expect(listerRow.lastMessage.preview).toBe('Great, can I view it this weekend?');
+    const listerDetail = await get(ownerCookies, `conversations/${propertyRow.id}`);
+    expect(listerDetail.status).toBe(200);
+    expect(listerDetail.body.messages.some((m: { body: string }) => m.body === 'Great, can I view it this weekend?')).toBe(true);
   });
 
   // The second context the client named alongside PROPERTY_ENQUIRY. The fix
