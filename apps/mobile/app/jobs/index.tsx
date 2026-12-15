@@ -160,7 +160,7 @@ export default function Jobs() {
             <Card>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
                 <Text style={{ fontWeight: '700', color: colors.text }}>{j.reference}</Text>
-                <Text style={{ fontWeight: '600', color: colors.text }}>{formatFee(j.feeMinor)}</Text>
+                <Text style={{ fontWeight: '600', color: colors.text }}>{formatFee(j.feeMinor, j.currency)}</Text>
               </View>
               <Text style={{ color: colors.brand, fontWeight: '600', marginTop: 2 }}>
                 {j.kindLabel} · {j.statusLabel}
