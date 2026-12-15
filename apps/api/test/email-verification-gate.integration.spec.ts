@@ -60,32 +60,38 @@ describe('applying', () => {
     const u = await registerUnverified();
 
     // Refused with the reason in place of the action — words a person can act on.
-    const refused = await post(u.cookies, 'roles/applications', { roleCode: 'MARKETING_CLIENT', documentKeys: [] });
+    // REAL_ESTATE_AGENT, not MARKETING_CLIENT (withdrawn from the application
+    // surface by MDF-1322) — any other provider-type role proves the same gate.
+    const refused = await post(u.cookies, 'roles/applications', { roleCode: 'REAL_ESTATE_AGENT', documentKeys: [] });
     expect(refused.status).toBe(403);
     expect(refused.body.message).toMatch(/verify your email/i);
     // Nothing was created: no role row, no application. If the gate were
     // removed, THESE are the assertions that fail.
-    expect(await ctx.prisma.userRole.count({ where: { userId: u.userId, roleCode: 'MARKETING_CLIENT' } })).toBe(0);
+    expect(await ctx.prisma.userRole.count({ where: { userId: u.userId, roleCode: 'REAL_ESTATE_AGENT' } })).toBe(0);
     expect(await ctx.prisma.roleApplication.count({ where: { userId: u.userId } })).toBe(0);
 
     // The catalog says so up front, not only at submit.
     const catalog = await get(u.cookies, 'roles/applicable');
     expect(catalog.status).toBe(200);
-    const marketing = catalog.body.find((r: { roleCode: string }) => r.roleCode === 'MARKETING_CLIENT');
-    expect(marketing.requiresVerifiedEmail).toBe(true);
+    const agent = catalog.body.find((r: { roleCode: string }) => r.roleCode === 'REAL_ESTATE_AGENT');
+    expect(agent.requiresVerifiedEmail).toBe(true);
 
     // Verify the REAL way — inbox, link, token — and the same submit stands
-    // (this role's only listed document requirement is enforced downstream;
+    // (this role's own document requirement is enforced downstream;
     // reaching a non-verification refusal or a success both prove the gate
     // itself has opened).
     await verifyThroughTheProduct(u.email);
-    const after = await post(u.cookies, 'roles/applications', { roleCode: 'MARKETING_CLIENT', documentKeys: [] });
+    const after = await post(u.cookies, 'roles/applications', { roleCode: 'REAL_ESTATE_AGENT', documentKeys: [] });
     expect(after.status).not.toBe(403);
   });
 
   it('every provider-type role refuses; the consumer-shaped ones stay open', async () => {
     const u = await registerUnverified();
-    for (const roleCode of ['VENDOR', 'DELIVERY_DRIVER', 'SHIPPING_PROVIDER', 'PASSENGER_DRIVER', 'PASSENGER_PROVIDER', 'EMPLOYER', 'REAL_ESTATE_AGENT', 'PROPERTY_OWNER', 'MARKETING_CLIENT']) {
+    // MARKETING_CLIENT excluded — MDF-1322 withdrew it from the application
+    // surface entirely, so it is refused at the roleCode schema, not here
+    // (see "a withdrawn role cannot be applied for, regardless of
+    // verification" below).
+    for (const roleCode of ['VENDOR', 'DELIVERY_DRIVER', 'SHIPPING_PROVIDER', 'PASSENGER_DRIVER', 'PASSENGER_PROVIDER', 'EMPLOYER', 'REAL_ESTATE_AGENT', 'PROPERTY_OWNER']) {
       const r = await post(u.cookies, 'roles/applications', { roleCode, documentKeys: [] });
       expect(r.status, roleCode).toBe(403);
       expect(r.body.message, roleCode).toMatch(/verify your email/i);

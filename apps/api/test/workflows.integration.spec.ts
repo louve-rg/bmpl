@@ -148,6 +148,55 @@ describe('role application + private storage', () => {
   });
 });
 
+describe('MDF-1322: MARKETING_CLIENT is withdrawn from the application surface', () => {
+  /**
+   * Before this fix, MARKETING_CLIENT was a real, approval-required role a
+   * customer could apply for, be approved into, and then reach nothing at
+   * all — no endpoint anywhere accepts it, including the one marketing
+   * module that exists (every route there requires owning a vendor store,
+   * employer company, agency or property, which this role creates none of).
+   * Reproduced against the unfixed code before this fix: the submit below
+   * returned 201 with autoApproved: false, an application was created, and
+   * the role showed up in /roles/applicable as a normal, selectable option —
+   * exactly the dead-end-after-approval this card withdraws.
+   */
+  it('cannot be applied for, does not appear in the applicable catalog, and the role code itself is untouched', async () => {
+    const email = `mdf1322_${Date.now()}@example.bz`;
+    const cookies = await registerCustomer(email);
+    // MARKETING_CLIENT also requires a verified email (every approval-gated
+    // role does) — verified up front so the refusal below is isolated to
+    // the withdrawal, not entangled with the unrelated verification gate.
+    const applicant = await ctx.prisma.user.findUniqueOrThrow({ where: { email } });
+    await ctx.prisma.user.update({ where: { id: applicant.id }, data: { emailVerifiedAt: new Date() } });
+
+    // MARKETING_CLIENT also requires a document — satisfied too, so the only
+    // thing left that can refuse this submission is the withdrawal itself.
+    const presign = await request(ctx.server)
+      .post('/api/roles/applications/MARKETING_CLIENT/documents/presign')
+      .set('Cookie', cookies)
+      .send({ fileName: 'biz-reg.pdf', contentType: 'application/pdf', sizeBytes: DOC_BYTES.length });
+    expect(presign.status).toBe(201);
+    expect(await putToPresigned(presign.body.uploadUrl, DOC_BYTES, 'application/pdf')).toBe(200);
+
+    const submit = await request(ctx.server)
+      .post('/api/roles/applications')
+      .set('Cookie', cookies)
+      .send({ roleCode: 'MARKETING_CLIENT', documentKeys: [presign.body.key] });
+    expect(submit.status).toBe(400);
+    expect(submit.body.errors?.[0]?.message ?? submit.body.message).toMatch(/cannot be applied for/i);
+
+    const catalog = await request(ctx.server).get('/api/roles/applicable').set('Cookie', cookies);
+    expect(catalog.status).toBe(200);
+    expect(catalog.body.find((r: { roleCode: string }) => r.roleCode === 'MARKETING_CLIENT')).toBeUndefined();
+
+    // Withdrawal, not deletion: the role code itself must still exist (it
+    // mirrors the Prisma RoleCode enum, which cannot drop a value) — this is
+    // what distinguishes "no longer offered" from "no longer a valid value."
+    const { ROLE_CODES } = await import('@bmpl/shared');
+    expect(ROLE_CODES).toContain('MARKETING_CLIENT');
+  });
+});
+
 describe('administrator approval workflow', () => {
   it('lists the pending application in the queue', async () => {
     const res = await request(ctx.server)
@@ -631,17 +680,20 @@ describe('authorization & abuse', () => {
 
   it('prevents an admin from approving their OWN application (no self-approval)', async () => {
     const admin = await ctx.prisma.user.findFirstOrThrow({ where: { email: 'it-admin@example.bz' } });
-    // MARKETING_CLIENT requires a document, so upload one first (M12.1 enforcement).
+    // REAL_ESTATE_AGENT requires a document, so upload one first (M12.1
+    // enforcement). Was MARKETING_CLIENT before MDF-1322 withdrew it from
+    // the application surface — any other document-requiring role proves
+    // the same self-approval refusal just as well.
     const presign = await request(ctx.server)
-      .post('/api/roles/applications/MARKETING_CLIENT/documents/presign')
+      .post('/api/roles/applications/REAL_ESTATE_AGENT/documents/presign')
       .set('Cookie', adminCookies)
-      .send({ fileName: 'biz-reg.pdf', contentType: 'application/pdf', sizeBytes: DOC_BYTES.length });
+      .send({ fileName: 'licence.pdf', contentType: 'application/pdf', sizeBytes: DOC_BYTES.length });
     expect(presign.status).toBe(201);
     expect(await putToPresigned(presign.body.uploadUrl, DOC_BYTES, 'application/pdf')).toBe(200);
     const submit = await request(ctx.server)
       .post('/api/roles/applications')
       .set('Cookie', adminCookies)
-      .send({ roleCode: 'MARKETING_CLIENT', documentKeys: [presign.body.key] });
+      .send({ roleCode: 'REAL_ESTATE_AGENT', documentKeys: [presign.body.key] });
     expect(submit.status).toBe(201);
     const ownAppId = submit.body.applicationId;
 
