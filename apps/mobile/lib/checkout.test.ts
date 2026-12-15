@@ -77,6 +77,14 @@ describe('affordability', () => {
     expect(short).toMatchObject({ known: true, sufficient: false });
     expect((short as { message: string }).message).toBe('Your wallet balance is BZ$9.99. This order requires BZ$10.00.');
   });
+  it('never compares across currencies: a bigger number in another currency is not "enough", and a smaller one is not "short"', () => {
+    for (const held of [5000, 1]) {
+      expect(affordability(1000, { ...w(held), currency: 'USD' }, 'BZD')).toEqual({
+        known: false,
+        message: 'Your wallet balance is in US$ and this order is in BZ$, so we can’t compare them here.',
+      });
+    }
+  });
 });
 
 describe('error words', () => {

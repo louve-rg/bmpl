@@ -85,6 +85,14 @@ beforeEach(() => {
 });
 
 describe('checkout screen', () => {
+  it('a wallet in another currency is shown in its own currency and never judged against the total', async () => {
+    wallet = { ...walletOf(1), currency: 'USD' };
+    await mount();
+    await screen.findByText('US$0.01');
+    screen.getByText('Your wallet balance is in US$ and this order is in BZ$, so we can’t compare them here.');
+    expect(screen.queryByText(/This order requires/)).toBeNull();
+  });
+
   it('pickup: pays with the wallet, sends the wallet path and no address, and lands on the order', async () => {
     await mount();
     await screen.findByText('Wallet available');

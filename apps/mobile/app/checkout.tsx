@@ -219,7 +219,7 @@ export default function CheckoutScreen() {
             ) : null}
             {error ? <Banner tone="error">{error}</Banner> : null}
             {wallet ? <Row label="Wallet available" value={formatPrice(wallet.availableMinor, wallet.currency)} /> : null}
-            {canAfford.known && !canAfford.sufficient ? <Banner tone="warn">{canAfford.message}</Banner> : null}
+            {canAfford.message ? <Banner tone="warn">{canAfford.message}</Banner> : null}
 
             <View style={{ marginTop: 8 }}>
               <Button

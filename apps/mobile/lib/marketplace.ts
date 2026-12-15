@@ -112,13 +112,17 @@ export function marketplaceApi(api: Pick<ApiClient, 'get'>) {
 export const hasMorePages = (p: Pick<ProductPage, 'total' | 'page' | 'pageSize'>): boolean =>
   p.page * p.pageSize < p.total;
 
+/** The house mark for a currency code; an unknown code is shown as itself. */
+export const currencyMark = (currency: string): string =>
+  currency === 'BZD' ? 'BZ$' : currency === 'USD' ? 'US$' : currency;
+
 /**
  * A price exactly as the API gave it. The currency is the product's own; a
  * missing amount is shown as missing, never as a made-up number or a zero.
  */
 export function formatPrice(minor: number | null | undefined, currency: string | null | undefined): string {
   if (minor == null) return 'Price not available';
-  const prefix = currency === 'BZD' ? 'BZ$' : currency === 'USD' ? 'US$' : currency ? `${currency} ` : '';
+  const prefix = currency === 'BZD' || currency === 'USD' ? currencyMark(currency) : currency ? `${currency} ` : '';
   return `${prefix}${(minor / 100).toFixed(2)}`;
 }
 

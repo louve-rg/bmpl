@@ -74,7 +74,10 @@ describe('property list', () => {
     fireEvent.click(screen.getByLabelText('Purpose: For rent'));
     await waitFor(() => expect(calls.some((c) => c.includes('purpose=FOR_RENT'))).toBe(true));
     fireEvent.change(screen.getByLabelText('Minimum price'), { target: { value: '100000' } });
+    screen.getByPlaceholderText('Min price (BZ$)');
+    screen.getByPlaceholderText('Max price (BZ$)');
     fireEvent.click(await screen.findByLabelText('Currency: US$'));
+    screen.getByPlaceholderText('Min price (US$)');
     await waitFor(() => expect(calls.some((c) => c.includes('priceMin=100000') && c.includes('currency=USD'))).toBe(true));
   });
 
