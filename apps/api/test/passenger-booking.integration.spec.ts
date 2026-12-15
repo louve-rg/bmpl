@@ -524,6 +524,40 @@ describe('MDF-1752: a rider never reads staff free text, whoever cancelled', () 
     expect(own.status).toBe(201);
     expect(own.body.cancellationCategory).toBe('RIDER_CHANGED_PLANS');
     expect(own.body.cancellationReason).toBeUndefined();
+
+    // Pins the rider shape's exact key set (god's ask on #1236): serializeBooking
+    // is a hand-written allow-list, so JSON.stringify-not-containing the staff
+    // text above catches a field re-added under its own name, but it cannot
+    // catch a field NOBODY thought to exclude — an internal note, a dispute
+    // flag, an operator id, some other staff-only field added to serializeBooking
+    // tomorrow. This assertion is the one that turns THAT case loud: adding a
+    // key to serializeBooking's return without touching serializeRiderBooking
+    // fails this exact line until somebody deliberately decides whether a rider
+    // may see it.
+    expect(Object.keys(own.body).sort()).toEqual(
+      [
+        'cancellationCategory',
+        'cancelledAt',
+        'cancelledBy',
+        'completedAt',
+        'confirmedAt',
+        'createdAt',
+        'dropoff',
+        'from',
+        'id',
+        'isTest',
+        'pickup',
+        'reference',
+        'routeName',
+        'scheduledDepartureAt',
+        'seats',
+        'status',
+        'to',
+        'tripId',
+        'tripReference',
+        'tripStatus',
+      ].sort(),
+    );
   });
 });
 
