@@ -374,6 +374,55 @@ describe('MDF-1721: the Active list must agree with the Active count, not just t
   });
 });
 
+describe('MDF-1722: the completed badge must be able to read above zero for a real completion', () => {
+  /**
+   * `makeStaleCompletedLeg` above leaves the shipment's `customerUserId`
+   * null, so `notOwnLeg()` (`{ shipment: { customerUserId: { not: userId } } }`)
+   * already excludes the row via plain SQL NULL semantics, whatever
+   * `counts()`'s own courierStatus/status guard does. A real shipment
+   * always carries a `customerUserId` (nulled only by an account deletion,
+   * via `onDelete: SetNull`), so this fixture needs one to actually reach
+   * the guard under test here.
+   */
+  async function makeCleanlyCompletedLegForRealCustomer(driverProfileId: string, customerUserId: string) {
+    const s = uniq();
+    const shipment = await ctx.prisma.shipment.create({
+      data: {
+        reference: `S1722-${s}`, service: 'DOOR_TO_DOOR', status: 'DELIVERED',
+        description: 'One box', pieces: 1, customerUserId,
+      },
+    });
+    // The shape `ShipmentService.completeLeg` always writes together for a
+    // non-LINE_HAUL leg: `status: COMPLETED` and `courierStatus: DELIVERED`
+    // land in the SAME conditional update, so a genuinely finished leg
+    // never has one without the other.
+    return ctx.prisma.shipmentLeg.create({
+      data: {
+        shipmentId: shipment.id, sequence: 1, kind: 'DIRECT', mode: 'LAND', status: 'COMPLETED',
+        assignedDriverProfileId: driverProfileId, courierStatus: 'DELIVERED', completedAt: new Date(),
+        handoffVerificationStatus: 'VERIFIED',
+      },
+    });
+  }
+
+  it('GET driver/jobs/counts reports a genuinely completed leg under completed, not silently as zero', async () => {
+    const { driverProfileId } = await makeDriver('CAYO');
+    const { userId: customerUserId } = await fundedCustomer();
+    await makeCleanlyCompletedLegForRealCustomer(driverProfileId, customerUserId);
+    const driverCookies = await cookiesForDriver(driverProfileId);
+
+    const res = await get(driverCookies, 'driver/jobs/counts');
+    expect(res.status).toBe(200);
+    // Before the fix: the single `status: notIn TERMINAL` guard sat outside
+    // the courierStatus split and excluded this row too, so `completed`
+    // read 0 for a leg that had, in fact, completed.
+    expect(res.body.completed).toBe(1);
+    // The DISPATCH-6 (3) guard must still hold: this is not a reversion of
+    // that fix, just a narrowing of which rows it actually applies to.
+    expect(res.body.active).toBe(0);
+  });
+});
+
 describe('MDF-1074 (feed classification): a flagged shipment leg must actually appear in the tab its own count badge says it is in', () => {
   it('GET driver/jobs?scope=active includes a flagged courier leg, matching driver/jobs/counts\' own active figure — legScope had drifted from deliveryScope (MDF-927), which already includes EXCEPTION', async () => {
     await setDispatch(3);
