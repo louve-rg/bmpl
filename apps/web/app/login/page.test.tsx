@@ -24,19 +24,7 @@ afterEach(() => {
   container = null;
 });
 
-describe('MDF-925/MDF-923 -- the password-changed notice', () => {
-  it('shows the confirmation when arriving with ?reason=password-changed', async () => {
-    window.history.replaceState(null, '', '/login?reason=password-changed');
-    document.body.innerHTML = '<div id="root"></div>';
-    container = document.getElementById('root') as HTMLDivElement;
-    root = createRoot(container);
-    await act(async () => {
-      root!.render(<LoginPage />);
-    });
-
-    expect(container.textContent).toContain('Your password was changed. Please sign in again.');
-  });
-
+describe('login ?reason= notices', () => {
   it('shows nothing extra for a plain visit, with no ?reason at all', async () => {
     window.history.replaceState(null, '', '/login');
     document.body.innerHTML = '<div id="root"></div>';
@@ -46,7 +34,19 @@ describe('MDF-925/MDF-923 -- the password-changed notice', () => {
       root!.render(<LoginPage />);
     });
 
-    expect(container.textContent).not.toContain('password was changed');
+    expect(container.textContent).not.toContain('anonymized');
+  });
+
+  it('no longer recognizes ?reason=password-changed (MDF-1751: changing a password keeps the person signed in)', async () => {
+    window.history.replaceState(null, '', '/login?reason=password-changed');
+    document.body.innerHTML = '<div id="root"></div>';
+    container = document.getElementById('root') as HTMLDivElement;
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(<LoginPage />);
+    });
+
+    expect(container.textContent).not.toContain('Your password was changed');
   });
 
   it('ignores an unrecognized reason rather than rendering it verbatim', async () => {
@@ -62,7 +62,7 @@ describe('MDF-925/MDF-923 -- the password-changed notice', () => {
   });
 
   it('strips ?reason= from the URL after reading it, so a reload does not re-show it', async () => {
-    window.history.replaceState(null, '', '/login?reason=password-changed');
+    window.history.replaceState(null, '', '/login?reason=account-anonymized');
     document.body.innerHTML = '<div id="root"></div>';
     container = document.getElementById('root') as HTMLDivElement;
     root = createRoot(container);
@@ -75,7 +75,7 @@ describe('MDF-925/MDF-923 -- the password-changed notice', () => {
   });
 
   it('keeps ?next= when stripping ?reason=, so a failed sign-in retry still returns to the right page', async () => {
-    window.history.replaceState(null, '', '/login?reason=password-changed&next=%2Fdashboard%2Fsettings');
+    window.history.replaceState(null, '', '/login?reason=account-anonymized&next=%2Fdashboard%2Fsettings');
     document.body.innerHTML = '<div id="root"></div>';
     container = document.getElementById('root') as HTMLDivElement;
     root = createRoot(container);
@@ -114,7 +114,6 @@ describe('MDF-PWCONFIRM -- double-invocation safety, not just "the notice shows"
   // twice in practice, and both invocations must land on the same correct
   // value for either reason this page recognizes, or the test must fail.
   it.each([
-    ['password-changed', 'Your password was changed. Please sign in again.'],
     ['account-anonymized', 'Your profile has been anonymized and your past order records are retained.'],
   ])('reason=%s survives the effect running twice under StrictMode', async (reason, message) => {
     window.history.replaceState(null, '', `/login?reason=${reason}`);

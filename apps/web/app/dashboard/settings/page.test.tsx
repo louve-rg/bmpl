@@ -103,7 +103,7 @@ describe('SettingsPage (MDF-925)', () => {
     await flush();
 
     expect(container!.textContent).toContain('Password & security');
-    expect(container!.textContent).toContain('signs you out of every device');
+    expect(container!.textContent).toContain('signs you out of your other devices');
     expect(container!.querySelector('[name="currentPassword"]')).not.toBeNull();
     expect(container!.querySelector('[name="newPassword"]')).not.toBeNull();
   });

@@ -8,11 +8,6 @@ import { AuthShell, Field, FormError, FormSuccess } from '../../components/auth/
 import { Button } from '../../components/ui';
 
 const REASON_MESSAGES: Record<string, string> = {
-  // MDF-925/MDF-923: change-password revokes every session server-side,
-  // including the one that made the call -- this is where that lands, so
-  // the confirmation shows up HERE rather than as a toast on a dashboard
-  // page whose session the server has already ended.
-  'password-changed': 'Your password was changed. Please sign in again.',
   // MDF-925/MDF-924: deleteAccount revokes every session the same way.
   // Copy rule from the controller's own doc comment -- this is NOT a full
   // erasure, so the confirmation says "anonymized," never "deleted": a
