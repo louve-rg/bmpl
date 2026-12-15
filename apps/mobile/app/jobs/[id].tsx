@@ -14,6 +14,7 @@ import {
   checkReason,
   formatFee,
   formatWindow,
+  hubHoursSummary,
   isExceptionBlocked,
   legAction,
   showsOwnHandoffCode,
@@ -34,6 +35,22 @@ const inputStyle = {
   backgroundColor: '#fff',
   marginTop: 6,
 } as const;
+
+/**
+ * MDF-1776: the mobile counterpart of apps/web ShipmentJourney.tsx's own
+ * HubHours — same discipline (display only, never a gate; renders nothing
+ * for `configured: false` rather than inventing a status).
+ */
+function HubHours({ hours }: { hours: LegPlace['hours'] }) {
+  const summary = hubHoursSummary(hours ?? null);
+  if (!summary) return null;
+  return (
+    <Text style={{ color: summary.tone === 'open' ? '#047857' : '#b45309', fontWeight: '600', marginTop: 4 }}>
+      {summary.text}
+      {summary.reason ? <Text style={{ color: colors.muted, fontWeight: '400' }}> ({summary.reason})</Text> : null}
+    </Text>
+  );
+}
 
 function PlaceCard({
   step,
@@ -59,6 +76,7 @@ function PlaceCard({
       <Text style={{ fontSize: 17, fontWeight: '700', color: colors.text }}>{place.name ?? place.area ?? '—'}</Text>
       {place.address ? <Text style={{ color: colors.muted, marginTop: 2 }}>{place.address}</Text> : null}
       {place.area && place.name ? <Text style={{ color: colors.muted, marginTop: 2 }}>{place.area}</Text> : null}
+      {place.kind === 'HUB' ? <HubHours hours={place.hours} /> : null}
       {windows.length > 0 ? (
         <Text style={{ color: colors.muted, marginTop: 4 }}>
           {windowLabel} {windows.map(formatWindow).join(', ')}

@@ -81,6 +81,34 @@ export interface NextOpenWindow {
   closeTime: string | null;
 }
 
+/**
+ * MDF-1776: the shared SHAPE of one hub's hours resolved to one instant —
+ * what `LogisticsNetworkService.hubHoursStatus`/`hubHoursStatusBatch`
+ * (apps/api) and its dispatch-side sibling (`apps/api/src/shipping/
+ * hub-hours-batch.ts`) both produce. Every consumer of either (apps/web's
+ * own `HubHoursStatus` in `lib/shipping.ts`, `DriverJobPlace.hours` below,
+ * apps/mobile's own copy) is structurally the same object — declared once
+ * here so a field cannot silently be added or renamed on one side without
+ * the others noticing. The RESOLUTION itself still lives only in this
+ * file's `resolveHoursStatus`/`nextOpenWindow`; this type describes their
+ * output after it has been serialized across the API boundary, nothing more.
+ */
+export interface HubHoursStatusView {
+  hubId: string;
+  /** The ISO instant this was resolved at. */
+  at: string;
+  /** False when the hub has no weekly pattern and no exception configured —
+   *  see `resolveHoursStatus`'s own "unconstrained" default. A caller must
+   *  never render `isOpen`/`closeTime` as a real status when this is false. */
+  configured: boolean;
+  isOpen: boolean;
+  openTime: string | null;
+  closeTime: string | null;
+  isException: boolean;
+  reason: string | null;
+  nextOpen: { date: string; openTime: string | null; closeTime: string | null } | null;
+}
+
 /** "HH:MM" -> minutes since midnight. */
 function parseMinutes(hhmm: string): number {
   const parts = hhmm.split(':');

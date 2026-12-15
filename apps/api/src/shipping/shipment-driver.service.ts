@@ -28,6 +28,7 @@ import { UploadIngestService } from '../storage/upload-ingest.service';
 import { ShipmentService } from './shipment.service';
 import { ShipmentDispatchService, legOriginCity, legOriginDistrict } from './shipment-dispatch.service';
 import { DriverService } from '../driver/driver.service';
+import { LogisticsNetworkService, type HubHoursStatusOut } from './logistics-network.service';
 
 interface Actor {
   userId: string;
@@ -119,6 +120,7 @@ export class ShipmentDriverService {
     private readonly storage: StorageService,
     private readonly ingest: UploadIngestService,
     private readonly drivers: DriverService,
+    private readonly network: LogisticsNetworkService,
   ) {}
 
   private async myProfileId(userId: string): Promise<string> {
@@ -668,6 +670,18 @@ export class ShipmentDriverService {
     const doorEnd = collectsFromDoor ? senderEnd : recipientEnd;
     const hubEnd = kind === 'DIRECT' ? null : kind === 'FIRST_MILE' ? leg.destinationHub : leg.originHub;
 
+    // MDF-1776: the customer's own view of this shipment (ShipmentService#serialize)
+    // has shown each hub's opening hours since PR #1019 — this driver-facing
+    // view never did, so a courier could see a terminal's name, address and
+    // instructions but never whether it would be open when they got there.
+    // Same batched resolution the customer side uses (HubHoursStatusOut via
+    // hubHoursStatusBatch), never a re-derivation — display/report only, same
+    // HUB-HOURS-NO-CONSUMER discipline as shipment.service.ts's own hubHours.
+    const hubIdsForHours = [
+      ...new Set(s.legs.flatMap((l) => [l.originHub?.id, l.destinationHub?.id]).filter((id): id is string => !!id)),
+    ];
+    const hubHours: Map<string, HubHoursStatusOut> = await this.network.hubHoursStatusBatch(hubIdsForHours);
+
     // SHIP-B / owner ruling (conv-7ffab9): the pre-acceptance gate used to seal
     // the WHOLE address block — location and identity together — on the
     // theory that "committed to it" was the only safe line. The owner
@@ -717,6 +731,10 @@ export class ShipmentDriverService {
       instructions: hub.instructions,
       pinnedLocation: hub.latitude != null && hub.longitude != null ? { latitude: hub.latitude, longitude: hub.longitude } : null,
       navigationUrl: navUrl(hub.latitude, hub.longitude, hub.name),
+      // MDF-1776: display/report only, resolved to the real instant this
+      // request is served at (Belize local day, per hub-hours.ts) — never a
+      // dispatch gate, same as shipment.service.ts's identical field.
+      hours: hubHours.get(hub.id) ?? null,
     });
     const doorPlace = addressPlace(doorEnd, true, committed);
     const hubEndPlace = hubEnd ? hubPlace(hubEnd) : null;

@@ -14,6 +14,7 @@ import {
 import { api, type ApiError } from '../../../../lib/api';
 import { driverFee } from '../../../../lib/driver-fee';
 import { formatWindow } from '../../../../lib/availability-window';
+import { hubHoursSummary, type HubHoursStatus } from '../../../../lib/shipping';
 import { Alert, Button, Card, EmptyState, PageHeader, Spinner, StatusBadge } from '../../../../components/ui';
 import { DeliveryQueue } from '../../../../components/driver/DeliveryQueue';
 import { DriverBreadcrumb } from '../../../../components/driver/DriverBreadcrumb';
@@ -27,6 +28,24 @@ function errMessage(e: unknown): string {
 function errStatus(e: unknown): number | undefined {
   return (e as ApiError)?.status;
 }
+function money(minor: number): string {
+  return `$${(minor / 100).toFixed(2)}`;
+}
+/**
+ * MDF-1776: a compact hours caption for a HUB end in the list, same
+ * HUB-HOURS-NO-CONSUMER discipline as the detail page's own HubHours —
+ * display only, renders nothing for `configured: false`.
+ */
+function HoursCaption({ hours }: { hours: HubHoursStatus | null | undefined }) {
+  const summary = hubHoursSummary(hours ?? null);
+  if (!summary) return null;
+  return (
+    <p className={`break-words text-xs font-medium ${summary.tone === 'open' ? 'text-emerald-700' : 'text-amber-700'}`}>
+      {summary.text}
+    </p>
+  );
+}
+
 function formatDate(iso?: string | null): string {
   if (!iso) return '';
   const d = new Date(iso);
@@ -65,12 +84,15 @@ interface JobSummary {
     area: string | null;
     kind?: 'ADDRESS' | 'HUB';
     address?: string | null;
+    /** MDF-1776: additive, same reasoning as `kind` above. */
+    hours?: HubHoursStatus | null;
   };
   dropoff: {
     name: string | null;
     area: string | null;
     kind?: 'ADDRESS' | 'HUB';
     address?: string | null;
+    hours?: HubHoursStatus | null;
   };
   availabilityWindows?: Array<{ role: 'SENDER' | 'RECIPIENT'; startTime: string; endTime: string }>;
   load: string;
@@ -470,6 +492,7 @@ function JobCardBody({ job, view }: { job: JobSummary; view: DriverDeliveryView 
             {job.pickup.area && job.pickup.name && (
               <p className="break-words text-xs text-[color:var(--bmpl-text-faint)]">{job.pickup.area}</p>
             )}
+            {job.pickup.kind === 'HUB' && <HoursCaption hours={job.pickup.hours} />}
             {pickupWindows.length > 0 && (
               <p className="break-words text-xs text-[color:var(--bmpl-text-faint)]">
                 Pickup Window: {pickupWindows.map(formatWindow).join(', ')}
@@ -483,6 +506,7 @@ function JobCardBody({ job, view }: { job: JobSummary; view: DriverDeliveryView 
             {job.dropoff.area && job.dropoff.name && (
               <p className="break-words text-xs text-[color:var(--bmpl-text-faint)]">{job.dropoff.area}</p>
             )}
+            {job.dropoff.kind === 'HUB' && <HoursCaption hours={job.dropoff.hours} />}
             {dropoffWindows.length > 0 && (
               <p className="break-words text-xs text-[color:var(--bmpl-text-faint)]">
                 Delivery Window: {dropoffWindows.map(formatWindow).join(', ')}

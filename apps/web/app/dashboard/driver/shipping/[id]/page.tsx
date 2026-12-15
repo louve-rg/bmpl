@@ -9,6 +9,7 @@ import { formatWindow } from '../../../../../lib/availability-window';
 import { uploadFile } from '../../../../../lib/uploads';
 import { driverLegAction, isExceptionBlocked, showsOwnHandoffCode } from '@bmpl/shared';
 import { pickupPhotoSection, reportIssueState } from '../../../../../lib/driver-shipping-job';
+import { hubHoursSummary, type HubHoursStatus } from '../../../../../lib/shipping';
 import {
   Alert,
   Button,
@@ -86,6 +87,13 @@ interface Place {
    * area-only (null) regardless of this driver's own acceptance state.
    */
   pinnedLocation?: { latitude: number; longitude: number } | null;
+  /**
+   * MDF-1776: a terminal's opening hours, resolved the same way the
+   * customer's own shipment-tracking view already shows them
+   * (ShipmentJourney.tsx's HubHours). Always null for an ADDRESS end.
+   * Optional so a frontend deployed ahead of the API still renders.
+   */
+  hours?: HubHoursStatus | null;
 }
 
 interface ShippingJob {
@@ -171,6 +179,22 @@ interface ShippingJob {
 const money = (minor: number) => `$${(minor / 100).toFixed(2)}`;
 const errMessage = (e: unknown) => (e as ApiError)?.message ?? 'Something went wrong.';
 
+/**
+ * MDF-1776: the courier counterpart of ShipmentJourney.tsx's own `HubHours`
+ * — same discipline (HUB-HOURS-NO-CONSUMER: display only, never a gate;
+ * renders nothing for `configured: false` rather than inventing a status).
+ */
+function HubHours({ hours }: { hours: HubHoursStatus | null | undefined }) {
+  const summary = hubHoursSummary(hours ?? null);
+  if (!summary) return null;
+  return (
+    <p className={`mt-2 text-sm font-medium ${summary.tone === 'open' ? 'text-emerald-700' : 'text-amber-700'}`}>
+      {summary.text}
+      {summary.reason && <span className="ml-1 font-normal text-[color:var(--bmpl-text-muted)]">({summary.reason})</span>}
+    </p>
+  );
+}
+
 function PlaceBlock({
   step,
   label,
@@ -217,6 +241,8 @@ function PlaceBlock({
           {windowLabel} {windows.map(formatWindow).join(', ')}
         </p>
       )}
+
+      {place.kind === 'HUB' && <HubHours hours={place.hours} />}
 
       {place.instructions && (
         <p className="mt-2 rounded-bmpl-md bg-amber-50 px-3 py-2 text-sm text-amber-900">

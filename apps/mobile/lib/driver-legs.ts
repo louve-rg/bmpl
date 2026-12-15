@@ -17,8 +17,13 @@ import {
   showsOwnHandoffCode,
   type DriverLegAction,
   type DriverLegActionPath,
+  type HubHoursStatusView,
 } from '@bmpl/shared';
 import { formatPrice } from './marketplace';
+
+/** MDF-1776: the shared shape (apps/api/apps/web's own HubHoursStatus mirror
+ *  it exactly) — never redeclared field-by-field here. */
+export type HubHoursStatus = HubHoursStatusView;
 
 export type LegKind = 'FIRST_MILE' | 'LAST_MILE';
 export type JobKind = 'MARKETPLACE' | 'DIRECT' | LegKind;
@@ -36,6 +41,8 @@ export interface ListPlace {
   area: string | null;
   kind?: 'ADDRESS' | 'HUB';
   address?: string | null;
+  /** MDF-1776: additive, same cross-deploy reasoning as `kind` above. */
+  hours?: HubHoursStatus | null;
 }
 
 /** One row of GET /driver/jobs (both kinds of work arrive in one list). */
@@ -67,6 +74,8 @@ export interface LegPlace {
   area: string | null;
   instructions: string | null;
   navigationUrl: string | null;
+  /** MDF-1776: a terminal's opening hours. Always null for an ADDRESS end. */
+  hours?: HubHoursStatus | null;
 }
 
 /** GET /driver/shipping-jobs/:id */
@@ -158,4 +167,47 @@ export function formatClock(hhmm: string): string {
 export function formatWindow(w: { startTime: string; endTime: string }): string {
   const overnight = w.endTime < w.startTime;
   return `${formatClock(w.startTime)}–${formatClock(w.endTime)}${overnight ? ' (overnight)' : ''}`;
+}
+
+const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** "YYYY-MM-DD" -> "Mon D". Hand-rolled, never through Date (same reason formatClock is above) — Hermes/RN Intl/locale support is unreliable. */
+function formatHubNextOpenDate(dateKey: string): string {
+  const parts = dateKey.split('-');
+  const mo = Number(parts[1] ?? 1);
+  const da = Number(parts[2] ?? 1);
+  return `${MONTH_ABBR[(mo - 1 + 12) % 12]} ${da}`;
+}
+
+export interface HubHoursSummary {
+  tone: 'open' | 'closed';
+  text: string;
+  /** Only ever set from an exception row — never invented here. */
+  reason: string | null;
+}
+
+/**
+ * MDF-1776: mobile's own copy of apps/web lib/shipping.ts's `hubHoursSummary`
+ * — the same decision (HUB-HOURS-NO-CONSUMER), Hermes-safe formatting only
+ * (hand-rolled clock/date, never Date-locale, same reason `formatClock`
+ * above is hand-rolled). Never a second RESOLUTION: open/closed itself still
+ * comes from the API's own `HubHoursStatus`, never re-derived here.
+ *
+ * Returns null for `configured: false` or a missing `hours` — an
+ * unconstrained hub has no schedule entered, and reporting a status for one
+ * would invent it (root CLAUDE.md sec 5).
+ */
+export function hubHoursSummary(hours: HubHoursStatus | null | undefined): HubHoursSummary | null {
+  if (!hours || !hours.configured) return null;
+  const reason = hours.isException ? hours.reason : null;
+  if (hours.isOpen) {
+    return { tone: 'open', text: hours.closeTime ? `Open now · closes ${formatClock(hours.closeTime)}` : 'Open now', reason };
+  }
+  if (hours.nextOpen) {
+    const when = hours.nextOpen.openTime
+      ? `${formatHubNextOpenDate(hours.nextOpen.date)} at ${formatClock(hours.nextOpen.openTime)}`
+      : formatHubNextOpenDate(hours.nextOpen.date);
+    return { tone: 'closed', text: `Closed · next open ${when}`, reason };
+  }
+  return { tone: 'closed', text: 'Closed', reason };
 }
