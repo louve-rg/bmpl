@@ -3431,7 +3431,14 @@ model JobSeekerProfile {
   salaryCurrency     Currency               @default(BZD)
   salaryPeriod       SalaryPeriod?
   salaryExpectPublic Boolean                @default(false)
-  visibility         JobSeekerVisibility    @default(PRIVATE)
+  // MDF-1621: default changed from PRIVATE to EMPLOYERS_ONLY. This is a
+  // column DEFAULT, applied only to a row with no explicit value at INSERT
+  // time -- every already-stored profile keeps whatever it was saved with,
+  // untouched, including one saved back when PRIVATE was the only thing a
+  // control that did nothing would have written. EMPLOYERS_ONLY is scoped by
+  // ApplicationsService.applicantProfileFor to an employer holding THIS
+  // seeker's OWN application -- never a general employer read.
+  visibility         JobSeekerVisibility    @default(EMPLOYERS_ONLY)
   photoKey           String? // private storage key; signed URL only
   createdAt          DateTime               @default(now())
   updatedAt          DateTime               @updatedAt

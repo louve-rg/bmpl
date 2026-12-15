@@ -1,0 +1,20 @@
+-- MDF-1621: a new job-seeker profile defaulted to PRIVATE, so an employer
+-- could never read a brand-new applicant's structured profile unless that
+-- seeker found and changed a setting that nothing ever explained to them --
+-- a control that did nothing for most seekers in practice.
+--
+-- Decided: new profiles default to EMPLOYERS_ONLY instead. EMPLOYERS_ONLY is
+-- already scoped (ApplicationsService.applicantProfileFor,
+-- JobSeekerService.getForEmployer) to an employer holding this seeker's OWN
+-- application -- never a general employer read -- so widening the default
+-- does not widen who can ever see the profile, only who sees it without an
+-- extra step.
+--
+-- This changes ONLY the column DEFAULT, which Postgres applies exclusively
+-- to a row that supplies no value at INSERT time. It is a pure ADDITIVE/
+-- loosening change (packages/database/CLAUDE.md sec 1): no UPDATE statement
+-- touches a single existing row, and no existing seeker's saved visibility
+-- setting is altered by this migration -- including one saved back when
+-- PRIVATE was the only value a seeker who never touched the setting could
+-- have ended up with.
+ALTER TABLE "job_seeker_profiles" ALTER COLUMN "visibility" SET DEFAULT 'EMPLOYERS_ONLY';
