@@ -604,9 +604,11 @@ describe('conversation membership — authorization model (M17 §4)', () => {
     await request(ctx.server).get(`/api/conversations/${conv.id}`).set('Cookie', taker.cookies).expect(200);
   });
 
-  it('KEEPS M17 retention: a driver who accepted keeps read but loses send after reassignment', async () => {
-    // This is the retention the spec DOES intend, and the fix must not remove it —
-    // a driver who genuinely worked the delivery keeps their history.
+  it('MDF-1328 (supersedes M17 retention): a driver who accepted loses BOTH read and send after reassignment', async () => {
+    // M17 §4 originally kept a reassigned driver's read access on purpose — this
+    // test used to pin exactly that. MDF-1328 superseded it: a driver off the
+    // job has no business need to keep reading the customer's thread, so this
+    // now asserts the opposite of what its old name said.
     const vendor = await makeVendor();
     const { deliveryId } = await readyDelivery(vendor);
     const first = await makeDriver();
@@ -624,10 +626,11 @@ describe('conversation membership — authorization model (M17 §4)', () => {
     }).expect(201);
     await post(second.cookies, `driver/jobs/${deliveryId}/accept`).expect(201);
 
-    // Previous driver: history preserved, sending refused.
-    await request(ctx.server).get(`/api/conversations/${conv.id}`).set('Cookie', first.cookies).expect(200);
+    // Previous driver: no read, no send.
+    await request(ctx.server).get(`/api/conversations/${conv.id}`).set('Cookie', first.cookies).expect(404);
     await post(first.cookies, `conversations/${conv.id}/messages`, { body: 'still here?' }).expect(403);
-    // Current driver can send.
+    // Current driver can read and send.
+    await request(ctx.server).get(`/api/conversations/${conv.id}`).set('Cookie', second.cookies).expect(200);
     await post(second.cookies, `conversations/${conv.id}/messages`, { body: 'took over' }).expect(201);
   });
 });

@@ -89,9 +89,14 @@ function decodeMessageCursor(cursor: string): { createdAt: Date; id: string } {
 /**
  * Scoped, context-bound conversations (M17). No arbitrary user-to-user chat: every
  * conversation is tied to a vendor-order, a delivery, or a support case, and access
- * is authorized against the caller's live relationship to that context. Driver SEND
- * access is checked dynamically against the delivery's CURRENT assigned driver, so a
- * reassigned driver keeps read/history but loses send access automatically.
+ * is authorized against the caller's live relationship to that context. Driver READ
+ * and SEND access are both checked dynamically against the delivery/leg's CURRENT
+ * assigned driver (MDF-1328) — a reassigned driver loses both the moment a new
+ * driver is current, the same way they already lost send. This is the customer's
+ * personal conversation; a driver off the job has no business need to keep reading
+ * it, and dispute history remains fully available to staff/admin (`support.read`)
+ * regardless. Reverses the "keeps read/history" behaviour this comment used to
+ * describe, recorded as an open owner question at MDF-111 and now settled.
  */
 @Injectable()
 export class MessagingService {
@@ -490,6 +495,33 @@ export class MessagingService {
     return { conv, role, isSupport, parties };
   }
 
+  // A delivery and a shipment courier leg both HAVE a current driver; nothing
+  // else does. Keying on the resolved party rather than on the context name is
+  // what stops the next new context inheriting a hole this one check closes.
+  private isDriverScoped(contextType: ConversationRow['contextType']): boolean {
+    return contextType === 'DELIVERY' || contextType === 'SHIPMENT_LEG';
+  }
+
+  /**
+   * Throw unless the actor may READ this conversation right now.
+   *
+   * MDF-1328: a driver's own participant row never stops saying DRIVER once
+   * they are reassigned off — `authorize()` above still resolves it that way
+   * deliberately, because `close`/`reopen`/`assertCanSend` all need `role`
+   * resolved in order to apply their OWN, already-correct 403 logic for an
+   * ex-driver. This is the one additional gate the plain read needs: for a
+   * driver-scoped conversation, a driver who is not the CURRENT driver gets
+   * the same "not found" a stranger would, same as a reassigned driver
+   * already gets for SEND. Everyone else (customer, vendor, recipient,
+   * support, the current driver) is untouched.
+   */
+  private assertCanRead(actor: Actor, ctx: { conv: ConversationRow; role: ConversationParticipantRole | 'SUPPORT' | null; parties: ContextParties }) {
+    if (ctx.role !== 'DRIVER') return;
+    if (this.isDriverScoped(ctx.conv.contextType) && actor.userId !== ctx.parties.currentDriverUserId) {
+      throw new NotFoundException('Conversation not found.');
+    }
+  }
+
   /** Throw unless the actor may SEND right now (open + active relationship + not suspended). */
   private assertCanSend(actor: Actor, ctx: { conv: ConversationRow; role: ConversationParticipantRole | 'SUPPORT' | null; parties: ContextParties }) {
     if (ctx.conv.status === 'CLOSED') throw new ForbiddenException('This conversation is closed.');
@@ -499,15 +531,8 @@ export class MessagingService {
       if (!this.canRespondSupport(actor)) throw new ForbiddenException('You cannot reply here.');
       return;
     }
-    // Only the CURRENT driver may send. This applies to every context that HAS a
-    // current driver — a delivery and a shipment courier leg both do. It was
-    // originally written as `contextType === 'DELIVERY'`, which silently stopped
-    // applying the moment shipment legs arrived: a driver who had handed the
-    // parcel on could keep messaging the customer indefinitely. Keying on the
-    // resolved party rather than on the context name is what stops the next new
-    // context inheriting the same hole.
-    const driverScoped = ctx.conv.contextType === 'DELIVERY' || ctx.conv.contextType === 'SHIPMENT_LEG';
-    if (role === 'DRIVER' && driverScoped && actor.userId !== parties.currentDriverUserId) {
+    // Only the CURRENT driver may send.
+    if (role === 'DRIVER' && this.isDriverScoped(ctx.conv.contextType) && actor.userId !== parties.currentDriverUserId) {
       throw new ForbiddenException(
         ctx.conv.contextType === 'SHIPMENT_LEG'
           ? 'You are no longer carrying this shipment.'
@@ -653,7 +678,7 @@ export class MessagingService {
       take: 100,
     });
     const isSupport = this.isSupport(actor);
-    return Promise.all(
+    const rows = await Promise.all(
       parts.map(async (p) => {
         const conv = p.conversation;
         // REQ7: one conversation whose context row no longer resolves (e.g. an
@@ -683,6 +708,12 @@ export class MessagingService {
             degraded: true,
           };
         }
+        // MDF-1328: same rule as getConversation/assertCanRead — a driver who
+        // is no longer the current one on a driver-scoped conversation has no
+        // business need to see it in their list either, preview included.
+        if (p.role === 'DRIVER' && this.isDriverScoped(conv.contextType) && actor.userId !== parties.currentDriverUserId) {
+          return null;
+        }
         const last = await this.prisma.message.findFirst({ where: { conversationId: conv.id, deletedAt: null, ...(isSupport ? {} : { type: { not: 'INTERNAL_NOTE' } }) }, orderBy: { createdAt: 'desc' }, select: { body: true, type: true, createdAt: true } });
         return {
           id: conv.id,
@@ -698,6 +729,7 @@ export class MessagingService {
         };
       }),
     );
+    return rows.filter((r): r is NonNullable<typeof r> => r !== null);
   }
 
   /**
@@ -712,6 +744,7 @@ export class MessagingService {
    */
   async getConversation(actor: Actor, conversationId: string, opts: { cursor?: string; limit?: number } = {}) {
     const ctx = await this.authorize(actor, conversationId);
+    this.assertCanRead(actor, ctx);
     const showInternal = ctx.isSupport;
     const limit = Math.min(Math.max(opts.limit ?? MESSAGE_PAGE_SIZE, 1), MESSAGE_PAGE_SIZE);
     const cursor = opts.cursor ? decodeMessageCursor(opts.cursor) : null;

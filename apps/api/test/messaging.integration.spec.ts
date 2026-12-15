@@ -1,10 +1,10 @@
 /**
  * Messaging & Order Communication (Phase 4 · M17) — integration vs real Postgres +
  * MinIO. Context-scoped conversation creation + dedup, customer/vendor/driver/support
- * threads, participant isolation, reassignment (old driver loses send), closed-thread
- * policy, read/unread, notifications, private attachments + namespace authorization,
- * internal-note privacy, admin/support permissions, suspended-user denial, XSS-safe
- * text, and the no-side-effects invariant.
+ * threads, participant isolation, reassignment (old driver loses read AND send,
+ * MDF-1328), closed-thread policy, read/unread, notifications, private attachments +
+ * namespace authorization, internal-note privacy, admin/support permissions,
+ * suspended-user denial, XSS-safe text, and the no-side-effects invariant.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
@@ -274,7 +274,7 @@ describe('MDF-1653: cursor paging past the 500 cap', () => {
 });
 
 describe('delivery conversations + reassignment', () => {
-  it('customer↔driver works; reassigned driver loses send but keeps read; new driver sends', async () => {
+  it('customer↔driver works; reassigned driver loses BOTH read and send (MDF-1328); new driver reads and sends', async () => {
     const vendor = await makeVendor();
     const order = await makeDeliveryOrder(vendor);
     const driver1 = await makeDriver();
@@ -286,10 +286,12 @@ describe('delivery conversations + reassignment', () => {
     // reassign to driver2
     const driver2 = await makeDriver();
     expect((await post(adminCookies, `admin/deliveries/${order.deliveryId}/reassign`, { driverProfileId: driver2.driverProfileId, vehicleId: driver2.vehicleId, reason: 'swap' })).status).toBe(201);
-    // driver1 can still READ history but CANNOT send
-    expect((await get(driver1.cookies, `conversations/${conv.id}`)).status).toBe(200);
+    // MDF-1328: driver1 is off the job — no READ, no SEND. Not the customer's
+    // personal conversation to keep watching once reassigned off the delivery.
+    expect((await get(driver1.cookies, `conversations/${conv.id}`)).status).toBe(404);
     expect((await post(driver1.cookies, `conversations/${conv.id}/messages`, { body: 'still here?' })).status).toBe(403);
-    // driver2 (current) can send
+    // driver2 (current) can read and send
+    expect((await get(driver2.cookies, `conversations/${conv.id}`)).status).toBe(200);
     expect((await post(driver2.cookies, `conversations/${conv.id}/messages`, { body: 'I took over' })).status).toBe(201);
   });
 

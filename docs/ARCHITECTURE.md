@@ -122,9 +122,12 @@ the same DB transaction, and notifies the applicant.
   support case. Access is authorized against the caller's *live* relationship AND the
   conversation's pairing (a customer related to a delivery still can't read the
   vendor↔driver pickup thread); non-participants get `404`.
-- **Dynamic driver send.** A DELIVERY driver may send only if they are the delivery's
-  *current* `assignedDriverProfileId` — a reassigned driver keeps read/history but loses
-  send automatically, with no dispatch coupling required for correctness.
+- **Dynamic driver read and send.** A DELIVERY/SHIPMENT_LEG driver may read or send only
+  if they are the context's *current* driver (MDF-1328) — a reassigned driver loses both
+  the moment a new driver is current, with no dispatch coupling required for
+  correctness. (Earlier versions of this section described read as retained after
+  reassignment; that was the deliberate design until MDF-1328 superseded it — see
+  `docs/ROLE-AUTHZ-VERDICT.md` row 5.)
 - Fully **normalized** rows (`Message`, `ConversationParticipant`, `MessageAttachment`,
   `MessageReadReceipt`) — no JSON histories. SYSTEM messages mark events without
   duplicating business-state transitions; INTERNAL_NOTE messages are support-only and

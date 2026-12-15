@@ -45,11 +45,15 @@ Non-participants get `404` (existence not leaked). Admin/support access is
 permission-gated (`support.read`).
 
 ## 4. Reassignment behavior
-Driver **send** access is evaluated **dynamically** against the delivery's *current*
-`assignedDriverProfileId`. On reassignment the previous driver keeps read access to the
-historical conversation but **cannot send** (403); the new assigned driver participates
+Driver **read and send** access are both evaluated **dynamically** against the
+delivery/leg's *current* driver (MDF-1328, superseding this section's original
+read-retention design). On reassignment the previous driver loses read (`404` on direct
+access, no longer listed) **and** send (`403`); the new assigned driver participates
 (added on access, and a best-effort dispatch hook swaps the active driver participant +
-posts a "Delivery reassigned" SYSTEM message). All history and audit are preserved.
+posts a "Delivery reassigned" SYSTEM message). Message rows, audit records and
+support/admin (`support.read`) access are all unaffected — nothing is deleted, only the
+reassigned driver's own read/send is withdrawn. See `docs/ROLE-AUTHZ-VERDICT.md` row 5
+for the "tried, reverted, then decided" history of this reversal.
 
 ## 5. Message model
 Plain-text `Message` rows: sender (null for SYSTEM), `type` (USER / SYSTEM /
