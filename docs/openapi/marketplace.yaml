@@ -571,6 +571,99 @@ components:
         status: { type: string, enum: [CLOSED, MODIFIED] }
         openTime: { type: [string, "null"], description: "HH:MM, Belize local; set only when status is MODIFIED" }
         closeTime: { type: [string, "null"], description: "HH:MM, Belize local; set only when status is MODIFIED" }
+    VendorOwnSettings:
+      type: [object, "null"]
+      description: VendorService.settingsShape() — null only if the profile's one-to-one VendorSettings row is somehow missing (create() always creates one).
+      properties:
+        pickupEnabled: { type: boolean }
+        deliveryEnabled: { type: boolean }
+        vacationMode: { type: boolean }
+        minimumOrderMinor: { type: [integer, "null"] }
+        deliveryRadiusKm: { type: [integer, "null"] }
+        taxesEnabled: { type: boolean }
+        autoAcceptOrders: { type: boolean }
+        hideOutOfStock: { type: boolean }
+    VendorOwnLocation:
+      type: object
+      description: "The full VendorLocation row, unmapped (serializeOwn returns `p.locations` directly) — wider than the customer-facing location shape embedded in DeliveryQuoteVendor, which trims this to label/addressLine1/addressLine2/city/district/isPrimary only."
+      properties:
+        id: { type: string }
+        vendorProfileId: { type: string }
+        label: { type: string }
+        addressLine1: { type: string }
+        addressLine2: { type: [string, "null"] }
+        city: { type: string }
+        district: { type: string, enum: [BELIZE, CAYO, COROZAL, ORANGE_WALK, STANN_CREEK, TOLEDO] }
+        country: { type: string, description: "Always BZ today (model default)." }
+        latitude: { type: [number, "null"] }
+        longitude: { type: [number, "null"] }
+        pickupInstructions: { type: [string, "null"] }
+        isPrimary: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    VendorOwnOpeningHoursRow:
+      type: object
+      description: "The full VendorOpeningHours row, unmapped (serializeOwn returns `p.openingHours` directly) — wider than VendorOpeningHour above (the customer-facing 4-field shape), which this row also backs via a separate, trimmed mapping in buildStorefront()."
+      properties:
+        id: { type: string }
+        vendorProfileId: { type: string }
+        dayOfWeek: { type: integer, minimum: 0, maximum: 6, description: 0=Sunday .. 6=Saturday }
+        openTime: { type: [string, "null"] }
+        closeTime: { type: [string, "null"] }
+        isClosed: { type: boolean }
+    VendorOwnHoursExceptionRow:
+      type: object
+      description: >-
+        The full VendorHoursException row, unmapped (serializeOwn returns
+        `p.hoursExceptions` directly) — wider than VendorHoursException
+        above, which is a deliberately trimmed customer-facing projection of
+        this same table (its own description explains the omission of
+        reason/createdByUserId). The owner sees both, since it's the
+        owner's own reason and own account doing the writing.
+      properties:
+        id: { type: string }
+        vendorProfileId: { type: string }
+        date: { type: string, format: date }
+        status: { type: string, enum: [CLOSED, MODIFIED] }
+        openTime: { type: [string, "null"] }
+        closeTime: { type: [string, "null"] }
+        reason: { type: [string, "null"] }
+        createdByUserId: { type: [string, "null"] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    VendorOwnProfileFields:
+      type: object
+      description: VendorService.publicShape(p) plus the owner-only fields serializeOwn() adds on top (rejectionReason, logo/bannerKey, logo/bannerUrl) — never the admin-only isTest, which adminGet() adds separately and serializeOwn never does.
+      properties:
+        id: { type: string }
+        businessName: { type: string }
+        slug: { type: string }
+        description: { type: [string, "null"] }
+        contactEmail: { type: string }
+        contactPhone: { type: [string, "null"] }
+        website: { type: [string, "null"] }
+        socialLinks: { type: [object, "null"] }
+        approvalStatus: { type: string, enum: [DRAFT, PENDING, APPROVED, REJECTED, SUSPENDED] }
+        storeStatus: { type: string, enum: [OPEN, CLOSED] }
+        ratingAverage: { type: number }
+        ratingCount: { type: integer }
+        submittedAt: { type: [string, "null"], format: date-time }
+        approvedAt: { type: [string, "null"], format: date-time }
+        rejectionReason: { type: [string, "null"] }
+        logoKey: { type: [string, "null"] }
+        bannerKey: { type: [string, "null"] }
+        logoUrl: { type: [string, "null"], description: "Signed from logoKey; null if logoKey is null or signing fails (storage disabled)." }
+        bannerUrl: { type: [string, "null"], description: "Signed from bannerKey; null if bannerKey is null or signing fails (storage disabled)." }
+    VendorOwnProfile:
+      type: object
+      description: "VendorService.serializeOwn() — the real shape of a started (non-null) vendor profile, as its owner sees it. See GET /vendor/profile for the `{ profile: null }` shape returned instead when the caller has not started one."
+      required: [profile, settings, locations, openingHours, hoursExceptions]
+      properties:
+        profile: { $ref: "#/components/schemas/VendorOwnProfileFields" }
+        settings: { $ref: "#/components/schemas/VendorOwnSettings" }
+        locations: { type: array, items: { $ref: "#/components/schemas/VendorOwnLocation" } }
+        openingHours: { type: array, items: { $ref: "#/components/schemas/VendorOwnOpeningHoursRow" } }
+        hoursExceptions: { type: array, items: { $ref: "#/components/schemas/VendorOwnHoursExceptionRow" } }
     DeliveryQuoteVendor:
       type: object
       description: One cart vendor's delivery quote, or its PICKUP placeholder when the customer chose pickup for that storefront.
@@ -785,38 +878,227 @@ paths:
       parameters: [ { name: slug, in: path, required: true, schema: { type: string } } ]
       responses: { "200": { description: OK }, "404": { $ref: "#/components/responses/NotFound" } }
   /vendor/profile:
-    get: { tags: [Vendor], summary: Own storefront, security: [{ cookieAuth: [] }], responses: { "200": { description: OK }, "401": { $ref: "#/components/responses/Unauthorized" }, "403": { $ref: "#/components/responses/Forbidden" } } }
-    post: { tags: [Vendor], summary: Create profile, security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: Created }, "409": { $ref: "#/components/responses/Conflict" } } }
-    patch: { tags: [Vendor], summary: Update profile, security: [{ cookieAuth: [], csrfToken: [] }], responses: { "200": { description: OK } } }
+    get:
+      tags: [Vendor]
+      summary: Own storefront
+      description: "VendorService.getOwn(). `{ profile: null }` alone (no settings/locations/openingHours/hoursExceptions keys at all) if the caller has never started one; otherwise the full VendorOwnProfile shape."
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required: [profile]
+                    properties: { profile: { type: "null" } }
+                  - $ref: "#/components/schemas/VendorOwnProfile"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [Vendor]
+      summary: Create profile
+      description: "VendorService.create() — ends `return this.serializeOwn(profile);`, same shape as GET's non-null branch."
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VendorOwnProfile" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    patch:
+      tags: [Vendor]
+      summary: Update profile
+      description: "VendorService.update() — ends `return this.getOwn(userId);`, same shape as GET /vendor/profile (always the non-null branch, since a profile must already exist to reach this route)."
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VendorOwnProfile" }
   /vendor/profile/preview:
-    get: { tags: [Vendor], summary: Owner preview of own storefront (any approval status), security: [{ cookieAuth: [] }], responses: { "200": { description: OK } } }
+    get:
+      tags: [Vendor]
+      summary: Owner preview of own storefront (any approval status)
+      description: "VendorService.previewOwn() — the same public storefront shape PublicStorefront routes return (buildStorefront()), plus `preview: true` and the real `approvalStatus`, via a top-level spread (`{ ...(await this.buildStorefront(p)), preview, approvalStatus }`)."
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200": { description: OK }
   /vendor/profile/submit:
-    post: { tags: [Vendor], summary: Submit for review, security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: PENDING }, "409": { $ref: "#/components/responses/Conflict" } } }
+    post:
+      tags: [Vendor]
+      summary: Submit for review
+      description: "VendorService.submit() — DRAFT/REJECTED to PENDING. Ends `return this.getOwn(actor.userId);`, same shape as GET /vendor/profile."
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        "201":
+          description: PENDING
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VendorOwnProfile" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /vendor/settings:
     patch: { tags: [Vendor], summary: Update operational settings, security: [{ cookieAuth: [], csrfToken: [] }], responses: { "200": { description: OK } } }
   /vendor/profile/locations:
-    post: { tags: [Vendor], summary: Add location, security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: Created } } }
+    post:
+      tags: [Vendor]
+      summary: Add location
+      description: "VendorService.addLocation() — ends `return this.getOwn(userId);`, same shape as GET /vendor/profile."
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VendorOwnProfile" }
   /vendor/profile/locations/{id}:
-    patch: { tags: [Vendor], summary: Update location, parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "200": { description: OK }, "404": { $ref: "#/components/responses/NotFound" } } }
-    delete: { tags: [Vendor], summary: Delete location, parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "200": { description: OK } } }
+    patch:
+      tags: [Vendor]
+      summary: Update location
+      description: "VendorService.updateLocation() — ends `return this.getOwn(userId);`, same shape as GET /vendor/profile."
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VendorOwnProfile" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [Vendor]
+      summary: Delete location
+      description: "VendorService.deleteLocation() — 409 if the location still has reserved stock (BMPL-175). Ends `return this.getOwn(userId);`, same shape as GET /vendor/profile."
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VendorOwnProfile" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /vendor/profile/hours:
-    put: { tags: [Vendor], summary: Replace opening hours, security: [{ cookieAuth: [], csrfToken: [] }], responses: { "200": { description: OK }, "400": { $ref: "#/components/responses/ValidationError" } } }
+    put:
+      tags: [Vendor]
+      summary: Replace opening hours
+      description: "VendorService.setHours() — replace-all; a day left out is deleted, not left stale. Ends `return this.getOwn(userId);`, same shape as GET /vendor/profile."
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VendorOwnProfile" }
+        "400": { $ref: "#/components/responses/ValidationError" }
   /vendor/profile/hours/exceptions:
-    post: { tags: [Vendor], summary: "Add or replace a date-specific hours exception (BMPL-334)", security: [{ cookieAuth: [], csrfToken: [] }], requestBody: { required: true, content: { application/json: { schema: { type: object, required: [date, status], properties: { date: { type: string, format: date }, status: { type: string, enum: [CLOSED, MODIFIED] }, openTime: { type: string, description: "required, and before closeTime, when status is MODIFIED; omit for CLOSED" }, closeTime: { type: string, description: "required, and after openTime, when status is MODIFIED; omit for CLOSED" }, reason: { type: string, maxLength: 300 } } } } } }, responses: { "201": { description: "The caller's own vendor profile (same shape as GET /vendor/profile), now reflecting the exception" }, "400": { $ref: "#/components/responses/ValidationError" } }, description: "Upserts on (vendorProfileId, date) — posting the same date again replaces that exception. Resolved ahead of the weekly default for that date by the same shared open/closed logic terminal hubs use." }
+    post:
+      tags: [Vendor]
+      summary: "Add or replace a date-specific hours exception (BMPL-334)"
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [date, status], properties: { date: { type: string, format: date }, status: { type: string, enum: [CLOSED, MODIFIED] }, openTime: { type: string, description: "required, and before closeTime, when status is MODIFIED; omit for CLOSED" }, closeTime: { type: string, description: "required, and after openTime, when status is MODIFIED; omit for CLOSED" }, reason: { type: string, maxLength: 300 } } } } } }
+      responses:
+        "201":
+          description: "The caller's own vendor profile (same shape as GET /vendor/profile), now reflecting the exception"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VendorOwnProfile" }
+        "400": { $ref: "#/components/responses/ValidationError" }
+      description: "Upserts on (vendorProfileId, date) — posting the same date again replaces that exception. Resolved ahead of the weekly default for that date by the same shared open/closed logic terminal hubs use. VendorService.addHoursException() ends `return this.getOwn(userId);`."
   /vendor/profile/hours/exceptions/{id}:
-    delete: { tags: [Vendor], summary: "Remove a date-specific hours exception", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "200": { description: "The caller's own vendor profile, now without the exception" }, "404": { $ref: "#/components/responses/NotFound" } }, description: "Removing an exception falls back to the weekly default for that date, not to unconstrained. 404 if the id does not exist or belongs to another vendor." }
+    delete:
+      tags: [Vendor]
+      summary: "Remove a date-specific hours exception"
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        "200":
+          description: "The caller's own vendor profile, now without the exception"
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VendorOwnProfile" }
+        "404": { $ref: "#/components/responses/NotFound" }
+      description: "Removing an exception falls back to the weekly default for that date, not to unconstrained. 404 if the id does not exist or belongs to another vendor. VendorService.removeHoursException() ends `return this.getOwn(userId);`."
   /vendor/profile/logo/upload:
-    post: { tags: [Vendor], summary: Server-side logo upload (rate-limited), security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: OK } }, description: "Raw file bytes as the request body, not JSON — the caller-side alternative to presign/confirm below" }
+    post:
+      tags: [Vendor]
+      summary: Server-side logo upload (rate-limited)
+      description: "Raw file bytes as the request body, not JSON — the caller-side alternative to presign/confirm below. VendorService.uploadImage() ends `return this.ingest.image(...)` — UploadIngestService.image()'s real shape (sniffed contentType, never the client-declared one)."
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UploadedImage" }
   /vendor/profile/logo/presign:
-    post: { tags: [Vendor], summary: Presign logo upload (rate-limited), security: [{ cookieAuth: [], csrfToken: [] }], requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/ImagePresign" } } } }, responses: { "201": { description: presigned URL }, "503": { description: storage not configured } } }
+    post:
+      tags: [Vendor]
+      summary: Presign logo upload (rate-limited)
+      description: "@deprecated on VendorService.presignImage() — prefer the server-side upload above; the browser PUT is cross-origin and fails as \"Load failed\". Ends `return this.storage.presignUpload(...)`."
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/ImagePresign" } } } }
+      responses:
+        "201":
+          description: presigned URL
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PresignedUpload" }
+        "503": { description: storage not configured }
   /vendor/profile/logo/confirm:
-    post: { tags: [Vendor], summary: Confirm logo upload, security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: OK }, "400": { $ref: "#/components/responses/ValidationError" } } }
+    post:
+      tags: [Vendor]
+      summary: Confirm logo upload
+      description: "VendorService.confirmImage() — verifies the uploaded object (headObject: real MIME + size cap), then writes logoKey. Ends `return this.getOwn(userId);`, same shape as GET /vendor/profile."
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VendorOwnProfile" }
+        "400": { $ref: "#/components/responses/ValidationError" }
   /vendor/profile/banner/upload:
-    post: { tags: [Vendor], summary: Server-side banner upload (rate-limited), security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: OK } }, description: "Raw file bytes as the request body, not JSON — the caller-side alternative to presign/confirm below" }
+    post:
+      tags: [Vendor]
+      summary: Server-side banner upload (rate-limited)
+      description: "Raw file bytes as the request body, not JSON — the caller-side alternative to presign/confirm below. Same VendorService.uploadImage() as the logo route above, kind='banner'."
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UploadedImage" }
   /vendor/profile/banner/presign:
-    post: { tags: [Vendor], summary: Presign banner upload (rate-limited), security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: presigned URL }, "503": { description: storage not configured } } }
+    post:
+      tags: [Vendor]
+      summary: Presign banner upload (rate-limited)
+      description: "@deprecated — same VendorService.presignImage() as the logo route above, kind='banner'."
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        "201":
+          description: presigned URL
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PresignedUpload" }
+        "503": { description: storage not configured }
   /vendor/profile/banner/confirm:
-    post: { tags: [Vendor], summary: Confirm banner upload, security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: OK } } }
+    post:
+      tags: [Vendor]
+      summary: Confirm banner upload
+      description: "Same VendorService.confirmImage() as the logo route above, kind='banner' — can 400 the same way logo/confirm can (bonus fix: the prior prose omitted this response here, though both routes call identical code). Ends `return this.getOwn(userId);`, same shape as GET /vendor/profile."
+      security: [{ cookieAuth: [], csrfToken: [] }]
+      responses:
+        "201":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VendorOwnProfile" }
+        "400": { $ref: "#/components/responses/ValidationError" }
   /vendor/products:
     get: { tags: [Vendor], summary: List own products, security: [{ cookieAuth: [] }], responses: { "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/OwnProductListItem" } } } } } } }
     post: { tags: [Vendor], summary: Create product (DRAFT), security: [{ cookieAuth: [], csrfToken: [] }], requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/CreateProduct" } } } }, responses: { "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/OwnProduct" } } } }, "400": { $ref: "#/components/responses/ValidationError" }, "409": { $ref: "#/components/responses/Conflict" } } }
