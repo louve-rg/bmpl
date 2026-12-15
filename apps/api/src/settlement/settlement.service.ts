@@ -309,9 +309,17 @@ export class SettlementService {
         const vendorAcct = await this.wallet.ensureUserAccount(vo.vendorProfile.userId, currency, tx);
         const driverAcct = settleDriver ? await this.wallet.ensureUserAccount(driverUserId!, currency, tx) : null;
 
-        // Escrow must actually hold this order's funds.
+        // Escrow must actually hold this order's funds. A concurrent racer can
+        // have posted this exact settlement (and drawn escrow down) between
+        // the outer short-circuit above and here — re-check before treating a
+        // drained escrow as a real fault, the same way the P2002 branch below
+        // already resolves the create race. Only an existing POSTED row earns
+        // this; a merely-drained escrow with nothing posted is a genuine fault
+        // and must still throw.
         const escrowBalance = await this.wallet.balanceMinor(escrow.id, tx);
         if (escrowBalance < breakdown.grossMinor) {
+          const already = await tx.vendorSettlement.findUnique({ where: { vendorOrderId } });
+          if (already?.status === 'POSTED') return { settlementId: already.id };
           throw new BadRequestException('Insufficient escrow balance for settlement.');
         }
 
@@ -440,14 +448,28 @@ export class SettlementService {
   }
 
   private async recordFailure(vendorOrderId: string, vendorProfileId: string, paymentId: string, snapshot: Prisma.InputJsonValue, reason: string, actorId: string | null) {
-    try {
-      await this.prisma.vendorSettlement.upsert({
-        where: { vendorOrderId },
-        create: { vendorOrderId, vendorProfileId, paymentId, merchandiseSubtotalMinor: 0n, deliveryFeeMinor: 0n, commissionMinor: 0n, driverAllocationMinor: 0n, platformFeeMinor: 0n, grossMinor: 0n, netMinor: 0n, status: 'FAILED', failureReason: reason.slice(0, 500), snapshot },
-        update: { status: 'FAILED', failureReason: reason.slice(0, 500) },
-      });
-    } catch {
-      /* a POSTED row already exists — nothing to fail */
+    // Never overwrite a POSTED row. A plain upsert's update branch would
+    // succeed unconditionally here — Prisma only throws on upsert when the
+    // CREATE arm collides, never when the UPDATE arm simply applies — so a
+    // losing racer that reaches this method after the winner already posted
+    // would silently flip a correctly-settled row's status to FAILED while
+    // leaving its walletTransactionId/postedAt in place. `updateMany` with a
+    // status filter makes "already POSTED" a no-op at the database level
+    // instead of a check that can race with the write.
+    const updated = await this.prisma.vendorSettlement.updateMany({
+      where: { vendorOrderId, status: { not: 'POSTED' } },
+      data: { status: 'FAILED', failureReason: reason.slice(0, 500) },
+    });
+    if (updated.count === 0) {
+      // Either no row exists yet (create one), or one exists and is already
+      // POSTED (the filter above excluded it — leave it alone).
+      try {
+        await this.prisma.vendorSettlement.create({
+          data: { vendorOrderId, vendorProfileId, paymentId, merchandiseSubtotalMinor: 0n, deliveryFeeMinor: 0n, commissionMinor: 0n, driverAllocationMinor: 0n, platformFeeMinor: 0n, grossMinor: 0n, netMinor: 0n, status: 'FAILED', failureReason: reason.slice(0, 500), snapshot },
+        });
+      } catch {
+        /* a concurrent writer created (or posted) this row between the updateMany and this create — nothing left to do */
+      }
     }
     await this.audit.record({ action: 'SETTLEMENT_FAILED', actorId, newValue: { vendorOrderId, reason: reason.slice(0, 500) } });
     await this.notifications.notifyAdmins('settlements.read', { type: 'SECURITY', category: 'ADMIN_ALERT', event: 'ADMIN_ORDER_EXCEPTION', title: 'Settlement failed', body: `A settlement for a delivered order failed and needs review: ${reason.slice(0, 140)}`, data: { vendorOrderId } });
