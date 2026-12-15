@@ -4,6 +4,7 @@ import {
   deriveShipmentStatus,
   EXCEPTION_CUSTOMER_MESSAGE,
   isLegActionable,
+  legAwaitingHandoff,
   needsFirstMile,
   needsLastMile,
   shipmentStatusLabel,
@@ -238,5 +239,25 @@ describe('isLegActionable', () => {
 
   it('refuses a leg that is not part of the shipment', () => {
     expect(isLegActionable(d2d('COMPLETED', 'COMPLETED', 'COMPLETED'), 9)).toBe(false);
+  });
+});
+
+describe('legAwaitingHandoff (MDF-1709)', () => {
+  it('is true only for a LINE_HAUL leg that has arrived but not yet been handed off', () => {
+    expect(legAwaitingHandoff({ kind: 'LINE_HAUL', status: 'IN_PROGRESS', arrivedAt: new Date() })).toBe(true);
+  });
+
+  it('is false before arrival — still genuinely in transit', () => {
+    expect(legAwaitingHandoff({ kind: 'LINE_HAUL', status: 'IN_PROGRESS', arrivedAt: null })).toBe(false);
+  });
+
+  it('is false once handed off — status has moved on to COMPLETED', () => {
+    expect(legAwaitingHandoff({ kind: 'LINE_HAUL', status: 'COMPLETED', arrivedAt: new Date() })).toBe(false);
+  });
+
+  it('is false for a kind that has no separate arrival step at all', () => {
+    expect(legAwaitingHandoff({ kind: 'FIRST_MILE', status: 'IN_PROGRESS', arrivedAt: new Date() })).toBe(false);
+    expect(legAwaitingHandoff({ kind: 'LAST_MILE', status: 'IN_PROGRESS', arrivedAt: new Date() })).toBe(false);
+    expect(legAwaitingHandoff({ kind: 'DIRECT', status: 'IN_PROGRESS', arrivedAt: new Date() })).toBe(false);
   });
 });

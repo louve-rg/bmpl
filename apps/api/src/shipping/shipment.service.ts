@@ -8,6 +8,7 @@ import {
   deriveShipmentStatus,
   estimateShipmentEta,
   isLegActionable,
+  legAwaitingHandoff,
   needsFirstMile,
   needsLastMile,
   findCourierLane,
@@ -1737,6 +1738,11 @@ export class ShipmentService {
             orderBy: { sequence: 'asc' },
             select: {
               id: true, sequence: true, kind: true, mode: true, status: true, courierStatus: true,
+              // MDF-1709: see legAwaitingHandoff's own comment — needed so this
+              // leg's own `arrivedAt` can be told apart from "still in transit",
+              // the same distinction deriveShipmentStatus already makes for the
+              // shipment-level status this board also shows on the same row.
+              arrivedAt: true,
               dispatchExhaustedAt: true,
               dispatchUnavailableAt: true,
               // WS-F2-TERMINAL-HOURS: NOT folded into needsDriver/needsDriverReason
@@ -1858,6 +1864,18 @@ export class ShipmentService {
           // "assign one by hand". Same CLOSE-22 read-time-against-status
           // rule as needsDriver: null on a closed leg's stale marker.
           awaitingReopening: !LEG_NEVER_NEEDS_DRIVER_STATUSES.includes(l.status) && l.dispatchDeferredAt != null,
+          // MDF-1709: the actual root cause behind Edward's repeated "shipment
+          // silently disappears" report — a different gap than hours. This
+          // leg has physically arrived at its terminal (arrivedAt set) but
+          // nobody has yet recorded the custody handoff, so its own `status`
+          // stays IN_PROGRESS and every dispatch marker above stays null (no
+          // caller ever reaches a leg stuck in this state, including the one
+          // this leg itself blocks from releasing). Additive, read-only — it
+          // widens no filter and no assignability guard; it only tells the
+          // operator this specific row needs a human to go scan the parcel
+          // in, the same way `awaitingReopening` already tells them a
+          // different row needs nothing from them at all.
+          awaitingHandoff: legAwaitingHandoff(l),
           // DISPATCH-2 (god's ruling): `assignManual` deliberately sets
           // `offerExpiresAt: null` so a human assignment never lapses — "a
           // human assignment does not lapse" is a product decision, not a
@@ -5771,6 +5789,12 @@ export class ShipmentService {
             nextOpenTime: relevantHours?.nextOpen?.openTime ?? null,
           };
         })(),
+        // MDF-1709: P2-PARITY-API — the same additive signal `listForOps`
+        // sends on the ops board for the SAME leg (see that method's own
+        // comment). `l.arrivedAt` is already on this object (SHIPMENT_INCLUDE
+        // uses `include`, not `select`, so every leg scalar is present),
+        // unlike listForOps which had to add it explicitly.
+        awaitingHandoff: legAwaitingHandoff(l),
         // The carrier org operating this LINE_HAUL leg, staff-only — see the
         // batched resolution just above `legs` for why operatorName always
         // travels with the id rather than the admin console showing a bare one.

@@ -41,6 +41,18 @@ export interface LegStateInput {
    * for the same cross-deploy reason as needsDriverReason.
    */
   awaitingReopening?: boolean;
+  /**
+   * MDF-1709: true only for a LINE_HAUL leg that has physically arrived at
+   * its destination terminal (`arrivedAt` set) but whose custody handoff has
+   * not yet been recorded — the actual root cause behind Edward's repeated
+   * "shipment silently disappears" report, a different gap than hours.
+   * Unlike `awaitingReopening`, nothing retries this automatically: a human
+   * has to go scan the parcel in, so this reads as an alarm, not a
+   * self-correcting wait. See `legAwaitingHandoff` (`@bmpl/shared`) for the
+   * exact rule — computed once there, not re-derived here. Optional for the
+   * same cross-deploy reason as `awaitingReopening`.
+   */
+  awaitingHandoff?: boolean;
 }
 
 /**
@@ -83,6 +95,10 @@ export function legState(leg: LegStateInput): { label: string; tone: LegStateTon
   // terminal reopens, so this gets the same non-alarm tone as "No driver
   // online" rather than a warning.
   if (leg.awaitingReopening) return { label: 'Waiting for terminal to reopen', tone: 'info' };
+  // MDF-1709: checked before the generic IN_PROGRESS fallback below, which
+  // this leg would otherwise match — "Moving" is actively wrong for a leg
+  // that landed and has been sitting at the terminal ever since.
+  if (leg.awaitingHandoff) return { label: 'Arrived — awaiting handoff', tone: 'warning' };
   if (leg.status === 'IN_PROGRESS') return { label: 'Moving', tone: 'info' };
   if (leg.status === 'READY') return { label: 'Ready', tone: 'info' };
   return { label: 'Waiting', tone: 'neutral' };

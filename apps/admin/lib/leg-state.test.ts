@@ -60,6 +60,22 @@ describe('legState', () => {
     expect(legState(leg({ status: 'READY' }))).toEqual({ label: 'Ready', tone: 'info' });
     expect(legState(leg({ status: 'PENDING' }))).toEqual({ label: 'Waiting', tone: 'neutral' });
   });
+
+  it('MDF-1709: awaitingHandoff -> Arrived — awaiting handoff, warning -- checked before the generic IN_PROGRESS fallback it would otherwise match', () => {
+    // A LINE_HAUL leg that has actually departed and arrived always has a
+    // carrier recorded (depart() requires carrierName) — operator set here,
+    // same as reality, so legNeedsCarrier's own earlier-checked branch
+    // cannot shadow this one.
+    expect(
+      legState(leg({ kind: 'LINE_HAUL', status: 'IN_PROGRESS', operator: 'Tropic Air', awaitingHandoff: true })),
+    ).toEqual({ label: 'Arrived — awaiting handoff', tone: 'warning' });
+    // Without the flag, the SAME status falls through to the old, now
+    // misleading reading — proves the branch above is what changes it.
+    expect(legState(leg({ kind: 'LINE_HAUL', status: 'IN_PROGRESS', operator: 'Tropic Air' }))).toEqual({
+      label: 'Moving',
+      tone: 'info',
+    });
+  });
 });
 
 describe('legNeedsCarrier', () => {
