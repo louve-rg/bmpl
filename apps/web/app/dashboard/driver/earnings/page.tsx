@@ -58,7 +58,7 @@ type EarningDetail = Earning & { snapshot?: Snapshot | null };
 
 /* --------------------------------------------------------------- helpers */
 
-function money(n: number, currency = 'BZD'): string {
+function money(n: number, currency: string): string {
   return `${currency === 'USD' ? 'US$' : 'BZ$'}${(n / 100).toFixed(2)}`;
 }
 function errMessage(e: unknown): string {
