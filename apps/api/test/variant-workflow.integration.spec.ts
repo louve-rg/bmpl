@@ -104,6 +104,14 @@ describe('editable options + safe variant generation', () => {
     expect(gv.body.variants).toHaveLength(3);
   });
 
+  it('MDF-1747: the manage view carries the product\'s own currency', async () => {
+    const v = await makeVendorWithProduct('Candle');
+    const product = await ctx.prisma.product.findUniqueOrThrow({ where: { id: v.productId } });
+    const view = await get(v.cookies, `vendor/products/${v.productId}/variants`);
+    expect(view.status).toBe(200);
+    expect(view.body.currency).toBe(product.currency);
+  });
+
   it('generate creates only missing combinations and preserves existing data', async () => {
     const v = await makeVendorWithProduct('Tee');
     const color = await addOption(v, 'Color', ['Red', 'Blue']);

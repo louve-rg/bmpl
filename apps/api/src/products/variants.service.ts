@@ -309,7 +309,7 @@ export class VariantsService {
   // ---- shared ----
 
   private async buildManageView(productId: string) {
-    const product = await this.prisma.product.findUniqueOrThrow({ where: { id: productId }, select: { title: true } });
+    const product = await this.prisma.product.findUniqueOrThrow({ where: { id: productId }, select: { title: true, currency: true } });
     const options = await this.prisma.productOption.findMany({
       where: { productId },
       orderBy: { position: 'asc' },
@@ -331,6 +331,7 @@ export class VariantsService {
     );
     return {
       productTitle: product.title,
+      currency: product.currency,
       options: options.map((o) => ({
         id: o.id,
         name: o.name,
