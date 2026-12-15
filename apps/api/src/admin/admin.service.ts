@@ -431,11 +431,18 @@ export class AdminService {
       );
     });
 
-    // If the suspended/revoked role was the user's active role, fall back to CUSTOMER.
+    // If the suspended/revoked role was the user's active role, fall back to
+    // CUSTOMER — except when CUSTOMER is itself the role just suspended/revoked
+    // (MDF-3): falling back to the very role this function just marked
+    // SUSPENDED/REVOKED would leave the user active as a role that can no
+    // longer pass any guard, which is wrong independent of which roles the
+    // guard chain itself happens to accept. Clear to null instead — the
+    // schema's own un-set default — rather than inventing a second role to
+    // pick.
     if (to !== 'APPROVED') {
       await this.prisma.user.updateMany({
         where: { id: userId, activeRoleCode: roleCode },
-        data: { activeRoleCode: 'CUSTOMER' },
+        data: { activeRoleCode: roleCode === 'CUSTOMER' ? null : 'CUSTOMER' },
       });
     }
     return { ok: true };

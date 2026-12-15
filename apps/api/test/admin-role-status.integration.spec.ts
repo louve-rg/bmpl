@@ -149,3 +149,76 @@ describe('what this endpoint must refuse', () => {
     expect(suspend.status).toBe(403);
   });
 });
+
+describe('MDF-3: suspending CUSTOMER is a marketplace sanction, not a Belize Connect ban', () => {
+  it('a CUSTOMER-suspended user who already holds an approved JOB_SEEKER role still reaches Belize Connect', async () => {
+    const email = 'mdf3_jobseeker_customer_suspended@example.bz';
+    const reg = await request(ctx.server)
+      .post('/api/auth/register')
+      .send({ email, password: 'JobSeekerPass123', firstName: 'J', lastName: 'S', acceptedTerms: true });
+    expect(reg.status).toBe(201);
+    const cookies = cookiesOf(reg);
+    const user = await ctx.prisma.user.findUniqueOrThrow({ where: { email } });
+
+    // JOB_SEEKER is self-apply, no approval and no documents required — auto-APPROVED.
+    const apply = await request(ctx.server)
+      .post('/api/roles/applications')
+      .set('Cookie', cookies)
+      .send({ roleCode: 'JOB_SEEKER', documentKeys: [] });
+    expect(apply.status).toBe(201);
+    const jobSeekerRole = await ctx.prisma.userRole.findUniqueOrThrow({
+      where: { userId_roleCode: { userId: user.id, roleCode: 'JOB_SEEKER' } },
+    });
+    expect(jobSeekerRole.status).toBe('APPROVED');
+
+    const beforeSuspend = await request(ctx.server).get('/api/job-seeker/profile').set('Cookie', cookies);
+    expect(beforeSuspend.status).toBe(200);
+
+    const suspend = await request(ctx.server)
+      .post('/api/admin/roles/suspend')
+      .set('Cookie', adminCookies)
+      .send({ userId: user.id, roleCode: 'CUSTOMER', reason: 'Marketplace policy violation.' });
+    expect(suspend.status).toBe(201);
+
+    // The marketplace sanction does not reach Belize Connect — JOB_SEEKER carries it.
+    const afterSuspend = await request(ctx.server).get('/api/job-seeker/profile').set('Cookie', cookies);
+    expect(afterSuspend.status).toBe(200);
+  });
+
+  it('suspending the active role never leaves activeRoleCode pointing at the now-suspended role', async () => {
+    const email = 'mdf3_active_role_suspended@example.bz';
+    const reg = await request(ctx.server)
+      .post('/api/auth/register')
+      .send({ email, password: 'ActiveRolePass123', firstName: 'A', lastName: 'R', acceptedTerms: true });
+    expect(reg.status).toBe(201);
+    const user = await ctx.prisma.user.findUniqueOrThrow({ where: { email } });
+    // Registration's own default — asserted, not assumed, since the bug this
+    // test guards is specifically about what CUSTOMER falls back to.
+    expect(user.activeRoleCode).toBe('CUSTOMER');
+
+    const suspend = await request(ctx.server)
+      .post('/api/admin/roles/suspend')
+      .set('Cookie', adminCookies)
+      .send({ userId: user.id, roleCode: 'CUSTOMER', reason: 'Marketplace policy violation.' });
+    expect(suspend.status).toBe(201);
+
+    const after = await ctx.prisma.user.findUniqueOrThrow({ where: { id: user.id } });
+    // Must not still be CUSTOMER -- that is the exact role just suspended.
+    expect(after.activeRoleCode).not.toBe('CUSTOMER');
+  });
+
+  it('suspending a NON-active role leaves activeRoleCode untouched', async () => {
+    const { userId } = await makeVendorAccount('mdf3_inactive_role_suspended@example.bz');
+    const before = await ctx.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    expect(before.activeRoleCode).toBe('CUSTOMER');
+
+    const suspend = await request(ctx.server)
+      .post('/api/admin/roles/suspend')
+      .set('Cookie', adminCookies)
+      .send({ userId, roleCode: 'VENDOR', reason: 'Compliance review.' });
+    expect(suspend.status).toBe(201);
+
+    const after = await ctx.prisma.user.findUniqueOrThrow({ where: { id: userId } });
+    expect(after.activeRoleCode).toBe('CUSTOMER');
+  });
+});
