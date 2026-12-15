@@ -270,3 +270,15 @@ describe('DriverJobsPage — unclaimed rows appended to Available (EDW-P3)', () 
     expect(router.push).not.toHaveBeenCalled();
   });
 });
+
+describe('DriverJobsPage — fee names the job\'s own currency (MDF-1757)', () => {
+  it('shows US$ for a USD job and BZ$ for a BZD job', async () => {
+    const { container, root } = await renderPage([
+      job({ id: 'a', currency: 'USD', feeMinor: 1250 }),
+      job({ id: 'b', currency: 'BZD', feeMinor: 700 }),
+    ]);
+    expect(container.textContent).toContain('US$12.50');
+    expect(container.textContent).toContain('BZ$7.00');
+    act(() => root.unmount());
+  });
+});

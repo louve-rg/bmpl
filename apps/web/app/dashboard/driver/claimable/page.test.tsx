@@ -255,3 +255,11 @@ describe('ClaimableJobsPage — lost-race handling (MDF-18 409/404)', () => {
     expect(container.textContent).toMatch(/maximum number of active jobs/);
   });
 });
+
+describe('ClaimableJobsPage — fee names the job\'s own currency (MDF-1757)', () => {
+  it('shows US$ for a USD job', async () => {
+    const { container, root } = await renderPage([job({ currency: 'USD', feeMinor: 850 })]);
+    expect(container.textContent).toContain('US$8.50');
+    act(() => root.unmount());
+  });
+});

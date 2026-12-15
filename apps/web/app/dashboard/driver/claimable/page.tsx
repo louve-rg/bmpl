@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { isShipmentJob, type DriverJobKind } from '@bmpl/shared';
 import { api, type ApiError } from '../../../../lib/api';
+import { driverFee } from '../../../../lib/driver-fee';
 import { Alert, Button, Card, EmptyState, PageHeader, Spinner } from '../../../../components/ui';
 import { DriverBreadcrumb } from '../../../../components/driver/DriverBreadcrumb';
 
@@ -15,9 +16,6 @@ function errMessage(e: unknown): string {
 }
 function errStatus(e: unknown): number | undefined {
   return (e as ApiError)?.status;
-}
-function money(minor: number): string {
-  return `$${(minor / 100).toFixed(2)}`;
 }
 function formatDate(iso?: string | null): string {
   if (!iso) return '';
@@ -58,6 +56,8 @@ interface ClaimableJob {
   load?: string;
   // ---- both ----
   feeMinor: number;
+  /** null for a shipment leg until MDF-1758. */
+  currency: string | null;
   /**
    * `inAvailableJobs` is the server's own eligibility call — today it equals
    * `!youPassed`, but that is never recomputed here. When true, this exact
@@ -262,7 +262,7 @@ function JobCard({ job, busy, error, onClaim }: { job: ClaimableJob; busy: boole
           )}
         </div>
         <div className="shrink-0 text-right">
-          <p className="text-base font-bold tabular-nums text-[color:var(--bmpl-text)]">{money(job.feeMinor)}</p>
+          <p className="text-base font-bold tabular-nums text-[color:var(--bmpl-text)]">{driverFee(job.feeMinor, job.currency)}</p>
           <p className="mt-0.5 text-xs text-[color:var(--bmpl-text-faint)]">fee</p>
         </div>
       </div>
