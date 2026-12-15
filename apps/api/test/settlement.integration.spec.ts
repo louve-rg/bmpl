@@ -299,6 +299,33 @@ describe('single-vendor settlement (balanced escrow release)', () => {
     expect(await globalNet()).toBe(0n);
   });
 
+  // MDF-1730: the idempotency test above only ever calls settle() twice
+  // SEQUENTIALLY, which proves "settle again later" is safe but never proves
+  // two requests racing each other are. The unique-reference mechanism
+  // (`settlement:${vendorOrderId}:v1`, see postTransaction's own reasoning)
+  // needs no row lock -- there's no check-then-act balance read here, unlike
+  // a wallet topup -- so correctness has to come entirely from the DB's own
+  // unique-constraint collision. This proves that holds under real
+  // concurrency, not just in theory.
+  it('N simultaneous settle attempts for the same vendor-order post exactly once, not N times', async () => {
+    const o = await seedDelivered({ subtotal: 5000, deliveryFee: 250 });
+    const RACERS = 8;
+
+    const results = await Promise.all(Array.from({ length: RACERS }, () => settle(o.vendorOrderId)));
+    for (const r of results) expect(r.status).toBe(201);
+    for (const r of results) expect(r.body.settled).toBe(true);
+
+    expect(await ctx.prisma.vendorSettlement.count({ where: { vendorOrderId: o.vendorOrderId } })).toBe(1);
+    expect(await ctx.prisma.walletTransaction.count({ where: { reference: `settlement:${o.vendorOrderId}:v1` } })).toBe(1);
+    expect(await ctx.prisma.driverEarning.count({ where: { orderDeliveryId: o.deliveryId } })).toBe(1);
+
+    // default config on these fixture amounts: 10% of 5000 = 500 commission,
+    // 80% of 250 delivery = 200 driver allocation -> vendor net 4500.
+    expect(await acctBalance((await userAcct(o.vendorUserId))!.id)).toBe(4500n);
+    expect(await acctBalance((await userAcct(o.driverUserId))!.id)).toBe(200n);
+    expect(await globalNet()).toBe(0n);
+  });
+
   it('does not mutate inventory or dispatch state', async () => {
     const o = await seedDelivered({ subtotal: 3000, deliveryFee: 300 });
     const invBefore = await ctx.prisma.inventory.findUniqueOrThrow({ where: { id: o.inventoryId } });
