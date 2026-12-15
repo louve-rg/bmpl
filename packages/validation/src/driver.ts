@@ -67,8 +67,14 @@ export type DriverServiceAreasInput = z.infer<typeof driverServiceAreasSchema>;
 
 /** Narrows one already-served district down to specific towns/cities (replaces
  *  the current set for that district; empty list widens back to the whole
- *  district). Free text, matching the convention `LogisticsHub.city` already
- *  uses — never a fabricated or enumerated place list. */
+ *  district). NOT free text, despite the shape below: a city here must match
+ *  one of the district's configured hub/courier-lane towns — the same set
+ *  `GET /driver/service-areas/:district/cities` returns. That is live DB
+ *  state a Zod schema cannot see, so the real check runs server-side in
+ *  `DriverService.setServiceCities` (MDF-58), rejecting with an error that
+ *  names the configured towns. An arbitrary string reaching the database
+ *  here would be exactly the fabricated geography root `CLAUDE.md` §5
+ *  forbids. This schema only bounds length/count. */
 export const driverServiceCitiesSchema = z.object({
   cities: z.array(z.string().trim().min(1).max(120)).max(50),
 });

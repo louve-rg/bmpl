@@ -161,23 +161,87 @@ describe('service areas', () => {
   });
 
   it('narrows a served district to specific cities, then widens it back with an empty list', async () => {
+    // MDF-58: a city must be configured (hub or lane town) before a driver
+    // can narrow to it — COROZAL/ORANGE_WALK here (not BELIZE/CAYO, which
+    // other describe blocks below configure differently) to keep this
+    // fixture isolated.
+    expect(
+      (
+        await post(adminCookies, 'admin/logistics/hubs', {
+          code: 'MDF58N1', name: 'Corozal Town Hub', type: 'AIRSTRIP', district: 'COROZAL', city: 'Corozal Town', modes: ['LAND'],
+        })
+      ).status,
+    ).toBe(201);
+    expect(
+      (
+        await post(adminCookies, 'admin/logistics/hubs', {
+          code: 'MDF58N2', name: 'Sarteneja Hub', type: 'AIRSTRIP', district: 'COROZAL', city: 'Sarteneja', modes: ['LAND'],
+        })
+      ).status,
+    ).toBe(201);
+
     const { cookies } = await registerCustomer('drv_area_city@example.bz');
     await put(cookies, 'driver/profile', profilePayload());
-    await put(cookies, 'driver/service-areas', { districts: ['BELIZE', 'CAYO'] });
+    await put(cookies, 'driver/service-areas', { districts: ['COROZAL', 'ORANGE_WALK'] });
 
-    const narrowed = await put(cookies, 'driver/service-areas/BELIZE/cities', { cities: ['San Pedro', 'Belize City'] });
+    const narrowed = await put(cookies, 'driver/service-areas/COROZAL/cities', { cities: ['Corozal Town', 'Sarteneja'] });
     expect(narrowed.status).toBe(200);
-    const belize = narrowed.body.find((a: { district: string }) => a.district === 'BELIZE');
-    expect(belize.cities.map((c: { city: string }) => c.city).sort()).toEqual(['Belize City', 'San Pedro']);
-    // CAYO was never narrowed — it still serves the whole district.
-    const cayo = narrowed.body.find((a: { district: string }) => a.district === 'CAYO');
-    expect(cayo.cities).toEqual([]);
+    const corozal = narrowed.body.find((a: { district: string }) => a.district === 'COROZAL');
+    expect(corozal.cities.map((c: { city: string }) => c.city).sort()).toEqual(['Corozal Town', 'Sarteneja']);
+    // ORANGE_WALK was never narrowed — it still serves the whole district.
+    const ow = narrowed.body.find((a: { district: string }) => a.district === 'ORANGE_WALK');
+    expect(ow.cities).toEqual([]);
 
-    const replaced = await put(cookies, 'driver/service-areas/BELIZE/cities', { cities: ['San Pedro'] });
-    expect(replaced.body.find((a: { district: string }) => a.district === 'BELIZE').cities.map((c: { city: string }) => c.city)).toEqual(['San Pedro']);
+    const replaced = await put(cookies, 'driver/service-areas/COROZAL/cities', { cities: ['Corozal Town'] });
+    expect(replaced.body.find((a: { district: string }) => a.district === 'COROZAL').cities.map((c: { city: string }) => c.city)).toEqual(['Corozal Town']);
 
-    const widened = await put(cookies, 'driver/service-areas/BELIZE/cities', { cities: [] });
-    expect(widened.body.find((a: { district: string }) => a.district === 'BELIZE').cities).toEqual([]);
+    const widened = await put(cookies, 'driver/service-areas/COROZAL/cities', { cities: [] });
+    expect(widened.body.find((a: { district: string }) => a.district === 'COROZAL').cities).toEqual([]);
+  });
+
+  it('rejects a city that is not one of the configured hub/lane towns, naming what is configured (MDF-58)', async () => {
+    // Reuses the 'Corozal Town'/'Sarteneja' hubs configured just above.
+    const { cookies } = await registerCustomer('drv_area_fabricated@example.bz');
+    await put(cookies, 'driver/profile', profilePayload());
+    await put(cookies, 'driver/service-areas', { districts: ['COROZAL'] });
+
+    const res = await put(cookies, 'driver/service-areas/COROZAL/cities', { cities: ['Fakeville'] });
+    expect(res.status).toBe(400);
+    expect(res.body.message).toContain('Fakeville');
+    expect(res.body.message).toContain('Corozal Town');
+    expect(res.body.message).toContain('Sarteneja');
+
+    // Rejected server-side — nothing was written.
+    const after = await get(cookies, 'driver/dashboard');
+    expect(after.body.serviceAreas.find((a: { district: string }) => a.district === 'COROZAL').cities).toEqual([]);
+  });
+
+  it('accepts a configured city case-insensitively, same convention selectable-cities already uses', async () => {
+    // Reuses the 'Corozal Town' hub configured above — a different case than
+    // the hub's own spelling must still be accepted (matched case-insensitively),
+    // storing the city exactly as the driver submitted it.
+    const { cookies } = await registerCustomer('drv_area_casefold@example.bz');
+    await put(cookies, 'driver/profile', profilePayload());
+    await put(cookies, 'driver/service-areas', { districts: ['COROZAL'] });
+
+    const res = await put(cookies, 'driver/service-areas/COROZAL/cities', { cities: ['COROZAL TOWN'] });
+    expect(res.status).toBe(200);
+    expect(res.body.find((a: { district: string }) => a.district === 'COROZAL').cities.map((c: { city: string }) => c.city)).toEqual(['COROZAL TOWN']);
+  });
+
+  it('refuses to narrow to any city at all when the district has nothing configured', async () => {
+    // STANN_CREEK: nothing earlier in this file configures a hub or lane
+    // here, so its configured-city set is genuinely empty, not just filtered
+    // down — the later "selectable cities" describe block below is the
+    // first place STANN_CREEK gets a hub, and it runs after this test.
+    const { cookies } = await registerCustomer('drv_area_nohub@example.bz');
+    await put(cookies, 'driver/profile', profilePayload());
+    await put(cookies, 'driver/service-areas', { districts: ['STANN_CREEK'] });
+
+    const res = await put(cookies, 'driver/service-areas/STANN_CREEK/cities', { cities: ['Dangriga'] });
+    expect(res.status).toBe(400);
+    expect(res.body.message).toContain('Dangriga');
+    expect(res.body.message).toContain('none configured yet');
   });
 
   it('refuses to narrow a district the driver does not (yet, or any longer) serve', async () => {
@@ -189,39 +253,51 @@ describe('service areas', () => {
   });
 
   it('removing a district clears its city narrowing (no orphaned rows)', async () => {
+    // Reuses the 'Corozal Town' hub configured earlier in this describe block.
     const { cookies } = await registerCustomer('drv_area_orphan@example.bz');
     await put(cookies, 'driver/profile', profilePayload());
-    await put(cookies, 'driver/service-areas', { districts: ['BELIZE'] });
-    await put(cookies, 'driver/service-areas/BELIZE/cities', { cities: ['San Pedro'] });
-    // Replace the whole set without BELIZE — the district row goes, and the
+    await put(cookies, 'driver/service-areas', { districts: ['COROZAL'] });
+    await put(cookies, 'driver/service-areas/COROZAL/cities', { cities: ['Corozal Town'] });
+    // Replace the whole set without COROZAL — the district row goes, and the
     // cascade must take its city narrowing with it.
     const res = await put(cookies, 'driver/service-areas', { districts: ['CAYO'] });
     expect(res.body).toEqual([{ id: expect.any(String), district: 'CAYO', isActive: true, cities: [] }]);
-    // Re-adding BELIZE proves the district really did lose its narrowing,
-    // rather than the endpoint just hiding it — a fresh BELIZE row serves the
-    // whole district again, exactly like a district that was never narrowed.
-    const readded = await put(cookies, 'driver/service-areas', { districts: ['BELIZE', 'CAYO'] });
-    expect(readded.body.find((a: { district: string }) => a.district === 'BELIZE').cities).toEqual([]);
+    // Re-adding COROZAL proves the district really did lose its narrowing,
+    // rather than the endpoint just hiding it — a fresh COROZAL row serves
+    // the whole district again, exactly like a district that was never
+    // narrowed.
+    const readded = await put(cookies, 'driver/service-areas', { districts: ['COROZAL', 'CAYO'] });
+    expect(readded.body.find((a: { district: string }) => a.district === 'COROZAL').cities).toEqual([]);
   });
 
   it("a driver cannot read or alter another driver's service areas or cities", async () => {
+    // A reuses the 'Corozal Town' hub configured earlier; B needs its own
+    // configured town in a different district (ORANGE_WALK, untouched so far).
+    expect(
+      (
+        await post(adminCookies, 'admin/logistics/hubs', {
+          code: 'MDF58N3', name: 'Orange Walk Town Hub', type: 'AIRSTRIP', district: 'ORANGE_WALK', city: 'Orange Walk Town', modes: ['LAND'],
+        })
+      ).status,
+    ).toBe(201);
+
     const a = await registerCustomer('drv_area_owner@example.bz');
     await put(a.cookies, 'driver/profile', profilePayload());
-    await put(a.cookies, 'driver/service-areas', { districts: ['BELIZE'] });
-    await put(a.cookies, 'driver/service-areas/BELIZE/cities', { cities: ['San Pedro'] });
+    await put(a.cookies, 'driver/service-areas', { districts: ['COROZAL'] });
+    await put(a.cookies, 'driver/service-areas/COROZAL/cities', { cities: ['Corozal Town'] });
 
     const b = await registerCustomer('drv_area_intruder@example.bz');
     await put(b.cookies, 'driver/profile', profilePayload());
     // B's own writes never touch A's rows — each is scoped to the caller's
     // own profile, never to an id supplied in the request.
-    await put(b.cookies, 'driver/service-areas', { districts: ['CAYO'] });
-    await put(b.cookies, 'driver/service-areas/CAYO/cities', { cities: ['San Ignacio'] });
+    await put(b.cookies, 'driver/service-areas', { districts: ['ORANGE_WALK'] });
+    await put(b.cookies, 'driver/service-areas/ORANGE_WALK/cities', { cities: ['Orange Walk Town'] });
 
     const aAfter = await get(a.cookies, 'driver/dashboard');
-    expect(aAfter.body.serviceAreas).toEqual([{ id: expect.any(String), district: 'BELIZE', isActive: true, cities: [{ id: expect.any(String), city: 'San Pedro', isActive: true }] }]);
+    expect(aAfter.body.serviceAreas).toEqual([{ id: expect.any(String), district: 'COROZAL', isActive: true, cities: [{ id: expect.any(String), city: 'Corozal Town', isActive: true }] }]);
 
     const bAfter = await get(b.cookies, 'driver/dashboard');
-    expect(bAfter.body.serviceAreas).toEqual([{ id: expect.any(String), district: 'CAYO', isActive: true, cities: [{ id: expect.any(String), city: 'San Ignacio', isActive: true }] }]);
+    expect(bAfter.body.serviceAreas).toEqual([{ id: expect.any(String), district: 'ORANGE_WALK', isActive: true, cities: [{ id: expect.any(String), city: 'Orange Walk Town', isActive: true }] }]);
   });
 });
 

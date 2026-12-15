@@ -360,23 +360,12 @@ export class DriverService {
    * work. Ladyville (no hub, reachable by lane from Belize City) is the
    * named real example this closes.
    *
-   * Still driver-only, never a customer-facing or public surface — the
-   * admin courier-lanes screen's own comment says a lane "is never shown to
-   * customers as a service", on purpose, and that boundary holds here only
-   * because of the `ownProfileOrThrow` call below, NOT because of this
-   * controller's class-level `@Roles('CUSTOMER')` — every other route on
-   * `DriverController` returns the caller's OWN profile data, where that
-   * gate is sufficient; this is the first one to return SHARED reference
-   * data, so the same gate is not the same protection. Requiring a real
-   * `DriverProfile` is what actually narrows the audience to a driver, the
-   * one this method's argument depends on — a customer with no driver
-   * profile at all is refused before any lane town is read, not merely
-   * undocumented as able to.
+   * This is also the server-side source of truth `setServiceCities` (MDF-58)
+   * validates a submitted city against — the UI only ever sends a city from
+   * this same list, but a direct API client is not bound by the UI, so the
+   * check has to happen here too, not only in the picker.
    */
-  async selectableCities(userId: string, district: string): Promise<{ cities: string[] }> {
-    await this.ownProfileOrThrow(userId);
-    if (!(DISTRICTS as readonly string[]).includes(district)) throw new BadRequestException('Unknown district.');
-    const d = district as District;
+  private async configuredCitiesForDistrict(d: District): Promise<string[]> {
     const [hubs, lanes] = await Promise.all([
       this.prisma.logisticsHub.findMany({ where: { district: d, isActive: true, isTest: false }, select: { city: true } }),
       this.prisma.courierLane.findMany({
@@ -400,14 +389,41 @@ export class DriverService {
       seen.add(key);
       unique.push(c.trim());
     }
-    return { cities: unique.sort((a, b) => a.localeCompare(b)) };
+    return unique.sort((a, b) => a.localeCompare(b));
+  }
+
+  /**
+   * Still driver-only, never a customer-facing or public surface — the
+   * admin courier-lanes screen's own comment says a lane "is never shown to
+   * customers as a service", on purpose, and that boundary holds here only
+   * because of the `ownProfileOrThrow` call below, NOT because of this
+   * controller's class-level `@Roles('CUSTOMER')` — every other route on
+   * `DriverController` returns the caller's OWN profile data, where that
+   * gate is sufficient; this is the first one to return SHARED reference
+   * data, so the same gate is not the same protection. Requiring a real
+   * `DriverProfile` is what actually narrows the audience to a driver, the
+   * one this method's argument depends on — a customer with no driver
+   * profile at all is refused before any lane town is read, not merely
+   * undocumented as able to.
+   */
+  async selectableCities(userId: string, district: string): Promise<{ cities: string[] }> {
+    await this.ownProfileOrThrow(userId);
+    if (!(DISTRICTS as readonly string[]).includes(district)) throw new BadRequestException('Unknown district.');
+    return { cities: await this.configuredCitiesForDistrict(district as District) };
   }
 
   /** Narrow (or, given an empty list, widen back) a driver's coverage of one
    *  district they already declare in `serviceAreas`. Owner-scoped by `userId`,
    *  exactly like `setServiceAreas` — a driver can only ever touch their own
    *  rows, never another driver's, because the profile is looked up from the
-   *  authenticated user, never from an id in the request. */
+   *  authenticated user, never from an id in the request.
+   *
+   *  MDF-58: every city must be one `configuredCitiesForDistrict` (the same
+   *  hub/lane set the picker offers) already names for this district. A
+   *  direct API client could otherwise post any string — an arbitrary town
+   *  reaching the database is exactly the fabricated geography root
+   *  `CLAUDE.md` §5 forbids. The refusal names the district's configured
+   *  towns so it is actionable, not just a bare 400. */
   async setServiceCities(userId: string, district: string, dto: DriverServiceCitiesInput) {
     if (!(DISTRICTS as readonly string[]).includes(district)) throw new BadRequestException('Unknown district.');
     const p = await this.ownProfileOrThrow(userId);
@@ -416,6 +432,15 @@ export class DriverService {
     });
     if (!area) throw new BadRequestException(`You must serve ${district.replace('_', ' ')} before narrowing it to specific cities.`);
     const cities = [...new Set(dto.cities)];
+    const configured = await this.configuredCitiesForDistrict(district as District);
+    const configuredKeys = new Set(configured.map((c) => c.toLowerCase()));
+    const unknown = cities.filter((c) => !configuredKeys.has(c.trim().toLowerCase()));
+    if (unknown.length) {
+      const known = configured.length ? configured.join(', ') : 'none configured yet';
+      throw new BadRequestException(
+        `${unknown.map((c) => `"${c}"`).join(', ')} ${unknown.length === 1 ? 'is' : 'are'} not configured for ${district.replace('_', ' ')}. Configured cities: ${known}.`,
+      );
+    }
     await this.prisma.$transaction([
       // Same "empty clears, non-empty removes anything not listed" shape as
       // setServiceAreas — avoid `notIn: []`, which excludes nothing.
