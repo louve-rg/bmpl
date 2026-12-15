@@ -63,6 +63,8 @@ export default async function UserDetailPage({ params }: { params: { id: string 
   const canRevokeRole = myPerms.includes('roles.revoke');
   const canSuspendAccount = myPerms.includes('users.suspend');
   const canRestoreAccount = myPerms.includes('users.restore');
+  // POST /admin/users/test-flag requires BOTH (it decides whether an account can be funded with test money).
+  const canSetTestFlag = canSuspendAccount && myPerms.includes('wallet.credit_test');
 
   // Fetched only when the viewer actually holds wallet.read, same fail-closed
   // shape as the permission flags above: a 403 (or the permission simply
@@ -128,10 +130,8 @@ export default async function UserDetailPage({ params }: { params: { id: string 
         </ul>
       </Card>
 
-      {/* TERM-SIM-DESIGNATE: same permission (users.suspend) AccountActions
-          above already checks -- that is what the endpoint itself requires,
-          not a new flag invented for this card. */}
-      <TestFlagCard userId={u.id} firstName={u.firstName} lastName={u.lastName} isTest={u.isTest} canSet={canSuspendAccount} />
+      {/* TERM-SIM-DESIGNATE: hidden unless the viewer holds what the endpoint requires. */}
+      <TestFlagCard userId={u.id} firstName={u.firstName} lastName={u.lastName} isTest={u.isTest} canSet={canSetTestFlag} />
 
       {canViewWallet && (
         <Card className="mb-5 p-5">
