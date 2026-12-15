@@ -49,6 +49,11 @@ describe('moneyMinorSchema', () => {
     expect(moneyMinorSchema.safeParse(-1).success).toBe(false);
     expect(moneyMinorSchema.safeParse(9.99).success).toBe(false);
   });
+
+  it('accepts the platform money ceiling and rejects one cent over it', () => {
+    expect(moneyMinorSchema.safeParse(100_000_000).success).toBe(true);
+    expect(moneyMinorSchema.safeParse(100_000_001).success).toBe(false);
+  });
 });
 
 describe('enum + helper schemas', () => {

@@ -163,7 +163,8 @@ export class PropertiesService {
         status: 'DRAFT',
         amenities: dto.amenities?.length ? { create: dedupe(dto.amenities).map((name) => ({ name })) } : undefined,
         utilities: dto.utilities?.length ? { create: dedupe(dto.utilities).map((name) => ({ name })) } : undefined,
-        priceHistory: { create: { priceMinor: BigInt(dto.priceMinor) } },
+        currency: dto.currency,
+        priceHistory: { create: { priceMinor: BigInt(dto.priceMinor), currency: dto.currency } },
         statusHistory: { create: { fromStatus: null, toStatus: 'DRAFT', actorId: actor.userId } },
       },
     });
@@ -182,7 +183,9 @@ export class PropertiesService {
       this.assertPublishable(ctx);
       if (to === 'SUBMITTED' && dto.district === null) throw new BadRequestException('Add the property district before submitting.');
     }
-    const priceChanged = dto.priceMinor !== undefined && BigInt(dto.priceMinor) !== ctx.listing.priceMinor;
+    // The same number in another currency is a different price.
+    const priceChanged =
+      (dto.priceMinor !== undefined && BigInt(dto.priceMinor) !== ctx.listing.priceMinor) || (dto.currency !== undefined && dto.currency !== ctx.listing.currency);
     await this.prisma.$transaction(async (tx) => {
       // Conditional on the status just checked, so an edit racing an admin suspension
       // cannot move the listing out of SUSPENDED.
@@ -202,6 +205,7 @@ export class PropertiesService {
           title: dto.title ?? undefined,
           description: dto.description ?? undefined,
           priceMinor: dto.priceMinor === undefined ? undefined : BigInt(dto.priceMinor),
+          currency: dto.currency,
           rentalPeriod: dto.rentalPeriod === undefined ? undefined : dto.rentalPeriod,
           negotiable: dto.negotiable ?? undefined,
           district: dto.district === undefined ? undefined : dto.district,
@@ -238,7 +242,7 @@ export class PropertiesService {
         const names = dedupe(dto.utilities);
         if (names.length) await tx.propertyUtility.createMany({ data: names.map((name) => ({ listingId, name })) });
       }
-      if (priceChanged) await tx.propertyPriceHistory.create({ data: { listingId, priceMinor: BigInt(dto.priceMinor!) } });
+      if (priceChanged) await tx.propertyPriceHistory.create({ data: { listingId, priceMinor: dto.priceMinor === undefined ? ctx.listing.priceMinor : BigInt(dto.priceMinor), currency: dto.currency ?? ctx.listing.currency } });
     });
     await this.audit.record({ action: 'PROPERTY_UPDATED', actorId: actor.userId, newValue: { listingId, priceChanged, from, to } });
     if (to === 'SUBMITTED') {

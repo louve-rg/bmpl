@@ -5,7 +5,7 @@ import { serverGetSafe } from '../../lib/server-api';
 import { Alert, Breadcrumbs } from '../../components/ui';
 import { CompareBar } from '../../components/realestate/CompareBar';
 import { SaveSearchButton } from '../../components/realestate/SaveSearchButton';
-import { invalidNumericFields, normalizeSearch, NUMERIC_FIELD_LABELS } from '../../lib/property-search';
+import { invalidNumericFields, isPriceSort, searchQuery, NUMERIC_FIELD_LABELS } from '../../lib/property-search';
 import { PropertyGrid } from '../../components/realestate/PropertyCard';
 import { SearchFilters, type PropertyFilterValues } from '../../components/realestate/SearchFilters';
 import type { PropertyList as PropertyListType } from '../../lib/realestate';
@@ -42,7 +42,14 @@ export default async function PropertiesPage({
 }) {
   const picked: Record<string, string | undefined> = {};
   for (const key of FILTER_KEYS) picked[key] = searchParams[key];
-  const apiParams = new URLSearchParams(normalizeSearch(picked));
+  const apiParams = new URLSearchParams(searchQuery(picked));
+  // There is no exchange rate, so BZ$ and US$ amounts cannot be ranked together: a price sort or
+  // price range is always answered in one currency, and the page says which.
+  const sort = apiParams.get('sort') ?? undefined;
+  if (isPriceSort(sort) && !apiParams.has('currency')) apiParams.set('currency', 'BZD');
+  const comparesPrices = isPriceSort(sort) || apiParams.has('priceMin') || apiParams.has('priceMax');
+  const shown = apiParams.get('currency') === 'USD' ? 'US$' : 'BZ$';
+  const other = shown === 'US$' ? { code: 'BZD', label: 'BZ$' } : { code: 'USD', label: 'US$' };
   apiParams.set('page', /^[1-9]\d{0,5}$/.test(searchParams.page ?? '') ? searchParams.page! : '1');
   // A typed or shared link can carry a filter that is not a number; it is dropped, so say so.
   const ignored = invalidNumericFields(picked).map((k) => NUMERIC_FIELD_LABELS[k] ?? k);
@@ -63,6 +70,12 @@ export default async function PropertiesPage({
     const p = new URLSearchParams();
     for (const key of FILTER_KEYS) if (searchParams[key]) p.set(key, searchParams[key]!);
     p.set('page', String(page));
+    return `/properties?${p.toString()}`;
+  };
+
+  const otherCurrencyHref = () => {
+    const p = new URLSearchParams(pageHref(1).split('?')[1]);
+    p.set('currency', other.code);
     return `/properties?${p.toString()}`;
   };
 
@@ -117,6 +130,15 @@ export default async function PropertiesPage({
                   : `${data.total} propert${data.total === 1 ? 'y' : 'ies'} found`}
             </p>
           </div>
+
+          {comparesPrices && !unavailable && !rejected && (
+            <p className="mt-2 text-sm text-slate-600">
+              {`Showing ${shown} listings only${sort === 'price_asc' ? ', lowest price first' : sort === 'price_desc' ? ', highest price first' : ''}. Prices are compared in one currency at a time and are not converted. `}
+              <Link href={otherCurrencyHref()} className="font-medium text-belize-blue underline underline-offset-4">
+                {`Show ${other.label} listings`}
+              </Link>
+            </p>
+          )}
 
           <div className="mt-4">
             {unavailable ? (

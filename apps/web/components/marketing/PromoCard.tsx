@@ -10,6 +10,7 @@ import {
   formatBZD,
   type ServeCard,
 } from '../../lib/marketing';
+import { formatPrice } from '../../lib/realestate';
 import { ReportPromoDialog } from './ReportPromoDialog';
 
 /**
@@ -42,7 +43,9 @@ export function PromoCard({
   const target = card.target;
   const price =
     target && (target.targetType === 'PRODUCT' || target.targetType === 'PROPERTY') && target.priceMinor != null
-      ? formatBZD(target.priceMinor)
+      ? target.targetType === 'PROPERTY'
+        ? formatPrice(target.priceMinor, { purpose: 'FOR_SALE', currency: target.currency ?? 'BZD' })
+        : formatBZD(target.priceMinor)
       : null;
   const external = !!target?.externalUrl && !target?.href;
 

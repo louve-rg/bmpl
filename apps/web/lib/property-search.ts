@@ -3,6 +3,19 @@ import { DISTRICT_LABELS, PROPERTY_TYPE_LABELS } from '@bmpl/shared';
 import { normalizePropertySearch as normalizeSearch } from '@bmpl/shared';
 export { normalizePropertySearch as normalizeSearch, invalidPropertyNumericFields as invalidNumericFields } from '@bmpl/shared';
 
+/**
+ * The query for a search the user asked for. A currency they chose is a filter in its own right,
+ * so it survives even with no price range (the shared normalizer only keeps it beside one).
+ */
+export function searchQuery(input: Record<string, string | undefined>): Record<string, string> {
+  const out = normalizeSearch(input);
+  const currency = input.currency?.trim();
+  if (currency === 'BZD' || currency === 'USD') out.currency = currency;
+  return out;
+}
+
+export const isPriceSort = (sort?: string): boolean => sort === 'price_asc' || sort === 'price_desc';
+
 /** What the search form calls each numeric filter, for naming one that is not a number. */
 export const NUMERIC_FIELD_LABELS: Record<string, string> = {
   priceMin: 'Min. price',
@@ -23,7 +36,7 @@ export const SAVEABLE_FILTER_KEYS = [
 
 /** Filters worth saving: normalised, whitelisted, never paging. */
 export function savedFilters(input: Record<string, string | undefined>): Record<string, string> {
-  const n = normalizeSearch(input);
+  const n = searchQuery(input);
   const out: Record<string, string> = {};
   for (const k of SAVEABLE_FILTER_KEYS) if (n[k]) out[k] = n[k];
   return out;
@@ -54,6 +67,8 @@ export function describeSavedFilters(filters: Record<string, unknown>): string {
     const lo = s('priceMin') ? `${cur}${Number(s('priceMin')).toLocaleString('en-US')}` : '';
     const hi = s('priceMax') ? `${cur}${Number(s('priceMax')).toLocaleString('en-US')}` : '';
     parts.push(lo && hi ? `${lo}–${hi}` : lo ? `from ${lo}` : `up to ${hi}`);
+  } else if (s('currency')) {
+    parts.push(s('currency') === 'USD' ? 'US$ listings' : 'BZ$ listings');
   }
   if (s('bedrooms')) parts.push(`${s('bedrooms')}+ bed`);
   if (s('bathrooms')) parts.push(`${s('bathrooms')}+ bath`);

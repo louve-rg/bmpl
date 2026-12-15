@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { Heart as HeartIcon } from 'lucide-react';
 import { realEstateApi } from '../../lib/realestate';
 import type { ApiError } from '../../lib/api';
 
@@ -103,16 +104,5 @@ export function SaveButton({
 }
 
 function Heart({ filled, className }: { filled: boolean; className: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      className={className}
-      fill={filled ? 'currentColor' : 'none'}
-      stroke="currentColor"
-      strokeWidth="1.8"
-      aria-hidden
-    >
-      <path d="M12 21s-7.5-4.9-10-9.4C.6 8.7 2 5.3 5.2 5.3c2 0 3.3 1.2 4.8 3 1.5-1.8 2.8-3 4.8-3 3.2 0 4.6 3.4 3.2 6.3C19.5 16.1 12 21 12 21Z" />
-    </svg>
-  );
+  return <HeartIcon className={className} fill={filled ? 'currentColor' : 'none'} aria-hidden />;
 }

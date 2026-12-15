@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { cuidSchema, emailSchema, uuidSchema } from './common';
+import { cuidSchema, emailSchema, PLATFORM_MONEY_CEILING_MINOR, uuidSchema } from './common';
 
 /**
  * Wallet-to-wallet P2P transfers (WALLET-P2P-API).
@@ -28,7 +28,11 @@ export type TransferRecipientLookupInput = z.infer<typeof transferRecipientLooku
  */
 export const createTransferSchema = z.object({
   recipientUserId: cuidSchema,
-  amountMinor: z.number().int().positive('Enter an amount greater than zero.'),
+  amountMinor: z
+    .number()
+    .int()
+    .positive('Enter an amount greater than zero.')
+    .max(PLATFORM_MONEY_CEILING_MINOR, 'Amount is too large.'),
   // Client-generated, so a retried request (double-tap, a dropped response)
   // replays the original movement instead of posting a second one.
   idempotencyKey: uuidSchema,

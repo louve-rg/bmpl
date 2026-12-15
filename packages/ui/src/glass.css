@@ -58,8 +58,43 @@
    a light-side override, here it would be light missing a glass-side
    token's counterpart. Before adding a `[data-theme='glass'] X` rule,
    check whether X's custom properties have a declaration here too. */
+/* A light box inside the glass shell must hand its own subtree the light
+   tokens. These utilities paint a light background whatever the theme, so
+   anything inside reading --bmpl-text or --bmpl-border was getting the
+   dark-surface values on white (an outline button nobody could see). Add a
+   new light background utility here, not a colour on the component. */
 :root,
-[data-theme='light'] {
+[data-theme='light'],
+[data-theme='glass'] :is(
+  .bg-white,
+  .bg-white\/70,
+  .bg-white\/85,
+  .bg-white\/90,
+  .bg-white\/95,
+  .bg-slate-50,
+  .bg-slate-100,
+  .bg-gray-50,
+  .bg-gray-100,
+  .bg-amber-50,
+  .bg-amber-100,
+  .bg-red-50,
+  .bg-red-100,
+  .bg-blue-50,
+  .bg-blue-100,
+  .bg-green-50,
+  .bg-green-100,
+  .bg-emerald-50,
+  .bg-emerald-100,
+  .bg-sky-50,
+  .bg-sky-100,
+  .bg-violet-50,
+  .bg-violet-100,
+  .hover\:bg-white:hover,
+  .hover\:bg-slate-50:hover,
+  .hover\:bg-slate-100:hover,
+  .hover\:bg-red-50:hover,
+  .hover\:bg-sky-100:hover
+) {
   --font-sans: 'Inter', system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
 
   /* ---- BMPL light-theme tokens (source of truth: production landing page) ---- */
@@ -368,6 +403,41 @@
   --bmpl-motion-slow: 320ms;
 
   background-color: var(--bmpl-bg);
+  color: var(--bmpl-text);
+}
+
+/* The inherited text colour for those light boxes. Deliberately weaker than any
+   class (two elements, no class), so a text utility or .bmpl-* rule still wins. */
+html body :where([data-theme='glass'] :is(
+  .bg-white,
+  .bg-white\/70,
+  .bg-white\/85,
+  .bg-white\/90,
+  .bg-white\/95,
+  .bg-slate-50,
+  .bg-slate-100,
+  .bg-gray-50,
+  .bg-gray-100,
+  .bg-amber-50,
+  .bg-amber-100,
+  .bg-red-50,
+  .bg-red-100,
+  .bg-blue-50,
+  .bg-blue-100,
+  .bg-green-50,
+  .bg-green-100,
+  .bg-emerald-50,
+  .bg-emerald-100,
+  .bg-sky-50,
+  .bg-sky-100,
+  .bg-violet-50,
+  .bg-violet-100,
+  .hover\:bg-white:hover,
+  .hover\:bg-slate-50:hover,
+  .hover\:bg-slate-100:hover,
+  .hover\:bg-red-50:hover,
+  .hover\:bg-sky-100:hover
+)) {
   color: var(--bmpl-text);
 }
 

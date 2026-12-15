@@ -1,3 +1,4 @@
+import { Star } from 'lucide-react';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { Header } from '../../../../components/landing/Header';
@@ -80,7 +81,11 @@ export default async function AgentPublicPage({
             </Badge>
             {agent.yearsExperience != null && <Badge tone="neutral">{agent.yearsExperience} yrs experience</Badge>}
             {agent.ratingCount > 0 && agent.ratingAverage != null && (
-              <Badge tone="neutral">★ {agent.ratingAverage.toFixed(1)} ({agent.ratingCount})</Badge>
+              <Badge tone="neutral">
+                <Star className="mr-1 inline h-3 w-3 align-[-1px]" fill="currentColor" aria-hidden />
+                <span className="sr-only">Rating </span>
+                {agent.ratingAverage.toFixed(1)} ({agent.ratingCount})
+              </Badge>
             )}
           </div>
 
