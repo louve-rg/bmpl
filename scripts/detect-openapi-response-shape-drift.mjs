@@ -31,23 +31,119 @@
  * keys, resolves the matching real route in apps/api/src, and — ONLY when
  * that route's handler is a PURE SINGLE-STATEMENT PASSTHROUGH
  * (`methodName(...) { return this.<prop>.<serviceMethod>(...); }`) to a
- * service method whose own top-level `return`(s) resolve, within
- * MAX_EXTRA_HOPS (today: 1) further bare `this.<method>(...)` calls on that
- * SAME class, to a literal object (`return { a, b, c }`) or an array of one
- * (`rows.map((r) => ({ a, b, c }))`, or `rows.map((r) => this.serialize(r))`
- * if `serialize`'s own return is itself a literal) — compares the two
+ * service method whose own top-level `return`(s) resolve — through any
+ * number of PURE TAIL DELEGATIONS for free (MDF-1767: a same-class method
+ * whose ENTIRE body is one `return this.<nextMethod>(...)` and nothing else
+ * contributes no shape of its own, so it IS that next method for shape
+ * purposes — `ReviewsService.create` ending in `return this.getById(...)`,
+ * which itself ends in `return this.serialize(...)`, is two such relays,
+ * chased transparently), plus MAX_EXTRA_HOPS (today: 1) further bare
+ * `this.<method>(...)` calls on that SAME class that DO add shape (a `.map()`
+ * wrap, or landing on a literal) — to a literal object (`return { a, b, c }`)
+ * or an array of one (`rows.map((r) => ({ a, b, c }))`, or
+ * `rows.map((r) => this.serialize(r))` if `serialize`'s own return is itself
+ * a literal), unwrapping one top-level `Promise.all(...)` around that `.map()`
+ * first if present (MDF-1767: `Promise.all(rows.map(...))` is still exactly
+ * an array-of-one-literal shape, just awaited explicitly; the `Promise.all`
+ * wrapper itself carries no shape information to lose) — compares the two
  * TOP-LEVEL key sets. MDF-1749 added the one extra hop: the checker
  * originally stopped at the FIRST call a service method's return made to
  * another method, which is exactly how 22 real documentation defects
  * (`GET /shipping/hubs` missing `hours`, three `/shipping/provider/profile`
  * routes documenting a field — `activeMembers` — they never return while
  * omitting one — `createdAt` — they always do, and 18 more) sat invisible to
- * this REQUIRED check for as long as the gap existed. The hop count is
- * capped on purpose, not raised further just because it would catch more:
- * see MAX_EXTRA_HOPS's own comment. Nothing deeper than top-level keys
- * either way: a property's own type, required-ness, or nested shape is out
- * of scope, by your own instruction (top-level keys only, if full
- * comparison is not tractable — it is not, see below).
+ * this REQUIRED check for as long as the gap existed. MDF-1767 then found
+ * that a CHAIN of such calls — each one individually a pure relay, adding
+ * no shape of its own — was still spending the same one-hop budget per link,
+ * so two relays in a row (one hop too many) stayed UNCHECKABLE for no
+ * reason tied to the actual risk the cap exists to bound; see the tail-
+ * delegation functions' own comments for why that chain is free while
+ * MAX_EXTRA_HOPS itself is not raised. The hop count for anything that DOES
+ * add shape is still capped on purpose, not raised further just because it
+ * would catch more: see MAX_EXTRA_HOPS's own comment. Nothing deeper than
+ * top-level keys either way: a property's own type, required-ness, or
+ * nested shape is out of scope, by your own instruction (top-level keys
+ * only, if full comparison is not tractable — it is not, see below).
+ *
+ * MDF-1767 ALSO widened what counts as "a literal object" once a shape has
+ * been reached, for a top-level SPREAD inside the `{ ... }` itself — the one
+ * case this script previously always refused outright, "its contributed keys
+ * cannot be named statically". Two narrow shapes are now read, and nothing
+ * else is attempted:
+ *   - `...this.<method>(...)`, the WHOLE spread expression and nothing more
+ *     — a private helper returning the response's own base shape, spread in
+ *     ahead of the literal's own extra keys (`return { ...this.xShape(p),
+ *     extra }`). Resolved with the SAME hop-budgeted machinery a bare
+ *     `this.<method>()` return already uses; a spread of a call still has to
+ *     be interpreted, so it is not free just because it is a spread.
+ *   - `...(<cond> ? { k: v } : {})`, the optional-field idiom — a ternary
+ *     between two object-literal branches where exactly one is completely
+ *     empty. `<cond>` is never interpreted; only one branch can ever run,
+ *     but the key is read off whichever side names it. A DELIBERATE CHOICE,
+ *     stated here because it was asked for explicitly: a conditionally
+ *     present key is counted as PART OF the shape, not excluded and not
+ *     specially marked. Reasoning — this script already treats
+ *     required-ness as out of scope (previous paragraph): a key that is
+ *     SOMETIMES absent at runtime is a runtime variant of the exact same
+ *     "not always required" fact a plain optional spec property already
+ *     represents, and `properties:` in OpenAPI lists a key's NAME whether or
+ *     not it is in `required:`. Treating a conditional key as present is
+ *     consistent with ignoring required-ness everywhere else in this file,
+ *     not an exception to it. Any other spread shape — a spread of a plain
+ *     variable, a spread of a call on something other than `this`, a
+ *     ternary where NEITHER or BOTH branches have keys — is still refused
+ *     exactly as before; this is not a general spread evaluator.
+ *
+ * MDF-1767 ALSO fixed a real bug in how a `.map()` callback's BLOCK body
+ * (`.map((r) => { const x = ...; return { ... }; })`, as opposed to the
+ * parenthesized object-literal form, `.map((r) => ({ ... }))`) was read: a
+ * bare `{` right after `=>` is ALWAYS a block in real JS — never an object
+ * literal, that ambiguity being exactly why the parenthesized form exists —
+ * but before this, both shapes fell into the same "starts with `{`" check,
+ * so a block's own preceding statements (a `const` line, say) were misread
+ * as object-literal MEMBERS and rejected as "a non-simple property", not
+ * because anyone meant to refuse the whole shape, just because nothing told
+ * the two apart. A block with exactly one top-level `return` is now read the
+ * same way a method's own preceding statements already are everywhere else
+ * in this file: they don't change the shape, so only the return's own
+ * expression is classified. A block with zero or more-than-one top-level
+ * return stays UNCHECKABLE, with its own named reason, rather than guessing
+ * which one is "the" shape.
+ *
+ * MDF-1767 ALSO fixed a real, live bug in the SPEC-side schema index
+ * (`buildSchemasIndex`) that this widening exposed, not introduced: a named
+ * schema combining `allOf: [{ $ref: Base }]` with its OWN sibling
+ * `properties:` (e.g. `ProviderAffiliation: { allOf: [{ $ref: Affiliation
+ * }], properties: { driver: { type: object, ... } } }`) has no `type:
+ * object` line of its own, so the index's search fell through to the FIRST
+ * `type: object` line found ANYWHERE in the schema's body — here, the
+ * NESTED one belonging to `driver`'s own inline sub-schema — and treated
+ * that as proof the whole thing was a resolvable object, extracting only
+ * `driver` (the sibling block's one key) while the allOf-referenced base
+ * schema's real fields were silently never read at all. This was invisible
+ * as long as the CODE side was also unresolvable (nothing to compare against
+ * yet) — the moment this PR's handler-side widening could finally see far
+ * enough to compare, it surfaced as 5 of 8 new MISMATCHes, all comparing a
+ * real, full key set against a false, partial one. This is a correctness fix
+ * to that EXISTING "needs a literal `type: object` line" rule — which this
+ * file already intended to refuse an allOf composition outright, see
+ * buildSchemasIndex's own comment — not a widening of allOf support itself,
+ * which stays the separate, out-of-scope card named below.
+ *
+ * NOT RESOLVED, DELIBERATELY, BY MDF-1767 (each stays UNCHECKABLE, with a
+ * reason, rather than being forced): a bare-variable return (e.g.
+ * `return items;`) even when the variable carries an explicit TS type
+ * annotation naming its shape — resolving that safely would mean parsing TS
+ * type-literal syntax (optional `?:` markers, unions, nested object types),
+ * a materially different and larger parsing job than the object/array-
+ * literal parsing this script already does, for a small fraction of the
+ * UNCHECKABLE total; and a route whose handler proxies to a method on a
+ * constructor-injected service OTHER than the controller's own
+ * `this.<prop>.<serviceMethod>` — resolving that means following the
+ * injected type into a different file and repeating the same resolution
+ * there, which multiplies the surface this script has to trust being
+ * right. Both were named and measured, not silently skipped — see the
+ * MDF-1767 PR description for the counts.
  *
  * WHAT THIS DELIBERATELY DOES NOT CHECK, AND WHY:
  *   - Free-text shape descriptions, e.g. marketplace.yaml's
@@ -451,8 +547,51 @@ function buildSchemasIndex(lines) {
       j += 1;
     }
     const body = lines.slice(i + 1, j);
-    const typeMatch = body.map((l) => /^\s*type:\s*(\w+)/.exec(l)).find((x) => x);
-    const isObject = !!typeMatch && typeMatch[1] === 'object';
+    // MDF-1767: the `type:` line must be a DIRECT CHILD of the schema name
+    // (the same indent as that schema's own `properties:`/`allOf:`/
+    // `description:` would be) — not just the first `type:` line found
+    // anywhere in the body. Before this, an allOf+sibling-properties schema
+    // (`ProviderAffiliation: { allOf: [...], properties: { driver: { type:
+    // object, ... } } }`) had no type: line of its own, so the scan fell
+    // through to the first one it could find at ANY depth — here, the
+    // `driver` property's own nested `type: object` — and silently treated
+    // THAT as proof the whole schema was a resolvable object, extracting
+    // only `driver` (the sibling block's one key) while the allOf-referenced
+    // base schema's real fields were never seen at all. That is not a
+    // widening of allOf support (still a separate, out-of-scope card, see
+    // the header) — it is this flag going from "accidentally true" to
+    // "correctly false", so the schema falls through to the UNCHECKABLE
+    // refusal this file already documents as the intended behavior for an
+    // allOf composition, instead of quietly resolving to the wrong, partial
+    // key set. Confirmed as a real, live bug, not a theoretical one: it
+    // surfaced as 5 of 8 new MISMATCHes the moment the handler side of this
+    // PR could finally see far enough to compare against it (see PR body).
+    const directChildIndent = nameIndent + 2;
+    const typeMatch = body
+      .map((l) => {
+        const lm = /^(\s*)type:\s*(\w+)/.exec(l);
+        return lm && lm[1].length === directChildIndent ? lm : null;
+      })
+      .find((x) => x);
+    // MDF-1770 (encountered on rebase, MDF-1767): a schema can carry BOTH a
+    // direct-child `type: object` AND a direct-child `allOf:` at once —
+    // `RouteScheduleExceptionWriteResult` does exactly this, `type: object`
+    // added deliberately (its own description says why: the code side's
+    // top-level spread fails regardless of this schema's shape) alongside
+    // `allOf: [$ref: Base, { type: object, properties: { ... } }]`. The
+    // `type:` check above has no opinion about allOf, so it was reporting
+    // isObject=true and extractPropertiesKeys(body) was finding only the
+    // FIRST properties: block in the body — the one nested inside the
+    // allOf's inline second member — and silently dropping every property
+    // the allOf's $ref'd first member contributes. Same wrong-partial-result
+    // shape the comment above already fixed for the no-own-type-line case;
+    // a direct-child `allOf:` must refuse resolution exactly as a bare
+    // allOf-with-no-type-line already does, regardless of a sibling `type:`.
+    const hasDirectChildAllOf = body.some((l) => {
+      const lm = /^(\s*)allOf:\s*$/.exec(l);
+      return lm && lm[1].length === directChildIndent;
+    });
+    const isObject = !!typeMatch && typeMatch[2] === 'object' && !hasDirectChildAllOf;
     const keys = isObject ? extractPropertiesKeys(body) : null;
     index.set(name, { isObject, keys });
     i = j;
@@ -511,16 +650,22 @@ function resolveSpecShape(block, schemasIndex) {
 
 // ------------------------------------------------------------- code side
 
-const COMMENT_RE = /\/\/[^\n]*|\/\*[\s\S]*?\*\//g;
 const COMMENT_OR_STRING_RE = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`|\/\/[^\n]*|\/\*[\s\S]*?\*\//g;
 
 /** Replaces every comment with spaces of the same length (preserving offsets
  *  and line numbers). String/template literal CONTENT is left intact — this
  *  script needs to read route-path and class-name string arguments, and
  *  `findMatchingClose`/`splitTopLevel` already skip over quoted content on
- *  their own, so nothing downstream needs strings pre-blanked too. */
+ *  their own, so nothing downstream needs strings pre-blanked too.
+ *
+ *  Matches via COMMENT_OR_STRING_RE and keeps a string match untouched
+ *  instead of blanking it. A simpler comment-only regex has no idea a `//`
+ *  can start inside a string's own content (e.g. a `'https://...'` URL
+ *  literal, common in this codebase's services) and would blank straight
+ *  through to end of line whenever one appeared — silently eating any real
+ *  code that followed on the same line, not just the string itself. */
 function blankComments(src) {
-  return src.replace(COMMENT_RE, (m) => ' '.repeat(m.length));
+  return src.replace(COMMENT_OR_STRING_RE, (m) => (m[0] === '/' ? ' '.repeat(m.length) : m));
 }
 
 /** Replaces every string/template literal AND comment with spaces of the
@@ -700,31 +845,35 @@ function topLevelReturns(body) {
 
 // MDF-1749: how many extra hops, past the controller->service hop
 // resolveCodeShape already follows, classifyReturnExpr will chase through a
-// bare `this.<method>(...)` call before giving up. ONE, deliberately, not
-// more: widening coverage is the point, but a cap that keeps growing is a
-// parser quietly promising to understand arbitrarily deep code, which is
-// exactly the kind of false precision this script's own header refuses to
-// offer elsewhere (see WHAT THIS DELIBERATELY DOES NOT CHECK). One hop
-// already resolves the common case this codebase actually has — a service
-// method whose own return is itself one more call to a same-class helper
+// bare `this.<method>(...)` call that ADDS SHAPE (a `.map()` wrap, or a
+// landing on a literal) before giving up. ONE, deliberately, not more:
+// widening coverage is the point, but a cap that keeps growing is a parser
+// quietly promising to understand arbitrarily deep code, which is exactly
+// the kind of false precision this script's own header refuses to offer
+// elsewhere (see WHAT THIS DELIBERATELY DOES NOT CHECK). One hop already
+// resolves the common case this codebase actually has — a service method
+// whose own return is itself one more call to a same-class helper
 // (`rows.map((h) => this.hubOut(h))`, `return this.serialize(s, {...})`) —
 // and still refuses anything past that, same as it always has.
+//
+// MDF-1767: this cap does NOT count a PURE TAIL DELEGATION — see
+// resolveSelfMethodReturn below — because a pure relay adds no shape of its
+// own to spend a hop understanding. It is still exactly as narrow as before:
+// raising this number would let the checker follow a SECOND hop that still
+// has to be interpreted (another `.map()`, another literal choice); the tail-
+// delegation chase never interprets anything except the final landing
+// method's own return, which is still charged against this same cap.
 const MAX_EXTRA_HOPS = 1;
 
 /** Resolves a bare `this.<method>(...)` call — the WHOLE expression, no
- *  trailing chain — by finding `<method>` on `ctx.selfClassName` (the same
- *  class whose body this expression came from) and classifying ITS own
- *  top-level return(s) the same way, one hop deeper (`ctx.depth + 1`).
- *  Returns null for anything that is not that exact shape, or once
- *  MAX_EXTRA_HOPS is already spent — the caller falls through to its
- *  existing UNCHECKABLE in either case. This is the SAME one-hop machinery
- *  resolveCodeShape already uses for controller->service; the only new
- *  thing here is that a SERVICE method's own return can need it too — the
- *  real case that motivated this: `LogisticsNetworkService.publicHubs`
- *  returns `this.hubsForSide(false)`, a second bare call, before reaching
- *  a literal `hubs.map((h) => ({ ... }))` inside `hubsForSide` itself. */
+ *  trailing chain — to its ultimate shape, by chasing PURE TAIL DELEGATIONS
+ *  (MDF-1767) for free and then spending at most MAX_EXTRA_HOPS on whatever
+ *  method actually adds shape. See resolveSelfMethodReturn for the real
+ *  logic; this wrapper only validates the call syntax itself. Returns null
+ *  for anything that is not that exact bare-call shape — the caller falls
+ *  through to its existing UNCHECKABLE in that case. */
 function tryResolveThisCall(trimmed, ctx) {
-  if (!ctx || ctx.depth >= MAX_EXTRA_HOPS) return null;
+  if (!ctx) return null;
   const m = /^this\.(\w+)\(([\s\S]*)\)$/.exec(trimmed);
   if (!m) return null;
   // Confirm the matched `(...)` really runs to the END of the expression —
@@ -733,12 +882,62 @@ function tryResolveThisCall(trimmed, ctx) {
   const closeIdx = findMatchingClose(trimmed, trimmed.indexOf('('));
   if (closeIdx !== trimmed.length - 1) return null;
   const [, methodName] = m;
+  return resolveSelfMethodReturn(methodName, ctx, new Set());
+}
+
+/** Resolves `this.<methodName>(...)`'s own shape by reading ITS body on the
+ *  SAME class (`ctx.selfClassName`) and classifying its top-level return(s).
+ *
+ *  MDF-1767's tail-delegation chase lives here: a method whose ENTIRE body
+ *  has exactly ONE top-level return, and that return is — in its turn —
+ *  nothing but another bare `this.<nextMethod>(...)` call (the identical
+ *  shape `tryResolveThisCall` already validates) contributes no shape of its
+ *  own. For shape purposes "it IS the method it delegates to", so it is
+ *  followed and recursed into AT NO HOP COST, however many times this
+ *  repeats. `ReviewsService.create` -> `return this.getById(...)` ->
+ *  (getById's one return) `return this.serialize(...)` is exactly two such
+ *  relays: neither `create` nor `getById` does anything to the shape, only
+ *  `serialize`'s own literal return does, and THAT is what finally gets
+ *  compared.
+ *
+ *  Once a method's return is NOT itself a solo bare-call this way — because
+ *  it has more than one top-level return, or its one return is a literal, a
+ *  `.map()`, or anything else — it is the landing method: MAX_EXTRA_HOPS is
+ *  checked here (not before), and if there is still budget, its return(s)
+ *  are classified one hop deeper exactly as before MDF-1767. A method with
+ *  MULTIPLE top-level returns is never treated as a free relay candidate
+ *  even if every branch happens to be a bare call — that one-return
+ *  restriction is deliberate, not a parsing limitation: a method that
+ *  branches is doing real control-flow work, and the existing
+ *  all-branches-must-agree check below is where that belongs, at normal hop
+ *  cost, not folded into the free-relay fast path.
+ *
+ *  `visited` guards a call-graph cycle (two methods relaying to each other).
+ *  This should not occur in a real passthrough service; it is cheap
+ *  insurance against an infinite loop if it ever does, not a feature. */
+function resolveSelfMethodReturn(methodName, ctx, visited) {
+  if (visited.has(methodName)) {
+    return { kind: 'UNCHECKABLE', reason: `this.${methodName}() forms a self-referential tail-delegation cycle` };
+  }
+  visited.add(methodName);
   const entry = ctx.classIndex.get(ctx.selfClassName);
   if (!entry) return null;
   const body = extractMethodBody(entry, methodName);
   if (!body) return null;
   const returns = topLevelReturns(body);
   if (returns.length === 0) return null;
+  if (returns.length === 1) {
+    const soleTrimmed = returns[0].trim().replace(/;\s*$/, '');
+    const relayMatch = /^this\.(\w+)\(([\s\S]*)\)$/.exec(soleTrimmed);
+    if (relayMatch) {
+      const relayCloseIdx = findMatchingClose(soleTrimmed, soleTrimmed.indexOf('('));
+      if (relayCloseIdx === soleTrimmed.length - 1) {
+        // Pure tail delegation — no shape contributed, no hop spent.
+        return resolveSelfMethodReturn(relayMatch[1], ctx, visited);
+      }
+    }
+  }
+  if (ctx.depth >= MAX_EXTRA_HOPS) return null;
   const deeper = { ...ctx, depth: ctx.depth + 1 };
   const classified = returns.map((r) => classifyReturnExpr(r, deeper));
   const first = classified[0];
@@ -755,11 +954,14 @@ function tryResolveThisCall(trimmed, ctx) {
 
 /** Classifies a returned expression's shape: a literal object's keys, or an
  *  array-of-literal-object's keys via a trailing `.map((...) => (<obj>))`,
- *  `.map((...) => { return <obj>; })`, or — one hop further, see
- *  tryResolveThisCall above — `.map((...) => this.<method>(...))`. Spread
- *  (`...x`) anywhere makes the whole thing UNCHECKABLE — we cannot name a
- *  spread's contributed keys. `ctx` carries the class/hop-budget state
- *  tryResolveThisCall needs; resolveCodeShape seeds it at depth 0. */
+ *  `.map((...) => { ...; return <obj>; })` (MDF-1767: any statements before
+ *  the return, not just that one statement — see the block-body branch
+ *  below), or — one hop further, see tryResolveThisCall above —
+ *  `.map((...) => this.<method>(...))`. A top-level spread (`...x`) inside an
+ *  object literal is UNCHECKABLE unless it is the one narrow shape
+ *  classifyObjectLiteral itself knows how to read (see there). `ctx` carries
+ *  the class/hop-budget state tryResolveThisCall needs; resolveCodeShape
+ *  seeds it at depth 0. */
 function classifyReturnExpr(expr, ctx) {
   if (!expr) return { kind: 'UNCHECKABLE', reason: 'no top-level return found' };
   const trimmed = expr.trim().replace(/;\s*$/, '');
@@ -772,7 +974,21 @@ function classifyReturnExpr(expr, ctx) {
   // case caught: UsersController.me -> getMe's object literal contains no
   // nested map at all, but a sibling case elsewhere in this codebase would
   // have silently misclassified if this ordering were reversed).
-  if (trimmed.startsWith('{')) return classifyObjectLiteral(trimmed, 'OBJECT');
+  if (trimmed.startsWith('{')) return classifyObjectLiteral(trimmed, 'OBJECT', ctx);
+  // MDF-1767: `Promise.all(rows.map(...))` is still exactly an array-of-one
+  // return, just awaited explicitly instead of left as an array of promises
+  // — the wrapper itself carries no shape of its own to lose. Unwrap ONLY
+  // when the matched `(...)` runs to the literal end of the expression (the
+  // same anti-chain guard used everywhere else in this file), then classify
+  // the inner expression exactly as if `Promise.all(...)` were never there.
+  const promiseAllMatch = /^Promise\.all\(/.exec(trimmed);
+  if (promiseAllMatch) {
+    const openIdx = trimmed.indexOf('(');
+    const closeIdx = findMatchingClose(trimmed, openIdx);
+    if (closeIdx === trimmed.length - 1) {
+      return classifyReturnExpr(trimmed.slice(openIdx + 1, closeIdx), ctx);
+    }
+  }
   const blanked = blankAll(trimmed);
   // Anchored at the START of the expression: only a `.map(` that is part of
   // the OUTERMOST call chain (e.g. `rows.map(...)`, `this.x.rows.map(...)`)
@@ -783,21 +999,151 @@ function classifyReturnExpr(expr, ctx) {
   const mapMatch = /^[\w.$[\]]*\.map\(\s*(?:async\s*)?\(?[^)]*\)?\s*=>\s*/.exec(blanked);
   if (mapMatch) {
     const afterArrow = trimmed.slice(mapMatch[0].length).trim();
-    const objExpr = afterArrow.startsWith('(') && afterArrow[1] === '{' ? afterArrow.slice(1) : afterArrow;
-    if (objExpr.startsWith('{')) {
+    // A `{` directly after `=>`, with NO wrapping paren, is never an object
+    // literal — JS itself resolves that ambiguity by always reading a bare
+    // `{` there as a BLOCK (the parenthesized form a few lines down is
+    // exactly how a real object literal is written to avoid this). Before
+    // MDF-1767 both shapes fell into the same "starts with `{`" branch and a
+    // block's own statements (a `const` above the `return`, say) were
+    // misread as object-literal members and rejected as non-simple
+    // properties — not by design, just because nothing told them apart.
+    if (afterArrow.startsWith('(') && afterArrow[1] === '{') {
+      const objExpr = afterArrow.slice(1);
       const closeIdx = findMatchingClose(objExpr, 0);
-      return classifyObjectLiteral(closeIdx !== -1 ? objExpr.slice(0, closeIdx + 1) : objExpr, 'ARRAY');
+      return classifyObjectLiteral(closeIdx !== -1 ? objExpr.slice(0, closeIdx + 1) : objExpr, 'ARRAY', ctx);
     }
-    const followedArray = tryResolveThisCall(objExpr.replace(/;\s*$/, '').trim(), ctx);
+    if (afterArrow.startsWith('{')) {
+      // MDF-1767 pattern 7: a genuine block body. Statements before the
+      // return don't change the shape — same reasoning tryResolveThisCall
+      // already relies on for a method's own preceding statements — so only
+      // the block's own top-level return(s) matter. More than one
+      // differently-reached top-level return, or none at all, stays
+      // UNCHECKABLE rather than guessing which one is "the" shape.
+      const closeIdx = findMatchingClose(afterArrow, 0);
+      const blockText = closeIdx !== -1 ? afterArrow.slice(0, closeIdx + 1) : afterArrow;
+      const blockInner = blockText.slice(1, -1);
+      const blockReturns = topLevelReturns({ text: blockInner, blanked: blankAll(blockInner) });
+      if (blockReturns.length === 0) {
+        return { kind: 'UNCHECKABLE', reason: '.map() callback block has no top-level return' };
+      }
+      if (blockReturns.length > 1) {
+        return { kind: 'UNCHECKABLE', reason: '.map() callback block has multiple top-level returns' };
+      }
+      const resolved = classifyReturnExpr(blockReturns[0], ctx);
+      return resolved.kind === 'UNCHECKABLE' ? resolved : { ...resolved, kind: 'ARRAY' };
+    }
+    const followedArray = tryResolveThisCall(afterArrow.replace(/;\s*$/, '').trim(), ctx);
     if (followedArray) return { ...followedArray, kind: 'ARRAY' };
-    return classifyObjectLiteral(objExpr, 'ARRAY');
+    return classifyObjectLiteral(afterArrow, 'ARRAY', ctx);
   }
   const followed = tryResolveThisCall(trimmed, ctx);
   if (followed) return followed;
   return { kind: 'UNCHECKABLE', reason: 'return is not a literal object or a top-level .map() of one (a variable, call, or ternary)' };
 }
 
-function classifyObjectLiteral(expr, kind) {
+/** Depth-aware scan for the first top-level occurrence of `char` at or after
+ *  `from` (same quote/bracket tracking `splitTopLevel` and `keyOf` already
+ *  use, factored out because MDF-1767 needed it for a third character —
+ *  `?` and `:`, to split a ternary — not just `,`). */
+function findTopLevelChar(str, char, from) {
+  let depth = 0;
+  let quote = null;
+  for (let i = from; i < str.length; i += 1) {
+    const ch = str[i];
+    if (quote) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '{' || ch === '[' || ch === '(') depth += 1;
+    else if (ch === '}' || ch === ']' || ch === ')') depth -= 1;
+    else if (ch === char && depth === 0) return i;
+  }
+  return -1;
+}
+
+/** MDF-1767 pattern 6 — the optional-field idiom: `<cond> ? { k: v } : {}` or
+ *  `<cond> ? {} : { k: v }`, a ternary with two object-literal branches where
+ *  exactly one is completely empty. Returns the non-empty branch's own text
+ *  (braces included), or null if `text` is not exactly this shape. `<cond>`
+ *  is never interpreted — only one branch can ever run, but for a STATIC
+ *  KEY-SET comparison (this script's only concern; required-ness is
+ *  explicitly out of scope, see the header) the key legitimately belongs to
+ *  the response's possible shape either way, so it is read off whichever
+ *  side names it, deliberately counted as present rather than excluded or
+ *  specially marked — see the header's own note on this choice. */
+function matchEmptyBranchTernary(text) {
+  const qIdx = findTopLevelChar(text, '?', 0);
+  if (qIdx === -1 || text[qIdx + 1] === '.') return null; // no top-level '?', or '?.' optional chaining
+  const cIdx = findTopLevelChar(text, ':', qIdx + 1);
+  if (cIdx === -1) return null;
+  const thenBranch = text.slice(qIdx + 1, cIdx).trim();
+  const elseBranch = text.slice(cIdx + 1).trim();
+  if (thenBranch === '{}' && elseBranch.startsWith('{')) return elseBranch;
+  if (elseBranch === '{}' && thenBranch.startsWith('{')) return thenBranch;
+  return null;
+}
+
+/** Resolves ONE top-level spread segment's contributed keys, for the two
+ *  narrow shapes MDF-1767 recognizes. Anything else returns null and the
+ *  caller keeps the pre-existing, deliberate "cannot name a spread's keys"
+ *  refusal — this is not a general spread evaluator.
+ *
+ *  PATTERN 6: `...(<cond> ? { k: v } : {})` — see matchEmptyBranchTernary.
+ *
+ *  PATTERN 5: `...this.<method>(...)`, the WHOLE spread expression and
+ *  nothing else — a private helper returning the response's own base shape,
+ *  spread in ahead of the literal's own additional keys (the real case:
+ *  `return { ...this.xShape(p), extra }`). A spread of a call is not free
+ *  just because it is a spread; it is resolved with the SAME hop-budgeted
+ *  machinery a bare `this.<method>()` return already uses — `ctx` carries
+ *  that state through unchanged, and MAX_EXTRA_HOPS is still what it was. */
+function resolveSpreadKeys(segment, ctx) {
+  let rest = segment.trim().slice(3).trim(); // strip leading '...'
+  if (rest.startsWith('(')) {
+    const closeIdx = findMatchingClose(rest, 0);
+    if (closeIdx === rest.length - 1) rest = rest.slice(1, closeIdx).trim();
+  }
+  const ternaryBranch = matchEmptyBranchTernary(rest);
+  if (ternaryBranch !== null) {
+    const closeIdx = findMatchingClose(ternaryBranch, 0);
+    if (closeIdx !== ternaryBranch.length - 1) return null;
+    const resolved = classifyObjectLiteral(ternaryBranch, 'OBJECT', ctx);
+    return resolved.kind === 'UNCHECKABLE' ? null : resolved.keys;
+  }
+  const callMatch = /^this\.(\w+)\(([\s\S]*)\)$/.exec(rest);
+  if (callMatch) {
+    const closeIdx = findMatchingClose(rest, rest.indexOf('('));
+    if (closeIdx === rest.length - 1) {
+      // A spread's target gets its OWN fresh one-hop budget (depth: 0),
+      // independent of whatever hops were already spent reaching the
+      // literal that contains this spread. These are two separate
+      // questions -- "how did we get to look at this return at all" vs.
+      // "is this specific spread target itself a plain, narrowly resolvable
+      // shape" -- and conflating them means a landing method reached via
+      // even one legitimate hop (the ordinary case: a tail-delegation chain
+      // ending in a non-relay, or any existing .map(this.X()) passthrough)
+      // can never also use pattern 5, because the single shared hop would
+      // already be spent before the spread is even looked at. Each spread
+      // target is still independently, narrowly, syntactically verified
+      // (same relay/landing rules, same MAX_EXTRA_HOPS=1 cap applied to IT)
+      // -- nothing here widens what counts as resolvable, it only stops one
+      // hop from being double-charged against two different indirections.
+      const resolved = resolveSelfMethodReturn(callMatch[1], { classIndex: ctx.classIndex, selfClassName: ctx.selfClassName, depth: 0 }, new Set());
+      if (resolved && resolved.kind === 'OBJECT') return resolved.keys;
+    }
+  }
+  return null;
+}
+
+function classifyObjectLiteral(expr, kind, ctx) {
   const trimmed = expr.trim();
   if (!trimmed.startsWith('{')) return { kind: 'UNCHECKABLE', reason: 'return is not a literal object (a variable, call, or ternary)' };
   // `findMatchingClose` tracks quotes but has no idea `//` starts a comment —
@@ -810,14 +1156,24 @@ function classifyObjectLiteral(expr, kind) {
   if (braceEnd === -1) return { kind: 'UNCHECKABLE', reason: 'unbalanced object literal (parser gave up)' };
   const inner = scanOn.slice(1, braceEnd);
   const segments = splitTopLevel(inner);
-  if (segments.some((s) => s.trim().startsWith('...'))) {
-    return { kind: 'UNCHECKABLE', reason: 'object literal contains a spread — its contributed keys cannot be named statically' };
+  const ownSegments = [];
+  const spreadKeys = [];
+  for (const segment of segments) {
+    if (!segment.trim().startsWith('...')) {
+      ownSegments.push(segment);
+      continue;
+    }
+    const resolved = resolveSpreadKeys(segment, ctx);
+    if (resolved === null) {
+      return { kind: 'UNCHECKABLE', reason: 'object literal contains a spread — its contributed keys cannot be named statically' };
+    }
+    spreadKeys.push(...resolved);
   }
-  const keys = segments.map(keyOf);
+  const keys = ownSegments.map(keyOf);
   if (keys.some((k) => k === null)) {
     return { kind: 'UNCHECKABLE', reason: 'object literal has a non-simple property (computed or method-shorthand)' };
   }
-  return { kind, keys };
+  return { kind, keys: [...keys, ...spreadKeys] };
 }
 
 /** Resolves one route's real returned shape, only for the pure-passthrough
