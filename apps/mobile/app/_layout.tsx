@@ -22,6 +22,8 @@ export default function RootLayout() {
           <Stack.Screen name="cart" options={{ title: 'Cart' }} />
           <Stack.Screen name="jobs/index" options={{ title: 'My deliveries' }} />
           <Stack.Screen name="jobs/[id]" options={{ title: 'Job' }} />
+          <Stack.Screen name="earnings" options={{ title: 'My earnings' }} />
+          <Stack.Screen name="driver-setup/apply" options={{ title: 'Driver application' }} />
           <Stack.Screen name="driver-setup/profile" options={{ title: 'My details' }} />
           <Stack.Screen name="driver-setup/vehicles" options={{ title: 'My vehicles' }} />
           <Stack.Screen name="driver-setup/areas" options={{ title: 'Areas I cover' }} />

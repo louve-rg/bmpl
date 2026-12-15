@@ -14,6 +14,7 @@ export interface DriverDetails {
   licenceExpiry: string | null;
   vehicleOwnership: VehicleOwnership;
   termsAccepted: boolean;
+  hasProfilePhoto?: boolean;
 }
 
 export interface Vehicle {

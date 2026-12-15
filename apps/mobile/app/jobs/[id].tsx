@@ -20,6 +20,7 @@ import {
   type LegJob,
   type LegPlace,
 } from '../../lib/driver-legs';
+import { PickupPhotos } from '../../components/pickup-photos';
 import { Banner, Button, Card, SectionLabel, colors } from '../../components/ui';
 
 const api = driverApi(mobileApi);
@@ -301,6 +302,8 @@ export default function LegDetail() {
               </Text>
             ) : null}
           </Card>
+
+          <PickupPhotos job={job} onSaved={() => void load()} />
 
           {showCode ? (
             <Card>

@@ -80,6 +80,8 @@ export interface LegJob {
   dropoff: LegPlace | null;
   parcel: { description: string | null; pieces: number; weightGrams: number | null };
   feeMinor: number;
+  /** Short-lived signed URLs. Absent on an older API. */
+  pickupPhotoUrls?: string[];
   handoffCodeHeldBy: string;
   pinAttemptsRemaining: number;
   legStatus?: string | null;

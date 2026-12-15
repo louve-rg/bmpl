@@ -4,6 +4,7 @@ import { VEHICLE_TYPES, type VehicleType } from '@bmpl/shared';
 import { Banner, Button, Card, colors, EmptyState, ErrorState, LoadingState } from '../../components/ui';
 import { Check, Choice, Field } from '../../components/form';
 import { mobileApi } from '../../lib/api';
+import { choosePhoto, UPLOAD_LIMITS, uploadFile } from '../../lib/files';
 import { errorMessage } from '../../lib/http';
 import { changedFields, dateField, driverAccountApi, type Vehicle } from '../../lib/driver-account';
 
@@ -35,6 +36,8 @@ export default function DriverVehiclesScreen() {
   /** null = closed; 'new' = adding; otherwise the vehicle being edited. */
   const [editing, setEditing] = useState<Vehicle | 'new' | null>(null);
   const [f, setF] = useState(formOf(null));
+  /** Keys of photos uploaded for the form that is open; sent with Save. */
+  const [photoKeys, setPhotoKeys] = useState<string[]>([]);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -55,6 +58,7 @@ export default function DriverVehiclesScreen() {
   const open = (v: Vehicle | 'new') => {
     setEditing(v);
     setF(formOf(v === 'new' ? null : v));
+    setPhotoKeys([]);
     setError(null);
     setConfirming(null);
   };
@@ -76,6 +80,21 @@ export default function DriverVehiclesScreen() {
     }
   }
 
+  async function addPhoto() {
+    setError(null);
+    setBusy(true);
+    try {
+      const file = await choosePhoto();
+      if (!file) return;
+      const key = await uploadFile(mobileApi, '/driver/vehicles/photo/upload', file, 'photo');
+      setPhotoKeys((now) => [...now, key]);
+    } catch (e) {
+      setError(errorMessage(e, 'The photo was not uploaded.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function save() {
     const target = editing === 'new' ? null : editing;
     const { isPrimary, isActive, ...fields } = f;
@@ -83,6 +102,7 @@ export default function DriverVehiclesScreen() {
     const next = target ? f : { ...fields, ...(isPrimary ? { isPrimary } : {}), ...(isActive ? {} : { isActive }) };
     const body = changedFields(next, target ? formOf(target) : null, ['year', 'registrationExpiry', 'insuranceExpiry']);
     if (typeof body.year === 'string') body.year = Number(body.year);
+    if (photoKeys.length) body.photoKeys = photoKeys;
     if (target && Object.keys(body).length === 0) return setEditing(null);
     void run(() => (target ? api.updateVehicle(target.id, body) : api.addVehicle(body)));
   }
@@ -108,6 +128,13 @@ export default function DriverVehiclesScreen() {
           {editing === 'new' ? null : (
             <Banner tone="warn">Changing the plate, registration number or an expiry date sends this vehicle back for review.</Banner>
           )}
+          <Text style={{ color: colors.muted, marginBottom: 4 }}>
+            Vehicle photos: {UPLOAD_LIMITS.photo.text}.{editing === 'new' ? '' : ' New photos replace the ones on file.'}
+            {photoKeys.length ? ` ${photoKeys.length} ready to save.` : ''}
+          </Text>
+          <View style={{ marginBottom: 8 }}>
+            <Button label="Add vehicle photo" variant="secondary" disabled={busy || photoKeys.length >= 8} onPress={() => void addPhoto()} />
+          </View>
           <Button label="Save vehicle" busy={busy} onPress={save} />
           <View style={{ marginTop: 8 }}>
             <Button label="Cancel" variant="secondary" onPress={() => setEditing(null)} />
@@ -141,7 +168,6 @@ export default function DriverVehiclesScreen() {
             </Card>
           ))}
           <Button label="Add vehicle" onPress={() => open('new')} />
-          <Text style={{ color: colors.muted, marginTop: 10 }}>Vehicle photos are added on the BML website.</Text>
         </View>
       )}
     </ScrollView>
