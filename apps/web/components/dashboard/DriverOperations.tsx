@@ -1,7 +1,6 @@
 'use client';
 
 import Link from 'next/link';
-import { money } from '../../lib/cart';
 import { Alert, Badge, Button, Card, StatusBadge } from '../ui';
 
 export interface DriverJobSummary {
@@ -27,7 +26,11 @@ export interface DriverOperationsView {
     deliveredThisWeek: number;
     completedAllTime: number;
   };
-  earnings: { todayMinor: number; weekMinor: number; pendingPayoutMinor: number };
+  // The API's flat today/week/pendingPayout fields go null once two currencies
+  // are present. Only byCurrency says what a total is a total of.
+  earnings: {
+    byCurrency: { currency: string; todayMinor: number; weekMinor: number; pendingPayoutMinor: number }[];
+  };
   performance: {
     ratingAverage: number | null;
     ratingCount: number;
@@ -36,6 +39,8 @@ export interface DriverOperationsView {
   };
   unreadNotifications: number;
 }
+
+const money = (minor: number, currency: string): string => `${currency === 'USD' ? 'US$' : 'BZ$'}${(minor / 100).toFixed(2)}`;
 
 /**
  * The driver's operations header (M26.3 · Part 5).
@@ -50,6 +55,12 @@ export interface DriverOperationsView {
  * upkeep.
  */
 export function DriverOperations({ ops }: { ops: DriverOperationsView }) {
+  // Optional chaining: the web can deploy before the API that sends byCurrency.
+  const earned = ops.earnings.byCurrency ?? [];
+  // One line per currency, never summed; a dash when there is none.
+  const lines = (pick: (t: (typeof earned)[number]) => number) =>
+    earned.length ? earned.map((t) => money(pick(t), t.currency)) : ['—'];
+  const [weekFirst, ...weekRest] = lines((t) => t.weekMinor);
   return (
     <div className="space-y-4">
       {ops.pendingOffer && <OfferCard job={ops.pendingOffer} />}
@@ -75,31 +86,31 @@ export function DriverOperations({ ops }: { ops: DriverOperationsView }) {
       )}
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Stat label="Delivered today" value={String(ops.counts.deliveredToday)} />
-        <Stat label="Earned today" value={money(ops.earnings.todayMinor)} />
-        <Stat label="Last 7 days" value={`${ops.counts.deliveredThisWeek} · ${money(ops.earnings.weekMinor)}`} />
+        <Stat label="Delivered today" values={[String(ops.counts.deliveredToday)]} />
+        <Stat label="Earned today" values={lines((t) => t.todayMinor)} />
+        <Stat label="Last 7 days" values={[`${ops.counts.deliveredThisWeek} · ${weekFirst}`, ...weekRest]} />
         <Stat
           label="Awaiting payout"
-          value={money(ops.earnings.pendingPayoutMinor)}
-          hint={ops.earnings.pendingPayoutMinor > 0 ? 'Paid out on settlement' : undefined}
+          values={lines((t) => t.pendingPayoutMinor)}
+          hint={earned.some((t) => t.pendingPayoutMinor > 0) ? 'Paid out on settlement' : undefined}
         />
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Stat
           label="Rating"
-          value={ops.performance.ratingAverage != null ? `★ ${ops.performance.ratingAverage.toFixed(1)}` : '—'}
+          values={[ops.performance.ratingAverage != null ? `★ ${ops.performance.ratingAverage.toFixed(1)}` : '—']}
           hint={ops.performance.ratingCount > 0 ? `${ops.performance.ratingCount} rating${ops.performance.ratingCount === 1 ? '' : 's'}` : 'No ratings yet'}
         />
         <Stat
           label="Acceptance"
-          value={ops.performance.acceptanceRate != null ? `${ops.performance.acceptanceRate}%` : '—'}
+          values={[ops.performance.acceptanceRate != null ? `${ops.performance.acceptanceRate}%` : '—']}
         />
         <Stat
           label="Completion"
-          value={ops.performance.completionRate != null ? `${ops.performance.completionRate}%` : '—'}
+          values={[ops.performance.completionRate != null ? `${ops.performance.completionRate}%` : '—']}
         />
-        <Stat label="Completed all time" value={String(ops.counts.completedAllTime)} />
+        <Stat label="Completed all time" values={[String(ops.counts.completedAllTime)]} />
       </div>
 
       {ops.upcoming.length > 0 && (
@@ -167,12 +178,16 @@ function JobLine({ job }: { job: DriverJobSummary }) {
   );
 }
 
-function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
+function Stat({ label, values, hint }: { label: string; values: string[]; hint?: string }) {
   return (
     <Card className="p-3">
       <p className="bmpl-label">{label}</p>
       {/* tabular-nums so figures don't jitter as they refresh. */}
-      <p className="mt-1 text-lg font-bold tabular-nums text-[color:var(--bmpl-text)]">{value}</p>
+      {values.map((v, i) => (
+        <p key={i} className="mt-1 text-lg font-bold tabular-nums text-[color:var(--bmpl-text)]">
+          {v}
+        </p>
+      ))}
       {hint && <p className="mt-0.5 text-xs text-[color:var(--bmpl-text-muted-strong)]">{hint}</p>}
     </Card>
   );
