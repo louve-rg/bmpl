@@ -75,7 +75,7 @@ describe('affordability', () => {
     expect(affordability(1000, w(1000), 'BZD')).toMatchObject({ known: true, sufficient: true, message: null });
     const short = affordability(1000, w(999), 'BZD');
     expect(short).toMatchObject({ known: true, sufficient: false });
-    expect((short as { message: string }).message).toBe('Your wallet balance is BZ$9.99. This order requires BZ$10.00.');
+    expect((short as { message: string }).message).toBe('Your wallet balance is BZ$9.99. This order requires BZ$10.');
   });
   it('never compares across currencies: a bigger number in another currency is not "enough", and a smaller one is not "short"', () => {
     for (const held of [5000, 1]) {

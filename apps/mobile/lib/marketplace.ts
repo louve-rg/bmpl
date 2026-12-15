@@ -6,6 +6,7 @@
  * shown exactly as returned, in the currency returned, never converted; and
  * availability is read from the API's own flags, never inferred.
  */
+import { formatBZD } from '@bmpl/shared';
 import type { ApiClient } from './http';
 
 export interface ProductCard {
@@ -123,7 +124,8 @@ export const currencyMark = (currency: string): string =>
 export function formatPrice(minor: number | null | undefined, currency: string | null | undefined): string {
   if (minor == null) return 'Price not available';
   const prefix = currency === 'BZD' || currency === 'USD' ? currencyMark(currency) : currency ? `${currency} ` : '';
-  return `${prefix}${(minor / 100).toFixed(2)}`;
+  // The figure itself is the house form from @bmpl/shared: thousands separated, whole amounts without cents.
+  return `${prefix}${formatBZD(minor).replace('BZ$', '')}`;
 }
 
 export interface PriceView {

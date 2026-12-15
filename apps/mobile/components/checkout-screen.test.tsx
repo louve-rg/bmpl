@@ -123,8 +123,8 @@ describe('checkout screen', () => {
     expect(screen.queryByLabelText('Full name')).toBeNull();
     fireEvent.click(screen.getByLabelText('Fruit Co: Delivery'));
     await screen.findByLabelText('Full name');
-    await screen.findByText(/Delivery: BZ\$3\.00 · Est\. 2h–4h/);
-    expect(screen.getByText('BZ$13.00', { selector: 'div' })).toBeTruthy();
+    await screen.findByText(/Delivery: BZ\$3 · Est\. 2h–4h/);
+    expect(screen.getByText('BZ$13', { selector: 'div' })).toBeTruthy();
     pay();
     await screen.findByText(/name of whoever is receiving/);
     expect(checkouts()).toHaveLength(0);
@@ -156,7 +156,7 @@ describe('checkout screen', () => {
   it('an unaffordable wallet says what it holds and what is needed, and the wallet path is blocked', async () => {
     wallet = walletOf(500);
     await mount();
-    await screen.findByText('Your wallet balance is BZ$5.00. This order requires BZ$10.00.');
+    await screen.findByText('Your wallet balance is BZ$5. This order requires BZ$10.');
     pay();
     expect(checkouts()).toHaveLength(0);
   });

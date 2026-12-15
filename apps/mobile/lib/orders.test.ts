@@ -47,7 +47,7 @@ describe('the screen shows the API status, never one worked out on the phone', (
   });
   it('the order total is the API total even when the lines add up to something else', () => {
     const order = { totalMinor: 5000, currency: 'BZD', vendorOrders: [{ subtotalMinor: 1000 }, { subtotalMinor: 1000 }] };
-    expect(formatPrice(order.totalMinor, order.currency)).toBe('BZ$50.00');
+    expect(formatPrice(order.totalMinor, order.currency)).toBe('BZ$50');
   });
 });
 
