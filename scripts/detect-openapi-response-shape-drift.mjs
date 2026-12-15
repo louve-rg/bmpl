@@ -1098,7 +1098,21 @@ function resolveSpreadKeys(segment, ctx) {
   if (callMatch) {
     const closeIdx = findMatchingClose(rest, rest.indexOf('('));
     if (closeIdx === rest.length - 1) {
-      const resolved = resolveSelfMethodReturn(callMatch[1], ctx, new Set());
+      // A spread's target gets its OWN fresh one-hop budget (depth: 0),
+      // independent of whatever hops were already spent reaching the
+      // literal that contains this spread. These are two separate
+      // questions -- "how did we get to look at this return at all" vs.
+      // "is this specific spread target itself a plain, narrowly resolvable
+      // shape" -- and conflating them means a landing method reached via
+      // even one legitimate hop (the ordinary case: a tail-delegation chain
+      // ending in a non-relay, or any existing .map(this.X()) passthrough)
+      // can never also use pattern 5, because the single shared hop would
+      // already be spent before the spread is even looked at. Each spread
+      // target is still independently, narrowly, syntactically verified
+      // (same relay/landing rules, same MAX_EXTRA_HOPS=1 cap applied to IT)
+      // -- nothing here widens what counts as resolvable, it only stops one
+      // hop from being double-charged against two different indirections.
+      const resolved = resolveSelfMethodReturn(callMatch[1], { classIndex: ctx.classIndex, selfClassName: ctx.selfClassName, depth: 0 }, new Set());
       if (resolved && resolved.kind === 'OBJECT') return resolved.keys;
     }
   }
