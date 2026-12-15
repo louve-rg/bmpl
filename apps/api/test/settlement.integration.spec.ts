@@ -513,6 +513,43 @@ describe('reads, permissions, reconciliation, fee config', () => {
     expect((await get(other.cookies, `vendor/settlements/${settlementId}`)).status).toBe(404);
   });
 
+  /**
+   * MDF-1737: before this fix, driverEarnings() summed every row's netMinor
+   * into one pendingMinor/postedMinor regardless of currency (DriverEarning.
+   * currency — BZD and USD both exist) — a driver earning in both would get
+   * one number with cents from two different currencies blended together.
+   * Same direct-Prisma-fixture shape as the MDF-777/MDF-1626 cases above: a
+   * real BZD earning from an actual settle() call, plus a USD earning
+   * created directly against the same driver via the lighter shipmentLeg
+   * relation (no vendor/order chain needed for that hop).
+   */
+  it('MDF-1737: a driver earning in two currencies gets a subtotal per currency, never one blended number', async () => {
+    const o = await seedDelivered({ subtotal: 4000, deliveryFee: 300 });
+    await settle(o.vendorOrderId).expect(201);
+
+    const s = uniq();
+    const shipment = await ctx.prisma.shipment.create({ data: { reference: `MDF1737-${s}`, service: 'DOOR_TO_DOOR', isTest: false } });
+    const leg = await ctx.prisma.shipmentLeg.create({ data: { shipmentId: shipment.id, sequence: 1, kind: 'LAST_MILE', mode: 'LAND', status: 'READY' } });
+    await ctx.prisma.driverEarning.create({
+      data: { driverProfileId: o.driverProfileId, shipmentLegId: leg.id, currency: 'USD', method: 'FLAT', grossMinor: 500n, netMinor: 500n, status: 'PENDING', snapshot: {} },
+    });
+
+    const driverUser = await ctx.prisma.user.findUniqueOrThrow({ where: { id: o.driverUserId } });
+    const dc = await login(driverUser.email, 'CustomerPass123');
+    const elist = await get(dc, 'driver/earnings');
+    expect(elist.status).toBe(200);
+
+    // The one-currency figures a driver normally sees are gone the moment a
+    // second currency shows up — not silently summed across both.
+    expect(elist.body.totals.pendingMinor).toBeNull();
+    expect(elist.body.totals.postedMinor).toBeNull();
+
+    const bzdRow = elist.body.totals.byCurrency.find((c: { currency: string }) => c.currency === 'BZD');
+    const usdRow = elist.body.totals.byCurrency.find((c: { currency: string }) => c.currency === 'USD');
+    expect(bzdRow).toMatchObject({ postedMinor: 240, pendingMinor: 0 }); // 80% of the 300 delivery fee
+    expect(usdRow).toMatchObject({ pendingMinor: 500, postedMinor: 0 });
+  });
+
   it('admin reconciliation reports a balanced ledger; fee config requires manage permission', async () => {
     const recon = await get(adminCookies, 'admin/settlements/reconciliation');
     expect(recon.status).toBe(200);

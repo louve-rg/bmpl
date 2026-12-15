@@ -492,11 +492,28 @@ export class SettlementService {
       take: 300,
       include: { shipmentLeg: { select: { shipment: { select: { reference: true } } } } },
     });
-    const totals = { pendingMinor: 0, postedMinor: 0, completedDeliveries: rows.filter((r) => r.status === 'POSTED').length };
+    // MDF-1737: a driver can earn in more than one currency (DriverEarning.currency
+    // — Currency has BZD and USD), so summing netMinor across every row into one
+    // number produces a figure with no unit the moment that happens. Group by
+    // currency instead, and only echo the old flat pendingMinor/postedMinor when
+    // every row agrees on one currency — the single case those two fields can mean
+    // anything. No exchange rate: a driver earning in two currencies sees two
+    // subtotals, never one converted or silently-merged figure.
+    const byCurrencyMap = new Map<Currency, { pendingMinor: number; postedMinor: number }>();
     for (const r of rows) {
-      if (r.status === 'POSTED') totals.postedMinor += money(r.netMinor);
-      else if (r.status === 'PENDING') totals.pendingMinor += money(r.netMinor);
+      const bucket = byCurrencyMap.get(r.currency) ?? { pendingMinor: 0, postedMinor: 0 };
+      if (r.status === 'POSTED') bucket.postedMinor += money(r.netMinor);
+      else if (r.status === 'PENDING') bucket.pendingMinor += money(r.netMinor);
+      byCurrencyMap.set(r.currency, bucket);
     }
+    const byCurrency = [...byCurrencyMap.entries()].map(([currency, t]) => ({ currency, ...t }));
+    const single = byCurrency.length <= 1 ? byCurrency[0] : undefined;
+    const totals = {
+      completedDeliveries: rows.filter((r) => r.status === 'POSTED').length,
+      byCurrency,
+      pendingMinor: single?.pendingMinor ?? null,
+      postedMinor: single?.postedMinor ?? null,
+    };
     return { totals, earnings: rows.map((r) => this.shapeEarning(r)) };
   }
 
