@@ -6007,6 +6007,18 @@ enum PassengerCancellationParty {
   SYSTEM
 }
 
+/// Fixed, rider-safe reasons for a cancelled booking (MDF-1752) — whoever
+/// cancels (rider, operator or admin) picks from this set, so the category is
+/// never itself the operational free text it exists to keep away from a
+/// rider.
+enum PassengerCancellationCategory {
+  RIDER_CHANGED_PLANS
+  OPERATOR_UNABLE_TO_FULFIL
+  SCHEDULE_CHANGE
+  POLICY_OR_ELIGIBILITY
+  OTHER
+}
+
 /// The lifecycle of a fleet-membership agreement. Vocabulary reused from
 /// ListingAssignmentStatus (PENDING / ACCEPTED / DECLINED / ENDED — the
 /// existing two-party assignment shape) plus RoleApplicationStatus's
@@ -6690,7 +6702,15 @@ model PassengerBooking {
   completedAt        DateTime?
   cancelledAt        DateTime?
   cancelledBy        PassengerCancellationParty?
+  /// Free text. Written by a rider, a fleet operator or an admin — never
+  /// shown to the rider (MDF-1752): the one safe-to-show fact for a rider's
+  /// own cancelled booking is `cancellationCategory` below, not this field.
+  /// Retained for staff/audit reading only.
   cancellationReason String?
+  /// The fixed, rider-safe disclosure of why — set alongside cancellationReason
+  /// by whichever party cancels, but unlike it, this is what the rider's own
+  /// read of their booking actually carries (MDF-1752).
+  cancellationCategory PassengerCancellationCategory?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

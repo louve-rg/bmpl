@@ -170,6 +170,6 @@ export class AdminPassengerNetworkController {
     @Param('id') id: string,
     @Body(ZodBody(passengerBookingCancelSchema)) body: PassengerBookingCancelInput,
   ) {
-    return this.ops.cancelBookingAsAdmin(this.actor(u, req), id, body.reason);
+    return this.ops.cancelBookingAsAdmin(this.actor(u, req), id, body.reason, body.category);
   }
 }

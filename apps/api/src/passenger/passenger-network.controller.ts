@@ -131,7 +131,7 @@ export class PassengerNetworkController {
     @Param('id') id: string,
     @Body(ZodBody(passengerBookingCancelSchema)) body: PassengerBookingCancelInput,
   ) {
-    return this.ops.cancelBookingAsProvider(this.actor(u, req), id, body.reason);
+    return this.ops.cancelBookingAsProvider(this.actor(u, req), id, body.reason, body.category);
   }
 
   // ---- fleet affiliation: the operator's half of mutual consent.

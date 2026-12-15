@@ -59,6 +59,6 @@ export class PassengerRiderController {
     @Param('id') id: string,
     @Body(ZodBody(passengerBookingCancelSchema)) body: PassengerBookingCancelInput,
   ) {
-    return this.ops.cancelOwnBooking(this.actor(u, req), id, body.reason);
+    return this.ops.cancelOwnBooking(this.actor(u, req), id, body.reason, body.category);
   }
 }

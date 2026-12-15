@@ -5,7 +5,7 @@ import type {
   PassengerTripAssignInput,
 } from '@bmpl/validation';
 import { PassengerBookingStatus, PassengerTripStatus } from '@bmpl/database';
-import type { PassengerBooking, PassengerCancellationParty, Prisma } from '@bmpl/database';
+import type { PassengerBooking, PassengerCancellationCategory, PassengerCancellationParty, Prisma } from '@bmpl/database';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -328,7 +328,7 @@ export class PassengerOperationsService {
         data: { bookingId: booking.id, tripId: trip.id },
       });
     }
-    return this.serializeBooking(booking);
+    return this.serializeRiderBooking(booking);
   }
 
   async listOwnBookings(userId: string) {
@@ -338,16 +338,16 @@ export class PassengerOperationsService {
       take: 100,
       include: { trip: { include: { route: { select: { name: true, originCity: true, destinationCity: true } } } } },
     });
-    return rows.map((b) => this.serializeBooking(b));
+    return rows.map((b) => this.serializeRiderBooking(b));
   }
 
-  async cancelOwnBooking(actor: Actor, bookingId: string, reason?: string) {
+  async cancelOwnBooking(actor: Actor, bookingId: string, reason?: string, category?: PassengerCancellationCategory) {
     const b = await this.prisma.passengerBooking.findUnique({
       where: { id: bookingId },
       include: { trip: { select: { status: true } } },
     });
     if (!b || b.passengerUserId !== actor.userId) throw new NotFoundException('Booking not found.');
-    return this.cancelBooking(actor, b, 'PASSENGER', reason);
+    return this.serializeRiderBooking(await this.cancelBooking(actor, b, 'PASSENGER', reason, category));
   }
 
   /* ---------------------------------------------------- driver surface */
@@ -390,10 +390,10 @@ export class PassengerOperationsService {
     return this.confirmBooking(actor, b);
   }
 
-  async cancelBookingAsProvider(actor: Actor, bookingId: string, reason?: string) {
+  async cancelBookingAsProvider(actor: Actor, bookingId: string, reason?: string, category?: PassengerCancellationCategory) {
     const p = await this.providerOf(actor.userId);
     const b = await this.bookingOnProviderTrip(bookingId, p.id);
-    return this.cancelBooking(actor, b, 'PROVIDER', reason);
+    return this.serializeBooking(await this.cancelBooking(actor, b, 'PROVIDER', reason, category));
   }
 
   async assignTripAsProvider(actor: Actor, tripId: string, dto: PassengerTripAssignInput) {
@@ -454,9 +454,9 @@ export class PassengerOperationsService {
     return this.confirmBooking(actor, b);
   }
 
-  async cancelBookingAsAdmin(actor: Actor, bookingId: string, reason?: string) {
+  async cancelBookingAsAdmin(actor: Actor, bookingId: string, reason?: string, category?: PassengerCancellationCategory) {
     const b = await this.bookingOrThrow(bookingId);
-    return this.cancelBooking(actor, b, 'ADMIN', reason);
+    return this.serializeBooking(await this.cancelBooking(actor, b, 'ADMIN', reason, category));
   }
 
   async assignTripAsAdmin(actor: Actor, tripId: string, dto: PassengerTripAssignInput) {
@@ -808,6 +808,7 @@ export class PassengerOperationsService {
     b: PassengerBooking & { trip: { status: string } | null },
     party: PassengerCancellationParty,
     reason?: string,
+    category?: PassengerCancellationCategory,
   ) {
     if (b.status !== 'REQUESTED' && b.status !== 'CONFIRMED') {
       throw new BadRequestException('This booking is already settled.');
@@ -825,7 +826,13 @@ export class PassengerOperationsService {
     const updated = await this.prisma.$transaction(async (tx) => {
       const row = await tx.passengerBooking.update({
         where: { id: b.id },
-        data: { status: 'CANCELLED', cancelledAt: new Date(), cancelledBy: party, cancellationReason: reason ?? null },
+        data: {
+          status: 'CANCELLED',
+          cancelledAt: new Date(),
+          cancelledBy: party,
+          cancellationReason: reason ?? null,
+          cancellationCategory: category ?? null,
+        },
       });
       await this.audit.record(
         {
@@ -834,7 +841,7 @@ export class PassengerOperationsService {
           targetUserId: b.passengerUserId,
           ipAddress: actor.ipAddress ?? null,
           sessionId: actor.sessionId ?? null,
-          newValue: { bookingId: b.id, reference: b.reference, cancelledBy: party, reason: reason ?? null },
+          newValue: { bookingId: b.id, reference: b.reference, cancelledBy: party, reason: reason ?? null, category: category ?? null },
         },
         tx,
       );
@@ -879,7 +886,10 @@ export class PassengerOperationsService {
         });
       }
     }
-    return this.serializeBooking(updated);
+    // Raw row, deliberately unserialized: the three public callers above
+    // (rider/provider/admin) each pick the shape their own audience may see —
+    // this shared method must never decide that for them (MDF-1752).
+    return updated;
   }
 
   /**
@@ -1086,10 +1096,30 @@ export class PassengerOperationsService {
       cancelledAt: b.cancelledAt,
       cancelledBy: b.cancelledBy,
       cancellationReason: b.cancellationReason,
+      cancellationCategory: b.cancellationCategory,
       createdAt: b.createdAt,
       pickup: this.serializeBookingStop(b, 'pickup'),
       dropoff: this.serializeBookingStop(b, 'dropoff'),
     };
+  }
+
+  /**
+   * The rider's own read of their own booking (MDF-1752) — everything
+   * `serializeBooking` carries except `cancellationReason`. Whoever cancels a
+   * booking (rider, operator or admin) writes free text AND a fixed
+   * `cancellationCategory`; the category is the one fact of the two safe to
+   * hand back to a rider, because it is drawn from a fixed, pre-approved set
+   * and can never itself be the staff operational wording it exists to keep
+   * away from them. Built by removing the one field from the staff shape —
+   * one serializer, not two independently maintained field lists that could
+   * drift — so a new field added to `serializeBooking` is rider-visible by
+   * default unless someone deliberately excludes it here too.
+   */
+  private serializeRiderBooking(
+    b: Parameters<PassengerOperationsService['serializeBooking']>[0],
+  ) {
+    const { cancellationReason: _cancellationReason, ...rest } = this.serializeBooking(b);
+    return rest;
   }
 
   private serializeBookingStop(

@@ -457,6 +457,110 @@ describe('movement', () => {
   });
 });
 
+describe('MDF-1752: a rider never reads staff free text, whoever cancelled', () => {
+  const STAFF_TEXT = 'Driver reported a mechanical fault on this exact vehicle; do not rebook until the fleet mechanic signs off.';
+
+  it('a provider cancel of a single booking never puts its free text in the rider\'s own response', async () => {
+    const op = await makeProvider('Test Staff Wording');
+    const { tripId } = await makeDeparture(op, 2000);
+    const rider = await registerUser(`pb_r14_${uniq()}@example.com`);
+    const b = await post(rider.cookies, 'passenger/bookings', { tripId, seats: 1 });
+
+    const cancelled = await post(op.cookies, `passenger/provider/bookings/${b.body.id}/cancel`, { reason: STAFF_TEXT });
+    expect(cancelled.status).toBe(201);
+    // The provider's own response may carry the free text — that's internal.
+    expect(cancelled.body.cancellationReason).toBe(STAFF_TEXT);
+
+    const mine = await get(rider.cookies, 'passenger/bookings');
+    expect(mine.status).toBe(200);
+    const row = mine.body.find((row: { id: string }) => row.id === b.body.id);
+    expect(row).toBeDefined();
+    expect(row.cancellationReason).toBeUndefined();
+    expect(JSON.stringify(row)).not.toContain('mechanical fault');
+  });
+
+  it('an admin cancel of a single booking never puts its free text in the rider\'s own response', async () => {
+    const op = await makeProvider('Test Staff Wording Admin');
+    const { tripId } = await makeDeparture(op, 2000);
+    const rider = await registerUser(`pb_r15_${uniq()}@example.com`);
+    const b = await post(rider.cookies, 'passenger/bookings', { tripId, seats: 1 });
+
+    const cancelled = await post(admin, `admin/passengers/bookings/${b.body.id}/cancel`, { reason: STAFF_TEXT });
+    expect(cancelled.status).toBe(201);
+
+    const mine = await get(rider.cookies, 'passenger/bookings');
+    const row = mine.body.find((row: { id: string }) => row.id === b.body.id);
+    expect(row.cancellationReason).toBeUndefined();
+    expect(JSON.stringify(row)).not.toContain('mechanical fault');
+  });
+
+  it('a rider still sees a safe category for their own cancelled booking', async () => {
+    const op = await makeProvider('Test Category Visible');
+    const { tripId } = await makeDeparture(op, 2000);
+    const rider = await registerUser(`pb_r16_${uniq()}@example.com`);
+    const b = await post(rider.cookies, 'passenger/bookings', { tripId, seats: 1 });
+
+    const cancelled = await post(op.cookies, `passenger/provider/bookings/${b.body.id}/cancel`, {
+      reason: STAFF_TEXT,
+      category: 'OPERATOR_UNABLE_TO_FULFIL',
+    });
+    expect(cancelled.status).toBe(201);
+
+    const mine = await get(rider.cookies, 'passenger/bookings');
+    const row = mine.body.find((row: { id: string }) => row.id === b.body.id);
+    expect(row.cancellationCategory).toBe('OPERATOR_UNABLE_TO_FULFIL');
+  });
+
+  it('a rider cancelling their own booking still gets the category back, never the raw field name added back in', async () => {
+    const op = await makeProvider('Test Own Cancel Shape');
+    const { tripId } = await makeDeparture(op, 2000);
+    const rider = await registerUser(`pb_r17_${uniq()}@example.com`);
+    const b = await post(rider.cookies, 'passenger/bookings', { tripId, seats: 1 });
+
+    const own = await post(rider.cookies, `passenger/bookings/${b.body.id}/cancel`, {
+      reason: 'Plans changed.',
+      category: 'RIDER_CHANGED_PLANS',
+    });
+    expect(own.status).toBe(201);
+    expect(own.body.cancellationCategory).toBe('RIDER_CHANGED_PLANS');
+    expect(own.body.cancellationReason).toBeUndefined();
+
+    // Pins the rider shape's exact key set (god's ask on #1236): serializeBooking
+    // is a hand-written allow-list, so JSON.stringify-not-containing the staff
+    // text above catches a field re-added under its own name, but it cannot
+    // catch a field NOBODY thought to exclude — an internal note, a dispute
+    // flag, an operator id, some other staff-only field added to serializeBooking
+    // tomorrow. This assertion is the one that turns THAT case loud: adding a
+    // key to serializeBooking's return without touching serializeRiderBooking
+    // fails this exact line until somebody deliberately decides whether a rider
+    // may see it.
+    expect(Object.keys(own.body).sort()).toEqual(
+      [
+        'cancellationCategory',
+        'cancelledAt',
+        'cancelledBy',
+        'completedAt',
+        'confirmedAt',
+        'createdAt',
+        'dropoff',
+        'from',
+        'id',
+        'isTest',
+        'pickup',
+        'reference',
+        'routeName',
+        'scheduledDepartureAt',
+        'seats',
+        'status',
+        'to',
+        'tripId',
+        'tripReference',
+        'tripStatus',
+      ].sort(),
+    );
+  });
+});
+
 describe('the simulation boundary, end to end', () => {
   it('a test rider browses only the test network; a real rider cannot reach a test departure by id', async () => {
     const op = await makeProvider('Test Boundary Lines');

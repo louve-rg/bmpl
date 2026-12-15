@@ -254,8 +254,25 @@ export const passengerBookingCreateSchema = z
   });
 export type PassengerBookingCreateInput = z.infer<typeof passengerBookingCreateSchema>;
 
+/**
+ * Fixed, rider-safe reasons for a cancelled booking (MDF-1752) — mirrors the
+ * Prisma `PassengerCancellationCategory` enum by value, not by import:
+ * `packages/validation` stays free of `@bmpl/database`, the same reason every
+ * other enum field here (e.g. `passengerBookingCancelSchema`'s siblings in
+ * `admin.ts`/`jobs.ts`) is a literal list rather than a generated-client type.
+ */
+export const passengerCancellationCategorySchema = z.enum([
+  'RIDER_CHANGED_PLANS',
+  'OPERATOR_UNABLE_TO_FULFIL',
+  'SCHEDULE_CHANGE',
+  'POLICY_OR_ELIGIBILITY',
+  'OTHER',
+]);
+export type PassengerCancellationCategoryInput = z.infer<typeof passengerCancellationCategorySchema>;
+
 export const passengerBookingCancelSchema = z.object({
   reason: z.string().trim().max(500).optional(),
+  category: passengerCancellationCategorySchema.optional(),
 });
 export type PassengerBookingCancelInput = z.infer<typeof passengerBookingCancelSchema>;
 
