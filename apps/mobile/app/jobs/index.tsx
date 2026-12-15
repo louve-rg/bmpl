@@ -20,6 +20,7 @@ import { DriverEligibility } from '../../components/driver-eligibility';
 
 const api = driverApi(mobileApi);
 
+const dayAndTime = (iso: string) => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const timeOf = (d: Date) => d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 
 function Place({ label, p }: { label: string; p: JobSummary['pickup'] }) {
@@ -37,7 +38,7 @@ export default function Jobs() {
   const router = useRouter();
   const [view, setView] = useState<JobView>('assigned');
   const [jobs, setJobs] = useState<JobSummary[] | null>(null);
-  const [counts, setCounts] = useState<Record<JobView, number> | null>(null);
+  const [counts, setCounts] = useState<Partial<Record<JobView, number>>>({});
   const [error, setError] = useState<{ offline: boolean; message: string } | null>(null);
   const [loadedAt, setLoadedAt] = useState<Date | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -50,18 +51,23 @@ export default function Jobs() {
     const mine = ++seq.current;
     setRefreshing(true);
     try {
-      const [list, c] = await Promise.all([api.list(v), api.counts().catch(() => null)]);
+      // A badge counts what its tab SHOWS, so every tab's list is read. The server's counts route
+      // also counts marketplace and unclaimed work, which this screen hides.
+      const lists = await Promise.all(JOB_VIEWS.map((x) => (x === v ? api.list(x) : api.list(x).catch(() => null))));
       if (mine !== seq.current) return;
-      setJobs(list);
-      if (c) {
-        setCounts(c);
-        if (!chosen.current && c[v] === 0) {
-          const next = (['active', 'assigned', 'available'] as JobView[]).find((x) => c[x] > 0);
-          if (next) {
-            chosen.current = true;
-            setView(next);
-            return;
-          }
+      const c: Partial<Record<JobView, number>> = {};
+      JOB_VIEWS.forEach((x, i) => {
+        const l = lists[i];
+        if (l) c[x] = l.filter(isLegSummary).length;
+      });
+      setJobs(lists[JOB_VIEWS.indexOf(v)]!);
+      setCounts(c);
+      if (!chosen.current && c[v] === 0) {
+        const next = (['active', 'assigned', 'available'] as JobView[]).find((x) => (c[x] ?? 0) > 0);
+        if (next) {
+          chosen.current = true;
+          setView(next);
+          return;
         }
       }
       setLoadedAt(new Date());
@@ -117,7 +123,7 @@ export default function Jobs() {
             >
               <Text style={{ fontWeight: '700', color: on ? colors.brand : colors.muted, fontSize: 13 }}>
                 {VIEW_LABELS[v]}
-                {counts ? ` (${counts[v]})` : ''}
+                {counts[v] === undefined ? '' : ` (${counts[v]})`}
               </Text>
             </Pressable>
           );
@@ -143,7 +149,7 @@ export default function Jobs() {
 
         {jobs === null && !error ? <ActivityIndicator style={{ marginTop: 32 }} /> : null}
 
-        {jobs !== null && legs.length === 0 ? (
+        {jobs !== null && legs.length === 0 && hidden === 0 ? (
           <Text style={{ color: colors.muted, textAlign: 'center', marginTop: 32 }}>
             Nothing {VIEW_LABELS[view].toLowerCase()} right now.
           </Text>
@@ -162,6 +168,9 @@ export default function Jobs() {
               <Place label="From" p={j.pickup} />
               <Place label="To" p={j.dropoff} />
               {j.load ? <Text style={{ color: colors.muted, marginTop: 4 }}>{j.load}</Text> : null}
+              {view === 'available' && j.offerExpiresAt ? (
+                <Text style={{ color: colors.warnText, fontWeight: '600', marginTop: 4 }}>Offer expires {dayAndTime(j.offerExpiresAt)}</Text>
+              ) : null}
               {(j.availabilityWindows ?? []).map((w, i) => (
                 <Text key={i} style={{ color: colors.muted, marginTop: 2 }}>
                   {w.role === 'SENDER' ? 'Pickup window' : 'Delivery window'}: {formatWindow(w)}
@@ -173,8 +182,9 @@ export default function Jobs() {
 
         {hidden > 0 ? (
           <Text style={{ color: colors.muted, marginTop: 8 }}>
-            {hidden} more {hidden === 1 ? 'job is' : 'jobs are'} marketplace deliveries or unclaimed work, which
-            you handle on the website. They are not shown here.
+            {legs.length === 0
+              ? `${hidden} ${hidden === 1 ? 'job here is a marketplace delivery or unclaimed work' : 'jobs here are marketplace deliveries or unclaimed work'}, which you handle on the website. Not shown here.`
+              : `${hidden} more ${hidden === 1 ? 'job is' : 'jobs are'} marketplace deliveries or unclaimed work, which you handle on the website. Not shown here.`}
           </Text>
         ) : null}
       </ScrollView>

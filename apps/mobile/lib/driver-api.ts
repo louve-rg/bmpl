@@ -20,7 +20,6 @@ export function driverApi(api: Pick<ApiClient, 'get' | 'post' | 'patch'>) {
     eligibility: () => api.get<DriverEligibilityView>('/driver/eligibility'),
     setAvailability: (availability: 'ONLINE' | 'OFFLINE') => api.patch<DriverProfileView>('/driver/availability', { availability }),
     list: (view: JobView) => api.get<JobSummary[]>(`/driver/jobs?scope=${view}`),
-    counts: () => api.get<Record<JobView, number>>('/driver/jobs/counts'),
     leg: (id: string) => api.get<LegJob>(`/driver/shipping-jobs/${id}`),
     ownCode: (id: string) =>
       api.get<{ kind: string; code: string | null; attempts: number }>(`/driver/shipping-jobs/${id}/code`),
