@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isMoneyInputShapeValid, parseMoneyInputMinor } from './money-input';
+import { ABSOLUTE_MONEY_CEILING_MINOR, isMoneyInputShapeValid, parseMoneyInputMinor } from './money-input';
 
 describe('parseMoneyInputMinor (MDF-1165: the shape a raw money input must have before Number() ever sees it)', () => {
   it.each([
@@ -37,6 +37,23 @@ describe('parseMoneyInputMinor (MDF-1165: the shape a raw money input must have 
 
   it('rounds to the nearest cent rather than truncating', () => {
     expect(parseMoneyInputMinor('5.005')).toBe(null); // still rejected: 3 decimals
+  });
+});
+
+describe('parseMoneyInputMinor (MDF-1706: a shape-valid amount with no upper bound used to lose precision silently)', () => {
+  it('twenty 9s is shape-valid and finite, but far past Number.MAX_SAFE_INTEGER -- rejected, not silently imprecise', () => {
+    const twentyNines = '9'.repeat(20);
+    expect(isMoneyInputShapeValid(twentyNines)).toBe(true); // shape alone never caught this
+    expect(Number.isFinite(Number(twentyNines) * 100)).toBe(true); // and it was never NaN/Infinity either
+    expect(parseMoneyInputMinor(twentyNines)).toBeNull();
+  });
+
+  it('accepts exactly the ceiling, the figure real estate listings already allow', () => {
+    expect(parseMoneyInputMinor('1000000000')).toBe(ABSOLUTE_MONEY_CEILING_MINOR);
+  });
+
+  it('rejects one cent past the ceiling', () => {
+    expect(parseMoneyInputMinor('1000000000.01')).toBeNull();
   });
 });
 
