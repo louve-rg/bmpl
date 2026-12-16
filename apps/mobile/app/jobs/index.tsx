@@ -11,11 +11,11 @@ import {
   formatFee,
   formatWindow,
   hubHoursSummary,
-  isLegSummary,
   type JobSummary,
   type JobView,
 } from '../../lib/driver-legs';
 import { Banner, Card, colors } from '../../components/ui';
+import { isShownSummary } from '../../lib/marketplace-delivery';
 import { DriverAvailability } from '../../components/driver-availability';
 import { DriverEligibility } from '../../components/driver-eligibility';
 
@@ -70,7 +70,7 @@ export default function Jobs() {
       const c: Partial<Record<JobView, number>> = {};
       JOB_VIEWS.forEach((x, i) => {
         const l = lists[i];
-        if (l) c[x] = l.filter(isLegSummary).length;
+        if (l) c[x] = l.filter(isShownSummary).length;
       });
       setJobs(lists[JOB_VIEWS.indexOf(v)]!);
       setCounts(c);
@@ -111,7 +111,7 @@ export default function Jobs() {
     setError(null);
   }
 
-  const legs = (jobs ?? []).filter(isLegSummary);
+  const legs = (jobs ?? []).filter(isShownSummary);
   const hidden = (jobs ?? []).length - legs.length;
 
   return (
@@ -168,7 +168,7 @@ export default function Jobs() {
         ) : null}
 
         {legs.map((j) => (
-          <Pressable key={j.id} onPress={() => router.push(`/jobs/${j.id}`)} accessibilityRole="button">
+          <Pressable key={j.id} onPress={() => router.push(j.kind === 'MARKETPLACE' ? `/deliveries/${j.id}` : `/jobs/${j.id}`)} accessibilityRole="button">
             <Card>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
                 <Text style={{ fontWeight: '700', color: colors.text }}>{j.reference}</Text>
@@ -195,8 +195,8 @@ export default function Jobs() {
         {hidden > 0 ? (
           <Text style={{ color: colors.muted, marginTop: 8 }}>
             {legs.length === 0
-              ? `${hidden} ${hidden === 1 ? 'job here is a marketplace delivery or unclaimed work' : 'jobs here are marketplace deliveries or unclaimed work'}, which you handle on the website. Not shown here.`
-              : `${hidden} more ${hidden === 1 ? 'job is' : 'jobs are'} marketplace deliveries or unclaimed work, which you handle on the website. Not shown here.`}
+              ? `${hidden} ${hidden === 1 ? 'job here is unclaimed work' : 'jobs here are unclaimed work'}, which you handle on the website. Not shown here.`
+              : `${hidden} more ${hidden === 1 ? 'job is' : 'jobs are'} unclaimed work, which you handle on the website. Not shown here.`}
           </Text>
         ) : null}
       </ScrollView>
