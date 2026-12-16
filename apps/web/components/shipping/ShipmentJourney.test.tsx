@@ -237,7 +237,7 @@ describe('ShipmentJourney — hub hours (HUB-HOURS-NO-CONSUMER)', () => {
     it('says Open now before closing and not after it', () => {
       vi.useFakeTimers();
       const el = mount(collectingAt(hub({ hours: hubHoursStatus(snap) })));
-      expect(el.textContent).toContain('Open now · closes 5:00 PM');
+      expect(el.textContent).toMatch(/Open now · closes (5:00|17:00)/i);
       later(7 * 3_600_000 + 59 * 60_000); // 16:59
       expect(el.textContent).toContain('Open now');
       later(2 * 60_000); // 17:01

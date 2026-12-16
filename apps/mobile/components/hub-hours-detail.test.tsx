@@ -59,7 +59,7 @@ describe('a terminal’s hours on the leg screen', () => {
 describe('while the leg screen stays open (MDF-1776: the label must not outlive its closing time)', () => {
   // Belize is UTC-6: the fixture snapshot is 09:00 Belize, open until 17:30.
   const later = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
-  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: false }));
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
   afterEach(() => vi.useRealTimers());
 
   it('says Open now before closing and not after it', async () => {
