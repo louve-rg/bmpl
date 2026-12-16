@@ -587,6 +587,114 @@ components:
         events:
           type: array
           items: { type: object, properties: { type: { type: string }, fromStatus: { type: [string, "null"] }, toStatus: { type: [string, "null"] }, createdAt: { type: string, format: date-time } } }
+    WalletSummary:
+      type: object
+      description: "WalletService.summary() -- GET /wallet, and also the exact return of POST /wallet/top-up (MDF-1765 batch 6/N)."
+      properties:
+        currency: { type: string, example: BZD }
+        availableMinor: { type: integer, description: Ledger balance minus HELD holds, floored at 0. }
+        onHoldMinor: { type: integer, description: HELD holds backed by balance, plus AUTHORIZED (escrowed) holds. }
+        totalMinor: { type: integer, description: Ledger balance (floored at 0) plus escrowed holds. }
+        status: { type: string, enum: [ACTIVE, LOCKED, SUSPENDED] }
+        exists: { type: boolean, description: False with every other field zeroed/ACTIVE when the person has no wallet account yet for this currency. }
+    WalletTransactionRow:
+      type: object
+      description: "WalletService.listForUser() -- one row of GET /wallet/transactions, signed from the caller's own point of view."
+      properties:
+        id: { type: string }
+        type: { type: string, enum: [TOPUP, TRANSFER, PAYMENT, REFUND, SETTLEMENT, FEE] }
+        status: { type: string }
+        currency: { type: string, example: BZD }
+        description: { type: [string, "null"] }
+        isTest: { type: boolean }
+        signedMinor: { type: integer, description: Positive when money moved in, negative out, from the caller's own entries only. }
+        direction: { type: string, enum: [IN, OUT] }
+        counterpartyName: { type: [string, "null"], description: "First name + last-initial of the other party, TRANSFER rows only; null otherwise." }
+        postedAt: { type: [string, "null"], format: date-time }
+        createdAt: { type: string, format: date-time }
+    WalletTransactionDetail:
+      type: object
+      description: "WalletService.shape() -- the SAME private method serves GET /wallet/transactions/{id} (self-scoped) and each row of GET /admin/wallet/transactions (unscoped); isCustomer's meaning shifts with viewer context but the key set does not (MDF-1765 batch 6/N)."
+      properties:
+        id: { type: string }
+        type: { type: string }
+        status: { type: string }
+        currency: { type: string, example: BZD }
+        isTest: { type: boolean }
+        reference: { type: [string, "null"], description: "The opaque, support-quotable publicReference -- never the raw idempotency reference (MDF-1148)." }
+        description: { type: [string, "null"] }
+        postedAt: { type: [string, "null"], format: date-time }
+        createdAt: { type: string, format: date-time }
+        entries:
+          type: array
+          items:
+            type: object
+            properties:
+              direction: { type: string, enum: [DEBIT, CREDIT] }
+              amountMinor: { type: integer }
+              accountType: { type: string }
+              isCustomer: { type: boolean, description: "On the self-scoped route: this entry is the caller's own wallet. On the admin list (no single viewer): some user's wallet, as opposed to a system/clearing/escrow account." }
+        balanced: { type: boolean, description: Always true -- every entry set nets to zero; exposed so a reader never has to sum it themselves. }
+    TransferReceipt:
+      type: object
+      description: "WalletService.shapeTransferReceipt() -- the SAME shape posted by POST /wallet/transfers (201 new, or 200 on an idempotency-key replay) and read back by GET /wallet/transfers/{transactionId} (MDF-1765 batch 6/N). Shaped from the CALLER's point of view: the sender sees SENT, the recipient sees RECEIVED."
+      properties:
+        transactionId: { type: string }
+        reference: { type: [string, "null"] }
+        direction: { type: string, enum: [SENT, RECEIVED] }
+        amountMinor: { type: integer }
+        currency: { type: string, example: BZD }
+        status: { type: string }
+        counterpartyName: { type: string, description: "First name + last-initial only -- nothing else about the other party leaves the server through this shape." }
+        note: { type: [string, "null"] }
+        postedAt: { type: [string, "null"], format: date-time }
+        isTest: { type: boolean }
+        replayed: { type: boolean, description: "Present (true) only when this call replayed an existing idempotency-key'd transfer rather than posting a new one -- absent, not false, on a first-time post. Same name/semantics as Order.replayed." }
+    WalletSelfServiceTestCreditResult:
+      type: object
+      description: "WalletService.selfServiceTestCredit() -- POST /wallet/test-fund (MDF-1765 batch 6/N)."
+      properties:
+        transactionId: { type: string }
+        creditedMinor: { type: integer }
+        cumulativeMinor: { type: integer, description: Total self-service credit granted to this person so far, including this call. }
+        remainingMinor: { type: integer, description: Headroom left under the cumulative per-person cap. }
+        wallet: { $ref: "#/components/schemas/WalletSummary" }
+    WalletAccountRow:
+      type: object
+      description: "WalletService.adminAccounts() and .adminAccountsForUser() -- identical row shape for GET /admin/wallet/accounts (system/escrow accounts) and GET /admin/wallet/users/{userId}/accounts (one person's own account rows) (MDF-1765 batch 6/N)."
+      properties:
+        id: { type: string }
+        type: { type: string }
+        currency: { type: string, example: BZD }
+        status: { type: string, enum: [ACTIVE, LOCKED, SUSPENDED] }
+        cachedBalanceMinor: { type: integer, description: "realBalanceMinor() on the system/escrow list (recomputed to exclude isTest activity); the raw cached column on the per-user list (a USER account never mixes real and test money, so the two already agree there)." }
+    WalletAdminTestCreditResult:
+      description: "WalletService.adminTestCredit() -- POST /admin/wallet/test-credit. Omits type:object (allOf is involved, standing rule from MDF-1770/MDF-1768) (MDF-1765 batch 6/N)."
+      allOf:
+        - $ref: "#/components/schemas/WalletSummary"
+        - type: object
+          properties:
+            transactionId: { type: string }
+            reference: { type: [string, "null"] }
+    WalletLockResult:
+      type: object
+      description: "WalletService.setUserWalletLock() -- the SAME method, and therefore the SAME shape, posted by both POST /admin/wallet/users/{userId}/lock and .../unlock (MDF-1765 batch 6/N)."
+      properties:
+        userId: { type: string }
+        status: { type: string, enum: [ACTIVE, LOCKED] }
+        walletAccountsChanged: { type: integer, description: How many of this person's USER wallet accounts (one per currency) actually flipped state. }
+    FinancialActivationStatus:
+      type: object
+      description: "FinancialActivationService.status() -- GET /admin/wallet/financial-activation, and also the exact return of PUT .../financial-activation (disable() ends by calling status() itself) (MDF-1765 batch 6/N)."
+      properties:
+        realMoneyEnabled: { type: boolean, description: The database-side key. False whenever no row exists yet. }
+        envKeyEnabled: { type: boolean, description: "FINANCIAL_REAL_MONEY_ACTIVATION === 'enabled'." }
+        effective: { type: boolean, description: Both keys agree -- the only state real money may move in. }
+        reason: { type: [string, "null"] }
+        updatedById: { type: [string, "null"] }
+        updatedAt: { type: [string, "null"], format: date-time }
+        refusals24h: { type: integer }
+        lastRefusalAt: { type: [string, "null"], format: date-time }
     VendorOpeningHour:
       type: object
       description: One weekly recurring day. A day missing from the array is unconstrained, not closed — the resolver's own documented default.
@@ -2044,16 +2152,16 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { description: "Rejected (insufficient balance / currency mismatch / wallet locked or suspended) — order rolled back" }
   /wallet:
-    get: { tags: [Wallet], summary: "Own wallet summary: available, on hold, and the two together", security: [{ cookieAuth: [] }], responses: { "200": { description: OK }, "401": { $ref: "#/components/responses/Unauthorized" } } }
+    get: { tags: [Wallet], summary: "Own wallet summary: available, on hold, and the two together", security: [{ cookieAuth: [] }], responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/WalletSummary" } } } }, "401": { $ref: "#/components/responses/Unauthorized" } } }
   /wallet/transactions:
-    get: { tags: [Wallet], summary: The caller's own wallet transactions, security: [{ cookieAuth: [] }], responses: { "200": { description: OK }, "401": { $ref: "#/components/responses/Unauthorized" } } }
+    get: { tags: [Wallet], summary: The caller's own wallet transactions, security: [{ cookieAuth: [] }], responses: { "200": { description: OK, content: { application/json: { schema: { type: object, properties: { rows: { type: array, items: { $ref: "#/components/schemas/WalletTransactionRow" } }, total: { type: integer }, page: { type: integer }, pageSize: { type: integer } } } } } }, "401": { $ref: "#/components/responses/Unauthorized" } } }
   /wallet/transactions/{id}:
     get:
       tags: [Wallet]
       summary: A wallet transaction the caller is party to
       parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
       security: [{ cookieAuth: [] }]
-      responses: { "200": { description: OK }, "404": { $ref: "#/components/responses/NotFound" } }
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/WalletTransactionDetail" } } } }, "404": { $ref: "#/components/responses/NotFound" } }
   /wallet/transfers/recipient-lookup:
     post:
       tags: [Wallet]
@@ -2068,7 +2176,7 @@ paths:
         else's email. A pure read — never creates a wallet account.
       security: [{ cookieAuth: [], csrfToken: [] }]
       responses:
-        "200": { description: OK }
+        "200": { description: OK, content: { application/json: { schema: { type: object, properties: { recipientUserId: { type: string }, displayName: { type: string } } } } } }
         "400": { $ref: "#/components/responses/ValidationError" }
         "404": { description: "No eligible BML account for that email address" }
   /wallet/transfers:
@@ -2089,8 +2197,8 @@ paths:
         a second movement.
       security: [{ cookieAuth: [], csrfToken: [] }]
       responses:
-        "201": { description: "Posted — TransferReceipt" }
-        "200": { description: "Replayed an already-posted transfer — TransferReceipt with replayed:true" }
+        "201": { description: Posted, content: { application/json: { schema: { $ref: "#/components/schemas/TransferReceipt" } } } }
+        "200": { description: "Replayed an already-posted transfer — TransferReceipt with replayed:true", content: { application/json: { schema: { $ref: "#/components/schemas/TransferReceipt" } } } }
         "400": { description: "Amount <= 0 or non-integer, insufficient available funds, self-transfer, sender or recipient wallet not ACTIVE" }
         "404": { description: Unknown recipient }
   /wallet/transfers/{transactionId}:
@@ -2103,7 +2211,7 @@ paths:
         `counterpartyName` are computed relative to the caller.
       parameters: [ { name: transactionId, in: path, required: true, schema: { type: string } } ]
       security: [{ cookieAuth: [] }]
-      responses: { "200": { description: OK }, "404": { $ref: "#/components/responses/NotFound" } }
+      responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/TransferReceipt" } } } }, "404": { $ref: "#/components/responses/NotFound" } }
   /wallet/top-up:
     post:
       tags: [Wallet]
@@ -2120,7 +2228,7 @@ paths:
         and settlement exclude it.
       security: [{ cookieAuth: [], csrfToken: [] }]
       responses:
-        "201": { description: OK }
+        "201": { description: "OK -- WalletService.topUp() ends by returning summary(), the SAME shape as GET /wallet (MDF-1765 batch 6/N)", content: { application/json: { schema: { $ref: "#/components/schemas/WalletSummary" } } } }
         "400": { $ref: "#/components/responses/ValidationError" }
         "403": { description: "Not a test account — BML does not have a card or bank payment method connected" }
   /wallet/test-funding:
@@ -2151,15 +2259,15 @@ paths:
         session/role/CSRF protection as every other wallet mutation.
       security: [{ cookieAuth: [], csrfToken: [] }]
       responses:
-        "201": { description: OK }
+        "201": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/WalletSelfServiceTestCreditResult" } } } }
         "404": { description: "Self-service test funding is not enabled" }
         "409": { description: "This person's test credit has already been fully issued" }
   /admin/wallet/transactions:
-    get: { tags: [Wallet], summary: All wallet transactions (read-only, each balances to net 0), security: [{ cookieAuth: [] }], responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Forbidden" } }, description: "Requires wallet.read" }
+    get: { tags: [Wallet], summary: All wallet transactions (read-only, each balances to net 0), security: [{ cookieAuth: [] }], responses: { "200": { description: "OK -- array of the SAME shape as GET /wallet/transactions/{id} (WalletService.shape(), MDF-1765 batch 6/N)", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/WalletTransactionDetail" } } } } }, "403": { $ref: "#/components/responses/Forbidden" } }, description: "Requires wallet.read" }
   /admin/wallet/accounts:
-    get: { tags: [Wallet], summary: System / escrow account balances (read-only), security: [{ cookieAuth: [] }], responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Forbidden" } }, description: "Requires wallet.read" }
+    get: { tags: [Wallet], summary: System / escrow account balances (read-only), security: [{ cookieAuth: [] }], responses: { "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/WalletAccountRow" } } } } }, "403": { $ref: "#/components/responses/Forbidden" } }, description: "Requires wallet.read" }
   /admin/wallet/users/{userId}/accounts:
-    get: { tags: [Wallet], summary: One user's own wallet account(s) (read-only), parameters: [ { name: userId, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [] }], responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Forbidden" } }, description: "Requires wallet.read; empty array if the user has no wallet; no audit row, no notification" }
+    get: { tags: [Wallet], summary: One user's own wallet account(s) (read-only), parameters: [ { name: userId, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [] }], responses: { "200": { description: "OK -- array of the SAME row shape as GET /admin/wallet/accounts (WalletService.adminAccountsForUser(), MDF-1765 batch 6/N)", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/WalletAccountRow" } } } } }, "403": { $ref: "#/components/responses/Forbidden" } }, description: "Requires wallet.read; empty array if the user has no wallet; no audit row, no notification" }
   /admin/wallet/test-credit:
     post:
       tags: [Wallet]
@@ -2174,7 +2282,7 @@ paths:
         the credit is simulated. Not a manual balance adjustment.
       security: [{ cookieAuth: [], csrfToken: [] }]
       responses:
-        "201": { description: OK }
+        "201": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/WalletAdminTestCreditResult" } } } }
         "400": { $ref: "#/components/responses/ValidationError" }
         "403": { $ref: "#/components/responses/Forbidden" }
   /admin/wallet/financial-activation:
@@ -2188,7 +2296,7 @@ paths:
         reason, updatedById, updatedAt, refusals24h and lastRefusalAt.
       security: [{ cookieAuth: [] }]
       responses:
-        "200": { description: OK }
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/FinancialActivationStatus" } } } }
         "403": { $ref: "#/components/responses/Forbidden" }
     put:
       tags: [Wallet]
@@ -2199,13 +2307,13 @@ paths:
         audited as FINANCIAL_ACTIVATION_CHANGED.
       security: [{ cookieAuth: [], csrfToken: [] }]
       responses:
-        "200": { description: OK }
+        "200": { description: "OK -- disable() ends by returning status(), the SAME shape as GET above (MDF-1765 batch 6/N)", content: { application/json: { schema: { $ref: "#/components/schemas/FinancialActivationStatus" } } } }
         "400": { $ref: "#/components/responses/ValidationError" }
         "403": { $ref: "#/components/responses/Forbidden" }
   /admin/wallet/users/{userId}/lock:
-    post: { tags: [Wallet], summary: Lock a person's wallet (fraud/security control; audited), parameters: [ { name: userId, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: OK }, "403": { $ref: "#/components/responses/Forbidden" } }, description: "Requires wallet.lock; body { reason }; addressed by user id, not wallet id; never touches an amount" }
+    post: { tags: [Wallet], summary: Lock a person's wallet (fraud/security control; audited), parameters: [ { name: userId, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/WalletLockResult" } } } }, "403": { $ref: "#/components/responses/Forbidden" } }, description: "Requires wallet.lock; body { reason }; addressed by user id, not wallet id; never touches an amount" }
   /admin/wallet/users/{userId}/unlock:
-    post: { tags: [Wallet], summary: Unlock a person's wallet, parameters: [ { name: userId, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: OK }, "403": { $ref: "#/components/responses/Forbidden" } }, description: "Requires wallet.lock; body { reason }" }
+    post: { tags: [Wallet], summary: Unlock a person's wallet, parameters: [ { name: userId, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: "OK -- SAME WalletService.setUserWalletLock() shape as lock above (MDF-1765 batch 6/N)", content: { application/json: { schema: { $ref: "#/components/schemas/WalletLockResult" } } } }, "403": { $ref: "#/components/responses/Forbidden" } }, description: "Requires wallet.lock; body { reason }" }
   # ---- Dispatch & Delivery Execution (Phase 4 · M15) ----
   /admin/deliveries:
     get: { tags: [Dispatch], summary: "List/filter deliveries (status, district, vendorProfileId, unassigned)", security: [{ cookieAuth: [] }], responses: { "200": { description: OK }, "403": { $ref: "#/components/responses/Forbidden" } }, description: "Requires deliveries.read. Returns the envelope { automaticDispatch: boolean, items: [...] }; each row carries needsManualAssignment = ready AND unassigned AND automatic dispatch off — the deliveries a human must assign or they never move." }
