@@ -236,6 +236,25 @@ export async function raceOverSeparateConnections<T>(
  * shares one Postgres with every other worktree on the host (MDF-1303),
  * so a blanket N=20 taxes everyone for cases where 5 is decisive.
  *
+ * AND DO NOT LET THE FIXTURE INHERIT N. Calibrate the RACE's N; the setup
+ * almost never needs the same multiplier. A test that needs twenty
+ * concurrent callers rarely needs twenty concurrent SETUP operations, and
+ * setup is where a raised N quietly multiplies work against whatever the
+ * fixture touches — object storage, an external stub, anything that is not
+ * the row under contention. Measured on MDF-1827's own CI run: 2 of 2386
+ * tests failed with `read ECONNRESET`, a socket error rather than a failed
+ * assertion, with no cap reported exceeded. Both of them built their
+ * fixture with twenty CONCURRENT presign-plus-PUT uploads; the two tests in
+ * that same run with the same N and the same helper that upload nothing
+ * both passed, and a failing one died in 93ms against its sibling's 455ms
+ * — too early to have reached the race at all. The resetting resource was
+ * never caught in the act, so that is a strong split by mechanism, not a
+ * proven culprit. The fix is to serialise or chunk the fixture work and
+ * KEEP N: the race itself is pure database work and was never the
+ * expensive part. Note what that means about the paragraph above — it
+ * points the cost of a raised N at the shared Postgres, which is where it
+ * was expected and not where it landed.
+ *
  * AND STATE THE MARGIN. A race test's pull request reports its
  * REVERTED-GUARD MARGIN — "X of N double-applied, over k consecutive runs"
  * — not merely that it reddened. A single red is a sample of one. What
