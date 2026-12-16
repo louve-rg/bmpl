@@ -107,6 +107,35 @@ describe('a support agent can find and open a customer case', () => {
   });
 });
 
+/**
+ * WHAT THE REFUSAL BELOW PROVES, AND WHAT IT DOES NOT (MDF-1815 amendment).
+ *
+ * The respond routes are DOUBLE-ENFORCED: the
+ * @RequirePermission('support.respond') decorator AND an independent service
+ * check reading the same AuthContext. canRespondSupport throws
+ * ForbiddenException at messaging.service.ts:531, :564 and :888, and isSupport
+ * throws at :906.
+ *
+ * So this test proves the SERVICE CHECK, not the decorator string. The
+ * property it claims is true and worth guarding - a support.read admin cannot
+ * act - but a later reader would otherwise assume the decorators are covered
+ * here, and they are not.
+ *
+ * Precisely which breakages each test can see, from mutation runs rather than
+ * from reading:
+ *   - a TYPO'd decorator string is caught by the GRANT side (the end-to-end
+ *     test below): the granted actor no longer holds the typo, so the guard
+ *     refuses and the happy path reddens.
+ *   - a DELETED decorator is INVISIBLE TO BOTH. Removing all five
+ *     @RequirePermission('support.respond') decorators reddened nothing: the
+ *     guard then requires nothing, the granted actor still passes, and the
+ *     read-only actor is still refused by canRespondSupport. Only removing the
+ *     decorator AND the service check together turns this test red.
+ *
+ * That is a limit on what any behaviour test here can deliver, not a gap to
+ * write around. Same shape as orders.manage on confirm-pickup
+ * (pickup.service.ts:97).
+ */
 describe('support.read can look but not act — the scoped grant, both sides', () => {
   it('refuses every respond-only route to a support.read admin, and changes nothing', async () => {
     const customer = await registerCustomer();
