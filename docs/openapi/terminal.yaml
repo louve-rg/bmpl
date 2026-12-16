@@ -1303,6 +1303,7 @@ components:
         shipmentId: { type: string }
         reference: { type: string }
         status: { type: string }
+        statusLabel: { type: string, description: Human-readable status for a counter clerk, computed server-side (shipmentStatusLabel) -- never the raw status enum alone. }
         description: { type: string, nullable: true }
         pieces: { type: integer }
         isTest: { type: boolean }
