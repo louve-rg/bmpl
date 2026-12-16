@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  liveHubHours,
   nextOpenWindow,
   resolveHoursStatus,
   windowStartInstant,
@@ -203,5 +204,63 @@ describe('windowStartInstant (BMPL-340)', () => {
     // the instant the caller is projecting from.
     const window: NextOpenWindow = { date: calendarDate(2026, 11, 2), openTime: '08:00', closeTime: '17:00' };
     expect(windowStartInstant(window, monday(10, 0))).toEqual(monday(10, 0));
+  });
+});
+
+describe('liveHubHours (MDF-1776: a label must not outlive its own closing time)', () => {
+  // Belize is UTC-6: 15:00Z = 09:00 Belize.
+  const at = '2026-12-16T15:00:00.000Z';
+  const base = { hubId: 'h', at, configured: true, isException: false, reason: null } as const;
+  const open9 = { ...base, isOpen: true, openTime: '08:00', closeTime: '17:00', nextOpen: null };
+  const min = (m: number) => m * 60_000;
+
+  it('open at the snapshot, still open before closing, closed once closing time passes', () => {
+    expect(liveHubHours(open9, min(60)).hours.isOpen).toBe(true); // 10:00
+    expect(liveHubHours(open9, min(479)).hours.isOpen).toBe(true); // 16:59
+    expect(liveHubHours(open9, min(480)).hours.isOpen).toBe(false); // 17:00 exactly: closed (exclusive close)
+    expect(liveHubHours(open9, min(481)).hours.isOpen).toBe(false);
+  });
+
+  it('closed before opening becomes open at opening time, and closed again after closing', () => {
+    // snapshot 06:00 Belize (12:00Z), window 08:00-17:00, next open today 08:00
+    const early = { ...base, at: '2026-12-16T12:00:00.000Z', isOpen: false, openTime: '08:00', closeTime: '17:00', nextOpen: { date: '2026-12-16', openTime: '08:00', closeTime: '17:00' } };
+    expect(liveHubHours(early, min(60)).hours.isOpen).toBe(false);
+    expect(liveHubHours(early, min(60)).hours.nextOpen).not.toBeNull();
+    expect(liveHubHours(early, min(120)).hours.isOpen).toBe(true); // 08:00
+    const late = liveHubHours(early, min(12 * 60)).hours; // 18:00
+    expect(late.isOpen).toBe(false);
+    expect(late.nextOpen).toBeNull(); // today's opening has passed: no stale "next open today"
+  });
+
+  it('a closed day stays closed and keeps its later next-open date', () => {
+    const closedDay = { ...base, isOpen: false, openTime: null, closeTime: null, nextOpen: { date: '2026-12-17', openTime: '08:00', closeTime: '17:00' } };
+    const r = liveHubHours(closedDay, min(5 * 60)).hours;
+    expect(r.isOpen).toBe(false);
+    expect(r.nextOpen?.date).toBe('2026-12-17');
+  });
+
+  it('once the Belize calendar day changes the served times are another day’s: stale, never a recomputed label', () => {
+    expect(liveHubHours(open9, min(15 * 60 - 1)).stale).toBe(false); // 23:59
+    expect(liveHubHours(open9, min(15 * 60)).stale).toBe(true); // 00:00 next day
+    expect(liveHubHours(open9, min(48 * 60)).stale).toBe(true);
+  });
+
+  it('a snapshot that was never time-bounded or is not configured is passed through', () => {
+    const always = { ...base, isOpen: true, openTime: null, closeTime: null, nextOpen: null };
+    expect(liveHubHours(always, min(600)).hours.isOpen).toBe(true);
+    const unconfigured = { ...base, configured: false, isOpen: true, openTime: null, closeTime: null, nextOpen: null };
+    expect(liveHubHours(unconfigured, min(600)).hours).toBe(unconfigured);
+    expect(liveHubHours({ ...open9, at: 'not a date' }, min(600)).hours.isOpen).toBe(true);
+  });
+
+  it('agrees with resolveHoursStatus at every minute of the day (the dispatch rule is not restated differently)', () => {
+    const weekly = [{ dayOfWeek: 3, isClosed: false, openTime: '08:00', closeTime: '17:00' }]; // 2026-12-16 is a Wednesday
+    const snapAt = new Date('2026-12-16T06:00:00.000Z'); // 00:00 Belize
+    const r0 = resolveHoursStatus(snapAt, weekly, []);
+    const view = { ...base, at: snapAt.toISOString(), isOpen: r0.isOpen, openTime: r0.openTime, closeTime: r0.closeTime, nextOpen: null };
+    for (let m = 1; m < 24 * 60; m += 1) {
+      const real = resolveHoursStatus(new Date(snapAt.getTime() + m * 60_000), weekly, []);
+      expect(liveHubHours(view, m * 60_000).hours.isOpen, `minute ${m}`).toBe(real.isOpen);
+    }
   });
 });

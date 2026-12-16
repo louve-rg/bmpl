@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, render, screen } from '@testing-library/react';
 
 // MDF-1776: the courier's leg screen shows a terminal's opening hours. jsdom + react-native-web, NOT a device.
 let job: Record<string, unknown> = {};
@@ -53,5 +53,31 @@ describe('a terminal’s hours on the leg screen', () => {
     screen.getByText('Open now · closes 5:30 PM');
     expect(screen.getAllByText('Navigate').length).toBe(2);
     expect(screen.getAllByText('Call').length).toBe(2);
+  });
+});
+
+describe('while the leg screen stays open (MDF-1776: the label must not outlive its closing time)', () => {
+  // Belize is UTC-6: the fixture snapshot is 09:00 Belize, open until 17:30.
+  const later = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: false }));
+  afterEach(() => vi.useRealTimers());
+
+  it('says Open now before closing and not after it', async () => {
+    job = leg();
+    await show();
+    screen.getByText('Open now · closes 5:30 PM');
+    await later(8 * 3_600_000 + 20 * 60_000); // 17:20
+    screen.getByText('Open now · closes 5:30 PM');
+    await later(11 * 60_000); // 17:31
+    expect(screen.queryByText(/Open now/)).toBeNull();
+    screen.getByText('Closed');
+  });
+
+  it('goes neutral once the Belize day has changed', async () => {
+    job = leg();
+    await show();
+    await later(16 * 3_600_000); // 01:00 next day
+    expect(screen.queryByText(/Open now/)).toBeNull();
+    screen.getByText('Hours may be out of date · refresh to update');
   });
 });

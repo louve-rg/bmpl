@@ -1,0 +1,28 @@
+import { useEffect, useRef, useState } from 'react';
+import { liveHubHours, type HubHoursStatusView } from '@bmpl/shared';
+
+/** How often a shown open/closed label is re-read against the clock. */
+const TICK_MS = 30_000;
+
+/**
+ * MDF-1776: an opening-hours label that stays true while the screen stays open.
+ * The server's snapshot is "open or closed at `at`"; this re-interprets it as
+ * time passes (see `liveHubHours` in @bmpl/shared). Elapsed time is measured on
+ * this device's own clock from the moment the snapshot arrived, so the device's
+ * clock or timezone being wrong cannot shift the result. `stale` means the
+ * Belize day has changed: show a neutral state until the data is read again.
+ */
+export function useLiveHubHours<T extends HubHoursStatusView>(hours: T | null | undefined): { hours: T | null; stale: boolean } {
+  const arrived = useRef<{ at: string; t: number } | null>(null);
+  if (hours && arrived.current?.at !== hours.at) arrived.current = { at: hours.at, t: Date.now() };
+  const [, setTick] = useState(0);
+  const live = !!hours?.configured;
+  useEffect(() => {
+    if (!live) return undefined;
+    const id = setInterval(() => setTick((n) => n + 1), TICK_MS);
+    return () => clearInterval(id);
+  }, [live, hours?.at]);
+  if (!hours) return { hours: null, stale: false };
+  const r = liveHubHours(hours, Date.now() - (arrived.current?.t ?? Date.now()));
+  return { hours: r.hours as T, stale: r.stale };
+}

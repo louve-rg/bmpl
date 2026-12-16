@@ -284,3 +284,46 @@ export function windowStartInstant(window: NextOpenWindow, from: Date): Date {
   const instant = window.openTime ? new Date(dayStart.getTime() + parseMinutes(window.openTime) * 60_000) : dayStart;
   return instant.getTime() > from.getTime() ? instant : from;
 }
+
+/**
+ * MDF-1776: the same hours, read again LATER. `HubHoursStatusView` is a
+ * snapshot of "open or closed at `at`"; a screen that stays open past closing
+ * time would otherwise keep saying "Open now". This moves only the live
+ * open/closed INTERPRETATION: the schedule (today's open/close times, the next
+ * open date) is still the server's, and which day's hours apply is still the
+ * server's call.
+ *
+ * `elapsedMs` is how long the client has held the snapshot, measured on its own
+ * clock. The current instant is `at + elapsedMs`, so a wrong device clock or
+ * timezone cannot shift the result. Rules:
+ *  - the Belize calendar day has changed since `at`: the served times belong to
+ *    another day, which the client must not guess at -> `stale: true`, show a
+ *    neutral state until the screen refetches;
+ *  - same day, a window was served: open iff now is inside it (the exact compare
+ *    `resolveHoursStatus` makes, kept equal by a test);
+ *  - a `nextOpen` served for today that has already passed is dropped, not shown.
+ * Anything it cannot interpret (an unparsable `at`) is returned untouched.
+ */
+export function liveHubHours(hours: HubHoursStatusView, elapsedMs: number): { hours: HubHoursStatusView; stale: boolean } {
+  const served = Date.parse(hours.at);
+  if (!hours.configured || Number.isNaN(served) || !(elapsedMs > 0)) return { hours, stale: false };
+  const servedAt = new Date(served);
+  const now = new Date(served + elapsedMs);
+  const servedDay = belizeCalendarDateKey(servedAt);
+  if (belizeCalendarDateKey(now) !== servedDay) return { hours, stale: true };
+  const minutes = minutesOfDayBelize(now);
+
+  let isOpen = hours.isOpen;
+  if (hours.openTime != null && hours.closeTime != null) {
+    isOpen = minutes >= parseMinutes(hours.openTime) && minutes < parseMinutes(hours.closeTime);
+  }
+  let nextOpen = hours.nextOpen;
+  if (isOpen) {
+    nextOpen = null;
+  } else if (nextOpen && nextOpen.date === servedDay && (nextOpen.openTime == null || minutes >= parseMinutes(nextOpen.openTime))) {
+    // It was going to open later today and that moment has passed without being open
+    // (we are past today's close): the served "next open" no longer describes the future.
+    nextOpen = null;
+  }
+  return { hours: { ...hours, isOpen, nextOpen }, stale: false };
+}

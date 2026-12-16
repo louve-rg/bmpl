@@ -14,6 +14,7 @@ import {
   type ShipmentLegView,
   type ShipmentView,
 } from '../../lib/shipping';
+import { useLiveHubHours } from '../../lib/use-live-hub-hours';
 import { DriverCard } from '../DeliveryTracker';
 
 /**
@@ -58,7 +59,8 @@ function messageCourierLabel(kind: ShipmentLegView['kind']): string {
  * entered hours for.
  */
 function HubHours({ hours }: { hours: HubHoursStatus | null }) {
-  const summary = hubHoursSummary(hours);
+  const live = useLiveHubHours(hours);
+  const summary = hubHoursSummary(live.hours, live.stale);
   if (!summary) return null;
   return (
     <p className={`mt-1 text-xs font-medium ${summary.tone === 'open' ? 'text-emerald-700' : 'text-amber-700'}`}>
