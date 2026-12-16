@@ -36,6 +36,7 @@ import {
   shippingProviderProfileUpdateSchema,
   shipmentListSchema,
   shipmentQuoteSchema,
+  testModeSchema,
   unlockShipmentCollectionSchema,
   updateCourierLaneSchema,
   updateHubSchema,
@@ -76,6 +77,7 @@ import {
   type ShippingProviderProfileUpdateInput,
   type ShipmentListInput,
   type ShipmentQuoteInput,
+  type TestModeInput,
   type UnlockShipmentCollectionInput,
   type UpdateCourierLaneInput,
   type UpdateHubInput,
@@ -508,6 +510,19 @@ export class AdminLogisticsController {
   @Post('providers/:id/members/:userId/end')
   endMember(@CurrentUser() u: AuthContext, @Param('id') id: string, @Param('userId') userId: string) {
     return this.providers.endMember(u.userId, id, userId);
+  }
+
+  /**
+   * MDF-758: the admin-set-only simulation flag, repairable — the shipping
+   * counterpart to `admin/passengers/providers/:id/test-mode`. logistics.manage,
+   * the same tier as the member/status writes above: correcting which side
+   * of the simulation boundary an organization sits on is network
+   * configuration, not day-to-day leg work.
+   */
+  @RequirePermission('logistics.manage')
+  @Patch('providers/:id/test-mode')
+  setProviderTestMode(@CurrentUser() u: AuthContext, @Param('id') id: string, @Body(ZodBody(testModeSchema)) b: TestModeInput) {
+    return this.providers.setProviderTestMode(u.userId, id, b.isTest, b.reason);
   }
 
   /**

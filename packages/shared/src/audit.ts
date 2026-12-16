@@ -225,6 +225,9 @@ export const AUDIT_ACTIONS = [
   'SHIPPING_PROVIDER_MEMBER_CHANGED',
   // MDF-COURIER D1/D5: every ShippingProviderStatus transition.
   'SHIPPING_PROVIDER_STATUS_CHANGED',
+  // MDF-758: the admin-set-only test-mode repair for a carrier organization —
+  // same precedent as DRIVER_TEST_MODE_CHANGED / PASSENGER_PROVIDER_TEST_MODE_CHANGED.
+  'SHIPPING_PROVIDER_TEST_MODE_CHANGED',
   // MDF-COURIER D3: mutual consent on an assigned LINE_HAUL leg.
   'SHIPMENT_LEG_OPERATOR_ACCEPTED',
   'SHIPMENT_LEG_OPERATOR_REJECTED',
