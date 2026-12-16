@@ -1,5 +1,5 @@
 import { defineConfig } from '@playwright/test';
-import { BASE_URL } from './e2e/support/server';
+import { BASE_URL, PORT } from './e2e/support/server';
 
 /**
  * Real-browser regression suite (BMPL-217). See root CLAUDE.md and the
@@ -40,7 +40,11 @@ export default defineConfig({
   // report" step actually uploads now (it already names apps/web/playwright-
   // report as a path). `open: 'never'` keeps CI from trying to launch a
   // browser to show it.
-  reporter: [['list'], ['html', { open: 'never', outputFolder: 'playwright-report' }]],
+  reporter: [
+    ['list'],
+    ['html', { open: 'never', outputFolder: 'playwright-report' }],
+    ['./e2e/support/dead-server-reporter.ts', { port: PORT }],
+  ],
   use: {
     baseURL: BASE_URL,
     trace: 'retain-on-failure',
