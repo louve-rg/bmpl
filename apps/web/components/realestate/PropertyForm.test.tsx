@@ -286,3 +286,73 @@ describe('PropertyForm — visibility option labels (MDF-1775, MDF-1793)', () =>
     expect(container!.textContent).toContain('General address (public)');
   });
 });
+
+describe('PropertyForm — widening visibility is a deliberate second step (MDF-1801)', () => {
+  const pin = { latitude: 17.1, longitude: -88.6 };
+  const visSelect = () =>
+    Array.from(container!.querySelectorAll('select')).find((s) => Array.from(s.options).some((o) => o.value === 'APPROXIMATE_MAP')) as HTMLSelectElement;
+  const dialogText = () => document.body.querySelector('[role="alertdialog"]')?.textContent ?? null;
+  const dialogButton = (t: string) =>
+    Array.from(document.body.querySelectorAll('[role="alertdialog"] button')).find((b) => b.textContent?.trim() === t) as HTMLButtonElement | undefined;
+  async function choose(value: string) {
+    await act(async () => {
+      visSelect().value = value;
+      visSelect().dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  }
+  async function save() {
+    await act(async () => {
+      container!.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+  }
+
+  it('hidden -> map tier with a pin asks first, naming the ~1 km area, and saves nothing until confirmed', async () => {
+    const onSubmit = vi.fn(async () => {});
+    await render(<PropertyForm initial={managedProperty({ ...pin, locationVisibility: 'LOCALITY_ONLY' })} submitLabel="Save" onSubmit={onSubmit} />);
+    await choose('APPROXIMATE_MAP');
+    await save();
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(dialogText()).toMatch(/everyone will be able to see a map of the area around your pin \(about 1 km, never the exact pin\)/);
+    await act(async () => dialogButton('Yes, show the map')!.click());
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect((onSubmit.mock.calls[0] as unknown[])[0]).toMatchObject({ locationVisibility: 'APPROXIMATE_MAP' });
+  });
+
+  it('declining keeps nothing saved', async () => {
+    const onSubmit = vi.fn(async () => {});
+    await render(<PropertyForm initial={managedProperty({ ...pin, locationVisibility: 'DISTRICT_ONLY' })} submitLabel="Save" onSubmit={onSubmit} />);
+    await choose('EXACT_ADDRESS');
+    await save();
+    expect(dialogText()).toContain('general address you typed');
+    await act(async () => dialogButton('Keep it private')!.click());
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(dialogText()).toBeNull();
+  });
+
+  it.each([
+    ['hidden -> hidden', 'DISTRICT_ONLY', 'LOCALITY_ONLY', true],
+    ['map -> map', 'APPROXIMATE_MAP', 'EXACT_ADDRESS', true],
+    ['map -> hidden (narrowing)', 'EXACT_ADDRESS', 'DISTRICT_ONLY', true],
+    ['hidden -> map but NO pin (nothing is exposed)', 'DISTRICT_ONLY', 'APPROXIMATE_MAP', false],
+  ] as const)('%s saves without asking', async (_n, from, to, withPin) => {
+    const onSubmit = vi.fn(async () => {});
+    await render(<PropertyForm initial={managedProperty({ ...(withPin ? pin : {}), locationVisibility: from })} submitLabel="Save" onSubmit={onSubmit} />);
+    await choose(to);
+    await save();
+    expect(dialogText()).toBeNull();
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect((onSubmit.mock.calls[0] as unknown[])[0]).toMatchObject({ locationVisibility: to });
+  });
+
+  it.each(['DISTRICT_ONLY', 'LOCALITY_ONLY', 'APPROXIMATE_MAP', 'EXACT_ADDRESS'] as const)(
+    'no silent change: saving an untouched %s listing submits exactly that visibility',
+    async (vis) => {
+      const onSubmit = vi.fn(async () => {});
+      await render(<PropertyForm initial={managedProperty({ ...pin, locationVisibility: vis })} submitLabel="Save" onSubmit={onSubmit} />);
+      await save();
+      expect(dialogText()).toBeNull();
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+      expect((onSubmit.mock.calls[0] as unknown[])[0]).toMatchObject({ locationVisibility: vis });
+    },
+  );
+});
