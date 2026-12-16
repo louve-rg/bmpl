@@ -486,6 +486,33 @@ export class PaymentsService {
 
       await this.audit.record({ action: 'WALLET_VALIDATION_FAILED', actorId: actor.userId, newValue: { paymentId, reason } }, tx);
 
+      // ORD-RELEASE-NO-CAS, second site (MDF-1823): same flag, same defect as
+      // #1313/MDF-1821 in orders.service.ts. An order payment's hold release
+      // and inventory release must fire at most once, however many authorize
+      // attempts fail at the same instant. The old code read-then-branched on
+      // order.reservationsReleasedAt down at the inventory loop and only
+      // wrote the flag at the very end — so concurrent callers all read it as
+      // null, all passed, and all released: the hold loop's paymentEvent +
+      // audit writes duplicated per caller, and the inventory loop released a
+      // SECOND order's live reservation, the identical oversell path MDF-1821
+      // closed in orders.service.ts. Claiming the row here, before the hold
+      // loop as well as the inventory loop, closes both at once: the loser
+      // sees count 0 and returns before touching a hold or an item — the
+      // winner already released them. Kept BELOW the WALLET_VALIDATION_FAILED
+      // audit above: that line is a PER-ATTEMPT fact (this attempt really did
+      // fail wallet validation), not a per-order fact like the hold/inventory
+      // release — deduplicating it would understate how many times the
+      // customer was actually refused.
+      let orderId: string | null = null;
+      if (payment.orderId && payment.order) {
+        const claimed = await tx.order.updateMany({
+          where: { id: payment.orderId, reservationsReleasedAt: null },
+          data: { status: 'CANCELLED', reservationsReleasedAt: new Date() },
+        });
+        if (claimed.count === 0) return;
+        orderId = payment.orderId;
+      }
+
       for (const hold of payment.holds) {
         await tx.walletHold.update({ where: { id: hold.id }, data: { status: 'RELEASED', releasedAt: new Date(), releaseReason } });
         await tx.paymentEvent.create({ data: { paymentId, type: 'HOLD_RELEASED', data: { holdId: hold.id } } });
@@ -495,8 +522,7 @@ export class PaymentsService {
       // Only an order payment unwinds stock and vendor orders. A shipment
       // payment has no inventory behind it; its own cancellation path deals
       // with the shipment.
-      if (payment.orderId && payment.order && !payment.order.reservationsReleasedAt) {
-        const orderId = payment.orderId;
+      if (orderId && payment.order) {
         for (const vo of payment.order.vendorOrders) {
           for (const item of vo.items) {
             if (!item.productId) continue;
@@ -512,7 +538,6 @@ export class PaymentsService {
             }
           }
         }
-        await tx.order.update({ where: { id: orderId }, data: { status: 'CANCELLED', reservationsReleasedAt: new Date() } });
         await tx.vendorOrder.updateMany({ where: { orderId }, data: { status: 'CANCELLED' } });
         // Cancel the DELIVERIES too. Cancelling the order and its vendor orders
         // used to leave any attached delivery sitting in PENDING_ASSIGNMENT
@@ -712,7 +737,9 @@ export class PaymentsService {
    *
    * Idempotent by construction: it only selects payments that are still in a
    * non-terminal state, and `failAuthorization` re-checks that inside the
-   * transaction, so two sweeps racing cannot release the same hold twice.
+   * transaction, so two sweeps racing cannot release the same hold twice —
+   * `failAuthorization` claims `Order.reservationsReleasedAt` before touching
+   * a hold or an item (MDF-1823), so the loser returns before either fires.
    */
   async expireStaleHolds(
     // Null actor means the scheduler did it. `AuditLog.actorId` is a foreign key

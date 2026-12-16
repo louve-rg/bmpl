@@ -6,7 +6,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
-import { bootApp, cookiesOf, resetDb, seedLimitedAdmin, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
+import { bootApp, cookiesOf, raceWithRequiredOverlap, resetDb, seedLimitedAdmin, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let adminCookies: string[];
@@ -302,5 +302,117 @@ describe('authorization + ownership', () => {
     const noPerm = await seedLimitedAdmin(ctx.prisma, 'pay_noperm@example.bz', ['orders.read']);
     const npCookies = await login(noPerm.email, noPerm.password);
     await request(ctx.server).get('/api/admin/payments').set('Cookie', npCookies).expect(403);
+  });
+});
+
+describe('ORD-RELEASE-NO-CAS, second site: concurrent authorize failures on one order (MDF-1823)', () => {
+  /**
+   * failAuthorization (payments.service.ts:467) guards itself by READING
+   * `payment.status` (:485) and `order.reservationsReleasedAt` (:496),
+   * releases the order's inventory (:505-:509), and only then writes the
+   * flag (:513). Two concurrent callers both read the pre-write values, both
+   * pass, and both release — the same read-then-branch defect MDF-1821 was,
+   * on the same flag, in a different file.
+   *
+   * WHAT THIS TEST CLAIMS, as a property: an order's inventory reservation
+   * is released AT MOST ONCE, however many authorize attempts fail at the
+   * same instant. It does NOT claim anything about the wallet hold, which
+   * survives a double release on its own (setting a HELD hold to RELEASED
+   * twice writes the same value twice) — asserting on hold status here would
+   * be a test that passes against the broken code.
+   *
+   * WHY A SECOND ORDER IS IN THE FIXTURE, and why the test is worthless
+   * without it: inventory.service.ts:296/:392 clamp with
+   * `Math.max(0, reserved - qty)`. One order holding 100% of the reserved
+   * stock goes 2 -> 0 whether the release ran once or twice, so the floor
+   * hides the double entirely. Order B's live, untouched reservation is the
+   * only thing that can expose it: correct is 4 -> 2, the defect drives it
+   * to 0 and eats stock order B still holds — which
+   * inventory.service.ts:259/:360 then treat as available, the oversell
+   * path.
+   *
+   * WHY raceWithRequiredOverlap RATHER THAN Promise.all: if the attempts
+   * happen to serialize, every one after the first reads status FAILED,
+   * returns early, and the assertions below pass against the broken code —
+   * a green that measured nothing. The helper throws instead, loudly, so an
+   * inconclusive run cannot be mistaken for a proof. A throw here means
+   * rerun, not defect.
+   */
+  it("releases an order's reservation at most once, so a concurrent failed authorize cannot eat the OTHER order's stock", async () => {
+    const customerA = await registerCustomer('pay_race_a@example.bz');
+    const customerB = await registerCustomer('pay_race_b@example.bz');
+    const vendor = await makeVendor('pay_race_v@example.bz', 'RaceEscrow');
+    const productId = await createProduct(vendor.cookies, { title: 'Contested Payable', sku: 'PAYRACE1', priceMinor: 1000 });
+    await setStock(vendor.cookies, productId, 10);
+
+    await addToCart(customerA, { productId, quantity: 2 }).expect(201);
+    const orderA = (await checkout(customerA).expect(201)).body;
+    await addToCart(customerB, { productId, quantity: 2 }).expect(201);
+    const orderB = (await checkout(customerB).expect(201)).body;
+
+    const reservedFor = async () =>
+      (await ctx.prisma.inventory.findFirstOrThrow({ where: { productId, variantId: null } })).reserved;
+    // Both orders reserve the same row. Released correctly, order A's two
+    // come off and order B's two stay; released twice, all four go.
+    expect(await reservedFor()).toBe(4);
+
+    const list = await request(ctx.server).get('/api/payments').set('Cookie', customerA).expect(200);
+    expect(list.body).toHaveLength(1);
+    const paymentA = list.body[0].id as string;
+    expect(list.body[0].status).toBe('PENDING');
+
+    // Neither customer has funded a wallet, so every attempt fails wallet
+    // validation and every attempt reaches failAuthorization. This is a
+    // customer double-clicking Pay with no money in the wallet, not an
+    // exotic interleaving.
+    const N = 5;
+    const probe = await raceWithRequiredOverlap(
+      ctx.prisma,
+      Array.from({ length: N }, () => async () =>
+        request(ctx.server).post(`/api/payments/${paymentA}/authorize`).set('Cookie', customerA).send({}),
+      ),
+    );
+    // Every attempt is refused — that part was never in doubt and is not
+    // what this test is about.
+    for (const r of probe.responses) expect(r.status).toBe(409);
+
+    // THE PROPERTY. Correct is 2: only order A's own reservation came back.
+    expect(await reservedFor()).toBe(2);
+
+    // Order B is untouched — stated separately, because "reserved is 2"
+    // alone would also hold if the code had released B's and kept A's.
+    const orderBRow = await ctx.prisma.order.findUniqueOrThrow({ where: { id: orderB.id } });
+    expect(orderBRow.reservationsReleasedAt).toBeNull();
+    expect(orderBRow.status).toBe('PENDING');
+
+    // Order A released exactly once, counted on the two records the method
+    // writes per release rather than on the flag it sets last.
+    const releaseAudits = await ctx.prisma.auditLog.count({
+      where: { action: 'ORDER_RESERVATION_RELEASED', newValue: { path: ['orderId'], equals: orderA.id } },
+    });
+    expect(releaseAudits).toBe(1);
+    const holdReleasedEvents = await ctx.prisma.paymentEvent.count({ where: { paymentId: paymentA, type: 'HOLD_RELEASED' } });
+    expect(holdReleasedEvents).toBe(1);
+
+    // A PER-ATTEMPT fact must not be collapsed by a PER-ORDER claim.
+    // WALLET_VALIDATION_FAILED (payments.service.ts:487, the only writer in
+    // the repo) records that THIS attempt failed wallet validation, which is
+    // true of every attempt; the hold and inventory releases above are facts
+    // about the ORDER and must happen once. Moving the claim above that audit
+    // line would dedupe it too, and the audit log would then report one
+    // refusal where several happened - a correctness fix quietly thinning an
+    // audit trail, with every other assertion in this file still green.
+    //
+    // Asserted as an INEQUALITY against releaseAudits, deliberately, and not
+    // as a count or as equality with the number of 409s: equality holds only
+    // while one 409 means exactly one failAuthorization call, so a future
+    // retry or cache layer answering 409 without entering the service would
+    // redden this test while the invariant it guards still held. An assertion
+    // that fails on correct code gets deleted, and takes the real coverage
+    // with it.
+    const refusalAudits = await ctx.prisma.auditLog.count({
+      where: { action: 'WALLET_VALIDATION_FAILED', newValue: { path: ['paymentId'], equals: paymentA } },
+    });
+    expect(refusalAudits).toBeGreaterThan(releaseAudits);
   });
 });
