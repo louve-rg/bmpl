@@ -265,6 +265,17 @@ export class JobSeekerService {
     if (!meta) throw new BadRequestException('The uploaded file could not be found in storage.');
     if (!isAllowedResumeMime(meta.contentType)) throw new BadRequestException('Upload a PDF or DOCX file.');
     if (meta.sizeBytes <= 0 || meta.sizeBytes > MAX_RESUME_BYTES) throw new BadRequestException('The file exceeds the maximum allowed size.');
+    // MDF-1827 (round 3): the explicit 15000ms timeout below exists because the FOR
+    // UPDATE lock inside serializes every concurrent confirm of the SAME seeker's
+    // résumés — by design, that is what makes the cap atomic. Under a genuine 20-way
+    // burst (this method's own race test) that serializes 20 queued critical sections
+    // through ONE row, and Prisma's default 5000ms interactive-transaction timeout can
+    // expire on whichever caller is last in the queue once the Postgres this runs
+    // against is under real load — observed on CI (not inferred): "Transaction
+    // already closed...timeout for this transaction was 5000ms" at this exact
+    // lock/count. Reproduced locally by adding a brief artificial delay after the lock
+    // (20 × 300ms > 5000ms) — same error, same two lines; 15000ms resolved it without
+    // changing the guard's behaviour.
     await this.prisma.$transaction(async (tx) => {
       // MDF-1827: lock the parent profile row before the count cap — a cap has no marker
       // to claim and no unique constraint behind it, so without this two concurrent
@@ -275,7 +286,7 @@ export class JobSeekerService {
       await tx.jobSeekerResume.create({
         data: { profileId: p.id, label: dto.label, storageKey: dto.storageKey, mimeType: meta.contentType, fileSizeBytes: meta.sizeBytes, isPrimary: count === 0 },
       });
-    });
+    }, { timeout: 15000 });
     return this.getOwn(userId);
   }
 
