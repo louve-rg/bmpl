@@ -203,8 +203,10 @@ page directly when the question has one answer.
 **Railway does not wait for GitHub check suites — restated with the structural
 argument, not arrival order.** `1fec2bb`: pushed 20:31:00, CI concluded 20:40:33,
 app live 20:45:12 — **14m12s push-to-live**, inside the 11–16 minute window
-measured from five clean deploys (`817bf5c` 11m18s, `90dadc5` 15m33s, `fbd8e7f`
-14m20s, `04a0f8e` 16m07s, `1fec2bb` 14m12s). A build that only *started* when CI
+measured at the time from five clean deploys (`817bf5c` 11m18s, `90dadc5`
+15m33s, `fbd8e7f` 14m20s, `04a0f8e` 16m07s, `1fec2bb` 14m12s). (That 11–16
+minute figure is itself superseded — see the "Railway build duration" bullet
+below and §2c.) A build that only *started* when CI
 concluded at 20:40:33 would have gone live around 20:52–20:57; it went live at
 20:45:12. The build was already running while the check suite was still
 `in_progress`. Watch patterns (§2a above)
@@ -267,8 +269,9 @@ to build, and the two platforms decide it in structurally different ways:
   `apps/api/CLAUDE.md` (2 lines) and `docs/openapi/shipping.yaml` (411
   lines) — zero application code — and still triggered a full Railway
   rebuild+redeploy, because `apps/api/CLAUDE.md` matches `apps/api/**`. A
-  documentation-only edit under `apps/api/` costs the same ~11–16 minute
-  cycle as a real code change.
+  documentation-only edit under `apps/api/` costs the same build cycle as a
+  real code change — see the "Railway build duration" bullet below for the
+  current measured length of that cycle.
 - **Vercel** (`apps/web/vercel.json`, `apps/admin/vercel.json`): each
   project's own `ignoreCommand` runs `turbo query affected
   --base="$VERCEL_GIT_PREVIOUS_SHA" --packages @bmpl/web` (or
@@ -322,11 +325,31 @@ read directly from the Deployments API:
 Vercel has no migration step; Railway's `preDeployCommand` runs `prisma
 migrate deploy` before the Docker image takes traffic.
 
-- Railway build duration (`in_progress` → `success`), now **eight** clean
-  measurements: `817bf5c` 11m18s, `90dadc5` 15m33s, `fbd8e7f` 14m20s,
-  `04a0f8e` 16m07s, `1fec2bb` 14m12s, `503732c8` 16m23s (2026-11-13
-  03:45:43Z→04:02:06Z), `88d59ac7` 16m21s (15:30:58Z→15:47:19Z), `43df841e`
-  13m14s (16:15:50Z→16:29:04Z). Range stays 11–16 minutes.
+- Railway build duration (`in_progress` → `success`), eight clean
+  measurements through 2026-11-13: `817bf5c` 11m18s, `90dadc5` 15m33s,
+  `fbd8e7f` 14m20s, `04a0f8e` 16m07s, `1fec2bb` 14m12s, `503732c8` 16m23s
+  (2026-11-13 03:45:43Z→04:02:06Z), `88d59ac7` 16m21s
+  (15:30:58Z→15:47:19Z), `43df841e` 13m14s (16:15:50Z→16:29:04Z). That
+  series held an **11–16 minute** range and is the origin of the "11–16
+  minutes" figure quoted elsewhere in this file and in
+  `apps/api/DEPLOYMENT.md` / `TERMINAL-DEPLOY-MAP.md` — it is this repo's
+  own historical measurement, not a Railway-published figure.
+- **That figure no longer describes this pipeline.** A second round of
+  measurements, nine clean landings taken 2026-12-16, found **34m36s to
+  56m27s** — every one of the nine above the old 11–16 minute ceiling, by
+  roughly 2× to 3.5×: `59ce15e7` 41m46s (04:39:17Z→05:21:03Z), `10771389`
+  47m52s (04:43:36Z→05:31:28Z), `2aaa36a` 56m27s (04:48:26Z→05:44:53Z),
+  `56ff29e8` 51m26s (05:24:02Z→06:15:28Z), `feb9b5a8` 39m40s
+  (05:58:03Z→06:37:43Z), `d9e7382` 51m32s (06:00:01Z→06:51:33Z), `8895fd7`
+  45m27s (06:11:12Z→06:56:39Z), `8621414` 46m13s (06:19:04Z→07:05:17Z),
+  `5236ab1` 34m36s (06:34:51Z→07:09:27Z). **34m36s–56m27s is the current
+  measured band for this pipeline — treat it as observed, not contracted:
+  nine points with no clean monotonic trend (the series goes up, down, and
+  back up again) support a range, not a cause and not a prediction. The
+  11–16 minute figure above is kept as the historical record it is, not
+  deleted, but it is no longer the number to plan around.** See §2c below
+  for the tooling traps that have to be avoided to take any of these
+  measurements correctly in the first place.
 - The gap this produces — web/admin's own success timestamp versus the
   API-touching commit's Railway success, for the same merge window —
   measured **twice** on 2026-11-13, not once: **15m12s** (`88d59ac7`: web
@@ -336,20 +359,31 @@ migrate deploy` before the Docker image takes traffic.
   magnitude — a rule with evidence behind it now, not a single anecdote.
 
 **A single merge that adds both an API route and the web code calling it
-can therefore put the caller live 12–15 minutes before the route exists —
-every time, by the ordinary, correct operation of both pipelines, never a
-failure on either side.** §2b's sequencing rule exists because of exactly
-this gap.
+can therefore put the caller live before the route exists — every time, by
+the ordinary, correct operation of both pipelines, never a failure on
+either side.** The 12–15 minute figure above is the 2026-11-13 measurement
+of how long that window was then; §2a's current build-duration band
+(34m36s–56m27s, 2026-12-16) suggests the window is not still 12–15
+minutes, but it has not itself been re-measured, so no new number is
+stated here — only that the old one should not be relied on. §2b's
+sequencing rule exists regardless of the window's exact current size.
 
 ### 2b. Deployment sequencing — changes that span API and web
 
-The API (Railway, Docker build) measures 11–16 minutes end to end (see
-above); the web app (Vercel) has no migration step and is typically live
-within a minute or two of its own success record. A change that spans both
-therefore has a measured 12–15 minute window (see above) in which the new
-web build is live against the old API. If the web build calls an endpoint
-the API has not shipped yet, users get `Cannot POST /api/...` — a hard 404,
-not a graceful failure.
+The API (Railway, Docker build) end-to-end duration is **currently measured
+at 34m36s–56m27s** (nine samples, 2026-12-16 — see the "Railway build
+duration" bullet in §2a above; the 11–16 minute figure quoted below in the
+"12–15 minute window" line is the older, 2026-11-13 figure and has **not**
+been re-measured against tonight's longer band — treat that specific gap
+number as stale rather than assuming it scaled with the rest); the web app
+(Vercel) has no migration step and is typically live within a minute or two
+of its own success record. A change that spans both therefore has a
+window — of unknown current size, since the specific web-vs-API gap has
+not been re-measured — in which the new web build is live against the old
+API; the 12–15 minute figure immediately below is the 2026-11-13 reading
+of that gap, not a current one. If the web build calls an endpoint the API
+has not shipped yet, users get `Cannot POST /api/...` — a hard 404, not a
+graceful failure.
 
 Rules, in order:
 
@@ -364,6 +398,65 @@ Rules, in order:
    transition — add the new endpoint alongside the old one and remove the old one in a
    later release, or gate the new client path behind a feature flag. The faster Vercel
    deployment must never be able to call something that is not live yet.
+
+### 2c. Tooling warnings — four traps, each already cost someone a wrong conclusion
+
+All four below were hit while taking the measurements in §2a's "Railway
+build duration" bullet, on 2026-12-16. Each one produces a confident wrong
+answer, not an error — read this before trusting any reading of the
+deployment pipeline.
+
+1. **A GitHub deployment record's `state` reads `inactive` on a deployment
+   that genuinely completed — not only on a superseded one.** Confirmed on
+   4 of 4 samples checked: `2aaa36a` (`8589974424`, `inactive` at
+   05:44:53Z), `56ff29e8` (`8590569126`, `inactive` at 06:15:28Z),
+   `883e95b5` (`8590741545`, `inactive` at 06:22:04Z), and `feb9b5a8`
+   (`8591123390`) all actually landed — confirmed in every case by
+   `/api/health` reporting that exact commit with a reset `uptime` — while
+   their own deployment record said `inactive`, the status this doc
+   elsewhere (§2a above) also uses for "superseded, never built." A
+   terminal `inactive` is **not** reliable evidence either way. `/api/health`
+   (plus the `X-Bmpl-Api-Commit` header) remains the only valid proof a
+   commit is live — see the callout above; this is that same rule, now with
+   four more confirmations that it is not a rare edge case.
+2. **Reading the queue without `per_page=100` undercounts it.** Already
+   documented above as "the paging trap"; reconfirmed on 2026-12-16 — a
+   bare-paged read of the queue dropped older Railway entries behind newer
+   Vercel ones, understating how many production deploys were actually
+   queued. Always put `per_page=100` in the query string (never `-f`/`-F`).
+3. **A Vercel-only commit appears in the same `deployments` list and can be
+   miscounted as an API deploy.** `#1287` (`592ae4d7`) touched only
+   `apps/web`/`apps/admin` paths, produced Vercel deployment records only,
+   and no Railway record — but a queue count that filtered on "is this
+   commit on `main`" rather than on environment counted it as a queued API
+   deploy anyway, producing an off-by-one queue size. **Always filter on
+   the `carefree-achievement / production` environment** (as the `gh api`
+   examples in this file already do), never on whether the commit reached
+   `main`.
+4. **A deployment record can pick up a second `inactive` entry well after
+   its first terminal status, when a later deployment lands.** `56ff29e8`'s
+   own record (`8590569126`) went `inactive` at 06:15:28Z (see warning 1),
+   then logged a **second** `inactive` entry at 06:22:10Z — two seconds
+   after a *different* deployment (`883e95b5`) went `inactive`. Reads like
+   Railway re-stamping older, already-superseded records each time a newer
+   one lands, not a second build. Anyone counting status transitions as
+   build events will double-count. **Count landings from `/api/health`'s
+   `startedAt`, never from status transitions.**
+
+**The pipeline is concurrent, not serial — proven directly, not inferred.**
+On 2026-12-16, three separate deployment ids carried `in_progress`
+simultaneously: `56ff29e8` (`in_progress` from 05:24:02Z), `883e95b5`
+(`in_progress` from 05:34:51Z — 10m49s after `56ff29e8` started, and
+40m37s before `56ff29e8` finished at 06:15:28Z), and `171023f1`
+(`in_progress` from 05:37:27Z, overlapping both). A strictly serial/FIFO
+pipeline cannot have a second build's `in_progress` status begin while the
+first is still running — so it does not describe this one. Earlier
+guidance assumed merge order fixes build order and, by extension, deploy
+order; that assumption does not hold under concurrency and should not be
+carried into future reasoning about this pipeline. (Landings so far have
+tended to arrive in roughly merge order, but that is a coincidence of the
+samples seen, not a property of a concurrent pipeline, and is not something
+to plan around.)
 
 ## 3. Railway PostgreSQL
 

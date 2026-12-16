@@ -3,9 +3,10 @@
 `@bmpl/api` is deployed by Railway from `main`. The authoritative description of
 the mechanism, with the evidence behind each claim, is
 [`docs/DEPLOYMENT.md`](../../docs/DEPLOYMENT.md) — read §2a before changing
-anything here. This file is the short version, kept next to the service because
-the facts below are about *this* app's deploy and are easy to get wrong from the
-repo root.
+anything here, and §2c before trusting any deployment-record status as
+evidence of success or failure. This file is the short version, kept next to
+the service because the facts below are about *this* app's deploy and are
+easy to get wrong from the repo root.
 
 ## What triggers a build
 
@@ -38,9 +39,11 @@ This has happened twice:
 - `6c1ea8f` (#405) was killed 28 seconds after a web-only push. The API served
   the superseded commit's predecessor for roughly 15 hours.
 - `a76fe3ad` (#636) was killed 62 seconds in by an `apps/admin`-only merge
-  (#637) 75 seconds after it started. A real Docker build here takes 11–16
-  minutes, so a deployment that reaches a terminal state in about a minute was
-  cancelled, not built.
+  (#637) 75 seconds after it started. A real Docker build here takes well
+  over a minute end to end — currently measured at 34m36s–56m27s (nine
+  samples, 2026-12-16; see `docs/DEPLOYMENT.md` §2a — an earlier,
+  since-superseded reading had put it at 11–16 minutes) — so a deployment
+  that reaches a terminal state in about a minute was cancelled, not built.
 
 **Rule: before merging anything to `main`, check that no production deployment
 is `in_progress`.** Read the deployment statuses, not a green check:
