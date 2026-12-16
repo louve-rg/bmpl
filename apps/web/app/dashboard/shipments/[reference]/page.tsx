@@ -48,6 +48,11 @@ export default function TrackShipmentPage() {
     }
   }, [reference]);
 
+  /** MDF-1783: out-of-date terminal hours re-read the shipment on their own. Quiet: a failure leaves the neutral label. */
+  const refreshHours = useCallback(() => {
+    shippingApi.track(reference).then(setShipment, () => undefined);
+  }, [reference]);
+
   useEffect(() => {
     void load();
     const onFocus = () => void load();
@@ -98,7 +103,7 @@ export default function TrackShipmentPage() {
 
       {shipment && (
         <div className="mt-4 space-y-4">
-          <ShipmentJourney shipment={shipment} />
+          <ShipmentJourney shipment={shipment} onRefreshHours={refreshHours} />
 
           {/* A proposal (staff-prepared return/reroute) can only exist while
               the leg it's against reads EXCEPTION — gating the fetch on that

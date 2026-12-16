@@ -234,6 +234,11 @@ export default function NewShipmentPage() {
   // one -- a bare useRef does not survive that (Case 3).
   const attemptKey = useRef<string | null>(null);
 
+  /** MDF-1783: out-of-date terminal hours re-read the terminal list on their own. Quiet: on a failure the list on screen is kept. */
+  const refreshHubs = useCallback(() => {
+    shippingApi.hubsMine().then(setHubs, () => undefined);
+  }, []);
+
   useEffect(() => {
     // Signed-in picker (TERM-SIM-NETWORK-INVISIBLE): scoped to the caller's
     // own side, so a test account can see a test hub to pick -- `hubs()`/
@@ -421,6 +426,7 @@ export default function NewShipmentPage() {
           value={origin}
           onChange={setOrigin}
           hubs={hubs}
+          onRefreshHubs={refreshHubs}
           allowDoor={needsFirstMile(service)}
           allowHub={!needsFirstMile(service)}
         />
@@ -430,6 +436,7 @@ export default function NewShipmentPage() {
           value={destination}
           onChange={setDestination}
           hubs={hubs}
+          onRefreshHubs={refreshHubs}
           allowDoor={needsLastMile(service)}
           allowHub={!needsLastMile(service)}
         />
