@@ -742,7 +742,12 @@ before the change and passes after. Follow the existing patterns in
 **A test that has never been observed to fail is a claim, not a check.**
 When the test guards a destructive or silent failure, don't stop at green:
 reintroduce the exact bug it guards, run the test, confirm it fails loudly
-for the right reason, then revert and reconfirm green. PR #1022 is the
+for the right reason — and how *reliably*, because a single red is a sample
+of one: state X of N over k consecutive runs against the reverted guard,
+and for a concurrency test, where that margin is the whole question, follow
+the calibration procedure in `raceWithRequiredOverlap`'s doc
+(`apps/api/test/helpers.ts`) rather than restating it here — then revert
+and reconfirm green. PR #1022 is the
 example worth repeating — a cleanup job that *deletes stored files* needed
 a test for its one untested path, because a mistake there deletes real
 customer photos while the rest of the suite stays green. The test's author
