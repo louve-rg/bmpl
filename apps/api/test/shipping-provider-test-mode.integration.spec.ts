@@ -100,7 +100,7 @@ beforeEach(async () => {
 describe('setProviderTestMode (MDF-758)', () => {
   it('flips a clean carrier (no routes, no open legs) to isTest and audits it', async () => {
     const carrier = await makeCarrier('Clean Freight Co');
-    const res = await patch(admin, `shipping/providers/${carrier.profileId}/test-mode`, { isTest: true, reason: 'MDF-758 regression' });
+    const res = await patch(admin, `admin/logistics/providers/${carrier.profileId}/test-mode`, { isTest: true, reason: 'MDF-758 regression' });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ id: carrier.profileId, businessName: 'Clean Freight Co', isTest: true });
 
@@ -120,7 +120,7 @@ describe('setProviderTestMode (MDF-758)', () => {
     const carrier = await makeCarrier('Already This Way Co');
     const before = await ctx.prisma.auditLog.count({ where: { action: 'SHIPPING_PROVIDER_TEST_MODE_CHANGED' } });
 
-    const res = await patch(admin, `shipping/providers/${carrier.profileId}/test-mode`, { isTest: false });
+    const res = await patch(admin, `admin/logistics/providers/${carrier.profileId}/test-mode`, { isTest: false });
     expect(res.status).toBe(200);
     expect(res.body.isTest).toBe(false);
 
@@ -136,7 +136,7 @@ describe('setProviderTestMode (MDF-758)', () => {
     const routeId = await makeRoute(origin, destination);
     await ctx.prisma.logisticsRoute.update({ where: { id: routeId }, data: { operatedByProviderId: carrier.profileId } });
 
-    const res = await patch(admin, `shipping/providers/${carrier.profileId}/test-mode`, { isTest: true });
+    const res = await patch(admin, `admin/logistics/providers/${carrier.profileId}/test-mode`, { isTest: true });
     expect(res.status).toBe(400);
     expect(res.body.message).toMatch(/route/i);
     expect((await ctx.prisma.shippingProviderProfile.findUniqueOrThrow({ where: { id: carrier.profileId } })).isTest).toBe(false);
@@ -164,14 +164,14 @@ describe('setProviderTestMode (MDF-758)', () => {
     expect((await post(admin, `admin/logistics/legs/${leg!.id}/operator`, { providerProfileId: carrier.profileId })).status).toBe(201);
     expect(['COMPLETED', 'CANCELLED']).not.toContain((await ctx.prisma.shipmentLeg.findUniqueOrThrow({ where: { id: leg!.id } })).status);
 
-    const res = await patch(admin, `shipping/providers/${carrier.profileId}/test-mode`, { isTest: true });
+    const res = await patch(admin, `admin/logistics/providers/${carrier.profileId}/test-mode`, { isTest: true });
     expect(res.status).toBe(400);
     expect(res.body.message).toMatch(/leg/i);
     expect((await ctx.prisma.shippingProviderProfile.findUniqueOrThrow({ where: { id: carrier.profileId } })).isTest).toBe(false);
   });
 
   it('404s a nonexistent carrier id', async () => {
-    const res = await patch(admin, 'shipping/providers/not-a-real-id/test-mode', { isTest: true });
+    const res = await patch(admin, 'admin/logistics/providers/not-a-real-id/test-mode', { isTest: true });
     expect(res.status).toBe(404);
   });
 
@@ -183,7 +183,7 @@ describe('setProviderTestMode (MDF-758)', () => {
       await request(ctx.server).post('/api/auth/login').send({ email: readOnly.email, password: readOnly.password }),
     );
 
-    const res = await patch(readOnlyCookies, `shipping/providers/${carrier.profileId}/test-mode`, { isTest: true });
+    const res = await patch(readOnlyCookies, `admin/logistics/providers/${carrier.profileId}/test-mode`, { isTest: true });
     expect(res.status).toBe(403);
     expect((await ctx.prisma.shippingProviderProfile.findUniqueOrThrow({ where: { id: carrier.profileId } })).isTest).toBe(false);
   });
