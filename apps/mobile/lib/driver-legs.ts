@@ -63,7 +63,8 @@ export interface JobSummary {
   /** When an unanswered offer lapses; null once accepted, and for work with no deadline. */
   offerExpiresAt?: string | null;
   availabilityWindows?: Array<{ role: 'SENDER' | 'RECIPIENT'; startTime: string; endTime: string }>;
-  claim?: { claimPath: string };
+  /** Present only on work nobody holds. `youPassed` marks a job this driver declined and may still take. */
+  claim?: { claimPath: string; dispatchExhaustedAt?: string | null; youPassed?: boolean };
 }
 
 export interface LegPlace {
@@ -101,9 +102,6 @@ export interface LegJob {
   requiresPickupPin?: boolean;
   availabilityWindows?: Array<{ role: 'SENDER' | 'RECIPIENT'; startTime: string; endTime: string }>;
 }
-
-/** The driver's list shows shipment work; marketplace deliveries stay on the web. */
-export const isLegSummary = (j: JobSummary): boolean => j.kind !== 'MARKETPLACE' && !j.claim;
 
 /** Button wording is the phone's own; WHICH action applies comes from @bmpl/shared. */
 const ACTION_LABELS: Record<DriverLegActionPath, string> = {

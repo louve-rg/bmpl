@@ -21,6 +21,7 @@ export default function RootLayout() {
           <Stack.Screen name="products/[slug]" options={{ title: 'Product' }} />
           <Stack.Screen name="cart" options={{ title: 'Cart' }} />
           <Stack.Screen name="jobs/index" options={{ title: 'My deliveries' }} />
+          <Stack.Screen name="jobs/unclaimed" options={{ title: 'Unclaimed jobs' }} />
           <Stack.Screen name="jobs/[id]" options={{ title: 'Job' }} />
           <Stack.Screen name="deliveries/[id]" options={{ title: 'Delivery' }} />
           <Stack.Screen name="earnings" options={{ title: 'My earnings' }} />

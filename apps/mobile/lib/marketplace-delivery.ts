@@ -7,7 +7,6 @@
  * has accepted, and nothing here fills in what is missing.
  */
 import { canPerform, type DeliveryStatus } from '@bmpl/shared';
-import { isLegSummary, type JobSummary } from './driver-legs';
 
 export interface DeliveryAddress {
   fullName?: string | null;
@@ -47,12 +46,6 @@ export interface DeliveryJob {
   requiresPickupPin?: boolean;
   requiresDeliveryPin?: boolean;
 }
-
-/** A marketplace delivery on this driver's own plate (an unclaimed one carries `claim` and stays on the website). */
-export const isOwnMarketplaceSummary = (j: JobSummary): boolean => j.kind === 'MARKETPLACE' && !j.claim;
-
-/** What the driver's list shows: shipment work and their own marketplace deliveries. Unclaimed work stays on the website. */
-export const isShownSummary = (j: JobSummary): boolean => isLegSummary(j) || isOwnMarketplaceSummary(j);
 
 export const canAcceptDelivery = (j: Pick<DeliveryJob, 'status'>): boolean => canPerform('ACCEPT', j.status as DeliveryStatus);
 export const canDeclineDelivery = (j: Pick<DeliveryJob, 'status'>): boolean => canPerform('DECLINE', j.status as DeliveryStatus);

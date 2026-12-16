@@ -46,14 +46,13 @@ beforeEach(() => {
 });
 
 describe('driver job list', () => {
-  it('each tab badge counts the jobs that tab shows, not the ones it hides', async () => {
-    lists.assigned = [job('a1', { view: 'assigned' }), claimable('c0')];
-    lists.active = [claimable('c9')];
+  it('each tab badge counts the jobs that tab shows, not the server’s badge numbers', async () => {
+    lists.assigned = [job('a1', { view: 'assigned' })];
     lists.available = [job('o1'), job('o2'), claimable('c1'), market('m3')];
     render(<Jobs />);
     await screen.findByText('REF-a1');
-    // A driver's own marketplace delivery counts and shows; unclaimed work stays on the website.
-    expect(tabs()).toEqual(['Assigned (1)', 'Active (0)', 'Offered (3)', 'Completed (0)']);
+    // Unclaimed work and a driver's own marketplace delivery both count and show.
+    expect(tabs()).toEqual(['Assigned (1)', 'Active (0)', 'Offered (4)', 'Completed (0)']);
   });
 
   it('opens a marketplace delivery on its own screen and a shipment leg on the leg screen', async () => {
@@ -62,21 +61,6 @@ describe('driver job list', () => {
     fireEvent.click(await screen.findByText('REF-m1'));
     fireEvent.click(screen.getByText('REF-a1'));
     expect(pushed).toEqual(['/deliveries/m1', '/jobs/a1']);
-  });
-
-  it('does not say there is nothing and then that there is more', async () => {
-    lists.assigned = [claimable('c1'), claimable('c2')];
-    render(<Jobs />);
-    expect(await screen.findByText(/^2 jobs here are unclaimed work/)).toBeTruthy();
-    expect(screen.queryByText(/^Nothing /)).toBeNull();
-    expect(screen.queryByText(/more job/)).toBeNull();
-  });
-
-  it('opens on the first tab with work it can actually show', async () => {
-    lists.active = [claimable('c1')];
-    lists.available = [job('o1')];
-    render(<Jobs />);
-    expect(await screen.findByText('REF-o1')).toBeTruthy();
   });
 
   it('shows when an offer expires, on the offered tab only', async () => {

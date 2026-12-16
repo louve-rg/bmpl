@@ -8,44 +8,18 @@ import { driverApi } from '../../lib/driver-api';
 import {
   JOB_VIEWS,
   VIEW_LABELS,
-  formatFee,
-  formatWindow,
-  hubHoursSummary,
   type JobSummary,
   type JobView,
 } from '../../lib/driver-legs';
-import { useLiveHubHours } from '../../lib/use-live-hub-hours';
-import { Banner, Card, colors } from '../../components/ui';
-import { isShownSummary } from '../../lib/marketplace-delivery';
+import { useClaimJob } from '../../lib/use-claim-job';
+import { Banner, Button, colors } from '../../components/ui';
+import { JobCard, dayAndTime } from '../../components/job-card';
 import { DriverAvailability } from '../../components/driver-availability';
 import { DriverEligibility } from '../../components/driver-eligibility';
 
 const api = driverApi(mobileApi);
 
-const dayAndTime = (iso: string) => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const timeOf = (d: Date) => d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-
-function Place({ label, p, onRefreshHours }: { label: string; p: JobSummary['pickup']; onRefreshHours: () => void }) {
-  // MDF-1776: additive — "· Terminal" and hours only ever add to this line,
-  // never replace the name/area text that was already here.
-  const live = useLiveHubHours(p.kind === 'HUB' ? p.hours : null, onRefreshHours);
-  const summary = p.kind === 'HUB' ? hubHoursSummary(live.hours, live.stale, live.selfUpdating) : null;
-  return (
-    <View>
-      <Text style={{ color: colors.text, marginTop: 2 }}>
-        <Text style={{ color: colors.muted }}>{label} </Text>
-        {p.name ?? p.area ?? '—'}
-        {p.name && p.area ? `, ${p.area}` : ''}
-        {p.kind === 'HUB' ? <Text style={{ color: colors.muted }}> · Terminal</Text> : null}
-      </Text>
-      {summary ? (
-        <Text style={{ color: summary.tone === 'open' ? '#047857' : '#b45309', fontWeight: '600', fontSize: 13 }}>
-          {summary.text}
-        </Text>
-      ) : null}
-    </View>
-  );
-}
 
 export default function Jobs() {
   const { me } = useAuth();
@@ -65,14 +39,13 @@ export default function Jobs() {
     const mine = ++seq.current;
     setRefreshing(true);
     try {
-      // A badge counts what its tab SHOWS, so every tab's list is read. The server's counts route
-      // also counts marketplace and unclaimed work, which this screen hides.
+      // A badge counts what its tab SHOWS, so every tab's list is read.
       const lists = await Promise.all(JOB_VIEWS.map((x) => (x === v ? api.list(x) : api.list(x).catch(() => null))));
       if (mine !== seq.current) return;
       const c: Partial<Record<JobView, number>> = {};
       JOB_VIEWS.forEach((x, i) => {
         const l = lists[i];
-        if (l) c[x] = l.filter(isShownSummary).length;
+        if (l) c[x] = l.length;
       });
       setJobs(lists[JOB_VIEWS.indexOf(v)]!);
       setCounts(c);
@@ -101,6 +74,8 @@ export default function Jobs() {
   /** MDF-1783: out-of-date terminal hours re-read the list on their own; one stable function for every row. */
   const refreshHours = useCallback(() => void load(view), [load, view]);
 
+  const claims = useClaimJob(() => load(view));
+
   useFocusEffect(
     useCallback(() => {
       void load(view);
@@ -115,9 +90,6 @@ export default function Jobs() {
     setJobs(null);
     setError(null);
   }
-
-  const legs = (jobs ?? []).filter(isShownSummary);
-  const hidden = (jobs ?? []).length - legs.length;
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -153,6 +125,8 @@ export default function Jobs() {
       >
         <DriverAvailability onChanged={() => setEligibilityKey((k) => k + 1)} />
         <DriverEligibility refreshKey={eligibilityKey} />
+        <Button label="Unclaimed jobs" variant="secondary" onPress={() => router.push('/jobs/unclaimed')} />
+        {claims.notice ? <Banner tone="info">{claims.notice}</Banner> : null}
         {error ? (
           <Banner
             tone={error.offline ? 'warn' : 'error'}
@@ -166,44 +140,34 @@ export default function Jobs() {
 
         {jobs === null && !error ? <ActivityIndicator style={{ marginTop: 32 }} /> : null}
 
-        {jobs !== null && legs.length === 0 && hidden === 0 ? (
+        {jobs !== null && jobs.length === 0 ? (
           <Text style={{ color: colors.muted, textAlign: 'center', marginTop: 32 }}>
             Nothing {VIEW_LABELS[view].toLowerCase()} right now.
           </Text>
         ) : null}
 
-        {legs.map((j) => (
-          <Pressable key={j.id} onPress={() => router.push(j.kind === 'MARKETPLACE' ? `/deliveries/${j.id}` : `/jobs/${j.id}`)} accessibilityRole="button">
-            <Card>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-                <Text style={{ fontWeight: '700', color: colors.text }}>{j.reference}</Text>
-                <Text style={{ fontWeight: '600', color: colors.text }}>{formatFee(j.feeMinor, j.currency)}</Text>
-              </View>
-              <Text style={{ color: colors.brand, fontWeight: '600', marginTop: 2 }}>
-                {j.kindLabel} · {j.statusLabel}
-              </Text>
-              <Place label="From" p={j.pickup} onRefreshHours={refreshHours} />
-              <Place label="To" p={j.dropoff} onRefreshHours={refreshHours} />
-              {j.load ? <Text style={{ color: colors.muted, marginTop: 4 }}>{j.load}</Text> : null}
-              {view === 'available' && j.offerExpiresAt ? (
-                <Text style={{ color: colors.warnText, fontWeight: '600', marginTop: 4 }}>Offer expires {dayAndTime(j.offerExpiresAt)}</Text>
-              ) : null}
-              {(j.availabilityWindows ?? []).map((w, i) => (
-                <Text key={i} style={{ color: colors.muted, marginTop: 2 }}>
-                  {w.role === 'SENDER' ? 'Pickup window' : 'Delivery window'}: {formatWindow(w)}
-                </Text>
-              ))}
-            </Card>
-          </Pressable>
+        {(jobs ?? []).map((j) => (
+          <JobCard
+            key={j.id}
+            job={j}
+            onRefreshHours={refreshHours}
+            onOpen={j.claim ? undefined : () => router.push(j.kind === 'MARKETPLACE' ? `/deliveries/${j.id}` : `/jobs/${j.id}`)}
+            claim={
+              j.claim
+                ? {
+                    busy: claims.claimingId === j.id,
+                    disabled: claims.claimingId !== null,
+                    error: claims.errors[j.id],
+                    onClaim: () => void claims.claim(j),
+                  }
+                : undefined
+            }
+          >
+            {view === 'available' && j.offerExpiresAt ? (
+              <Text style={{ color: colors.warnText, fontWeight: '600', marginTop: 4 }}>Offer expires {dayAndTime(j.offerExpiresAt)}</Text>
+            ) : null}
+          </JobCard>
         ))}
-
-        {hidden > 0 ? (
-          <Text style={{ color: colors.muted, marginTop: 8 }}>
-            {legs.length === 0
-              ? `${hidden} ${hidden === 1 ? 'job here is unclaimed work' : 'jobs here are unclaimed work'}, which you handle on the website. Not shown here.`
-              : `${hidden} more ${hidden === 1 ? 'job is' : 'jobs are'} unclaimed work, which you handle on the website. Not shown here.`}
-          </Text>
-        ) : null}
       </ScrollView>
     </View>
   );
