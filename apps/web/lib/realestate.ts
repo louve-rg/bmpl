@@ -613,7 +613,7 @@ export const LOCATION_VISIBILITY_LABELS: Record<LocationVisibility, string> = {
   DISTRICT_ONLY: 'District only',
   LOCALITY_ONLY: 'Locality & district',
   APPROXIMATE_MAP: 'Approximate map',
-  EXACT_ADDRESS: 'General address',
+  EXACT_ADDRESS: 'Exact location on the map',
 };
 
 export const PROPERTY_ENQUIRY_TYPE_LABELS: Record<PropertyEnquiryType, string> = {

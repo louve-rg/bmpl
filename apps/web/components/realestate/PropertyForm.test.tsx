@@ -210,3 +210,68 @@ describe('PropertyForm — location pin', () => {
     expect(submitted!.longitude).toBe(-88.2);
   });
 });
+
+describe('PropertyForm — pin versus visibility (MDF-1775)', () => {
+  const notice = () => container!.querySelector('[data-testid="pin-hidden-notice"]');
+  const buttonByText = (t: string) =>
+    Array.from(container!.querySelectorAll('button')).find((b) => b.textContent?.trim() === t) as HTMLButtonElement | undefined;
+  const visibilitySelect = () =>
+    Array.from(container!.querySelectorAll('select')).find((s) => Array.from(s.options).some((o) => o.value === 'APPROXIMATE_MAP')) as HTMLSelectElement;
+
+  it.each(['DISTRICT_ONLY', 'LOCALITY_ONLY'] as const)('warns when a saved pin would be hidden by %s', async (vis) => {
+    await render(
+      <PropertyForm initial={managedProperty({ latitude: 17.1, longitude: -88.6, locationVisibility: vis })} submitLabel="Save" onSubmit={async () => {}} />,
+    );
+    expect(notice()).not.toBeNull();
+    expect(container!.textContent).toContain('Your pin will not be shown on the public map');
+  });
+
+  it.each(['APPROXIMATE_MAP', 'EXACT_ADDRESS'] as const)('does not warn when %s already shows the pin', async (vis) => {
+    await render(
+      <PropertyForm initial={managedProperty({ latitude: 17.1, longitude: -88.6, locationVisibility: vis })} submitLabel="Save" onSubmit={async () => {}} />,
+    );
+    expect(notice()).toBeNull();
+  });
+
+  it('does not warn when there is no pin, even on a hidden setting', async () => {
+    await render(<PropertyForm initial={managedProperty({ locationVisibility: 'LOCALITY_ONLY' })} submitLabel="Save" onSubmit={async () => {}} />);
+    expect(notice()).toBeNull();
+  });
+
+  it('starts warning the moment a pin is dropped, and one click picks a map setting', async () => {
+    await render(<PropertyForm initial={managedProperty({ locationVisibility: 'LOCALITY_ONLY' })} submitLabel="Save" onSubmit={async () => {}} />);
+    expect(notice()).toBeNull();
+    act(() => {
+      clickHandler!({ latlng: { lat: 17.5, lng: -88.2 } });
+    });
+    expect(notice()).not.toBeNull();
+    // Nothing changed on its own: the owner still has the hidden setting until they press.
+    expect(visibilitySelect().value).toBe('LOCALITY_ONLY');
+    await act(async () => {
+      buttonByText('Show an approximate map')!.click();
+    });
+    expect(visibilitySelect().value).toBe('APPROXIMATE_MAP');
+    expect(notice()).toBeNull();
+  });
+
+  it('never changes an existing listing\'s visibility by itself', async () => {
+    await render(
+      <PropertyForm initial={managedProperty({ latitude: 17.1, longitude: -88.6, locationVisibility: 'LOCALITY_ONLY' })} submitLabel="Save" onSubmit={async () => {}} />,
+    );
+    expect(visibilitySelect().value).toBe('LOCALITY_ONLY');
+  });
+});
+
+describe('PropertyForm — visibility option labels (MDF-1775)', () => {
+  it('EXACT_ADDRESS is labelled for what it publishes; stored values are unchanged', async () => {
+    await render(<PropertyForm submitLabel="Save" onSubmit={async () => {}} />);
+    const sel = Array.from(container!.querySelectorAll('select')).find((s) =>
+      Array.from(s.options).some((o) => o.value === 'APPROXIMATE_MAP'),
+    ) as HTMLSelectElement;
+    const byValue = Object.fromEntries(Array.from(sel.options).map((o) => [o.value, o.textContent]));
+    expect(byValue.EXACT_ADDRESS).toBe('Exact location on the map');
+    expect(Object.keys(byValue)).toEqual(['DISTRICT_ONLY', 'LOCALITY_ONLY', 'APPROXIMATE_MAP', 'EXACT_ADDRESS']);
+    // The separate free-text field keeps its own name.
+    expect(container!.textContent).toContain('General address (public)');
+  });
+});

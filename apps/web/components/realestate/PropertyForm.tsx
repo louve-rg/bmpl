@@ -37,6 +37,7 @@ import {
   LOCATION_VISIBILITY_LABELS,
 } from '../../lib/realestate';
 import { Alert, Badge, Button, Card, Field, Input, Select } from '../ui';
+import { PinVisibilityNotice } from './PinVisibilityNotice';
 
 /** Browser-only: Leaflet touches `window` at import time. Same picker
  *  checkout, vendor pickup locations and saved addresses all use, so an
@@ -138,6 +139,14 @@ export function PropertyForm({
   onSubmit: (body: PropertyInput) => Promise<void | false>;
 }) {
   const [v, setV] = useState<FormState>(fromDetail(initial));
+  // The parent can change the saved visibility under us (the one-click notice on the
+  // listing page saves it). Follow that one field; never re-seed the rest, or unsaved
+  // edits would be lost.
+  const [seenVisibility, setSeenVisibility] = useState(initial?.locationVisibility);
+  if (initial && initial.locationVisibility !== seenVisibility) {
+    setSeenVisibility(initial.locationVisibility);
+    setV((s) => ({ ...s, locationVisibility: initial.locationVisibility }));
+  }
   const [amenities, setAmenities] = useState<string[]>(initial?.amenities ?? []);
   const [utilities, setUtilities] = useState<string[]>(initial?.utilities ?? []);
   const [amenity, setAmenity] = useState('');
@@ -332,6 +341,11 @@ export function PropertyForm({
           district={v.district || undefined}
           heading="Exact pin (private)"
           hint="Drop the pin on the exact property. This is never shown to the public beyond what the location-visibility setting above allows."
+        />
+        <PinVisibilityNotice
+          hasPin={v.coordinates != null}
+          visibility={v.locationVisibility}
+          onChoose={(x) => set('locationVisibility', x)}
         />
       </Card>
 
