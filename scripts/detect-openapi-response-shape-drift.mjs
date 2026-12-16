@@ -128,7 +128,7 @@
  * to that EXISTING "needs a literal `type: object` line" rule — which this
  * file already intended to refuse an allOf composition outright, see
  * buildSchemasIndex's own comment — not a widening of allOf support itself,
- * which stays the separate, out-of-scope card named below.
+ * which MDF-1768 (below) later did.
  *
  * NOT RESOLVED, DELIBERATELY, BY MDF-1767 (each stays UNCHECKABLE, with a
  * reason, rather than being forced): a bare-variable return (e.g.
@@ -144,6 +144,50 @@
  * there, which multiplies the surface this script has to trust being
  * right. Both were named and measured, not silently skipped — see the
  * MDF-1767 PR description for the counts.
+ *
+ * MDF-1768 fixed the two spec-SIDE limits left over once MDF-1767 had
+ * widened the handler side as far as it reasonably could — both found by
+ * Angela while writing MDF-1765 batch 1, and both deliberately left
+ * unfixed at the time because this card was not yet open:
+ *   - `extractPropertiesKeys` anchored `properties:` to the START of its
+ *     own line. True for every block-style schema and operation this file
+ *     had read until now, but never true for an inline (non-$ref) schema
+ *     whose `properties:` sits mid-line — either because the WHOLE
+ *     operation is written in flow style (every route in
+ *     docs/openapi/marketplace.yaml is), or because just one response's
+ *     own `schema:` value is flow-valued inside an otherwise block-style
+ *     operation (`docs/openapi/account.yaml`'s `DELETE /me`, `schema: {
+ *     type: object, properties: { ok: { type: boolean } } }` on one line,
+ *     is exactly this second case). A flow-style value is necessarily
+ *     itself written in flow — YAML cannot open an indented block inside
+ *     one physical/logical line — so the fix only ever needed to add the
+ *     brace form, never duplicate the indented-block form already handled.
+ *   - `buildSchemasIndex` refused EVERY direct-child `allOf:` schema
+ *     outright, regardless of whether it could actually be resolved safely.
+ *     `AdminReviewRow` (`allOf: [{ $ref: Review }]` plus its OWN sibling
+ *     `properties:`) and the more common shape in this repo —
+ *     `TerminalInviteWithDelivery`, `TerminalCompanyDetail`, and others —
+ *     where the SECOND allOf member itself carries `type: object` plus
+ *     `properties:` — both now resolve to the UNION of every member's
+ *     keys: each `$ref` member recursively resolved the same way (through
+ *     as many allOf links as a given schema actually chains), each inline
+ *     member's own `properties:`, and the schema's own sibling
+ *     `properties:` if any. If ANY `$ref` member fails to resolve as an
+ *     object, the WHOLE schema stays UNCHECKABLE — a partial union would
+ *     compare the code against a confidently wrong, truncated key set,
+ *     which is worse than admitting it could not be read; see
+ *     `buildSchemasIndex`'s own comment for why this is the stated
+ *     boundary, not a convenience.
+ * A bug in the first draft of the allOf fix is also worth naming here, not
+ * just in the PR body: resolving which allOf member is a `$ref` by
+ * searching its whole text for `$ref:` ANYWHERE — rather than only at that
+ * member's own top level — wrongly treated a $ref belonging to one of a
+ * member's OWN properties (`OwnProductListItem`'s extension member has
+ * `stock: { $ref: OwnProductStock }` — `stock` is a property name, not a
+ * spread) as the member's own base reference, and silently unioned in the
+ * WRONG schema's fields three routes over. Caught before this ever shipped
+ * by diffing every newly-resolved route against the pre-fix baseline, not
+ * by trusting the aggregate count; see `memberDirectRef`'s own comment.
  *
  * WHAT THIS DELIBERATELY DOES NOT CHECK, AND WHY:
  *   - Free-text shape descriptions, e.g. marketplace.yaml's
@@ -532,15 +576,163 @@ function extractPropertiesKeys(blockLines) {
     }
     return keys.length > 0 ? keys : null;
   }
+  // MDF-1768: the loop above anchors `properties:` to the START of its own
+  // line — true for every block-style schema/response this file read until
+  // now, but never true for a FLOW-style route (every operation in
+  // docs/openapi/marketplace.yaml is written as one flow mapping per
+  // method), where an inline (non-$ref) schema's `properties:` sits mid-
+  // line, e.g. `schema: { type: object, properties: { a: ..., b: ... } } }`.
+  // Confirmed live: GET /vendor/products/{productId}/variants (line 1669)
+  // declares its shape exactly this way and was UNCHECKABLE ("no $ref and
+  // no inline properties: found") purely because of this anchor, not
+  // because the shape was actually unreadable. A flow-style value is
+  // necessarily itself written in flow — YAML cannot open an indented block
+  // inside one physical/logical line — so this fallback only ever needs the
+  // brace form; the indented-block form is already owned by the loop above,
+  // and this never fires for it (that loop returns before falling through
+  // whenever it finds a `properties:` key at all, flow or block).
+  const joined = blockLines.join('\n');
+  const idx = joined.indexOf('properties:');
+  if (idx === -1) return null;
+  const after = joined.slice(idx + 'properties:'.length);
+  const trimmed = after.replace(/^\s+/, '');
+  if (!trimmed.startsWith('{')) return null; // mid-line but not flow-valued — not a shape we can read
+  const braceStart = idx + 'properties:'.length + (after.length - trimmed.length);
+  const braceEnd = findMatchingClose(joined, braceStart);
+  if (braceEnd === -1) return null;
+  const inner = joined.slice(braceStart + 1, braceEnd);
+  const keys = splitTopLevel(inner).map(keyOf);
+  return keys.every((k) => k !== null) && keys.length > 0 ? keys : null;
+}
+
+/** Finds a key at EXACTLY `indent` spaces in `body` — a direct child of
+ *  whatever schema/member body this is, never a key nested deeper inside
+ *  some other direct child's own value. Returns null if absent, else
+ *  `{ startLine, endLine, flow, rest }`: for a flow value (`key: { ... }`
+ *  or `key: [ ... ]` on the same line) `flow` is true and `rest` is that
+ *  trimmed inline text; for a block value, `flow` is false and the value's
+ *  own lines are `body.slice(startLine + 1, endLine)`. */
+function findDirectChildKey(body, indent, keyName) {
+  const re = new RegExp(`^ {${indent}}${keyName}:(.*)$`);
+  for (let i = 0; i < body.length; i += 1) {
+    const m = re.exec(body[i]);
+    if (!m) continue;
+    const rest = m[1].trim();
+    if (rest.length > 0) return { startLine: i, endLine: i + 1, flow: true, rest };
+    let j = i + 1;
+    while (j < body.length) {
+      const l = body[j];
+      if (l.trim().length === 0) {
+        j += 1;
+        continue;
+      }
+      const li = l.match(/^ */)[0].length;
+      if (li <= indent) break;
+      j += 1;
+    }
+    return { startLine: i, endLine: j, flow: false, rest: '' };
+  }
+  return null;
+}
+
+/** Splits a direct-child `allOf:`'s own value (as found by
+ *  findDirectChildKey) into one line-array per member, each re-indented so
+ *  `extractPropertiesKeys`/a `$ref` regex can read it exactly as if it were
+ *  a schema body of its own: a flow value (`allOf: [ { $ref: ... }, { ... }
+ *  ]`, this repo's more common form for a simple base+nothing composition)
+ *  splits on top-level commas inside the brackets, one member per flow
+ *  mapping, each handed back as a single-line array; a block value
+ *  (`allOf:` / `  - $ref: ...` / `  - type: object` / `    properties:
+ *  ...`, used wherever the extension member itself needs multiple lines)
+ *  splits on `- ` list items at the value's own indent, re-indenting each
+ *  item's first line to match its own continuation lines so the member
+ *  reads as one consistent body. */
+function splitAllOfMembers(allOfInfo) {
+  if (allOfInfo.flow) {
+    const rest = allOfInfo.rest;
+    if (!rest.startsWith('[')) return [];
+    const bracketEnd = findMatchingClose(rest, 0);
+    if (bracketEnd === -1) return [];
+    const inner = rest.slice(1, bracketEnd);
+    return splitTopLevel(inner).map((m) => [m]);
+  }
+  const valueLines = allOfInfo.value;
+  const seqIndent = allOfInfo.seqIndent;
+  const members = [];
+  let i = 0;
+  while (i < valueLines.length) {
+    const line = valueLines[i];
+    if (line.trim().length === 0) {
+      i += 1;
+      continue;
+    }
+    const lineIndent = line.match(/^ */)[0].length;
+    if (lineIndent !== seqIndent || line.slice(lineIndent, lineIndent + 2) !== '- ') {
+      i += 1;
+      continue;
+    }
+    let j = i + 1;
+    while (j < valueLines.length) {
+      const l = valueLines[j];
+      if (l.trim().length === 0) {
+        j += 1;
+        continue;
+      }
+      const li = l.match(/^ */)[0].length;
+      if (li <= seqIndent) break;
+      j += 1;
+    }
+    const firstLineContent = line.slice(lineIndent + 2);
+    const memberLines = [' '.repeat(lineIndent + 2) + firstLineContent, ...valueLines.slice(i + 1, j)];
+    members.push(memberLines);
+    i = j;
+  }
+  return members;
+}
+
+/** Whether `memberLines` (one allOf member, as `splitAllOfMembers` hands it
+ *  back) IS a `$ref` to another schema -- its OWN direct value, never a
+ *  `$ref` belonging to one of ITS OWN properties one level deeper (e.g. the
+ *  extension member `{ type: object, properties: { stock: { $ref:
+ *  OwnProductStock } } }` has a `$ref` in its text, but the MEMBER itself is
+ *  not a ref — `stock` is, and `stock` is a single property name, not a
+ *  spread-in of OwnProductStock's own fields). An unanchored search for
+ *  `$ref:` anywhere in the member's text would wrongly treat `stock`'s
+ *  nested ref as the whole member's base reference and union in
+ *  OwnProductStock's fields at the TOP level — caught before this ever
+ *  shipped by diffing against the baseline (see PR body) and tracing
+ *  `GET /vendor/products`'s false `[available, unlimited]` mismatch back to
+ *  exactly this. Returns the referenced schema name, or null. */
+function memberDirectRef(memberLines) {
+  const first = memberLines[0];
+  const firstIndent = first.match(/^ */)[0].length;
+  const firstTrimmed = first.trim();
+  if (firstTrimmed.startsWith('{')) {
+    const braceEnd = findMatchingClose(firstTrimmed, 0);
+    if (braceEnd === -1) return null;
+    const inner = firstTrimmed.slice(1, braceEnd);
+    for (const seg of splitTopLevel(inner)) {
+      const rm = /^\$ref:\s*["']#\/components\/schemas\/(\w+)["']/.exec(seg.trim());
+      if (rm) return rm[1];
+    }
+    return null;
+  }
+  for (const line of memberLines) {
+    if (line.trim().length === 0) continue;
+    const lineIndent = line.match(/^ */)[0].length;
+    if (lineIndent !== firstIndent) continue; // a deeper nested property's own $ref — not this member's
+    const rm = /^\$ref:\s*["']#\/components\/schemas\/(\w+)["']/.exec(line.trim());
+    if (rm) return rm[1];
+  }
   return null;
 }
 
 /** `components.schemas.<Name>` -> { isObject, keys } for every schema this
  *  spec file declares, built once per file. */
 function buildSchemasIndex(lines) {
-  const index = new Map();
+  const raw = new Map(); // name -> { body, directChildIndent }
   const componentsIdx = lines.findIndex((l) => /^components:\s*$/.test(l));
-  if (componentsIdx === -1) return index;
+  if (componentsIdx === -1) return new Map();
   const schemasRe = /^(\s*)schemas:\s*$/;
   let schemasIdx = -1;
   let schemasIndent = 0;
@@ -553,7 +745,7 @@ function buildSchemasIndex(lines) {
     }
     if (/^\S/.test(lines[i])) break; // left components: entirely
   }
-  if (schemasIdx === -1) return index;
+  if (schemasIdx === -1) return new Map();
   const nameIndent = schemasIndent + 2;
   const nameRe = new RegExp(`^ {${nameIndent}}([A-Za-z_][A-Za-z0-9_]*):\\s*$`);
   let i = schemasIdx + 1;
@@ -582,57 +774,128 @@ function buildSchemasIndex(lines) {
       if (li <= nameIndent) break;
       j += 1;
     }
-    const body = lines.slice(i + 1, j);
-    // MDF-1767: the `type:` line must be a DIRECT CHILD of the schema name
-    // (the same indent as that schema's own `properties:`/`allOf:`/
-    // `description:` would be) — not just the first `type:` line found
-    // anywhere in the body. Before this, an allOf+sibling-properties schema
-    // (`ProviderAffiliation: { allOf: [...], properties: { driver: { type:
-    // object, ... } } }`) had no type: line of its own, so the scan fell
-    // through to the first one it could find at ANY depth — here, the
-    // `driver` property's own nested `type: object` — and silently treated
-    // THAT as proof the whole schema was a resolvable object, extracting
-    // only `driver` (the sibling block's one key) while the allOf-referenced
-    // base schema's real fields were never seen at all. That is not a
-    // widening of allOf support (still a separate, out-of-scope card, see
-    // the header) — it is this flag going from "accidentally true" to
-    // "correctly false", so the schema falls through to the UNCHECKABLE
-    // refusal this file already documents as the intended behavior for an
-    // allOf composition, instead of quietly resolving to the wrong, partial
-    // key set. Confirmed as a real, live bug, not a theoretical one: it
-    // surfaced as 5 of 8 new MISMATCHes the moment the handler side of this
-    // PR could finally see far enough to compare against it (see PR body).
-    const directChildIndent = nameIndent + 2;
-    const typeMatch = body
-      .map((l) => {
-        const lm = /^(\s*)type:\s*(\w+)/.exec(l);
-        return lm && lm[1].length === directChildIndent ? lm : null;
-      })
-      .find((x) => x);
-    // MDF-1770 (encountered on rebase, MDF-1767): a schema can carry BOTH a
-    // direct-child `type: object` AND a direct-child `allOf:` at once —
-    // `RouteScheduleExceptionWriteResult` does exactly this, `type: object`
-    // added deliberately (its own description says why: the code side's
-    // top-level spread fails regardless of this schema's shape) alongside
-    // `allOf: [$ref: Base, { type: object, properties: { ... } }]`. The
-    // `type:` check above has no opinion about allOf, so it was reporting
-    // isObject=true and extractPropertiesKeys(body) was finding only the
-    // FIRST properties: block in the body — the one nested inside the
-    // allOf's inline second member — and silently dropping every property
-    // the allOf's $ref'd first member contributes. Same wrong-partial-result
-    // shape the comment above already fixed for the no-own-type-line case;
-    // a direct-child `allOf:` must refuse resolution exactly as a bare
-    // allOf-with-no-type-line already does, regardless of a sibling `type:`.
-    const hasDirectChildAllOf = body.some((l) => {
-      const lm = /^(\s*)allOf:\s*$/.exec(l);
-      return lm && lm[1].length === directChildIndent;
-    });
-    const isObject = !!typeMatch && typeMatch[2] === 'object' && !hasDirectChildAllOf;
-    const keys = isObject ? extractPropertiesKeys(body) : null;
-    index.set(name, { isObject, keys });
+    raw.set(name, { body: lines.slice(i + 1, j), directChildIndent: nameIndent + 2 });
     i = j;
   }
-  return index;
+
+  const resolved = new Map();
+
+  // MDF-1768: a named schema composed as `allOf: [{ $ref: Base }]` plus its
+  // OWN sibling `properties:` (`AdminReviewRow`, same shape as
+  // ProviderAffiliation/ProviderProfileDirectory before it) — or as `allOf:`
+  // with the EXTENSION member itself carrying `type: object`/`properties:`
+  // (`TerminalInviteWithDelivery`, `TerminalCompanyDetail`,
+  // `RouteScheduleExceptionWriteResult`, the more common form in this repo)
+  // — now resolves to the UNION of every member's keys (each `$ref` member
+  // recursively resolved the same way, through as many allOf links as the
+  // spec actually chains; each inline member's own `properties:`; and the
+  // schema's own sibling `properties:`, if any, found at EXACTLY this
+  // schema's direct-child indent so it can never be confused with a
+  // `properties:` nested one level deeper inside an allOf member). Per the
+  // explicit boundary this was built to: a partial union is worse than no
+  // resolution at all, because it would compare the code against a
+  // confidently wrong, truncated key set — so if ANY `$ref` member fails to
+  // resolve as an object (not found, itself unresolvable, a cycle), the
+  // WHOLE schema stays UNCHECKABLE, never a partial union. This replaces
+  // the MDF-1767 correctness fix immediately below (kept for the
+  // no-own-type-line case, which still matters: a BARE allOf member with no
+  // recognizable $ref or properties contributes nothing to the union,
+  // exactly as it should, rather than being misread as the schema's own
+  // type marker).
+  function resolveSchema(name, resolving) {
+    if (resolved.has(name)) return resolved.get(name);
+    if (resolving.has(name)) {
+      // a cycle — never actually seen in this repo's specs, but a confident
+      // wrong answer here is worse than an honest refusal, same reasoning
+      // as every other failure in this function.
+      const r = { isObject: false, keys: null };
+      resolved.set(name, r);
+      return r;
+    }
+    const info = raw.get(name);
+    if (!info) {
+      const r = { isObject: false, keys: null };
+      resolved.set(name, r);
+      return r;
+    }
+    const { body, directChildIndent } = info;
+    const allOfKey = findDirectChildKey(body, directChildIndent, 'allOf');
+    if (!allOfKey) {
+      // MDF-1767: the `type:` line must be a DIRECT CHILD of the schema name
+      // (the same indent as that schema's own `properties:`/`description:`
+      // would be) — not just the first `type:` line found anywhere in the
+      // body. Before this, a schema with no own type: line (the allOf case,
+      // now handled in the branch below) fell through to the first
+      // `type: object` found at ANY depth and silently extracted only that
+      // nested property's keys. Confirmed as a real, live bug: it surfaced
+      // as 5 of 8 new MISMATCHes the moment the handler side of PR #1282
+      // could finally see far enough to compare against it.
+      const typeKey = findDirectChildKey(body, directChildIndent, 'type');
+      const isObject = !!typeKey && typeKey.flow && typeKey.rest === 'object';
+      const keys = isObject ? extractPropertiesKeys(body) : null;
+      const r = { isObject, keys };
+      resolved.set(name, r);
+      return r;
+    }
+    resolving.add(name);
+    const allOfInfo = allOfKey.flow
+      ? { flow: true, rest: allOfKey.rest }
+      : { flow: false, value: body.slice(allOfKey.startLine + 1, allOfKey.endLine), seqIndent: directChildIndent + 2 };
+    const members = splitAllOfMembers(allOfInfo);
+    const unionKeys = [];
+    const seen = new Set();
+    let ok = members.length > 0;
+    for (const memberLines of members) {
+      const refName = memberDirectRef(memberLines);
+      if (refName) {
+        const refResolved = resolveSchema(refName, resolving);
+        if (!refResolved.isObject || !refResolved.keys) {
+          ok = false;
+          break;
+        }
+        for (const k of refResolved.keys) {
+          if (!seen.has(k)) {
+            seen.add(k);
+            unionKeys.push(k);
+          }
+        }
+      }
+      const memberProps = extractPropertiesKeys(memberLines);
+      if (memberProps) {
+        for (const k of memberProps) {
+          if (!seen.has(k)) {
+            seen.add(k);
+            unionKeys.push(k);
+          }
+        }
+      }
+    }
+    if (ok) {
+      // the schema's OWN sibling `properties:`, outside the allOf entirely —
+      // found at exactly directChildIndent, so this can never pick up a
+      // `properties:` that actually belongs to one of the allOf members
+      // above (always nested at least one level deeper).
+      const siblingKey = findDirectChildKey(body, directChildIndent, 'properties');
+      if (siblingKey) {
+        const siblingProps = extractPropertiesKeys(body.slice(siblingKey.startLine));
+        if (siblingProps) {
+          for (const k of siblingProps) {
+            if (!seen.has(k)) {
+              seen.add(k);
+              unionKeys.push(k);
+            }
+          }
+        }
+      }
+    }
+    resolving.delete(name);
+    const r = ok && unionKeys.length > 0 ? { isObject: true, keys: unionKeys } : { isObject: false, keys: null };
+    resolved.set(name, r);
+    return r;
+  }
+
+  for (const name of raw.keys()) resolveSchema(name, new Set());
+  return resolved;
 }
 
 /** Given one response's raw lines/joined text, resolve its declared shape:

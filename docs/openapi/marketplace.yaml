@@ -296,11 +296,10 @@ components:
     OwnProductListItem:
       description: >-
         `GET /vendor/products` list row — OwnProduct plus primaryImageUrl and
-        stock. Deliberately not given its own `type: object` line: the actual
-        handler (`listOwn`) spreads ownShape() rather than calling it
-        directly, so the drift checker cannot resolve the code side either;
-        forcing a resolution here would only risk comparing against an
-        incomplete key set.
+        stock. No `type: object` line of its own, because none is needed:
+        MDF-1768 made the drift checker resolve an allOf schema like this
+        one to the union of its base ref plus its own extension member,
+        with no type: line required on either side.
       allOf:
         - $ref: "#/components/schemas/OwnProduct"
         - type: object
@@ -309,16 +308,37 @@ components:
             stock: { $ref: "#/components/schemas/OwnProductStock" }
     OwnProductDetail:
       description: >-
-        `GET /vendor/products/{id}` and `PATCH /vendor/products/{id}` — OwnProduct
-        plus tags and (GET only) images. Same deliberate omission of a `type:
-        object` line as OwnProductListItem, for the same reason (the handler
-        spreads ownShape() rather than calling it directly).
+        `GET /vendor/products/{id}` — OwnProduct plus tags and images. No
+        `type: object` line of its own, for the same reason as
+        OwnProductListItem (MDF-1768). Until MDF-1768, this schema was also
+        reused verbatim for `PATCH /vendor/products/{id}`'s response, with a
+        prose note here saying PATCH's own response has no `images` field —
+        true, but a prose caveat is invisible to a key-set comparison, so
+        the shared schema OVERCLAIMED `images` for PATCH the moment the
+        drift checker could finally resolve it (MISMATCH, confirmed against
+        `ProductsController.update` -> `ProductsService.update`, `{
+        ...this.ownShape(product, product.category), tags: ... }`, no
+        images key). Split into OwnProductPatchResult below so each route's
+        documented shape matches what it actually returns — a spec
+        correction, not a code change, and not a narrowing of what the
+        checker asserts: PATCH's response is still checked key-for-key
+        against its own real shape, just the right one now.
       allOf:
         - $ref: "#/components/schemas/OwnProduct"
         - type: object
           properties:
             tags: { type: array, items: { type: string } }
-            images: { type: array, items: { type: object }, description: "GET only; PATCH's response has no images field" }
+            images: { type: array, items: { type: object } }
+    OwnProductPatchResult:
+      description: >-
+        `PATCH /vendor/products/{id}` — OwnProduct plus tags, no images
+        (MDF-1768; see OwnProductDetail's own description for why this
+        schema exists separately rather than reusing it).
+      allOf:
+        - $ref: "#/components/schemas/OwnProduct"
+        - type: object
+          properties:
+            tags: { type: array, items: { type: string } }
     DeletedProductId:
       type: object
       required: [id]
@@ -1640,7 +1660,7 @@ paths:
     post: { tags: [Vendor], summary: Create product (DRAFT), security: [{ cookieAuth: [], csrfToken: [] }], requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/CreateProduct" } } } }, responses: { "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/OwnProduct" } } } }, "400": { $ref: "#/components/responses/ValidationError" }, "409": { $ref: "#/components/responses/Conflict" } } }
   /vendor/products/{id}:
     get: { tags: [Vendor], summary: Own product detail, parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [] }], responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/OwnProductDetail" } } } }, "404": { $ref: "#/components/responses/NotFound" } } }
-    patch: { tags: [Vendor], summary: Update product, parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/OwnProductDetail" } } } } } }
+    patch: { tags: [Vendor], summary: Update product, parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/OwnProductPatchResult" } } } } } }
     delete: { tags: [Vendor], summary: Delete a DRAFT product, parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/DeletedProductId" } } } }, "409": { $ref: "#/components/responses/Conflict" } } }
   /vendor/products/{id}/archive:
     post: { tags: [Vendor], summary: Archive product, parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: "ARCHIVED — same OwnProductDetail shape as GET, re-fetched after the transition (ProductsService.ownTransition)", content: { application/json: { schema: { $ref: "#/components/schemas/OwnProductDetail" } } } } } }
