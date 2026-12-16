@@ -154,6 +154,17 @@ export async function expectUnchangedBy<T>(
  * kept at full speed. The observed=false counts straddle the baseline (3
  * and 8 against 6) — one run each, so read that as "no degradation found",
  * not as an improvement.
+ *
+ * IF YOU CHANGE HOW THIS PROBE SAMPLES, THAT ONE TRIAL TELLS YOU FIRST.
+ * `passenger-confirm-cancel-race`’s rider-vs-provider cancel trial has now
+ * caught two unrelated defects in this test infrastructure while every
+ * heavier race in the suite stayed green: a retry loop capped at one
+ * attempt (MDF-1828, found by mutation) and this flat 2ms sleep
+ * (MDF-1831). Both landed on it because it has the narrowest window on
+ * this floor, and a narrow window is what a sampling change damages
+ * first. It is the instrument, not an anecdote — run those six specs on
+ * any change to the poll loop, and read that trial before the summary
+ * line.
  */
 /**
  * How long the overlap poller waits between samples ONCE it has already
