@@ -205,7 +205,8 @@ describe('the steps after accepting, on the phone', () => {
     expect(posted.every((p) => p.body === undefined)).toBe(true);
     await waitFor(() => expect(screen.queryByText('Mark arriving')).toBeNull());
     await screen.findByText('Complete delivery');
-    screen.getByText('Reporting a problem is done on the website for now.');
+    screen.getByText('Report a problem');
+    expect(screen.queryByText(/done on the website for now/)).toBeNull();
   });
 
   it('a step that gets no answer is unknown: it is withheld until the status is checked', async () => {
@@ -345,5 +346,75 @@ describe('completing the delivery at the door', () => {
     job = { ...accepted(), status: 'DELIVERED', statusLabel: 'Delivered' };
     await open();
     expect(screen.queryByText('Complete delivery')).toBeNull();
+  });
+});
+
+describe('reporting a problem mid-delivery', () => {
+  const holding = (status = 'IN_TRANSIT') => ({ ...accepted(), status, statusLabel: 'On the way' });
+
+  it('needs a description, sends it to report-exception, and leaves the delivery with no further step', async () => {
+    job = holding();
+    afterPost = { '/report-exception': { ...holding('EXCEPTION'), statusLabel: 'Problem reported' } };
+    await open();
+    fireEvent.click(screen.getByText('Report a problem'));
+    fireEvent.click(screen.getByText('Send report'));
+    screen.getByText('Say what went wrong.');
+    expect(posted).toEqual([]);
+    fireEvent.change(screen.getByPlaceholderText('Describe the problem'), { target: { value: '  Customer not home  ' } });
+    fireEvent.click(screen.getByText('Send report'));
+    await screen.findByText('Problem reported');
+    expect(posted).toEqual([{ path: '/driver/jobs/d1/report-exception', body: { reason: 'Customer not home' } }]);
+    expect(screen.queryByText('Report a problem')).toBeNull();
+    expect(screen.queryByText('Mark arriving')).toBeNull();
+  });
+
+  it('is offered in each status where the driver holds the goods, and only there', async () => {
+    for (const st of ['PICKUP_CONFIRMED', 'IN_TRANSIT', 'ARRIVING']) {
+      cleanup();
+      job = holding(st);
+      await open();
+      screen.getByText('Report a problem');
+    }
+    for (const st of ['ASSIGNED', 'DRIVER_ACCEPTED', 'DELIVERED', 'EXCEPTION']) {
+      cleanup();
+      job = { ...accepted(), status: st, statusLabel: 'x' };
+      await open();
+      expect(screen.queryByText('Report a problem')).toBeNull();
+    }
+  });
+
+  it('the server’s refusal is shown in its words and what was typed is kept', async () => {
+    job = holding();
+    writeFailure = new ApiError('server', 'This job can no longer be reported.', 409);
+    await open();
+    fireEvent.click(screen.getByText('Report a problem'));
+    fireEvent.change(screen.getByPlaceholderText('Describe the problem'), { target: { value: 'Gate locked' } });
+    fireEvent.click(screen.getByText('Send report'));
+    await screen.findByText('This job can no longer be reported.');
+    expect((screen.getByPlaceholderText('Describe the problem') as HTMLTextAreaElement).value).toBe('Gate locked');
+  });
+
+  it('a report that gets no answer is unknown: withheld until checked, then offered again if nothing changed', async () => {
+    job = holding();
+    writeFailure = new ApiError('network', 'Network request failed');
+    await open();
+    fireEvent.click(screen.getByText('Report a problem'));
+    fireEvent.change(screen.getByPlaceholderText('Describe the problem'), { target: { value: 'Gate locked' } });
+    fireEvent.click(screen.getByText('Send report'));
+    await screen.findByText(/can’t tell whether “Report a problem” went through/);
+    expect(screen.queryByText('Send report')).toBeNull();
+    writeFailure = null;
+    fireEvent.click(screen.getByText('Check status'));
+    await screen.findByText('Send report');
+    expect((screen.getByPlaceholderText('Describe the problem') as HTMLTextAreaElement).value).toBe('Gate locked');
+  });
+
+  it('cancelling closes the form and sends nothing', async () => {
+    job = holding();
+    await open();
+    fireEvent.click(screen.getByText('Report a problem'));
+    fireEvent.click(screen.getByText('Cancel'));
+    screen.getByText('Report a problem');
+    expect(posted).toEqual([]);
   });
 });
