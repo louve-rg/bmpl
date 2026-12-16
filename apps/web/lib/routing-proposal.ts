@@ -1,3 +1,4 @@
+import { amountWithoutCurrency } from './driver-fee';
 import type { RoutingProposal } from './shipping';
 
 /**
@@ -31,8 +32,6 @@ export function priceUnavailableMessage(p: RoutingProposal): string {
   return p.pricingNote ?? 'We have not finished pricing this yet.';
 }
 
-const money = (minor: number) => `$${(minor / 100).toFixed(2)}`;
-
 /**
  * What the single confirm button says — the price stated out loud, never a
  * bare "Confirm", so the customer always sees the number they're agreeing to
@@ -42,7 +41,7 @@ const money = (minor: number) => `$${(minor / 100).toFixed(2)}`;
  * silly number, not crash the page.
  */
 export function confirmLabel(p: RoutingProposal): string {
-  const price = money(p.available ? (p.totalMinor ?? 0) : 0);
+  const price = amountWithoutCurrency(p.available ? (p.totalMinor ?? 0) : 0);
   return p.kind === 'RETURN' ? `Confirm and pay ${price}` : `Confirm the new address and pay ${price}`;
 }
 

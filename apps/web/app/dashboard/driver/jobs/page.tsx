@@ -29,9 +29,6 @@ function errMessage(e: unknown): string {
 function errStatus(e: unknown): number | undefined {
   return (e as ApiError)?.status;
 }
-function money(minor: number): string {
-  return `$${(minor / 100).toFixed(2)}`;
-}
 /**
  * MDF-1776: a compact hours caption for a HUB end in the list, same
  * HUB-HOURS-NO-CONSUMER discipline as the detail page's own HubHours —
