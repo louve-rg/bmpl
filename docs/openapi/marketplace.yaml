@@ -533,6 +533,15 @@ components:
         currency: { type: string, example: BZD }
         authorizedAt: { type: [string, "null"], format: date-time }
         createdAt: { type: string, format: date-time }
+        resourceType:
+          type: string
+          enum: [ORDER, SHIPMENT]
+          description: >-
+            A payment is for an order OR a shipment, never both — a CHECK
+            constraint enforces exactly one of order/shipment being set
+            (PaymentService.detailShape, read from orderId). The code has
+            supported shipment payments all along; this field and `shipment`
+            below were simply never documented until MDF-1773/MDF-1778.
         order:
           type: object
           properties:
@@ -540,6 +549,15 @@ components:
             orderNumber: { type: string }
             totalMinor: { type: integer }
             vendorOrders: { type: array, items: { type: object, properties: { id: { type: string }, orderNumber: { type: string }, businessName: { type: string }, subtotalMinor: { type: integer } } } }
+        shipment:
+          type: [object, "null"]
+          description: Set only when resourceType is SHIPMENT; null when it is ORDER.
+          properties:
+            id: { type: string }
+            reference: { type: string }
+            service: { type: string, enum: [DOOR_TO_DOOR, DOOR_TO_HUB, HUB_TO_DOOR, HUB_TO_HUB] }
+            status: { type: string, enum: [DRAFT, AWAITING_PICKUP, FIRST_MILE, AT_ORIGIN_HUB, IN_TRANSIT, AT_DESTINATION_HUB, OUT_FOR_DELIVERY, AWAITING_COLLECTION, DELIVERED, EXCEPTION, RETURNED, REROUTED, CANCELLED] }
+            totalMinor: { type: integer }
         holds: { type: array, items: { $ref: "#/components/schemas/WalletHold" } }
         ledgerReferences:
           type: array
