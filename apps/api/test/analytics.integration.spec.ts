@@ -512,6 +512,23 @@ describe('admin platform analytics (analytics.read)', () => {
     const lc = await login(limited.email, limited.password);
     expect((await get(lc, 'admin/analytics/overview')).status).toBe(403);
   });
+
+  /**
+   * MDF-1815 tier 4: the refusal above only proves users.read is not
+   * enough. Every actual call to any admin/analytics route in this file
+   * runs as the full super-admin session. An actor holding EXACTLY
+   * analytics.read (no other admin permission) closes that gap across all
+   * five routes the permission gates.
+   */
+  it('MDF-1815: exactly analytics.read is sufficient for overview/sales/top-products/top-vendors/orders.csv', async () => {
+    const granted = await seedLimitedAdmin(ctx.prisma, `an_read_only_${uniq()}@example.bz`, ['analytics.read']);
+    const gCookies = await login(granted.email, granted.password);
+    expect((await get(gCookies, 'admin/analytics/overview')).status).toBe(200);
+    expect((await get(gCookies, 'admin/analytics/sales')).status).toBe(200);
+    expect((await get(gCookies, 'admin/analytics/top-products')).status).toBe(200);
+    expect((await get(gCookies, 'admin/analytics/top-vendors')).status).toBe(200);
+    expect((await get(gCookies, 'admin/analytics/reports/orders.csv')).status).toBe(200);
+  });
 });
 
 describe('vendor own-storefront analytics (ownership-scoped)', () => {

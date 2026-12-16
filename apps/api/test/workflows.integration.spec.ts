@@ -807,6 +807,51 @@ describe('authorization & abuse', () => {
     expect(approve.status).toBe(403);
   });
 
+  /**
+   * MDF-1815 tier 4: the refusal above only proves users.read is not enough.
+   * Nothing in this file grants role_applications.review alone and succeeds
+   * with it -- every approve/reject/more-info call elsewhere uses the full
+   * super-admin session. A fresh application (the module-level one is
+   * already decided by other tests in this file by now) plus an actor
+   * holding EXACTLY role_applications.review closes that gap across all
+   * three routes the permission gates.
+   */
+  it('MDF-1815: role_applications.review alone (no users.read, no role_applications.read) is sufficient for approve/reject/request-more-info', async () => {
+    async function freshVendorApplication(email: string) {
+      const cookies = await registerCustomer(email);
+      const user = await ctx.prisma.user.findUniqueOrThrow({ where: { email } });
+      await ctx.prisma.user.update({ where: { id: user.id }, data: { emailVerifiedAt: new Date() } });
+      const presign = await request(ctx.server)
+        .post('/api/roles/applications/VENDOR/documents/presign')
+        .set('Cookie', cookies)
+        .send({ fileName: 'trade-licence.pdf', contentType: 'application/pdf', sizeBytes: DOC_BYTES.length });
+      expect(presign.status).toBe(201);
+      expect(await putToPresigned(presign.body.uploadUrl, DOC_BYTES, 'application/pdf')).toBe(200);
+      const submit = await request(ctx.server)
+        .post('/api/roles/applications')
+        .set('Cookie', cookies)
+        .send({ roleCode: 'VENDOR', documentKeys: [presign.body.key] });
+      expect(submit.status).toBe(201);
+      return submit.body.applicationId as string;
+    }
+
+    const granted = await seedLimitedAdmin(ctx.prisma, 'wf_reviewonly@example.bz', ['role_applications.review']);
+    const grantedCookies = await login(granted.email, granted.password);
+
+    const approveId = await freshVendorApplication('wf_rev_approve@example.bz');
+    const approve = await request(ctx.server).post('/api/admin/applications/approve').set('Cookie', grantedCookies).send({ applicationId: approveId });
+    expect(approve.status).toBe(201);
+    expect(approve.body.ok).toBe(true);
+
+    const rejectId = await freshVendorApplication('wf_rev_reject@example.bz');
+    const reject = await request(ctx.server).post('/api/admin/applications/reject').set('Cookie', grantedCookies).send({ applicationId: rejectId, reason: 'Scoped-permission proof.' });
+    expect(reject.status).toBe(201);
+
+    const moreInfoId = await freshVendorApplication('wf_rev_moreinfo@example.bz');
+    const moreInfo = await request(ctx.server).post('/api/admin/applications/request-more-info').set('Cookie', grantedCookies).send({ applicationId: moreInfoId, message: 'Please provide a clearer scan.' });
+    expect(moreInfo.status).toBe(201);
+  });
+
   // Permission-coverage sweep (MDF-758 follow-up): grep for 'role_applications.read'
   // across apps/api/src and apps/api/test found the @RequirePermission decorator
   // itself plus this file's OWN GET /admin/applications calls -- every one of

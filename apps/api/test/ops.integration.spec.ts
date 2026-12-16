@@ -409,6 +409,22 @@ describe('announcement / maintenance banner', () => {
     // bad level rejected
     expect((await patch(adminCookies, 'admin/ops/settings', { announcementLevel: 'BOGUS' })).status).toBe(400);
   });
+
+  /**
+   * MDF-1815 tier 4: the refusal above only proves ops.read is not enough;
+   * every successful PATCH admin/ops/settings call in this file runs as the
+   * full super-admin session, which would still succeed even with a wrong
+   * or missing decorator. An actor holding EXACTLY ops.manage (no ops.read)
+   * closes that gap.
+   */
+  it('MDF-1815: exactly ops.manage (no ops.read) is sufficient to edit settings', async () => {
+    const granted = await seedLimitedAdmin(ctx.prisma, `om_${uniq()}@example.bz`, ['ops.manage']);
+    const gc = await login(granted.email, granted.password);
+    const res = await patch(gc, 'admin/ops/settings', { maintenanceMode: true, maintenanceMessage: 'Scoped-permission proof.' });
+    expect(res.status).toBe(200);
+    expect(res.body.maintenanceMode).toBe(true);
+    await patch(adminCookies, 'admin/ops/settings', { maintenanceMode: false });
+  });
 });
 
 describe('audit CSV export (audit.read)', () => {

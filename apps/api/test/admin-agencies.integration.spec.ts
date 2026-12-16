@@ -157,4 +157,18 @@ describe('admin agency oversight', () => {
     expect((await ctx.prisma.agencyProfile.findUniqueOrThrow({ where: { id: ag.agency.id } })).approvalStatus).toBe('APPROVED');
     expect((await post(admin, 'admin/properties/agencies/does-not-exist/suspend', {})).status).toBe(404);
   });
+
+  /**
+   * MDF-1815 tier 4: the refusal above only proves agencies.read is not
+   * enough. Every actual suspend/restore call elsewhere in this file runs
+   * as the full super-admin session. An actor holding EXACTLY
+   * agencies.moderate (no agencies.read) closes that gap.
+   */
+  it('MDF-1815: exactly agencies.moderate (no agencies.read) is sufficient for suspend/restore', async () => {
+    const ag = await makeAgency();
+    const granted = await seedLimitedAdmin(ctx.prisma, `am_${uniq()}@ex.bz`, ['agencies.moderate']);
+    const gc = await login(granted.email, granted.password);
+    expect((await post(gc, `admin/properties/agencies/${ag.agency.id}/suspend`, { reason: 'Scoped-permission proof.' })).status).toBe(201);
+    expect((await post(gc, `admin/properties/agencies/${ag.agency.id}/restore`, {})).status).toBe(201);
+  });
 });
