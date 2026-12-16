@@ -166,11 +166,37 @@ export class CouponsService {
    * Record a coupon redemption for a user, enforcing maxUses (global) and perUserLimit
    * (per user) via CouponUsage counts. Deliberately not invoked by any order/wallet flow
    * yet — this is the future checkout hook (rule #5).
+   *
+   * MDF-1835: both caps above are a count-then-create with no row lock and no unique
+   * constraint behind them — the exact shape MDF-1827 fixed four times elsewhere. Fixed
+   * the same way: lock the Coupon row before either count, so two concurrent redeems of
+   * the same coupon can no longer both read the same pre-lock usedCount/perUserLimit
+   * count. Locking the coupon (not a per-user row — there isn't one) serializes every
+   * redeem of THIS coupon regardless of user, which also covers the global maxUses race
+   * the per-user lock alone would have missed.
+   *
+   * Replay, not refusal, for the orderId case: a retried request for the SAME checkout
+   * attempt (same coupon, same user, same order) must return the original redemption's
+   * result, not a second discount and not an error — a dropped connection retried by the
+   * client is not a second, independent use of the coupon. The row lock above means only
+   * one such request is ever inside the check below at a time, so this is race-safe
+   * without the unique index doing any work here; the index (schema.prisma) is a backstop
+   * for a future caller that writes CouponUsage directly, not what makes this method safe.
+   * A call with no orderId has no identity to replay against, so it is always treated as a
+   * new attempt — every real caller will have a real orderId once this is wired to
+   * checkout (M27), so that is the only case that matters in production.
    */
   async redeem(couponId: string, userId: string, discountAppliedMinor: number, orderId?: string) {
     return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM coupons WHERE id = ${couponId} FOR UPDATE`;
       const coupon = await tx.coupon.findUnique({ where: { id: couponId } });
       if (!coupon) throw new NotFoundException('Coupon not found.');
+
+      if (orderId) {
+        const existing = await tx.couponUsage.findFirst({ where: { couponId, userId, orderId } });
+        if (existing) return { id: existing.id, couponId, discountAppliedMinor: Number(existing.discountAppliedMinor), redeemedAt: existing.redeemedAt };
+      }
+
       if (coupon.status !== 'ACTIVE') throw new BadRequestException('This coupon is not active.');
       const now = new Date();
       if (coupon.startAt && coupon.startAt > now) throw new BadRequestException('This coupon is not active yet.');

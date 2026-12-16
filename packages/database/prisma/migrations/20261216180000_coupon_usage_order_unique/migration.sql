@@ -1,0 +1,21 @@
+-- MDF-1835: redeem() checks maxUses (global) and perUserLimit (per user) by
+-- counting CouponUsage rows with no row lock and no unique constraint behind
+-- either count -- the exact count-then-create shape MDF-1827 already fixed
+-- four times elsewhere. redeem() itself is fixed in the same change (locks
+-- the Coupon row before either check), and this constraint is the backstop
+-- for that lock, not a replacement for it: a future write to this table that
+-- skips redeem() entirely still cannot double-insert the same order.
+--
+-- Scoped to (couponId, userId, orderId) rather than (couponId, userId) alone,
+-- because redeem() is also made idempotent on replay -- a retried request for
+-- the SAME checkout attempt (same order) returns the original redemption
+-- instead of erroring or creating a second discount. Postgres treats every
+-- NULL as distinct in a unique index, so this constrains nothing for a
+-- redemption with no order context (the only shape possible today -- redeem()
+-- has no caller yet) and only takes effect once checkout wiring gives every
+-- real call an orderId.
+--
+-- Ships against an empty table: coupon_usages has had zero writers since the
+-- model was added (redeem() is the only one, and it has no caller), so there
+-- is no existing data this could conflict with.
+CREATE UNIQUE INDEX "coupon_usages_couponId_userId_orderId_key" ON "coupon_usages"("couponId", "userId", "orderId");
