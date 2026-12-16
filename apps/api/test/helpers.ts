@@ -106,12 +106,12 @@ export async function expectUnchangedBy<T>(
  *
  * This measures it directly: while the N request-thunks run, a side
  * connection polls `pg_stat_activity` in a tight loop (bounded only by its
- * own round-trip time — no sleep between samples, to maximise the sampling
- * rate) for how many OTHER backends on this same database are `state =
- * 'active'` (mid-query) at that instant. `pid <> pg_backend_pid()` excludes
- * the poll's own backend; no column that requires same-role/superuser
- * visibility is read, only `state`, so this works regardless of which DB
- * role the pool connects as.
+ * own round-trip time until overlap is caught, and then backed off by
+ * `POLL_BACKOFF_MS` — see MDF-1831 below) for how many OTHER backends on
+ * this same database are `state = 'active'` (mid-query) at that instant.
+ * `pid <> pg_backend_pid()` excludes the poll's own backend; no column
+ * that requires same-role/superuser visibility is read, only `state`, so
+ * this works regardless of which DB role the pool connects as.
  *
  * `observed: true` is real, DB-level proof that two requests' queries
  * overlapped — not inferred from timing or from the response shape.
@@ -120,7 +120,48 @@ export async function expectUnchangedBy<T>(
  * section on a fast local Postgres can start and finish between two samples.
  * Report whichever one actually came back — do not round a `false` up to "a
  * race was impossible", and do not round a `true` down to "probably nothing".
+ *
+ * MDF-1831 — WHY THE SLEEP IS CONDITIONAL AND NOT FLAT. A busy poll loop in
+ * the one helper every race test here depends on costs more every time a
+ * test raises N, so a few ms of sleep between samples looks free. It is
+ * not, and this was measured rather than reasoned, over the six specs that
+ * use these helpers (117 tests, 61-110 probes a run, this host):
+ *
+ *   no sleep      2581 samples, 6 of 65 probes observed=false, 117/117 pass
+ *   flat 1ms      1406 samples, 52 of 110 observed=false, 117/117 pass
+ *   flat 2ms       798 samples, 37 of  82 observed=false, 116/117 — RED
+ *   post-latch    1249 / 1388 samples over two runs, 3 and 8 of 61 and 67
+ *                 observed=false, 117/117 pass both times
+ *
+ * A flat sleep does not cost detection "nothing": at 1ms the share of
+ * attempts that caught no overlap went from under a tenth to about a half,
+ * and the suite stayed green only by spending retries. At 2ms
+ * `passenger-confirm-cancel-race`’s rider-vs-provider cancel trial — the
+ * thinnest two-party window on this floor — exhausted all 15 attempts and
+ * the spec FAILED, with 7 samples an attempt where the same trial gets
+ * about 21 unslept. A test that measures a short window cannot afford a
+ * sampler that blinks.
+ *
+ * Backing off only AFTER `peak >= 2` has latched targets the cost where it
+ * actually is: the probes with `requested >= 5` carried 926 of the 2581
+ * samples and now carry 303-306, a two-thirds cut on the high-N races this
+ * was raised about, with the first-detection path untouched by
+ * construction. The one thing it does cost is the reported peak: the
+ * largest `peakConcurrentActive` in the set read 9 unslept and 8 after.
+ * That number is reported and never gated on (see
+ * `raceWithRequiredOverlap`), so a unit of resolution on it is the right
+ * thing to trade; the pass/fail answer is `observed`, and that is the half
+ * kept at full speed. The observed=false counts straddle the baseline (3
+ * and 8 against 6) — one run each, so read that as "no degradation found",
+ * not as an improvement.
  */
+/**
+ * How long the overlap poller waits between samples ONCE it has already
+ * seen two concurrent backends. Zero until then — MDF-1831 measured what a
+ * flat sleep costs, and the numbers are in the block above.
+ */
+const POLL_BACKOFF_MS = 1;
+
 export interface ConcurrencyProbe<T> {
   responses: T[];
   observed: boolean;
@@ -174,6 +215,15 @@ export async function raceOverSeparateConnections<T>(
       } catch {
         // A transient probe failure (e.g. a pool connection momentarily
         // unavailable) must not fail the thing it only exists to observe.
+      }
+      // MDF-1831: full speed until overlap is PROVEN, then back off. The
+      // probe’s question is `peak >= 2`; once that has latched, a further
+      // sample can only refine the reported peak, never change the answer,
+      // so the path to the FIRST detection keeps every sample it ever had
+      // and the long tail of a high-N race stops hammering the database it
+      // is only observing. See the measurement in this block’s doc.
+      if (peak >= 2) {
+        await new Promise((resolve) => setTimeout(resolve, POLL_BACKOFF_MS));
       }
     }
   })();
