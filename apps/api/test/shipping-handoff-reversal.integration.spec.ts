@@ -283,6 +283,15 @@ describe('the courier self-reveal (TERM-5)', () => {
     const shipment = await book(sender.cookies);
     const { lastMile } = await driveToLastMileAccepted(firstCourier, lastCourier, shipment.id);
 
+    // genPin() draws pickupPin and handoffPin independently, each uniform
+    // over 10,000 values (DELIVERY_PIN_LENGTH = 4) -- a 1-in-10,000 draw
+    // where the two happen to collide would make every assertion below pass
+    // by luck instead of by actually proving no leak (MDF-1792). Force them
+    // apart before the courier-facing read.
+    const drawn = await legRow(lastMile.id);
+    const forcedHandoffPin = drawn.pickupPin === '0000' ? '1111' : '0000';
+    await ctx.prisma.shipmentLeg.update({ where: { id: lastMile.id }, data: { handoffPin: forcedHandoffPin } });
+
     const row = await legRow(lastMile.id);
     const r = await get(lastCourier.cookies, `driver/shipping-jobs/${lastMile.id}/code`);
     expect(r.status).toBe(200);
