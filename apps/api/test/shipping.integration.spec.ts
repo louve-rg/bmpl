@@ -310,6 +310,10 @@ describe('a local door-to-door parcel', () => {
     expect(shipment.status).toBe('AWAITING_PICKUP');
     expect(shipment.originHubId).toBeNull();
     expect(shipment.destinationHubId).toBeNull();
+    // MDF-1758: quotedTotalMinor's own currency, no second currency ever
+    // requested on this booking, so the schema default is what lands.
+    expect(shipment.currency).toBe('BZD');
+    expect(legs[0]!.currency).toBe('BZD');
 
     await ctx.prisma.driverEarning.deleteMany({ where: { shipmentLeg: { shipmentId: r.body.id } } });
     await ctx.prisma.shipmentLeg.deleteMany({ where: { shipmentId: r.body.id } });

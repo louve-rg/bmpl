@@ -1531,6 +1531,14 @@ model DeliveryRate {
   zoneId    String       @unique
   zone      DeliveryZone @relation(fields: [zoneId], references: [id], onDelete: Cascade)
   feeMinor  BigInt // delivery fee (minor units) for this zone
+  /// MDF-1758: feeMinor's own currency. The card that scoped this change
+  /// named it as DeliveryZone.feeMinor, but the fee itself — like every
+  /// other money column in this schema carrying its own Currency column
+  /// beside it — lives on THIS row, DeliveryRate, with DeliveryZone its
+  /// parent carrying no money field of its own. Placed here, not on
+  /// DeliveryZone, for the same reason MDF-1757 reached one hop rather than
+  /// leaving a currency on a row with no amount to qualify.
+  currency  Currency     @default(BZD)
   createdAt DateTime     @default(now())
   updatedAt DateTime     @updatedAt
 
@@ -5348,6 +5356,15 @@ model Shipment {
   /// Derived from the legs. Stored so it can be indexed and listed; recomputed
   /// on every leg transition rather than set by hand.
   status    ShipmentStatus  @default(DRAFT)
+  /// MDF-1758: quotedTotalMinor's own currency. A directly booked parcel has
+  /// no vendor order (vendorOrderId is OPTIONAL) and so no currency reachable
+  /// a hop away, the gap MDF-1757 closed for OrderDelivery.feeMinor by
+  /// reaching one hop to VendorOrder.currency — there is no equivalent hop
+  /// here. Every money-bearing table in this schema already carries
+  /// Currency @default(BZD) beside its own amount; this makes that explicit
+  /// rather than assumed, and is the prerequisite for ever pricing shipping
+  /// in a second currency. No exchange rate is introduced.
+  currency  Currency        @default(BZD)
   /// Inherited from the order, which inherits it from the vendor. A test
   /// shipment can never be created by flipping a flag on a request.
   isTest    Boolean         @default(false)
@@ -5731,6 +5748,10 @@ model ShipmentLeg {
 
   durationMinutes Int     @default(0)
   priceMinor      BigInt  @default(0)
+  /// MDF-1758: priceMinor's own currency. Inherits the same dead end as its
+  /// parent Shipment's quotedTotalMinor (see Shipment.currency) — nothing
+  /// below the shipment carries a currency of its own today.
+  currency        Currency @default(BZD)
   /// The customer-facing sentence for this step, written by the planner.
   description     String?
 
