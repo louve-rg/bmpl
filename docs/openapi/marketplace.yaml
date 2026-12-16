@@ -2803,7 +2803,18 @@ paths:
     get: { tags: [Jobs], summary: "Own job listings", security: [{ cookieAuth: [] }], responses: { "200": { description: OK } } }
     post: { tags: [Jobs], summary: "Create a draft job", security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: OK } }, description: "Requires APPROVED EMPLOYER role" }
   /employer/jobs/{id}:
-    get: { tags: [Jobs], summary: "Detail of OWN job listing", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [] }], responses: { "200": { description: OK }, "404": { $ref: "#/components/responses/NotFound" } } }
+    get:
+      tags: [Jobs]
+      summary: Detail of OWN job listing
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: "OK -- EmployerJobsController.getJob calls JobsService.employerDetail, which calls the same serializeFull(jobId, true) as admin's GET /admin/jobs/{id} below: identical shape, hence the same schema (MDF-1802)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobAdminDetail" }
+        "404": { $ref: "#/components/responses/NotFound" }
     patch: { tags: [Jobs], summary: "Update a job listing", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "200": { description: OK } }, description: "body: any subset of the create-job fields; at least one required" }
   /employer/jobs/{id}/submit:
     post: { tags: [Jobs], summary: "Submit a job for moderation", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: SUBMITTED } }, description: "Employer cannot self-publish — admin approves" }
