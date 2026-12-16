@@ -182,6 +182,12 @@ async function assignedDelivery(district = 'BELIZE', currency?: 'BZD' | 'USD') {
   return { vendor, order, driver };
 }
 
+/** A limited admin holding exactly `permissions` and nothing else (MDF-1815 tier 3). */
+async function limitedDispatchAdmin(permissions: string[]): Promise<string[]> {
+  const a = await seedLimitedAdmin(ctx.prisma, `disp_t3_${uniq()}@example.bz`, permissions);
+  return login(a.email, a.password);
+}
+
 beforeAll(async () => {
   ctx = await bootApp();
   await resetDb(ctx.prisma);
@@ -849,6 +855,63 @@ describe('visibility, proof, permissions', () => {
     const gCookies = await login(granted.email, granted.password);
     const res = await get(gCookies, `admin/deliveries/${order.deliveryId}/proof`);
     expect(res.status).toBe(200);
+  });
+
+  // MDF-1815 tier 3: deliveries.verify and deliveries.assign had the REFUSAL
+  // side only (the ['deliveries.read'] actor above proves a wrong permission
+  // does not open /pins or /reassign). Neither had a scoped GRANT, so their
+  // happy path ran only through adminCookies - a super admin holding every
+  // permission string there is. hasPermission is a plain Array.includes with
+  // no hierarchy and no wildcard (packages/authorization/src/index.ts:42-48),
+  // so a typo'd or swapped decorator still opens for that fixture.
+  //
+  // The cross-checks below are the load-bearing part. These two permissions
+  // are siblings in one controller, eight lines apart
+  // (admin-dispatch.controller.ts:98 and :110) - a decorator swapped between
+  // them is the realistic defect, and a deliveries.read refusal cannot see it
+  // because deliveries.read is absent from both actors either way.
+  it('MDF-1815: admin/deliveries/:id/pins is opened by deliveries.verify ALONE, and not by its sibling deliveries.assign', async () => {
+    const { order } = await assignedDelivery();
+
+    const assignOnly = await limitedDispatchAdmin(['deliveries.assign']);
+    expect(
+      (await get(assignOnly, `admin/deliveries/${order.deliveryId}/pins`)).status,
+      'deliveries.assign must not reveal custody PINs',
+    ).toBe(403);
+
+    const verifyOnly = await limitedDispatchAdmin(['deliveries.verify']);
+    const res = await get(verifyOnly, `admin/deliveries/${order.deliveryId}/pins`);
+    expect(res.status, 'deliveries.verify alone must open the PIN reveal').toBe(200);
+    // Reachable AND productive: a 200 carrying no PIN would pass a
+    // status-only assertion while proving nothing about the route.
+    expect(res.body.pickupPin).toBeTruthy();
+    expect(res.body.deliveryPin).toBeTruthy();
+  });
+
+  it('MDF-1815: assign AND reassign are each opened by deliveries.assign ALONE, and not by its sibling deliveries.verify', async () => {
+    // assign needs an UNASSIGNED delivery and reassign an assigned one, so the
+    // two decorators (l110 and l116) are proven on one delivery in sequence
+    // rather than assuming one stands for the other.
+    const vendor = await makeVendor();
+    const fresh = await makeDeliveryOrder(vendor);
+    const first = await makeDriver({ districts: ['BELIZE'] });
+
+    const verifyOnly = await limitedDispatchAdmin(['deliveries.verify']);
+    expect(
+      (await post(verifyOnly, `admin/deliveries/${fresh.deliveryId}/assign`, { driverProfileId: first.driverProfileId, vehicleId: first.vehicleId })).status,
+      'deliveries.verify must not assign a driver',
+    ).toBe(403);
+
+    const assignOnly = await limitedDispatchAdmin(['deliveries.assign']);
+    const assigned = await post(assignOnly, `admin/deliveries/${fresh.deliveryId}/assign`, { driverProfileId: first.driverProfileId, vehicleId: first.vehicleId });
+    expect(assigned.status, 'deliveries.assign alone must open assign').toBe(201);
+
+    const second = await makeDriver({ districts: ['BELIZE'] });
+    const reassigned = await post(assignOnly, `admin/deliveries/${fresh.deliveryId}/reassign`, { driverProfileId: second.driverProfileId, vehicleId: second.vehicleId, reason: 'MDF-1815 scoped-grant proof.' });
+    expect(reassigned.status, 'the same grant must open reassign, which carries its own decorator').toBe(201);
+    expect(await ctx.prisma.orderDelivery.findUniqueOrThrow({ where: { id: fresh.deliveryId }, select: { assignedDriverProfileId: true } })).toEqual({
+      assignedDriverProfileId: second.driverProfileId,
+    });
   });
 
   it('a PIN reveal writes an audit row naming the actor and the delivery — never the PIN itself (ADMIN-PINS-NO-AUDIT)', async () => {
