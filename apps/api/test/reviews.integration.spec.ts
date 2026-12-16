@@ -7,7 +7,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
-import { bootApp, cookiesOf, resetDb, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
+import { bootApp, cookiesOf, resetDb, seedLimitedAdmin, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
 import { ReviewsService } from '../src/reviews/reviews.service';
 import { StorageService } from '../src/storage/storage.service';
 
@@ -214,6 +214,52 @@ describe('aggregates, responses, moderation, reports, helpful', () => {
     await post(o.customerCookies, 'reviews', { subjectType: 'PRODUCT', contextId: o.orderItemId, rating: 5, body: 'x' });
     const after = await get(o.customerCookies, 'reviews/eligible');
     expect(after.body.some((e: { subjectType: string; contextId: string }) => e.subjectType === 'PRODUCT' && e.contextId === o.orderItemId)).toBe(false);
+  });
+});
+
+// Permission-coverage sweep (MDF-758 follow-up): "a customer cannot access
+// admin moderation" above proves an ordinary customer is refused, but every
+// admin/reviews caller in this file used the full super-admin session --
+// nothing proved an ADMIN holding some OTHER permission is refused these
+// two specific gates.
+describe('permission boundary: reviews.read / reviews.moderate', () => {
+  it('forbids an admin WITHOUT reviews.read from listing reviews', async () => {
+    const limited = await seedLimitedAdmin(ctx.prisma, `norevread_${uniq()}@example.bz`, ['users.read']);
+    const limitedCookies = await login(limited.email, limited.password);
+    expect((await get(limitedCookies, 'admin/reviews')).status).toBe(403);
+  });
+
+  it('succeeds for the same kind of administrator once reviews.read is granted', async () => {
+    const o = await seedFulfilled('DELIVERY');
+    const rev = await post(o.customerCookies, 'reviews', { subjectType: 'PRODUCT', contextId: o.orderItemId, rating: 5, body: 'solid' });
+    expect(rev.status).toBe(201);
+    const granted = await seedLimitedAdmin(ctx.prisma, `withrevread_${uniq()}@example.bz`, ['users.read', 'reviews.read']);
+    const grantedCookies = await login(granted.email, granted.password);
+    const res = await get(grantedCookies, 'admin/reviews');
+    expect(res.status).toBe(200);
+    expect(res.body.some((r: { id: string }) => r.id === rev.body.id)).toBe(true);
+  });
+
+  it('forbids an admin WITHOUT reviews.moderate from hiding a review', async () => {
+    const o = await seedFulfilled('DELIVERY');
+    const rev = await post(o.customerCookies, 'reviews', { subjectType: 'PRODUCT', contextId: o.orderItemId, rating: 5, body: 'solid' });
+    const limited = await seedLimitedAdmin(ctx.prisma, `norevmod_${uniq()}@example.bz`, ['reviews.read']);
+    const limitedCookies = await login(limited.email, limited.password);
+    const res = await post(limitedCookies, `admin/reviews/${rev.body.id}/moderate`, { action: 'HIDE', reason: 'should not work' });
+    expect(res.status).toBe(403);
+    const after = await ctx.prisma.review.findUniqueOrThrow({ where: { id: rev.body.id } });
+    expect(after.status).toBe('PUBLISHED');
+  });
+
+  it('succeeds for the same kind of administrator once reviews.moderate is granted', async () => {
+    const o = await seedFulfilled('DELIVERY');
+    const rev = await post(o.customerCookies, 'reviews', { subjectType: 'PRODUCT', contextId: o.orderItemId, rating: 5, body: 'solid' });
+    const granted = await seedLimitedAdmin(ctx.prisma, `withrevmod_${uniq()}@example.bz`, ['reviews.read', 'reviews.moderate']);
+    const grantedCookies = await login(granted.email, granted.password);
+    const res = await post(grantedCookies, `admin/reviews/${rev.body.id}/moderate`, { action: 'HIDE', reason: 'should work' });
+    expect(res.status).toBe(201);
+    const after = await ctx.prisma.review.findUniqueOrThrow({ where: { id: rev.body.id } });
+    expect(after.status).toBe('HIDDEN');
   });
 });
 

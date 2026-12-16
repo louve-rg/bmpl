@@ -9,7 +9,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
-import { bootApp, cookiesOf, findPinLeak, putToPresigned, resetDb, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
+import { bootApp, cookiesOf, findPinLeak, putToPresigned, resetDb, seedLimitedAdmin, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let adminCookies: string[];
@@ -533,6 +533,88 @@ describe('résumé privacy + saved jobs + admin gating', () => {
     expect((await get(adminCookies, 'admin/jobs/reports')).body.some((r: { jobId: string }) => r.jobId === jobId)).toBe(true);
     expect((await get(adminCookies, 'admin/jobs?reported=true')).body.some((j: { id: string }) => j.id === jobId)).toBe(true);
     expect((await get(adminCookies, 'admin/jobs/analytics')).status).toBe(200);
+  });
+});
+
+// Permission-coverage sweep (MDF-758 follow-up): the "admin gating" test above
+// proves an ordinary customer is refused, but every existing admin/jobs caller
+// in this file used the full super-admin session -- nothing proved that an
+// ADMIN holding some OTHER permission is refused these four specific gates.
+describe('permission boundary: jobs.read / employers.read / employers.moderate / jobs.moderate', () => {
+  it('forbids an admin WITHOUT jobs.read from listing jobs', async () => {
+    const limited = await seedLimitedAdmin(ctx.prisma, `nojobsread_${uniq()}@example.bz`, ['users.read']);
+    const limitedCookies = await login(limited.email, limited.password);
+    expect((await get(limitedCookies, 'admin/jobs')).status).toBe(403);
+  });
+
+  it('succeeds for the same kind of administrator once jobs.read is granted', async () => {
+    const emp = await makeEmployer();
+    const { jobId } = await publishJob(emp);
+    const granted = await seedLimitedAdmin(ctx.prisma, `withjobsread_${uniq()}@example.bz`, ['users.read', 'jobs.read']);
+    const grantedCookies = await login(granted.email, granted.password);
+    const res = await get(grantedCookies, 'admin/jobs');
+    expect(res.status).toBe(200);
+    expect(res.body.some((j: { id: string }) => j.id === jobId)).toBe(true);
+  });
+
+  it('forbids an admin WITHOUT employers.read from listing employers', async () => {
+    const limited = await seedLimitedAdmin(ctx.prisma, `noempread_${uniq()}@example.bz`, ['jobs.read']);
+    const limitedCookies = await login(limited.email, limited.password);
+    expect((await get(limitedCookies, 'admin/jobs/employers')).status).toBe(403);
+  });
+
+  it('succeeds for the same kind of administrator once employers.read is granted', async () => {
+    const emp = await makeEmployer();
+    const granted = await seedLimitedAdmin(ctx.prisma, `withempread_${uniq()}@example.bz`, ['jobs.read', 'employers.read']);
+    const grantedCookies = await login(granted.email, granted.password);
+    const res = await get(grantedCookies, 'admin/jobs/employers');
+    expect(res.status).toBe(200);
+    const mine = await ctx.prisma.employerProfile.findUniqueOrThrow({ where: { userId: emp.userId } });
+    expect(res.body.some((e: { id: string }) => e.id === mine.id)).toBe(true);
+  });
+
+  it('forbids an admin WITHOUT employers.moderate from suspending an employer', async () => {
+    const emp = await makeEmployer();
+    const profile = await ctx.prisma.employerProfile.findUniqueOrThrow({ where: { userId: emp.userId } });
+    const limited = await seedLimitedAdmin(ctx.prisma, `noempmod_${uniq()}@example.bz`, ['employers.read']);
+    const limitedCookies = await login(limited.email, limited.password);
+    const res = await post(limitedCookies, `admin/jobs/employers/${profile.id}/suspend`, { reason: 'should not work' });
+    expect(res.status).toBe(403);
+    const after = await ctx.prisma.employerProfile.findUniqueOrThrow({ where: { id: profile.id } });
+    expect(after.approvalStatus).toBe('APPROVED');
+  });
+
+  it('succeeds for the same kind of administrator once employers.moderate is granted', async () => {
+    const emp = await makeEmployer();
+    const profile = await ctx.prisma.employerProfile.findUniqueOrThrow({ where: { userId: emp.userId } });
+    const granted = await seedLimitedAdmin(ctx.prisma, `withempmod_${uniq()}@example.bz`, ['employers.read', 'employers.moderate']);
+    const grantedCookies = await login(granted.email, granted.password);
+    const res = await post(grantedCookies, `admin/jobs/employers/${profile.id}/suspend`, { reason: 'should work' });
+    expect(res.status).toBe(201);
+    const after = await ctx.prisma.employerProfile.findUniqueOrThrow({ where: { id: profile.id } });
+    expect(after.approvalStatus).toBe('SUSPENDED');
+  });
+
+  it('forbids an admin WITHOUT jobs.moderate from moderating a job', async () => {
+    const emp = await makeEmployer();
+    const { jobId } = await publishJob(emp);
+    const limited = await seedLimitedAdmin(ctx.prisma, `nojobsmod_${uniq()}@example.bz`, ['jobs.read']);
+    const limitedCookies = await login(limited.email, limited.password);
+    const res = await post(limitedCookies, `admin/jobs/${jobId}/moderate`, { action: 'SUSPEND' });
+    expect(res.status).toBe(403);
+    const job = await ctx.prisma.jobListing.findUniqueOrThrow({ where: { id: jobId } });
+    expect(job.status).toBe('PUBLISHED');
+  });
+
+  it('succeeds for the same kind of administrator once jobs.moderate is granted', async () => {
+    const emp = await makeEmployer();
+    const { jobId } = await publishJob(emp);
+    const granted = await seedLimitedAdmin(ctx.prisma, `withjobsmod_${uniq()}@example.bz`, ['jobs.read', 'jobs.moderate']);
+    const grantedCookies = await login(granted.email, granted.password);
+    const res = await post(grantedCookies, `admin/jobs/${jobId}/moderate`, { action: 'SUSPEND' });
+    expect(res.status).toBe(201);
+    const job = await ctx.prisma.jobListing.findUniqueOrThrow({ where: { id: jobId } });
+    expect(job.status).toBe('SUSPENDED');
   });
 });
 
