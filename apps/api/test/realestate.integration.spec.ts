@@ -900,6 +900,62 @@ describe('agent assignment + admin gating', () => {
     expect((await get(lc, `admin/properties/${id}/documents`)).status).toBe(403);
     expect((await get(admin, 'admin/properties/analytics')).status).toBe(200);
   });
+
+  // MDF-758: property_owners.read, property_owners.moderate and
+  // property_reports.read had no refusal test anywhere in this file -- the
+  // actor above (['properties.read', 'properties.moderate']) is a different
+  // namespace and never exercises any of the three. Each weaker actor below
+  // holds that same properties.* pair, never the owner/report-specific
+  // permission under test, so the 403 proves the right permission is gating
+  // the right route.
+  it('MDF-758: admin/properties/owners requires property_owners.read, not properties.read', async () => {
+    const owner = await makeOwner();
+    const ownerProfileId = (await ctx.prisma.propertyOwnerProfile.findFirstOrThrow({ where: { userId: owner.userId } })).id;
+
+    const limited = await seedLimitedAdmin(ctx.prisma, `po_read_ro_${uniq()}@ex.bz`, ['properties.read', 'properties.moderate']);
+    const lc = await login(limited.email, limited.password);
+    expect((await get(lc, 'admin/properties/owners')).status).toBe(403);
+    expect((await get(lc, `admin/properties/owners/${ownerProfileId}`)).status).toBe(403);
+
+    const granted = await seedLimitedAdmin(ctx.prisma, `po_read_ok_${uniq()}@ex.bz`, ['properties.read', 'property_owners.read']);
+    const gc = await login(granted.email, granted.password);
+    expect((await get(gc, 'admin/properties/owners')).status).toBe(200);
+    const detail = await get(gc, `admin/properties/owners/${ownerProfileId}`);
+    expect(detail.status).toBe(200);
+    expect(detail.body.id).toBe(ownerProfileId);
+  });
+
+  it('MDF-758: admin/properties/owners/:id/suspend requires property_owners.moderate, not properties.moderate', async () => {
+    const owner = await makeOwner();
+    const ownerProfileId = (await ctx.prisma.propertyOwnerProfile.findFirstOrThrow({ where: { userId: owner.userId } })).id;
+
+    const limited = await seedLimitedAdmin(ctx.prisma, `po_mod_ro_${uniq()}@ex.bz`, ['properties.read', 'properties.moderate']);
+    const lc = await login(limited.email, limited.password);
+    expect((await post(lc, `admin/properties/owners/${ownerProfileId}/suspend`, { reason: 'test' })).status).toBe(403);
+
+    const granted = await seedLimitedAdmin(ctx.prisma, `po_mod_ok_${uniq()}@ex.bz`, ['properties.read', 'property_owners.read', 'property_owners.moderate']);
+    const gc = await login(granted.email, granted.password);
+    const res = await post(gc, `admin/properties/owners/${ownerProfileId}/suspend`, { reason: 'test' });
+    expect(res.status).toBe(201);
+    expect(res.body.approvalStatus).toBe('SUSPENDED');
+  });
+
+  it('MDF-758: admin/properties/reports requires property_reports.read, not properties.read', async () => {
+    const owner = await makeOwner();
+    const { id } = await publishListing(owner);
+    const cust = await register(`po_rep_${uniq()}@ex.bz`);
+    expect((await post(cust.cookies, `property-seeker/report/${id}`, { reason: 'SCAM' })).status).toBe(201);
+
+    const limited = await seedLimitedAdmin(ctx.prisma, `po_rep_ro_${uniq()}@ex.bz`, ['properties.read', 'properties.moderate']);
+    const lc = await login(limited.email, limited.password);
+    expect((await get(lc, 'admin/properties/reports')).status).toBe(403);
+
+    const granted = await seedLimitedAdmin(ctx.prisma, `po_rep_ok_${uniq()}@ex.bz`, ['properties.read', 'property_reports.read']);
+    const gc = await login(granted.email, granted.password);
+    const res = await get(gc, 'admin/properties/reports');
+    expect(res.status).toBe(200);
+    expect(res.body.some((r: { listingId: string }) => r.listingId === id)).toBe(true);
+  });
 });
 
 /**

@@ -820,6 +820,37 @@ describe('visibility, proof, permissions', () => {
     expect((await get(roCookies, `admin/deliveries/${order.deliveryId}/pins`)).status).toBe(403);
   });
 
+  // MDF-758: deliveries.manage (cancel) and proof_of_delivery.read (proof) had
+  // no refusal test anywhere — the pair above only exercises deliveries.read/
+  // assign/verify. seedLimitedAdmin's own ['deliveries.read'] grant above is
+  // not reused here on purpose: these two routes need their own distinct
+  // not-enough-permission actor, proving it's THIS permission gating THIS
+  // route rather than deliveries.read happening to be absent too.
+  it('MDF-758: admin/deliveries cancel requires deliveries.manage, not deliveries.read', async () => {
+    const { order } = await assignedDelivery();
+    const readOnly = await seedLimitedAdmin(ctx.prisma, `disp_cancel_ro_${uniq()}@example.bz`, ['deliveries.read']);
+    const roCookies = await login(readOnly.email, readOnly.password);
+    expect((await post(roCookies, `admin/deliveries/${order.deliveryId}/cancel`, { reason: 'no permission' })).status).toBe(403);
+
+    const granted = await seedLimitedAdmin(ctx.prisma, `disp_cancel_ok_${uniq()}@example.bz`, ['deliveries.read', 'deliveries.manage']);
+    const gCookies = await login(granted.email, granted.password);
+    const res = await post(gCookies, `admin/deliveries/${order.deliveryId}/cancel`, { reason: 'permission granted' });
+    expect(res.status).toBe(201);
+    expect(res.body.status).toBe('CANCELLED');
+  });
+
+  it('MDF-758: admin/deliveries/:id/proof requires proof_of_delivery.read, not deliveries.read', async () => {
+    const { order } = await assignedDelivery();
+    const readOnly = await seedLimitedAdmin(ctx.prisma, `disp_proof_ro_${uniq()}@example.bz`, ['deliveries.read']);
+    const roCookies = await login(readOnly.email, readOnly.password);
+    expect((await get(roCookies, `admin/deliveries/${order.deliveryId}/proof`)).status).toBe(403);
+
+    const granted = await seedLimitedAdmin(ctx.prisma, `disp_proof_ok_${uniq()}@example.bz`, ['deliveries.read', 'proof_of_delivery.read']);
+    const gCookies = await login(granted.email, granted.password);
+    const res = await get(gCookies, `admin/deliveries/${order.deliveryId}/proof`);
+    expect(res.status).toBe(200);
+  });
+
   it('a PIN reveal writes an audit row naming the actor and the delivery — never the PIN itself (ADMIN-PINS-NO-AUDIT)', async () => {
     const { order } = await assignedDelivery();
     const before = await ctx.prisma.auditLog.count({ where: { action: 'DELIVERY_PINS_REVEALED' } });

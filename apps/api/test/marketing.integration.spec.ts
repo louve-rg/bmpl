@@ -502,6 +502,55 @@ describe('metrics, reports, and admin gating', () => {
     expect((await get(lc, 'admin/marketing/promotions')).status).toBe(200);
     expect((await get(admin, 'admin/marketing/analytics')).status).toBe(200);
   });
+
+  // MDF-758: campaigns.manage, marketing.analytics and promotions.manage had
+  // no refusal test anywhere in this file -- the actor above only proves
+  // coupons.manage/promotions.read/promotions.moderate are gated. Each test
+  // below uses its own weaker actor (holding some OTHER real permission,
+  // never this one) so the 403 proves THIS permission is what's missing,
+  // not merely that the actor holds nothing at all.
+  it('MDF-758: admin/marketing/campaigns/:id/status requires campaigns.manage, not promotions.read', async () => {
+    const vendor = await makeApprovedVendor();
+    const created = await post(vendor.cookies, 'business/marketing/campaigns', { name: `Campaign ${uniq()}`, type: 'SEASONAL' });
+    expect(created.status).toBe(201);
+    const campaignId = created.body.id;
+
+    const readOnly = await seedLimitedAdmin(ctx.prisma, `mkt_camp_ro_${uniq()}@ex.bz`, ['promotions.read']);
+    const roCookies = await login(readOnly.email, readOnly.password);
+    expect((await post(roCookies, `admin/marketing/campaigns/${campaignId}/status`, { status: 'ARCHIVED' })).status).toBe(403);
+
+    const granted = await seedLimitedAdmin(ctx.prisma, `mkt_camp_ok_${uniq()}@ex.bz`, ['promotions.read', 'campaigns.manage']);
+    const gCookies = await login(granted.email, granted.password);
+    const res = await post(gCookies, `admin/marketing/campaigns/${campaignId}/status`, { status: 'ARCHIVED' });
+    expect(res.status).toBe(201);
+    expect(res.body.status).toBe('ARCHIVED');
+  });
+
+  it('MDF-758: admin/marketing/analytics requires marketing.analytics, not promotions.read', async () => {
+    const readOnly = await seedLimitedAdmin(ctx.prisma, `mkt_an_ro_${uniq()}@ex.bz`, ['promotions.read']);
+    const roCookies = await login(readOnly.email, readOnly.password);
+    expect((await get(roCookies, 'admin/marketing/analytics')).status).toBe(403);
+
+    const granted = await seedLimitedAdmin(ctx.prisma, `mkt_an_ok_${uniq()}@ex.bz`, ['marketing.analytics']);
+    const gCookies = await login(granted.email, granted.password);
+    expect((await get(gCookies, 'admin/marketing/analytics')).status).toBe(200);
+  });
+
+  it('MDF-758: admin/marketing/promotions/:id/priority requires promotions.manage, not promotions.read', async () => {
+    const vendor = await makeApprovedVendor();
+    const productId = await makeProduct(vendor);
+    const id = await publishPromotion(vendor, productId);
+
+    const readOnly = await seedLimitedAdmin(ctx.prisma, `mkt_prio_ro_${uniq()}@ex.bz`, ['promotions.read']);
+    const roCookies = await login(readOnly.email, readOnly.password);
+    expect((await post(roCookies, `admin/marketing/promotions/${id}/priority`, { priority: 5 })).status).toBe(403);
+
+    const granted = await seedLimitedAdmin(ctx.prisma, `mkt_prio_ok_${uniq()}@ex.bz`, ['promotions.read', 'promotions.manage']);
+    const gCookies = await login(granted.email, granted.password);
+    const res = await post(gCookies, `admin/marketing/promotions/${id}/priority`, { priority: 5 });
+    expect(res.status).toBe(201);
+    expect(res.body.priority).toBe(5);
+  });
 });
 
 /**
