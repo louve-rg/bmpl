@@ -140,3 +140,10 @@ Validation: wallet exists / active / correct currency / sufficient balance / not
 
 Reject requires a reason (`note`); moderation writes a review-trail row + audit +
 a vendor notification.
+
+`approve`/`reject` are inert under the current create path: `POST
+/api/vendor/products` (above, :43) publishes directly with no review step, so
+no product reaches `PENDING_REVIEW` through live traffic. The two routes still
+exist for any `PENDING_REVIEW` row that predates that path. `suspend`/`restore`
+are unaffected — they act on `PUBLISHED`/`SUSPENDED` products, which the live
+path does produce.
