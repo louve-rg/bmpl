@@ -208,6 +208,24 @@ describe('financial activation control', () => {
  * MDF-1817: the double-entry balancing rule is WIRED INTO the one sanctioned
  * posting path, not merely correct in isolation.
  *
+ * WHAT THIS CLAIMS, precisely: that the sanctioned posting path REFUSES a
+ * malformed draft. It does not claim to prove the four refusal rules
+ * themselves - those are already proven, as a pure function, in
+ * packages/wallet/src/index.test.ts:24-60. What was never proven is that
+ * anything CALLS them.
+ *
+ * WHY THIS EXISTS, which a green suite would never have told you. Before these
+ * tests, exactly TWO places in the whole repository constructed a ledger draft,
+ * and neither could notice the call going missing:
+ *   1. packages/wallet/src/index.test.ts (l27, l39, l50, l59) calls
+ *      assertBalanced DIRECTLY - blind to the call site by construction.
+ *   2. this file, draft() above (l29-44) - the only draft that ever reached
+ *      postTransaction, and it is BALANCED.
+ * So deleting the assertBalanced(draft) call from wallet.service.ts reddened
+ * nothing anywhere in the suite. That is an enumeration of every input, not a sampling:
+ * a green run would only have shown that the tests somebody happened to run
+ * missed it, whereas listing every draft shows none of them CAN catch it.
+ *
  * The tripwire (src/wallet/financial-activation.tripwire.spec.ts) asserts the
  * call's position in the source. These assert its effect at runtime, and the
  * part a position check cannot give you: that a refused draft writes NOTHING,
