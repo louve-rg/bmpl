@@ -21,6 +21,9 @@ export function driverApi(api: Pick<ApiClient, 'get' | 'post' | 'patch'>) {
     eligibility: () => api.get<DriverEligibilityView>('/driver/eligibility'),
     setAvailability: (availability: 'ONLINE' | 'OFFLINE') => api.patch<DriverProfileView>('/driver/availability', { availability }),
     list: (view: JobView) => api.get<JobSummary[]>(`/driver/jobs?scope=${view}`),
+    claimable: () => api.get<JobSummary[]>('/driver/jobs/claimable'),
+    /** `claimPath` comes from the server, which already chose the delivery or the leg route. */
+    claim: (claimPath: string) => api.post<unknown>(claimPath),
     delivery: (id: string) => api.get<DeliveryJob>(`/driver/jobs/${id}`),
     acceptDelivery: (id: string) => api.post<unknown>(`/driver/jobs/${id}/accept`, {}),
     declineDelivery: (id: string, reason: string) => api.post<unknown>(`/driver/jobs/${id}/decline`, { reason }),
