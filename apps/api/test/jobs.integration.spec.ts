@@ -198,6 +198,42 @@ describe('employer + job lifecycle + public', () => {
   });
 
   /**
+   * MDF-758: job_categories.manage (admin/jobs/categories POST + PATCH) had
+   * zero test coverage anywhere -- no test called either route at all, not
+   * even a happy-path super-admin call.
+   *
+   * NOTE (Edward issue 1, job-category ids): the real seeded JobCategory rows
+   * use a stable `jobcat_<slug>` id written by raw SQL (see the jobcat_<slug>
+   * test above) -- @default(cuid()) is bypassed for THAT seed path only.
+   * JobsService.createCategory (jobs.service.ts) does NOT set `id` at all, so
+   * a category created through THIS admin route gets an ordinary
+   * Prisma-generated cuid, not a jobcat_ prefix. That is consistent with the
+   * schema's own default and not something this test asserts against --
+   * flagging it here rather than silently assuming either shape, since it's
+   * exactly the kind of id-shape mismatch Edward's reconciliation already
+   * named as a hazard for this model.
+   */
+  it('MDF-758: admin/jobs/categories POST and PATCH require job_categories.manage, not jobs.read', async () => {
+    const readOnly = await seedLimitedAdmin(ctx.prisma, `jobcat_ro_${uniq()}@example.bz`, ['jobs.read']);
+    const roCookies = await login(readOnly.email, readOnly.password);
+    expect((await post(roCookies, 'admin/jobs/categories', { name: `No Permission ${uniq()}` })).status).toBe(403);
+
+    const granted = await seedLimitedAdmin(ctx.prisma, `jobcat_ok_${uniq()}@example.bz`, ['jobs.read', 'job_categories.manage']);
+    const gCookies = await login(granted.email, granted.password);
+    const created = await post(gCookies, 'admin/jobs/categories', { name: `Permission Granted ${uniq()}` });
+    expect(created.status).toBe(201);
+    const categoryId = created.body.id;
+
+    // PATCH is gated the same way, against the category this POST just created.
+    expect((await patch(roCookies, `admin/jobs/categories/${categoryId}`, { name: 'Edited Without Permission' })).status).toBe(403);
+    const updated = await patch(gCookies, `admin/jobs/categories/${categoryId}`, { name: 'Edited With Permission', isVisible: false });
+    expect(updated.status).toBe(200);
+    const row = await ctx.prisma.jobCategory.findUniqueOrThrow({ where: { id: categoryId } });
+    expect(row.name).toBe('Edited With Permission');
+    expect(row.isVisible).toBe(false);
+  });
+
+  /**
    * MDF-1774: jobCategoryId never got the '' -> null treatment every other
    * optional field in jobCore gets from optText. A cleared category select
    * sending '' (rather than omitting the field) failed jobCategoryIdSchema's

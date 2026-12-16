@@ -551,6 +551,32 @@ describe('metrics, reports, and admin gating', () => {
     expect(res.status).toBe(201);
     expect(res.body.priority).toBe(5);
   });
+
+  // MDF-758: homepage.manage had zero test coverage anywhere -- no test
+  // called GET/PUT admin/marketing/homepage at all, not even a happy-path
+  // super-admin call.
+  it('MDF-758: admin/marketing/homepage requires homepage.manage, not promotions.read, and curation actually applies', async () => {
+    const vendor = await makeApprovedVendor();
+    const productId = await makeProduct(vendor);
+    const id = await publishPromotion(vendor, productId); // default placement HOMEPAGE_FEATURED_PRODUCTS, a HOMEPAGE_PLACEMENTS member
+
+    // Confirmed first against a super admin -- the happy path nothing proved before this.
+    const curation = await get(admin, 'admin/marketing/homepage');
+    expect(curation.status).toBe(200);
+    expect(curation.body.placements.HOMEPAGE_FEATURED_PRODUCTS.some((p: { promotionId: string }) => p.promotionId === id)).toBe(true);
+
+    const readOnly = await seedLimitedAdmin(ctx.prisma, `mkt_home_ro_${uniq()}@ex.bz`, ['promotions.read']);
+    const roCookies = await login(readOnly.email, readOnly.password);
+    expect((await get(roCookies, 'admin/marketing/homepage')).status).toBe(403);
+    expect((await put(roCookies, 'admin/marketing/homepage', { items: [{ promotionId: id, priority: 10 }] })).status).toBe(403);
+
+    const granted = await seedLimitedAdmin(ctx.prisma, `mkt_home_ok_${uniq()}@ex.bz`, ['promotions.read', 'homepage.manage']);
+    const gCookies = await login(granted.email, granted.password);
+    const res = await put(gCookies, 'admin/marketing/homepage', { items: [{ promotionId: id, priority: 10 }] });
+    expect(res.status).toBe(200);
+    const entry = res.body.placements.HOMEPAGE_FEATURED_PRODUCTS.find((p: { promotionId: string }) => p.promotionId === id);
+    expect(entry.priority).toBe(10);
+  });
 });
 
 /**
