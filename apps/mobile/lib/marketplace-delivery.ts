@@ -105,9 +105,14 @@ export function completionBody(pin: string, recipientName: string, notes: string
   };
 }
 
-/** Reporting a problem is not on the phone yet; say so only in the statuses where it would apply. */
-export const finishOnWebOnly = (j: Pick<DeliveryJob, 'status'>): boolean =>
-  ['PICKUP_CONFIRMED', 'IN_TRANSIT', 'ARRIVING'].includes(j.status);
+/**
+ * Reporting a problem: open once the driver holds the goods (picked up, on the way, arriving), by the table the API
+ * enforces. It applies to marketplace deliveries only (`entity` 'DELIVERY'), never to shipment legs.
+ */
+export const canReportProblem = (j: Pick<DeliveryJob, 'status'>): boolean => canPerform('RAISE_EXCEPTION', j.status as DeliveryStatus, 'DELIVERY');
+
+/** Empty check only; the length limit is the server's (packages/validation). */
+export const checkProblem = (reason: string): string | null => (reason.trim() ? null : 'Say what went wrong.');
 
 /**
  * What the screen may show of the customer's end. The API sends area only before the driver

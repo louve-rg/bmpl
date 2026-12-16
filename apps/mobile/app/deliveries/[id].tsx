@@ -17,7 +17,8 @@ import {
   checkCompletion,
   checkPickupPin,
   completionBody,
-  finishOnWebOnly,
+  canReportProblem,
+  checkProblem,
   nextDeliveryStep,
   type DeliveryAddress,
   type DeliveryJob,
@@ -74,7 +75,7 @@ function Place({ title, name, place, instructions, navigationUrl, phone, locked 
   );
 }
 
-/** One marketplace delivery on the driver's plate: read it, accept it or pass on it, confirm pickup, start the trip and mark arriving. complete the delivery with the recipient's code. Reporting a problem is still on the website. */
+/** One marketplace delivery on the driver's plate: read it, accept it or pass on it, confirm pickup, start the trip and mark arriving. complete the delivery with the recipient's code. report a problem. */
 export default function DeliveryDetail() {
   const { me } = useAuth();
   const router = useRouter();
@@ -95,6 +96,8 @@ export default function DeliveryDetail() {
   /** Storage keys of proof photos already uploaded. Kept across a no-answer so a retry does not upload them again. */
   const [photoKeys, setPhotoKeys] = useState<string[]>([]);
   const [photoBusy, setPhotoBusy] = useState(false);
+  const [reporting, setReporting] = useState(false);
+  const [problem, setProblem] = useState('');
 
   const load = useCallback(async (): Promise<boolean> => {
     try {
@@ -120,6 +123,8 @@ export default function DeliveryDetail() {
     setRecipient('');
     setNotes('');
     setPhotoKeys([]);
+    setReporting(false);
+    setProblem('');
     setLoading(true);
     void load();
   }, [load]);
@@ -195,6 +200,19 @@ export default function DeliveryDetail() {
       return;
     }
     void write('Complete delivery', () => api.completeDelivery(job.id, completionBody(pin, recipient, notes, photoKeys)));
+  }
+
+  function submitProblem() {
+    if (!job) return;
+    const bad = checkProblem(problem);
+    if (bad) {
+      setActionError(bad);
+      return;
+    }
+    void write('Report a problem', () => api.reportDeliveryProblem(job.id, problem.trim()), () => {
+      setReporting(false);
+      setProblem('');
+    });
   }
 
   const end = job ? customerEnd(job) : null;
@@ -317,7 +335,29 @@ export default function DeliveryDetail() {
                   <Button label="Complete delivery" busy={busy || photoBusy} onPress={complete} />
                 </Card>
               ) : null}
-              {finishOnWebOnly(job) ? <Banner tone="warn">Reporting a problem is done on the website for now.</Banner> : null}
+              {canReportProblem(job) && !uncertain ? (
+                reporting ? (
+                  <Card>
+                    <SectionLabel>What went wrong?</SectionLabel>
+                    <Text style={{ color: colors.muted, marginBottom: 8 }}>
+                      This stops the delivery and tells the team. You cannot restart it from the phone; they will contact you.
+                    </Text>
+                    <TextInput value={problem} onChangeText={setProblem} multiline placeholder="Describe the problem" style={{ ...inputStyle, minHeight: 80, textAlignVertical: 'top' }} />
+                    <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+                      <View style={{ flex: 1 }}>
+                        <Button label="Cancel" variant="secondary" onPress={() => { setReporting(false); setProblem(''); setActionError(null); }} />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Button label="Send report" busy={busy} onPress={submitProblem} />
+                      </View>
+                    </View>
+                  </Card>
+                ) : (
+                  <View style={{ marginTop: 12 }}>
+                    <Button label="Report a problem" variant="secondary" onPress={() => setReporting(true)} />
+                  </View>
+                )
+              ) : null}
             </>
           )}
         </>
