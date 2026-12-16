@@ -9,6 +9,9 @@ let writeFailure: Error | null = null;
 let afterPost: Record<string, Record<string, unknown>> = {};
 const posted: Array<{ path: string; body: unknown }> = [];
 const replaced: string[] = [];
+const uploads: string[] = [];
+let uploadFailure: Error | null = null;
+let picked: { uri: string; name: string; mime: string | null; size: number | null } | null = null;
 
 vi.mock('expo-document-picker', () => ({}));
 vi.mock('expo-image-picker', () => ({}));
@@ -16,6 +19,14 @@ vi.mock('expo-router', () => ({
   Redirect: () => null,
   useRouter: () => ({ replace: (p: string) => replaced.push(p) }),
   useLocalSearchParams: () => ({ id: 'd1' }),
+}));
+vi.mock('../lib/files', () => ({
+  choosePhoto: async () => picked,
+  uploadFile: async (_api: unknown, path: string) => {
+    if (uploadFailure) throw uploadFailure;
+    uploads.push(path);
+    return `pod-key-${uploads.length}`;
+  },
 }));
 vi.mock('../lib/auth-context', () => ({ useAuth: () => ({ me: { id: 'u1', roles: [] } }) }));
 vi.mock('../lib/api', () => ({
@@ -56,6 +67,9 @@ beforeEach(() => {
   acceptedJob = null;
   writeFailure = null;
   afterPost = {};
+  uploads.length = 0;
+  uploadFailure = null;
+  picked = { uri: 'file:///p.jpg', name: 'p.jpg', mime: 'image/jpeg', size: 1000 };
   posted.length = 0;
   replaced.length = 0;
 });
@@ -190,7 +204,8 @@ describe('the steps after accepting, on the phone', () => {
     await waitFor(() => expect(posted.map((p) => p.path)).toEqual(['/driver/jobs/d1/in-transit', '/driver/jobs/d1/arriving']));
     expect(posted.every((p) => p.body === undefined)).toBe(true);
     await waitFor(() => expect(screen.queryByText('Mark arriving')).toBeNull());
-    screen.getByText(/Completing the delivery and reporting a problem are done on the website for now/);
+    await screen.findByText('Complete delivery');
+    screen.getByText('Reporting a problem is done on the website for now.');
   });
 
   it('a step that gets no answer is unknown: it is withheld until the status is checked', async () => {
@@ -217,5 +232,118 @@ describe('the steps after accepting, on the phone', () => {
     await open();
     screen.getByText('Navigate');
     screen.getByText('Call');
+  });
+});
+
+describe('completing the delivery at the door', () => {
+  const arriving = () => ({ ...accepted(), status: 'ARRIVING', statusLabel: 'Arriving' });
+  const fill = (pin: string, name: string) => {
+    fireEvent.change(screen.getByPlaceholderText('Delivery code'), { target: { value: pin } });
+    fireEvent.change(screen.getByPlaceholderText('Who received the delivery?'), { target: { value: name } });
+  };
+
+  it('needs the code and the recipient before anything is sent', async () => {
+    job = arriving();
+    await open();
+    fireEvent.click(screen.getByText('Complete delivery'));
+    screen.getByText('Enter the delivery code the recipient gives you.');
+    fill('4821', '');
+    fireEvent.click(screen.getByText('Complete delivery'));
+    screen.getByText('Enter who received the delivery.');
+    expect(posted).toEqual([]);
+  });
+
+  it('sends code, recipient and notes to confirm-delivery, trimmed, with no photo field when none were added', async () => {
+    job = arriving();
+    afterPost = { '/confirm-delivery': { ...arriving(), status: 'DELIVERED', statusLabel: 'Delivered' } };
+    await open();
+    fill(' 4821 ', ' Pat Lee ');
+    fireEvent.change(screen.getByPlaceholderText('Notes (optional)'), { target: { value: '  left with neighbour  ' } });
+    fireEvent.click(screen.getByText('Complete delivery'));
+    await screen.findByText('Delivered');
+    expect(posted).toEqual([{ path: '/driver/jobs/d1/confirm-delivery', body: { pin: '4821', recipientName: 'Pat Lee', notes: 'left with neighbour', podPhotoKeys: undefined } }]);
+    expect(screen.queryByText('Complete delivery')).toBeNull();
+  });
+
+  it('uploads each proof photo to the pod route and sends the keys with the completion', async () => {
+    job = arriving();
+    await open();
+    fireEvent.click(screen.getByText('Add a proof photo (optional)'));
+    await screen.findByText('1 proof photo added');
+    fireEvent.click(screen.getByText('Add a proof photo (optional)'));
+    await screen.findByText('2 proof photos added');
+    expect(uploads).toEqual(['/driver/jobs/d1/pod/upload', '/driver/jobs/d1/pod/upload']);
+    fill('4821', 'Pat Lee');
+    fireEvent.click(screen.getByText('Complete delivery'));
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]?.body).toMatchObject({ podPhotoKeys: ['pod-key-1', 'pod-key-2'] });
+  });
+
+  it('stops offering photos at the limit of six', async () => {
+    job = arriving();
+    await open();
+    for (let i = 1; i <= 6; i++) {
+      fireEvent.click(screen.getByText('Add a proof photo (optional)'));
+      await screen.findByText(i === 1 ? '1 proof photo added' : `${i} proof photos added`);
+    }
+    expect(screen.queryByText('Add a proof photo (optional)')).toBeNull();
+  });
+
+  it('backing out of the photo picker adds nothing', async () => {
+    job = arriving();
+    picked = null;
+    await open();
+    fireEvent.click(screen.getByText('Add a proof photo (optional)'));
+    await waitFor(() => screen.getByText('Add a proof photo (optional)'));
+    expect(uploads).toEqual([]);
+    expect(screen.queryByText(/proof photo added/)).toBeNull();
+  });
+
+  it('a photo the server refuses is shown in its words and the form is kept', async () => {
+    job = arriving();
+    uploadFailure = new Error('That photo is too large.');
+    await open();
+    fill('4821', 'Pat Lee');
+    fireEvent.click(screen.getByText('Add a proof photo (optional)'));
+    await screen.findByText('That photo is too large.');
+    expect((screen.getByPlaceholderText('Delivery code') as HTMLInputElement).value).toBe('4821');
+  });
+
+  it('the server’s refusal of a wrong code is shown in its words and nothing typed is lost', async () => {
+    job = arriving();
+    writeFailure = new ApiError('server', 'That code is not right. 1 attempt left.', 400);
+    await open();
+    fill('0000', 'Pat Lee');
+    fireEvent.click(screen.getByText('Complete delivery'));
+    await screen.findByText('That code is not right. 1 attempt left.');
+    expect((screen.getByPlaceholderText('Delivery code') as HTMLInputElement).value).toBe('0000');
+    expect((screen.getByPlaceholderText('Who received the delivery?') as HTMLInputElement).value).toBe('Pat Lee');
+  });
+
+  it('a completion that gets no answer is unknown: withheld until checked, and uploaded photos are kept', async () => {
+    job = arriving();
+    await open();
+    fireEvent.click(screen.getByText('Add a proof photo (optional)'));
+    await screen.findByText('1 proof photo added');
+    fill('4821', 'Pat Lee');
+    writeFailure = new ApiError('network', 'Network request failed');
+    fireEvent.click(screen.getByText('Complete delivery'));
+    await screen.findByText(/can’t tell whether “Complete delivery” went through/);
+    expect(screen.queryByText('Complete delivery')).toBeNull();
+    writeFailure = null;
+    fireEvent.click(screen.getByText('Check status'));
+    await screen.findByText('1 proof photo added');
+    expect(uploads).toHaveLength(1);
+    screen.getByText('Complete delivery');
+  });
+
+  it('is offered only at the door: not while on the way, not once delivered', async () => {
+    job = { ...accepted(), status: 'IN_TRANSIT', statusLabel: 'On the way' };
+    await open();
+    expect(screen.queryByText('Complete delivery')).toBeNull();
+    cleanup();
+    job = { ...accepted(), status: 'DELIVERED', statusLabel: 'Delivered' };
+    await open();
+    expect(screen.queryByText('Complete delivery')).toBeNull();
   });
 });
