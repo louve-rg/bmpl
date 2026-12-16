@@ -24,6 +24,8 @@ function Probe({ hours, refetch }: { hours: HubHoursStatus | null; refetch?: () 
 const mount = (hours: HubHoursStatus | null, refetch?: () => unknown) => act(() => root.render(<Probe hours={hours} refetch={refetch} />));
 const later = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
 const text = () => host.textContent;
+/** One tick at a time, so React renders between them as it would in a browser. */
+const ticks = (ms: number) => { for (let t = 0; t < ms; t += 30_000) later(30_000); };
 function visibility(state: 'visible' | 'hidden') {
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
   act(() => void document.dispatchEvent(new Event('visibilitychange')));
@@ -163,6 +165,33 @@ describe('hours on a screen left open have a maximum age', () => {
     visibility('hidden');
     later(3 * MAX_SHOWN_AGE_MS);
     expect(refetch).not.toHaveBeenCalled();
+  });
+
+  it('a re-read that keeps failing is retried every five minutes, not every minute', () => {
+    const refetch = vi.fn(); // the data never changes: every attempt fails
+    mount(snap(AT), refetch);
+    later(MAX_SHOWN_AGE_MS);
+    expect(refetch).toHaveBeenCalledTimes(1);
+    later(MAX_SHOWN_AGE_MS - 30_000);
+    expect(refetch).toHaveBeenCalledTimes(1);
+    later(30_000);
+    expect(refetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('rows sharing one loader make one request per period while it fails', () => {
+    const refetch = vi.fn();
+    act(() => root.render(<><Probe hours={snap(AT)} refetch={refetch} /><Probe hours={snap(AT)} refetch={refetch} /></>));
+    ticks(2 * MAX_SHOWN_AGE_MS - 30_000);
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('a screen left mounted behind another cannot starve its re-reads', () => {
+    const list = vi.fn();
+    const detail = vi.fn();
+    act(() => root.render(<><Probe hours={snap(AT)} refetch={list} /><Probe hours={snap(AT)} refetch={detail} /></>));
+    ticks(MAX_SHOWN_AGE_MS + STALE_REFETCH_GAP_MS);
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(detail).toHaveBeenCalledTimes(1);
   });
 
   it('covers a list of terminals with one request', () => {

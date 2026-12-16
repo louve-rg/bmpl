@@ -15,6 +15,13 @@ export const FOREGROUND_REFETCH_GAP_MS = 15_000;
  * at the terminal (an edit, a same-day closure) arrives with no action. Only while the screen is visible.
  */
 export const MAX_SHOWN_AGE_MS = 5 * 60_000;
+/**
+ * While an age-driven re-read keeps failing, the data stays old: it is retried this often, not at the 60s stale gap,
+ * so open screens do not press a failing server. So the cadence is five minutes whether the read succeeds or fails.
+ */
+const AGED_RETRY_GAP_MS = MAX_SHOWN_AGE_MS;
+/** Per loader: rows sharing one make one request a period, and another screen's loader cannot use up this one's turn. */
+const agedAskedAt = new WeakMap<() => unknown, number>();
 
 let lastRefetchAt = 0;
 /** Test seam: forget when hours were last re-read. */
@@ -25,11 +32,12 @@ export function resetHubHoursRefetchThrottle(): void {
  * Re-read the hours unless they were re-read within `gapMs`. One clock for the whole page on purpose: every row of a
  * list asks, one request goes out, and a `refetch` that is not memoised cannot turn into a request loop.
  */
-function runRefetch(refetch: () => unknown, gapMs: number): void {
+function runRefetch(refetch: () => unknown, gapMs: number): boolean {
   const now = Date.now();
-  if (lastRefetchAt && now - lastRefetchAt < gapMs) return;
+  if (lastRefetchAt && now - lastRefetchAt < gapMs) return false;
   lastRefetchAt = now;
   void refetch();
+  return true;
 }
 
 /**
@@ -41,9 +49,22 @@ function useRefetchTriggers(live: boolean, stale: boolean, aged: boolean, tick: 
   const latest = useRef(refetch);
   latest.current = refetch;
   const on = !!refetch;
+  /** This screen's own last age-driven ask: holds the cadence even for a loader that is a new function each render. */
+  const askedAt = useRef(0);
   useEffect(() => {
-    const due = stale || (aged && AppState.currentState === 'active');
-    if (live && due && latest.current) runRefetch(latest.current, STALE_REFETCH_GAP_MS);
+    const load = latest.current;
+    if (!live || !load) return;
+    if (stale) {
+      runRefetch(load, STALE_REFETCH_GAP_MS);
+      return;
+    }
+    if (!aged || AppState.currentState !== 'active') return;
+    const now = Date.now();
+    if (now - Math.max(askedAt.current, agedAskedAt.get(load) ?? 0) < AGED_RETRY_GAP_MS) return;
+    if (runRefetch(load, STALE_REFETCH_GAP_MS)) {
+      askedAt.current = now;
+      agedAskedAt.set(load, now);
+    }
   }, [live, stale, aged, tick, on]);
   useEffect(() => {
     if (!live || !on) return undefined;
