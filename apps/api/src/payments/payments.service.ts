@@ -137,6 +137,52 @@ export class PaymentsService {
     return this.releaseFor(tx, { shipmentId }, actorId, 'shipment_cancelled');
   }
 
+  /**
+   * MDF-1819: why there is no concurrency test for this method, having
+   * traced every caller and raced the one pair that is reachable.
+   *
+   * Callers, and what serialises them BEFORE they get here:
+   *   - releaseForShipment, from ShipmentService.cancel - claimed by
+   *     `shipment.updateMany({ where: { id, cancelledAt: null } })`, the loser
+   *     refused before any leg, offer or wallet write (SHIP-CONCURRENT-CANCEL-
+   *     TRIPLE-AUDIT).
+   *   - releaseForOrder, from OrdersService.adminCancel and cancelOwn - both
+   *     claim with `vendorOrder.updateMany({ status: PENDING })` and refuse on
+   *     a count mismatch.
+   *   - releaseForOrder, from finalizeFullyDeclinedOrderInTx - claims with
+   *     `order.updateMany({ where: { id, status: PENDING } })` and returns
+   *     finalized:false on count 0.
+   *   - releaseForOrder, from releaseReservationsInTx, reached by the admin
+   *     utility POST admin/orders/:id/release-reservations. THIS ONE IS NOT
+   *     CLAIMED. Its `if (order.reservationsReleasedAt)` guard is a
+   *     read-then-branch, and the CAS behind it
+   *     (DispatchService.cancelForReleasedOrder) only fires per OrderDelivery
+   *     row - so on an order with no delivery at all (a PICKUP order) there is
+   *     no compare-and-set anywhere on the path.
+   *
+   * Measured, not reasoned: two concurrent admin releases on a PICKUP order
+   * with an AUTHORIZED hold, at real database-level overlap, BOTH return 201
+   * and both enter this method. The pair is genuinely reachable.
+   *
+   * The money property still holds, and that is why no test was added: it is
+   * defended three times over, so no SINGLE mutation can redden a test that
+   * claims it. Each defence was removed in turn and escrow still returned
+   * exactly once (1 ESCROW_RELEASE, customer credited once):
+   *   1. the hold-status allow-list in the query below - removed: still once,
+   *      because (2) catches it;
+   *   2. the in-loop `hold.status === AUTHORIZED` check - removed with (1):
+   *      still once, because (3) catches it;
+   *   3. `@@unique([reference])` on WalletTransaction - with (1) and (2) gone,
+   *      the loser aborts on the constraint (a 500) and money is STILL right.
+   * A green test here would therefore be a check nobody could ever watch fail,
+   * which is the thing root CLAUDE.md s12 warns about. The defences are real;
+   * a test asserting the property is not evidence about any of them.
+   *
+   * NOT a clean bill of health for that fourth caller: the unclaimed path
+   * double-applies its NON-money work. Reported as a separate finding when
+   * this comment was written - do not read this comment as saying the race is
+   * harmless.
+   */
   private async releaseFor(
     tx: Tx,
     where: { orderId: string } | { shipmentId: string },
