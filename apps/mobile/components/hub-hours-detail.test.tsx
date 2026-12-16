@@ -83,20 +83,23 @@ describe('while the leg screen stays open (MDF-1776: the label must not outlive 
     await show();
     await later(16 * 3_600_000); // 01:00 next day
     expect(screen.queryByText(/Open now/)).toBeNull();
-    screen.getByText('Hours may be out of date · refresh to update');
+    screen.getByText('Hours may be out of date · updating'); // MDF-1783: the screen re-reads on its own, so it never tells the courier to refresh
+    expect(screen.queryByText(/refresh to update/)).toBeNull();
   });
   it('a snapshot already an hour old when the screen opens (remount from cache) is neutral, not "Open now"', async () => {
     vi.setSystemTime(new Date(Date.parse(AT) + 60 * 60_000));
     job = leg();
     await show();
     expect(screen.queryByText(/Open now/)).toBeNull();
-    screen.getByText('Hours may be out of date · refresh to update');
+    screen.getByText('Hours may be out of date · updating'); // MDF-1783: the screen re-reads on its own, so it never tells the courier to refresh
+    expect(screen.queryByText(/refresh to update/)).toBeNull();
   });
   it('a device clock far behind the server is neutral too, never a confident answer', async () => {
     vi.setSystemTime(new Date(Date.parse(AT) - 60 * 60_000));
     job = leg();
     await show();
     expect(screen.queryByText(/Open now/)).toBeNull();
-    screen.getByText('Hours may be out of date · refresh to update');
+    screen.getByText('Hours may be out of date · updating'); // MDF-1783: the screen re-reads on its own, so it never tells the courier to refresh
+    expect(screen.queryByText(/refresh to update/)).toBeNull();
   });
 });
