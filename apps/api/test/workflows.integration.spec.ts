@@ -717,6 +717,47 @@ describe('admin permission changes (BMPL-232)', () => {
       }),
     ).toBe(1); // only the one alert from the mixed change above, none from the no-op
   });
+
+  /**
+   * MDF-1815: admin.manage itself — the permission that gates handing out
+   * every OTHER permission — had no refusal test at all, and its only
+   * happy-path coverage was the full super-admin fixture used throughout
+   * this describe block. A wrong or missing decorator string here would
+   * have gone unnoticed: the thing that grants privilege would itself be
+   * unguarded.
+   */
+  it('forbids an admin WITHOUT admin.manage from granting or reading another admin\'s permissions', async () => {
+    const target = await seedLimitedAdmin(ctx.prisma, 'wf_adminmanage_target@example.bz', ['users.read']);
+    const limited = await seedLimitedAdmin(ctx.prisma, 'wf_adminmanage_none@example.bz', ['users.read']);
+    const limitedCookies = await login(limited.email, limited.password);
+
+    const read = await request(ctx.server).get(`/api/admin/users/${target.id}/permissions`).set('Cookie', limitedCookies);
+    expect(read.status).toBe(403);
+
+    const grant = await request(ctx.server)
+      .post('/api/admin/permissions')
+      .set('Cookie', limitedCookies)
+      .send({ userId: target.id, permissions: ['users.read', 'vendors.read'] });
+    expect(grant.status).toBe(403);
+    expect((await ctx.prisma.adminPermissionGrant.findMany({ where: { userId: target.id } })).map((g) => g.permission)).toEqual(['users.read']);
+  });
+
+  it('an admin granted exactly admin.manage can read and grant another admin\'s permissions', async () => {
+    const target = await seedLimitedAdmin(ctx.prisma, 'wf_adminmanage_target2@example.bz', ['users.read']);
+    const granted = await seedLimitedAdmin(ctx.prisma, 'wf_adminmanage_ok@example.bz', ['admin.manage']);
+    const grantedCookies = await login(granted.email, granted.password);
+
+    const read = await request(ctx.server).get(`/api/admin/users/${target.id}/permissions`).set('Cookie', grantedCookies);
+    expect(read.status).toBe(200);
+    expect(read.body).toEqual(['users.read']);
+
+    const grant = await request(ctx.server)
+      .post('/api/admin/permissions')
+      .set('Cookie', grantedCookies)
+      .send({ userId: target.id, permissions: ['users.read', 'vendors.read'] });
+    expect(grant.status).toBe(201);
+    expect(grant.body.permissions.sort()).toEqual(['users.read', 'vendors.read']);
+  });
 });
 
 describe('authorization & abuse', () => {

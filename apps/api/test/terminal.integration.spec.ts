@@ -11,7 +11,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
-import { bootApp, cookiesOf, resetDb, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
+import { bootApp, cookiesOf, resetDb, seedLimitedAdmin, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let admin: string[];
@@ -71,6 +71,12 @@ async function inviteAndAccept(companyId: string, locationIds: string[], memberR
   const user = await ctx.prisma.user.findUniqueOrThrow({ where: { email } });
   const cookies = cookiesOf(await request(ctx.server).post('/api/auth/login').send({ email, password: 'MemberPass123' }));
   return { email, userId: user.id, cookies };
+}
+
+/** An admin account holding exactly the given admin permissions, signed in. */
+async function limitedAdmin(permissions: string[]) {
+  const seeded = await seedLimitedAdmin(ctx.prisma, `term_perm_${uniq()}@example.com`, permissions);
+  return cookiesOf(await request(ctx.server).post('/api/auth/login').send({ email: seeded.email, password: seeded.password }));
 }
 
 beforeAll(async () => {
@@ -515,6 +521,84 @@ describe('TERM-6: slice 1 close-out — company edit, direct reactivate, per-mem
     expect((await patch(cookies, `admin/terminal/companies/${company.id}`, { businessName: 'Hijacked' })).status).toBe(403);
     expect((await post(cookies, `admin/terminal/companies/${company.id}/members/${userId}/reactivate`, {})).status).toBe(403);
     expect((await post(cookies, `admin/terminal/companies/${company.id}/members/${userId}/locations`, { locationId: loc.id })).status).toBe(403);
+  });
+});
+
+/**
+ * MDF-1815: terminals.read and terminals.manage had a @RequirePermission
+ * decorator on every route above, but every test in this file drives them
+ * through the full SUPER_ADMIN fixture (`admin`), and the one existing
+ * refusal case (just above) uses a TerminalCompanyMember whose own access
+ * was ended — that proves the terminal-staff-vs-platform-admin role
+ * boundary, not that an ADMIN missing exactly terminals.read/terminals.manage
+ * is refused. Neither permission had ever been exercised by a scoped
+ * admin-permission actor, in either direction, so a wrong or swapped
+ * permission string on any of these decorators would have gone unnoticed.
+ */
+describe('MDF-1815: terminals.read and terminals.manage are independently scoped admin permissions', () => {
+  it('an admin holding neither permission is refused every admin/terminal route', async () => {
+    const hub = await makeHub(`T1815NONE-${uniq()}`);
+    const company = (await post(admin, 'admin/terminal/companies', { businessName: 'Term1815 None Co', contactEmail: `t1815none_${uniq()}@example.com` })).body;
+    const loc = (await post(admin, `admin/terminal/companies/${company.id}/locations`, { hubId: hub.id })).body;
+    const { userId } = await inviteAndAccept(company.id, [loc.id]);
+
+    const none = await limitedAdmin(['users.read']);
+    expect((await get(none, 'admin/terminal/companies')).status).toBe(403);
+    expect((await get(none, `admin/terminal/companies/${company.id}`)).status).toBe(403);
+    expect((await post(none, 'admin/terminal/companies', { businessName: 'Should not work', contactEmail: `t1815nope_${uniq()}@example.com` })).status).toBe(403);
+    expect((await patch(none, `admin/terminal/companies/${company.id}`, { businessName: 'Nope' })).status).toBe(403);
+    expect((await post(none, `admin/terminal/companies/${company.id}/locations`, { hubId: hub.id })).status).toBe(403);
+    expect(
+      (await post(none, `admin/terminal/companies/${company.id}/invites`, { email: `t1815inv_${uniq()}@example.com`, memberRole: 'OPERATOR', locationIds: [loc.id] })).status,
+    ).toBe(403);
+    expect((await del(none, `admin/terminal/companies/${company.id}/members/${userId}`)).status).toBe(403);
+  });
+
+  it('terminals.read alone can list and view companies, but cannot create, update or manage members', async () => {
+    const hub = await makeHub(`T1815READ-${uniq()}`);
+    const company = (await post(admin, 'admin/terminal/companies', { businessName: 'Term1815 Read Co', contactEmail: `t1815read_${uniq()}@example.com` })).body;
+    const loc = (await post(admin, `admin/terminal/companies/${company.id}/locations`, { hubId: hub.id })).body;
+    const { userId } = await inviteAndAccept(company.id, [loc.id]);
+
+    const reader = await limitedAdmin(['terminals.read']);
+    const list = await get(reader, 'admin/terminal/companies');
+    expect(list.status).toBe(200);
+    expect(list.body.some((c: { id: string }) => c.id === company.id)).toBe(true);
+    const detail = await get(reader, `admin/terminal/companies/${company.id}`);
+    expect(detail.status).toBe(200);
+    expect(detail.body.id).toBe(company.id);
+
+    expect((await post(reader, 'admin/terminal/companies', { businessName: 'Should not work', contactEmail: `t1815readnope_${uniq()}@example.com` })).status).toBe(403);
+    expect((await patch(reader, `admin/terminal/companies/${company.id}`, { businessName: 'Nope' })).status).toBe(403);
+    expect((await post(reader, `admin/terminal/companies/${company.id}/locations`, { hubId: hub.id })).status).toBe(403);
+    expect((await del(reader, `admin/terminal/companies/${company.id}/members/${userId}`)).status).toBe(403);
+  });
+
+  it('terminals.manage alone can create and manage companies, locations and invites, but cannot list or view them without terminals.read', async () => {
+    const manager = await limitedAdmin(['terminals.manage']);
+    const hub = await makeHub(`T1815MANAGE-${uniq()}`);
+
+    const created = await post(manager, 'admin/terminal/companies', { businessName: 'Term1815 Manage Co', contactEmail: `t1815manage_${uniq()}@example.com` });
+    expect(created.status).toBe(201);
+    const company = created.body;
+
+    const loc = await post(manager, `admin/terminal/companies/${company.id}/locations`, { hubId: hub.id });
+    expect(loc.status).toBe(201);
+
+    const updated = await patch(manager, `admin/terminal/companies/${company.id}`, { businessName: 'Term1815 Manage Co Renamed' });
+    expect(updated.status).toBe(200);
+    expect(updated.body.businessName).toBe('Term1815 Manage Co Renamed');
+
+    const invite = await post(manager, `admin/terminal/companies/${company.id}/invites`, {
+      email: `t1815managemember_${uniq()}@example.com`,
+      memberRole: 'OPERATOR',
+      locationIds: [loc.body.id],
+    });
+    expect(invite.status).toBe(201);
+
+    // terminals.manage does not imply terminals.read — the reads stay gated separately.
+    expect((await get(manager, 'admin/terminal/companies')).status).toBe(403);
+    expect((await get(manager, `admin/terminal/companies/${company.id}`)).status).toBe(403);
   });
 });
 
