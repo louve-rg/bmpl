@@ -13,8 +13,11 @@ const TICK_MS = 30_000;
  * Belize day has changed: show a neutral state until the data is read again.
  */
 export function useLiveHubHours<T extends HubHoursStatusView>(hours: T | null | undefined): { hours: T | null; stale: boolean } {
-  const arrived = useRef<{ at: string; t: number } | null>(null);
-  if (hours && arrived.current?.at !== hours.at) arrived.current = { at: hours.at, t: Date.now() };
+  const arrived = useRef<{ at: string; t: number; age: number } | null>(null);
+  // `age` is the device clock against the server's `at` at the moment this screen first saw the snapshot. It is
+  // a STALENESS DETECTOR only (see liveHubHours): old data, a remount from cache, or a wrong device clock make it
+  // fall outside the plausible range and the label goes neutral. It never decides open or closed.
+  if (hours && arrived.current?.at !== hours.at) arrived.current = { at: hours.at, t: Date.now(), age: Date.now() - Date.parse(hours.at) };
   const [, setTick] = useState(0);
   const live = !!hours?.configured;
   useEffect(() => {
@@ -23,6 +26,6 @@ export function useLiveHubHours<T extends HubHoursStatusView>(hours: T | null | 
     return () => clearInterval(id);
   }, [live, hours?.at]);
   if (!hours) return { hours: null, stale: false };
-  const r = liveHubHours(hours, Date.now() - (arrived.current?.t ?? Date.now()));
+  const r = liveHubHours(hours, Date.now() - (arrived.current?.t ?? Date.now()), arrived.current?.age ?? 0);
   return { hours: r.hours as T, stale: r.stale };
 }

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ARRIVAL_MAX_AGE_MS,
+  ARRIVAL_SKEW_MS,
   liveHubHours,
   nextOpenWindow,
   resolveHoursStatus,
@@ -245,12 +247,25 @@ describe('liveHubHours (MDF-1776: a label must not outlive its own closing time)
     expect(liveHubHours(open9, min(48 * 60)).stale).toBe(true);
   });
 
+  it('a snapshot that was already old on arrival (remount from cache) is neutral, never "Open now"', () => {
+    // served at 09:00, window to 17:00; reopened an hour later or after closing, elapsed restarted at ~0
+    expect(liveHubHours(open9, 1, 60 * 60_000).stale).toBe(true);
+    expect(liveHubHours(open9, 1, 9 * 60 * 60_000).stale).toBe(true);
+    expect(liveHubHours(open9, 1, ARRIVAL_MAX_AGE_MS).stale).toBe(false); // edge: still plausible
+    expect(liveHubHours(open9, 1, ARRIVAL_MAX_AGE_MS + 1).stale).toBe(true);
+  });
+  it('a device clock behind the server by more than the skew allowance is neutral, a small skew is not', () => {
+    expect(liveHubHours(open9, 1, -ARRIVAL_SKEW_MS).stale).toBe(false);
+    expect(liveHubHours(open9, 1, -ARRIVAL_SKEW_MS - 1).stale).toBe(true);
+    expect(liveHubHours(open9, 1, Number.NaN).stale).toBe(true); // an unreadable age fails toward caution
+  });
+
   it('a snapshot that was never time-bounded or is not configured is passed through', () => {
     const always = { ...base, isOpen: true, openTime: null, closeTime: null, nextOpen: null };
     expect(liveHubHours(always, min(600)).hours.isOpen).toBe(true);
     const unconfigured = { ...base, configured: false, isOpen: true, openTime: null, closeTime: null, nextOpen: null };
     expect(liveHubHours(unconfigured, min(600)).hours).toBe(unconfigured);
-    expect(liveHubHours({ ...open9, at: 'not a date' }, min(600)).hours.isOpen).toBe(true);
+    expect(liveHubHours({ ...open9, at: 'not a date' }, min(600)).stale).toBe(true);
   });
 
   it('agrees with resolveHoursStatus at every minute of the day (the dispatch rule is not restated differently)', () => {

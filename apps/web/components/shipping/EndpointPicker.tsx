@@ -3,6 +3,7 @@
 import { AddressField, emptyAddress, type AddressMethod, type AddressValue } from '../address/AddressField';
 import { FormCard } from '../ui';
 import { hubHoursSummary, type ShippingHub } from '../../lib/shipping';
+import { useLiveHubHoursById } from '../../lib/use-live-hub-hours';
 
 export interface EndpointValue {
   mode: 'DOOR' | 'HUB';
@@ -110,6 +111,8 @@ export function EndpointPicker({
 }) {
   const set = <K extends keyof EndpointValue>(key: K, v: EndpointValue[K]) => onChange({ ...value, [key]: v });
   const showDoor = value.mode === 'DOOR';
+  // MDF-1776: "Open now" must not outlive the closing time while the booking form stays open.
+  const liveHours = useLiveHubHoursById(hubs);
 
   return (
     <div className="space-y-3">
@@ -161,7 +164,8 @@ export function EndpointPicker({
             >
               <option value="">Choose a terminal</option>
               {hubs.map((h) => {
-                const summary = hubHoursSummary(h.hours);
+                const l = liveHours(h.id);
+                const summary = hubHoursSummary(l.hours, l.stale);
                 return (
                   <option key={h.id} value={h.id}>
                     {h.name} · {h.city}
@@ -186,7 +190,8 @@ export function EndpointPicker({
            * only tells the customer what to expect when they get there.
            */}
           {(() => {
-            const summary = hubHoursSummary(hubs.find((h) => h.id === value.hubId)?.hours);
+            const l = liveHours(value.hubId);
+            const summary = hubHoursSummary(l.hours, l.stale);
             if (!summary) return null;
             return (
               <p className={`mt-2 text-sm font-medium ${summary.tone === 'open' ? 'text-emerald-700' : 'text-amber-700'}`}>

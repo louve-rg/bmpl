@@ -34,7 +34,7 @@ afterEach(() => {
   container = null;
 });
 
-function mount(contactLabel: string, value: EndpointValue, onChange: (next: EndpointValue) => void) {
+function mount(contactLabel: string, value: EndpointValue, onChange: (next: EndpointValue) => void, hubs: ShippingHub[] = [HUB]) {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -45,7 +45,7 @@ function mount(contactLabel: string, value: EndpointValue, onChange: (next: Endp
         contactLabel={contactLabel}
         value={value}
         onChange={onChange}
-        hubs={[HUB]}
+        hubs={hubs}
         allowDoor={false}
         allowHub={true}
       />,
@@ -104,5 +104,38 @@ describe('EndpointPicker hub-destination recipient email (MDF-746)', () => {
   it('does not offer an email field on a hub ORIGIN -- a sender dropping off at a hub has nothing to be notified of', () => {
     mount('Sender', { ...emptyEndpoint(), mode: 'HUB' }, vi.fn());
     expect(fieldset().querySelector('input[type="email"]')).toBeNull();
+  });
+});
+
+// MDF-1776: this is where a customer books from, so "Open now" must not outlive the closing time.
+describe('EndpointPicker hub hours stay true while the form is open (MDF-1776)', () => {
+  const AT = '2026-12-16T15:00:00.000Z'; // 09:00 Belize, open until 17:00
+  const hubWithHours = (): ShippingHub => ({
+    ...HUB,
+    hours: { hubId: HUB.id, at: AT, configured: true, isOpen: true, openTime: '08:00', closeTime: '17:00', isException: false, reason: null, nextOpen: null },
+  });
+  const optionText = () => container!.querySelector('option[value="hub-1"]')!.textContent ?? '';
+  afterEach(() => vi.useRealTimers());
+
+  it('says Open now before closing, not after, and neutral once the Belize day has changed', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(AT));
+    mount('Recipient', { ...emptyEndpoint(), mode: 'HUB', hubId: HUB.id }, vi.fn(), [hubWithHours()]);
+    expect(optionText()).toContain('Open now');
+    act(() => void vi.advanceTimersByTime(7 * 3_600_000 + 59 * 60_000)); // 16:59
+    expect(optionText()).toContain('Open now');
+    act(() => void vi.advanceTimersByTime(2 * 60_000)); // 17:01
+    expect(optionText()).not.toContain('Open now');
+    expect(container!.textContent).not.toContain('Open now');
+    act(() => void vi.advanceTimersByTime(16 * 3_600_000)); // next Belize day
+    expect(optionText()).toContain('Hours may be out of date');
+  });
+
+  it('data that is already an hour old when the picker opens is neutral, not "Open now"', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(Date.parse(AT) + 3_600_000));
+    mount('Recipient', { ...emptyEndpoint(), mode: 'HUB', hubId: HUB.id }, vi.fn(), [hubWithHours()]);
+    expect(optionText()).toContain('Hours may be out of date');
+    expect(optionText()).not.toContain('Open now');
   });
 });
