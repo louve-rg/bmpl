@@ -71,6 +71,25 @@ describe('a marketplace delivery offered to the driver', () => {
     screen.getByText('Pass on this job');
   });
 
+  it('shows the area only before accepting even if the payload carried more: the precise location is gated on the unlock flag', async () => {
+    job = offered({
+      addressUnlocked: false, navigationUrl: 'https://maps.example/precise', deliveryInstructions: 'Blue gate',
+      deliveryAddress: { fullName: 'Pat Lee', phone: '5015550000', addressLine1: '9 Back Rd', addressLine2: null, city: 'Belize City', district: 'BELIZE' },
+      pickupLocation: { label: 'Main shop', addressLine1: '1 Front St', city: 'Belize City', district: 'BELIZE', navigationUrl: null, pickupInstructions: 'Ask for Sam' },
+    });
+    await open();
+    screen.getByText('Belize City, BELIZE');
+    for (const hidden of ['Pat Lee', '9 Back Rd, Belize City, BELIZE', 'Blue gate', 'Ask for Sam', 'Navigate', 'Call']) expect(screen.queryByText(hidden)).toBeNull();
+    screen.getByText('The street address, name and phone number appear once you accept.');
+  });
+
+  it('a payload with no unlock flag is treated as not unlocked', async () => {
+    job = offered({ addressUnlocked: undefined, deliveryAddress: { fullName: 'Pat Lee', phone: '5015550000', addressLine1: '9 Back Rd', city: 'Belize City', district: 'BELIZE' } });
+    await open();
+    expect(screen.queryByText('Pat Lee')).toBeNull();
+    expect(screen.queryByText('Call')).toBeNull();
+  });
+
   it('accepting posts to the accept route, then shows the unlocked address, Navigate and Call, and says later steps are on the website', async () => {
     acceptedJob = accepted();
     await open();

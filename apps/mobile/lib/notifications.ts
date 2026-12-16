@@ -62,7 +62,7 @@ const DRIVER_PAGES: Record<string, string> = {
  *
  * The destination is web's own resolver (`notificationHref`, @bmpl/shared) for the person's
  * audience, then translated ONLY where a mobile screen exists. Everything else (the
- * shipment tracker, a marketplace delivery job, every vendor, employer, owner and agent page,
+ * shipment tracker, every vendor, employer, owner and agent page,
  * a vendor sub-order)
  * is null: the notification stays readable, but offers no tap that would go nowhere.
  */
@@ -83,7 +83,8 @@ export function mobileTarget(item: Pick<NotificationItem, 'category' | 'event' |
   if (href === '/properties') return '/realestate';
   if ((x = m(/^\/jobs\/([^/?#]+)$/))) return `/belize-connect/job/${x[1]}`;
   if (href === '/jobs') return '/connect';
-  // Driver. A marketplace delivery (/dashboard/driver/jobs/:id) has no phone screen and stays null.
+  // Driver. A marketplace delivery (/dashboard/driver/jobs/:id) opens the delivery screen.
+  if ((x = m(/^\/dashboard\/driver\/jobs\/([^/?#]+)$/))) return `/deliveries/${x[1]}`;
   if ((x = m(/^\/dashboard\/driver\/shipping\/([^/?#]+)$/))) return `/jobs/${x[1]}`;
   const driverPage = DRIVER_PAGES[href];
   if (driverPage) return driverPage;

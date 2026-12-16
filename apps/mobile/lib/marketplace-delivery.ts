@@ -61,6 +61,19 @@ export const canDeclineDelivery = (j: Pick<DeliveryJob, 'status'>): boolean => c
 export const laterStepsOnWebOnly = (j: Pick<DeliveryJob, 'status'>): boolean =>
   ['DRIVER_ACCEPTED', 'PICKUP_CONFIRMED', 'IN_TRANSIT', 'ARRIVING'].includes(j.status);
 
+/**
+ * What the screen may show of the customer's end. The API sends area only before the driver
+ * accepts and the full address, pin and instructions after; that asymmetry is a privacy boundary.
+ * Defence in depth: this reads `addressUnlocked` as well as trusting the payload, so a precise
+ * location is shown only when the API says this driver has accepted (anything else, including a
+ * missing flag, gets the area only).
+ */
+export function customerEnd(j: DeliveryJob): { place: DeliveryAddress | null; unlocked: boolean } {
+  const a = j.deliveryAddress;
+  if (j.addressUnlocked === true) return { place: a, unlocked: true };
+  return { place: a ? { city: a.city, district: a.district } : null, unlocked: false };
+}
+
 /** Non-empty address parts, in reading order, as the API gave them. */
 export const addressParts = (a: DeliveryAddress | DeliveryPickup | null | undefined): string[] =>
   a ? [a.addressLine1, a.addressLine2, a.city, a.district?.replace(/_/g, ' ')].filter((p): p is string => !!p && p.trim().length > 0) : [];

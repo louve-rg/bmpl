@@ -8,6 +8,7 @@ import { driverApi } from '../../lib/driver-api';
 import { checkReason, formatFee } from '../../lib/driver-legs';
 import {
   addressParts,
+  customerEnd,
   canAcceptDelivery,
   canDeclineDelivery,
   laterStepsOnWebOnly,
@@ -99,6 +100,9 @@ export default function DeliveryDetail() {
   }, [id]);
 
   useEffect(() => {
+    // Another delivery (or a fresh visit): drop whatever was held, so a post-accept payload can never be read by a pre-accept render.
+    setJob(null);
+    setLoading(true);
     void load();
   }, [load]);
 
@@ -137,6 +141,8 @@ export default function DeliveryDetail() {
     void write('Pass on job', () => api.declineDelivery(job.id, reason.trim()), () => router.replace('/jobs'));
   }
 
+  const end = job ? customerEnd(job) : null;
+
   return (
     <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ padding: 16 }}>
       {loading ? <ActivityIndicator style={{ marginTop: 32 }} /> : null}
@@ -174,17 +180,17 @@ export default function DeliveryDetail() {
             title="1 · Pick up"
             name={job.pickupLocation?.label ?? job.vendor.businessName}
             place={job.pickupLocation}
-            instructions={job.pickupLocation?.pickupInstructions}
+            instructions={end?.unlocked ? job.pickupLocation?.pickupInstructions : null}
             navigationUrl={job.pickupLocation?.navigationUrl}
           />
           <Place
             title="2 · Deliver to"
-            name={job.deliveryAddress?.fullName}
-            place={job.deliveryAddress}
-            instructions={job.deliveryInstructions}
-            navigationUrl={job.navigationUrl}
-            phone={job.deliveryAddress?.phone}
-            locked={job.addressUnlocked === false}
+            name={end?.unlocked ? end.place?.fullName : null}
+            place={end?.place ?? null}
+            instructions={end?.unlocked ? job.deliveryInstructions : null}
+            navigationUrl={end?.unlocked ? job.navigationUrl : null}
+            phone={end?.unlocked ? end.place?.phone : null}
+            locked={!end?.unlocked}
           />
 
           {actionError ? <Banner tone="error">{actionError}</Banner> : null}
