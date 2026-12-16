@@ -89,6 +89,19 @@ describe('a same-day change reaches a leg screen left open', () => {
   });
 });
 
+describe('a terminal with no schedule yet (MDF-1830)', () => {
+  it('shows nothing, then shows the hours once they are entered, with no tap', async () => {
+    const bare = leg(AT);
+    bare.dropoff.hours = { ...hours(AT), configured: false } as never;
+    jobs.push(bare, leg(new Date(Date.parse(AT) + MAX_SHOWN_AGE_MS).toISOString()));
+    render(<Leg />);
+    await screen.findByText(/Belize City Terminal/);
+    expect(screen.queryByText(/Open now|Hours may/)).toBeNull();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(MAX_SHOWN_AGE_MS)));
+    await screen.findByText('Open now · closes 5:30 PM');
+  });
+});
+
 describe('returning to the app re-reads the hours', () => {
   function Probe({ refetch }: { refetch: () => unknown }) {
     const live = useLiveHubHours(hours(AT), refetch);

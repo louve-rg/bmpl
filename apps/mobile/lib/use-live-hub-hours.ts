@@ -94,15 +94,17 @@ export function useLiveHubHours<T extends HubHoursStatusView>(
   // fall outside the plausible range and the label goes neutral. It never decides open or closed.
   if (hours && arrived.current?.at !== hours.at) arrived.current = { at: hours.at, t: Date.now(), age: Date.now() - Date.parse(hours.at) };
   const [tick, setTick] = useState(0);
-  const live = !!hours?.configured;
+  // MDF-1830: any terminal snapshot is watched, scheduled or not, so a first schedule arrives on an open screen.
+  // A row with no terminal has no snapshot, and so no timer.
+  const watched = !!hours;
   useEffect(() => {
-    if (!live) return undefined;
+    if (!watched) return undefined;
     const id = setInterval(() => setTick((n) => n + 1), TICK_MS);
     return () => clearInterval(id);
-  }, [live, hours?.at]);
+  }, [watched, hours?.at]);
   const r = hours ? liveHubHours(hours, Date.now() - (arrived.current?.t ?? Date.now()), arrived.current?.age ?? 0) : null;
   const aged = !!arrived.current && Date.now() - arrived.current.t >= MAX_SHOWN_AGE_MS;
-  useRefetchTriggers(live, !!r?.stale, aged, tick, refetch);
+  useRefetchTriggers(watched, !!r?.stale, aged, tick, refetch);
   if (!hours || !r) return { hours: null, stale: false, selfUpdating: !!refetch };
   return { hours: r.hours as T, stale: r.stale, selfUpdating: !!refetch };
 }
