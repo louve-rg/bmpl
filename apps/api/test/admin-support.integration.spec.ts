@@ -1,0 +1,213 @@
+/**
+ * MDF-1815 — admin/support: the support console's first integration coverage.
+ *
+ * `apps/api/src/messaging/admin-messaging.controller.ts` carries seven routes
+ * and, before this file, no spec anywhere in apps/api/test referenced the
+ * `admin/support` prefix at all. That is not a permission gap — it is a
+ * customer-facing support workflow with no test of any kind, by any actor.
+ *
+ * These tests walk the real workflow a support agent performs — list, open,
+ * join, reply, note, close, reopen — and check it against what the CUSTOMER
+ * can see at each step, because that is the half a console test would
+ * otherwise never look at.
+ *
+ * The load-bearing assertion is the internal note. A note and a message are
+ * written to the same table by the same method (`persistMessage`, with type
+ * `INTERNAL_NOTE` vs `USER`); the only thing separating them is a `where`
+ * clause on the read side. If that clause ever goes, nothing else in the
+ * system notices — the note simply appears in the customer's thread. So the
+ * note is proven invisible to the customer AND visible to support, in the same
+ * test, over the same conversation: either assertion alone could pass while
+ * the feature is broken.
+ *
+ * Scoped grants use `seedLimitedAdmin` via the local `limitedAdmin()` helper,
+ * matching passenger-network / passenger-supply / shipping-driver.
+ */
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import request from 'supertest';
+import { bootApp, cookiesOf, resetDb, seedLimitedAdmin, seedRoles, type TestContext } from './helpers';
+
+let ctx: TestContext;
+let seq = 0;
+const uniq = () => `${(seq += 1).toString(36)}${Date.now().toString(36)}`;
+
+const get = (c: string[], p: string) => request(ctx.server).get(`/api/${p}`).set('Cookie', c);
+const post = (c: string[], p: string, b: object = {}) =>
+  request(ctx.server).post(`/api/${p}`).set('Cookie', c).send(b);
+
+async function registerCustomer(): Promise<{ cookies: string[]; userId: string; email: string }> {
+  const email = `sup_c${uniq()}@example.bz`;
+  const reg = await request(ctx.server)
+    .post('/api/auth/register')
+    .send({ email, password: 'CustomerPass123', firstName: 'Casey', lastName: 'Customer', acceptedTerms: true });
+  expect(reg.status).toBe(201);
+  const user = await ctx.prisma.user.findUniqueOrThrow({ where: { email } });
+  return { cookies: cookiesOf(reg), userId: user.id, email };
+}
+
+/** An admin holding exactly the given permissions, signed in. */
+async function limitedAdmin(permissions: string[]): Promise<{ id: string; cookies: string[] }> {
+  const seeded = await seedLimitedAdmin(ctx.prisma, `sup_a${uniq()}@example.bz`, permissions);
+  const login = await request(ctx.server).post('/api/auth/login').send({ email: seeded.email, password: seeded.password });
+  expect(login.status).toBe(201);
+  return { id: seeded.id, cookies: cookiesOf(login) };
+}
+
+/** A customer-raised support case, the way a customer actually raises one. */
+async function openCase(customer: { cookies: string[] }, subject: string, message: string) {
+  const res = await post(customer.cookies, 'conversations/support', { subject, message }).expect(201);
+  return res.body.id as string;
+}
+
+/** Every message body the given cookies can see in a conversation. */
+async function bodiesSeenBy(cookies: string[], conversationId: string, viewer: 'customer' | 'support') {
+  const path = viewer === 'support' ? `admin/support/${conversationId}` : `conversations/${conversationId}`;
+  const res = await get(cookies, path).expect(200);
+  return (res.body.messages as { body: string; type: string }[]).map((m) => m.body);
+}
+
+beforeAll(async () => {
+  ctx = await bootApp();
+  await resetDb(ctx.prisma);
+  await seedRoles(ctx.prisma);
+});
+
+afterAll(async () => {
+  await ctx.app.close();
+});
+
+describe('a support agent can find and open a customer case', () => {
+  it('lists the case with its requester, status and message count, and opens it with the customer message', async () => {
+    const customer = await registerCustomer();
+    const reader = await limitedAdmin(['support.read']);
+    const id = await openCase(customer, `Parcel never arrived ${uniq()}`, 'My parcel has not turned up.');
+
+    const list = await get(reader.cookies, 'admin/support').expect(200);
+    const row = (list.body as { id: string; status: string; requester: { email: string } | null; messageCount: number }[]).find(
+      (r) => r.id === id,
+    );
+    expect(row).toBeDefined();
+    expect(row!.status).toBe('OPEN');
+    expect(row!.requester?.email).toBe(customer.email);
+    // Two: the SYSTEM "Conversation started — <subject>." line that
+    // ensureConversation writes, then the customer's own opening message.
+    expect(row!.messageCount).toBe(2);
+
+    // Opening the case shows the customer's own words, not just a stub.
+    expect(await bodiesSeenBy(reader.cookies, id, 'support')).toContain('My parcel has not turned up.');
+  });
+
+  it('refuses the whole console to a signed-in customer who holds no support permission', async () => {
+    const customer = await registerCustomer();
+    const id = await openCase(customer, `Refusal check ${uniq()}`, 'Hello.');
+
+    // Their own case, through the admin door: still refused.
+    expect((await get(customer.cookies, 'admin/support')).status).toBe(403);
+    expect((await get(customer.cookies, `admin/support/${id}`)).status).toBe(403);
+  });
+});
+
+describe('support.read can look but not act — the scoped grant, both sides', () => {
+  it('refuses every respond-only route to a support.read admin, and changes nothing', async () => {
+    const customer = await registerCustomer();
+    const reader = await limitedAdmin(['support.read']);
+    const id = await openCase(customer, `Read-only ${uniq()}`, 'Opening message.');
+
+    for (const route of ['join', 'close', 'reopen']) {
+      expect((await post(reader.cookies, `admin/support/${id}/${route}`)).status).toBe(403);
+    }
+    expect((await post(reader.cookies, `admin/support/${id}/messages`, { body: 'Reply attempt.' })).status).toBe(403);
+    expect((await post(reader.cookies, `admin/support/${id}/notes`, { body: 'Note attempt.' })).status).toBe(403);
+
+    // A refusal that still wrote something would be worse than no refusal.
+    const conv = await ctx.prisma.conversation.findUniqueOrThrow({ where: { id }, select: { status: true } });
+    expect(conv.status).toBe('OPEN');
+    const after = await bodiesSeenBy(reader.cookies, id, 'support');
+    expect(after).toContain('Opening message.');
+    expect(after).not.toContain('Reply attempt.');
+    expect(after).not.toContain('Note attempt.');
+    expect(after).not.toContain('Support joined the conversation.');
+    // Still just the system start line and the customer's message.
+    expect(after).toHaveLength(2);
+  });
+});
+
+describe('the support workflow, end to end, as the customer experiences it', () => {
+  it('joins, replies, notes, closes and reopens — and the customer sees exactly the right subset', async () => {
+    const customer = await registerCustomer();
+    const agent = await limitedAdmin(['support.read', 'support.respond']);
+    const id = await openCase(customer, `Full journey ${uniq()}`, 'I was charged twice.');
+
+    // JOIN — the customer is told, in the thread, that a human picked it up.
+    await post(agent.cookies, `admin/support/${id}/join`).expect(201);
+    expect(await bodiesSeenBy(customer.cookies, id, 'customer')).toContain('Support joined the conversation.');
+    const participant = await ctx.prisma.conversationParticipant.findFirst({
+      where: { conversationId: id, userId: agent.id },
+    });
+    expect(participant).not.toBeNull();
+
+    // REPLY — a real message, which the customer must be able to read.
+    await post(agent.cookies, `admin/support/${id}/messages`, { body: 'We can see the duplicate and are refunding it.' }).expect(201);
+    expect(await bodiesSeenBy(customer.cookies, id, 'customer')).toContain(
+      'We can see the duplicate and are refunding it.',
+    );
+
+    // NOTE — the whole point of the card. Same table, same writer, different
+    // type; only the read filter separates them.
+    const noteBody = 'INTERNAL: refund approved by finance, do not tell the customer the reason code.';
+    await post(agent.cookies, `admin/support/${id}/notes`, { body: noteBody }).expect(201);
+
+    const customerSees = await bodiesSeenBy(customer.cookies, id, 'customer');
+    const supportSees = await bodiesSeenBy(agent.cookies, id, 'support');
+    // Both halves together, over one conversation: the note is hidden from the
+    // customer AND present for support. Either alone would pass while broken —
+    // "customer cannot see it" is also true if the note was never written.
+    expect(customerSees).not.toContain(noteBody);
+    expect(supportSees).toContain(noteBody);
+    // And the customer still sees everything they are supposed to, so the
+    // filter is removing the note rather than truncating the thread.
+    expect(customerSees).toContain('I was charged twice.');
+    expect(customerSees).toContain('We can see the duplicate and are refunding it.');
+    expect(supportSees.length).toBe(customerSees.length + 1);
+
+    // The note is really in the database — proving the assertion above is
+    // about visibility, not about a write that silently failed.
+    const stored = await ctx.prisma.message.findMany({ where: { conversationId: id, type: 'INTERNAL_NOTE' }, select: { body: true } });
+    expect(stored.map((m) => m.body)).toEqual([noteBody]);
+
+    // CLOSE — status moves, and the status filter on the list agrees.
+    await post(agent.cookies, `admin/support/${id}/close`).expect(201);
+    expect((await ctx.prisma.conversation.findUniqueOrThrow({ where: { id }, select: { status: true } })).status).toBe('CLOSED');
+    const closedList = await get(agent.cookies, 'admin/support?status=CLOSED').expect(200);
+    expect((closedList.body as { id: string }[]).some((r) => r.id === id)).toBe(true);
+    const openList = await get(agent.cookies, 'admin/support?status=OPEN').expect(200);
+    expect((openList.body as { id: string }[]).some((r) => r.id === id)).toBe(false);
+
+    // REOPEN — and back again, with the filter following it.
+    await post(agent.cookies, `admin/support/${id}/reopen`).expect(201);
+    expect((await ctx.prisma.conversation.findUniqueOrThrow({ where: { id }, select: { status: true } })).status).toBe('OPEN');
+    const reopened = await get(agent.cookies, 'admin/support?status=OPEN').expect(200);
+    expect((reopened.body as { id: string }[]).some((r) => r.id === id)).toBe(true);
+
+    // The customer's thread still never contains the note, after all of it.
+    expect(await bodiesSeenBy(customer.cookies, id, 'customer')).not.toContain(noteBody);
+  });
+
+  it('keeps an internal note out of the customer conversation list preview as well as the thread', async () => {
+    // A note is the most recent message here, so a list that previews "the
+    // last message" without the same filter would leak it on the index page,
+    // with the thread itself still clean.
+    const customer = await registerCustomer();
+    const agent = await limitedAdmin(['support.read', 'support.respond']);
+    const id = await openCase(customer, `Preview leak ${uniq()}`, 'Where is my order?');
+    await post(agent.cookies, `admin/support/${id}/join`).expect(201);
+
+    const noteBody = 'INTERNAL: customer is a repeat refunder, flagged for review.';
+    await post(agent.cookies, `admin/support/${id}/notes`, { body: noteBody }).expect(201);
+
+    const list = await get(customer.cookies, 'conversations').expect(200);
+    expect(JSON.stringify(list.body)).not.toContain(noteBody);
+    // The thread is still reachable and still the customer's own.
+    expect(await bodiesSeenBy(customer.cookies, id, 'customer')).toContain('Where is my order?');
+  });
+});
