@@ -136,13 +136,6 @@ describe('coming back to the screen re-reads the hours', () => {
     expect(refetch).toHaveBeenCalledTimes(1);
   });
 
-  it('a terminal with no schedule entered is never re-read (nothing is shown for it)', () => {
-    const refetch = vi.fn();
-    mount({ ...snap(AT), configured: false }, refetch);
-    later(FOREGROUND_REFETCH_GAP_MS + 1);
-    visibility('visible');
-    expect(refetch).not.toHaveBeenCalled();
-  });
 });
 
 describe('hours on a screen left open have a maximum age', () => {
@@ -206,6 +199,51 @@ describe('hours on a screen left open have a maximum age', () => {
     expect(refetch).not.toHaveBeenCalled();
     later(30_000);
     expect(refetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a terminal with no schedule yet is still watched (MDF-1830)', () => {
+  const unscheduled = () => ({ ...snap(AT), configured: false });
+
+  it('is re-read at the age limit, so a first schedule arrives on an open screen', () => {
+    const refetch = vi.fn();
+    mount(unscheduled(), refetch);
+    ticks(MAX_SHOWN_AGE_MS - 30_000);
+    expect(refetch).not.toHaveBeenCalled();
+    ticks(30_000);
+    expect(refetch).toHaveBeenCalledTimes(1);
+    expect(text()).toBe('FRESH'); // nothing is shown as out of date: there was nothing to show
+    mount(snap(new Date(Date.now()).toISOString()), refetch);
+    expect(hubHoursSummary(shown!.hours, shown!.stale, true)?.text).toMatch(/^Open now/);
+  });
+
+  it('is re-read on coming back to the screen', () => {
+    const refetch = vi.fn();
+    mount(unscheduled(), refetch);
+    later(FOREGROUND_REFETCH_GAP_MS + 1);
+    visibility('visible');
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('a list made only of such terminals is re-read too', () => {
+    const refetch = vi.fn();
+    const hubs = [{ id: 'a', hours: unscheduled() }];
+    function List() {
+      useLiveHubHoursById(hubs, refetch);
+      return null;
+    }
+    act(() => root.render(<List />));
+    ticks(MAX_SHOWN_AGE_MS);
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('a row with no terminal at all gets no timer and asks nothing', () => {
+    const refetch = vi.fn();
+    mount(null, refetch);
+    expect(vi.getTimerCount()).toBe(0);
+    visibility('visible');
+    ticks(2 * MAX_SHOWN_AGE_MS);
+    expect(refetch).not.toHaveBeenCalled();
   });
 });
 
