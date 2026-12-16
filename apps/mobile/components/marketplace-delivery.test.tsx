@@ -5,6 +5,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 let job: Record<string, unknown> = {};
 let acceptedJob: Record<string, unknown> | null = null;
 let writeFailure: Error | null = null;
+/** After a POST ending in the key, the next GET returns the value. */
+let afterPost: Record<string, Record<string, unknown>> = {};
 const posted: Array<{ path: string; body: unknown }> = [];
 const replaced: string[] = [];
 
@@ -23,6 +25,7 @@ vi.mock('../lib/api', () => ({
       if (writeFailure) throw writeFailure;
       posted.push({ path, body });
       if (acceptedJob && path.endsWith('/accept')) job = acceptedJob;
+      for (const [suffix, next] of Object.entries(afterPost)) if (path.endsWith(suffix)) job = next;
       return {};
     },
   },
@@ -52,6 +55,7 @@ beforeEach(() => {
   job = offered();
   acceptedJob = null;
   writeFailure = null;
+  afterPost = {};
   posted.length = 0;
   replaced.length = 0;
 });
@@ -90,7 +94,7 @@ describe('a marketplace delivery offered to the driver', () => {
     expect(screen.queryByText('Call')).toBeNull();
   });
 
-  it('accepting posts to the accept route, then shows the unlocked address, Navigate and Call, and says later steps are on the website', async () => {
+  it('accepting posts to the accept route, then shows the unlocked address, Navigate and Call, and offers the pickup step', async () => {
     acceptedJob = accepted();
     await open();
     fireEvent.click(screen.getByText('Accept job'));
@@ -102,7 +106,8 @@ describe('a marketplace delivery offered to the driver', () => {
     screen.getByText('Call');
     expect(screen.queryByText('Accept job')).toBeNull();
     expect(screen.queryByText('Pass on this job')).toBeNull();
-    screen.getByText(/done on the website for now/);
+    expect(screen.queryByText(/done on the website for now/)).toBeNull();
+    screen.getByText('Confirm pickup');
   });
 
   it('passing on a job needs a reason, sends it, and returns to the list', async () => {
@@ -142,5 +147,75 @@ describe('a marketplace delivery offered to the driver', () => {
     expect(screen.queryByText('Accept job')).toBeNull();
     expect(screen.queryByText('Pass on this job')).toBeNull();
     expect(screen.queryByText(/done on the website/)).toBeNull();
+    expect(screen.queryByText('Confirm pickup')).toBeNull();
+  });
+});
+
+describe('the steps after accepting, on the phone', () => {
+  const at = (status: string, statusLabel: string) => ({ ...accepted(), status, statusLabel });
+
+  it('confirming pickup needs the code, sends it to confirm-pickup, then offers Start delivery', async () => {
+    job = at('DRIVER_ACCEPTED', 'Accepted');
+    afterPost = { '/confirm-pickup': at('PICKUP_CONFIRMED', 'Picked up') };
+    await open();
+    fireEvent.click(screen.getByText('Confirm pickup'));
+    screen.getByText('Enter the pickup code.');
+    expect(posted).toEqual([]);
+    fireEvent.change(screen.getByPlaceholderText('Pickup code'), { target: { value: ' 4821 ' } });
+    fireEvent.click(screen.getByText('Confirm pickup'));
+    await screen.findByText('Start delivery (on the way)');
+    expect(posted).toEqual([{ path: '/driver/jobs/d1/confirm-pickup', body: { pin: '4821' } }]);
+    expect(screen.queryByPlaceholderText('Pickup code')).toBeNull();
+  });
+
+  it('the server’s refusal of a wrong code is shown in its words and the field keeps what was typed', async () => {
+    job = at('DRIVER_ACCEPTED', 'Accepted');
+    writeFailure = new ApiError('server', 'That code is not right. 2 attempts left.', 400);
+    await open();
+    fireEvent.change(screen.getByPlaceholderText('Pickup code'), { target: { value: '0000' } });
+    fireEvent.click(screen.getByText('Confirm pickup'));
+    await screen.findByText('That code is not right. 2 attempts left.');
+    expect((screen.getByPlaceholderText('Pickup code') as HTMLInputElement).value).toBe('0000');
+  });
+
+  it('start delivery then mark arriving post with no code, and each is offered only in its own status', async () => {
+    job = at('PICKUP_CONFIRMED', 'Picked up');
+    afterPost = { '/in-transit': at('IN_TRANSIT', 'On the way'), '/arriving': at('ARRIVING', 'Arriving') };
+    await open();
+    expect(screen.queryByText('Mark arriving')).toBeNull();
+    fireEvent.click(screen.getByText('Start delivery (on the way)'));
+    await screen.findByText('Mark arriving');
+    expect(screen.queryByText('Start delivery (on the way)')).toBeNull();
+    fireEvent.click(screen.getByText('Mark arriving'));
+    await waitFor(() => expect(posted.map((p) => p.path)).toEqual(['/driver/jobs/d1/in-transit', '/driver/jobs/d1/arriving']));
+    expect(posted.every((p) => p.body === undefined)).toBe(true);
+    await waitFor(() => expect(screen.queryByText('Mark arriving')).toBeNull());
+    screen.getByText(/Completing the delivery and reporting a problem are done on the website for now/);
+  });
+
+  it('a step that gets no answer is unknown: it is withheld until the status is checked', async () => {
+    job = at('PICKUP_CONFIRMED', 'Picked up');
+    writeFailure = new ApiError('network', 'Network request failed');
+    await open();
+    fireEvent.click(screen.getByText('Start delivery (on the way)'));
+    await screen.findByText(/can’t tell whether “Start delivery \(on the way\)” went through/);
+    expect(screen.queryByText('Start delivery (on the way)')).toBeNull();
+    screen.getByText('Check status');
+  });
+
+  it('offers no step before accepting, and none once the delivery is finished', async () => {
+    await open();
+    for (const t of ['Confirm pickup', 'Start delivery (on the way)', 'Mark arriving']) expect(screen.queryByText(t)).toBeNull();
+    cleanup();
+    job = at('EXCEPTION', 'Problem reported');
+    await open();
+    for (const t of ['Confirm pickup', 'Start delivery (on the way)', 'Mark arriving']) expect(screen.queryByText(t)).toBeNull();
+  });
+
+  it('keeps Navigate and Call as plain display links through the steps (no dispatch, custody or calling behaviour of its own)', async () => {
+    job = at('IN_TRANSIT', 'On the way');
+    await open();
+    screen.getByText('Navigate');
+    screen.getByText('Call');
   });
 });

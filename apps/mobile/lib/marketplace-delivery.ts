@@ -57,9 +57,34 @@ export const isShownSummary = (j: JobSummary): boolean => isLegSummary(j) || isO
 export const canAcceptDelivery = (j: Pick<DeliveryJob, 'status'>): boolean => canPerform('ACCEPT', j.status as DeliveryStatus);
 export const canDeclineDelivery = (j: Pick<DeliveryJob, 'status'>): boolean => canPerform('DECLINE', j.status as DeliveryStatus);
 
-/** The steps after accepting are not on the phone yet; say so rather than leave a driver at a dead end. */
-export const laterStepsOnWebOnly = (j: Pick<DeliveryJob, 'status'>): boolean =>
-  ['DRIVER_ACCEPTED', 'PICKUP_CONFIRMED', 'IN_TRANSIT', 'ARRIVING'].includes(j.status);
+/** The forward steps a driver takes on the phone, in order. Which one is open comes from @bmpl/shared's `canPerform`. */
+export type DeliveryStepAction = 'CONFIRM_PICKUP' | 'IN_TRANSIT' | 'ARRIVING';
+
+export interface DeliveryStep {
+  action: DeliveryStepAction;
+  /** Path after `/driver/jobs/:id/`. */
+  path: 'confirm-pickup' | 'in-transit' | 'arriving';
+  label: string;
+  /** Pickup is confirmed with the code the vendor gives at hand-off. */
+  needsPin: boolean;
+}
+
+const STEPS: DeliveryStep[] = [
+  { action: 'CONFIRM_PICKUP', path: 'confirm-pickup', label: 'Confirm pickup', needsPin: true },
+  { action: 'IN_TRANSIT', path: 'in-transit', label: 'Start delivery (on the way)', needsPin: false },
+  { action: 'ARRIVING', path: 'arriving', label: 'Mark arriving', needsPin: false },
+];
+
+/** The one step open for this status, or null (before accepting, at the door, or finished). */
+export const nextDeliveryStep = (j: Pick<DeliveryJob, 'status'>): DeliveryStep | null =>
+  STEPS.find((s) => canPerform(s.action, j.status as DeliveryStatus)) ?? null;
+
+/** The pickup code field is checked only for being empty; its format is the server's (packages/validation). */
+export const checkPickupPin = (pin: string): string | null => (pin.trim() ? null : 'Enter the pickup code.');
+
+/** Completing the delivery and reporting a problem are not on the phone yet; say so only where they would apply. */
+export const finishOnWebOnly = (j: Pick<DeliveryJob, 'status'>): boolean =>
+  ['PICKUP_CONFIRMED', 'IN_TRANSIT', 'ARRIVING'].includes(j.status);
 
 /**
  * What the screen may show of the customer's end. The API sends area only before the driver

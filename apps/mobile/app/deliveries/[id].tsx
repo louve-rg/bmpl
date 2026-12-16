@@ -11,9 +11,12 @@ import {
   customerEnd,
   canAcceptDelivery,
   canDeclineDelivery,
-  laterStepsOnWebOnly,
+  checkPickupPin,
+  finishOnWebOnly,
+  nextDeliveryStep,
   type DeliveryAddress,
   type DeliveryJob,
+  type DeliveryStep,
   type DeliveryPickup,
 } from '../../lib/marketplace-delivery';
 import { Banner, Button, Card, SectionLabel, colors } from '../../components/ui';
@@ -66,7 +69,7 @@ function Place({ title, name, place, instructions, navigationUrl, phone, locked 
   );
 }
 
-/** One marketplace delivery on the driver's plate: read it, accept it or pass on it. Later steps are still on the website. */
+/** One marketplace delivery on the driver's plate: read it, accept it or pass on it, confirm pickup, start the trip and mark arriving. Completing the delivery is still on the website. */
 export default function DeliveryDetail() {
   const { me } = useAuth();
   const router = useRouter();
@@ -81,6 +84,7 @@ export default function DeliveryDetail() {
   const [uncertain, setUncertain] = useState<string | null>(null);
   const [declining, setDeclining] = useState(false);
   const [reason, setReason] = useState('');
+  const [pin, setPin] = useState('');
 
   const load = useCallback(async (): Promise<boolean> => {
     try {
@@ -102,6 +106,7 @@ export default function DeliveryDetail() {
   useEffect(() => {
     // Another delivery (or a fresh visit): drop whatever was held, so a post-accept payload can never be read by a pre-accept render.
     setJob(null);
+    setPin('');
     setLoading(true);
     void load();
   }, [load]);
@@ -141,7 +146,20 @@ export default function DeliveryDetail() {
     void write('Pass on job', () => api.declineDelivery(job.id, reason.trim()), () => router.replace('/jobs'));
   }
 
+  function advance(step: DeliveryStep) {
+    if (!job) return;
+    if (step.needsPin) {
+      const bad = checkPickupPin(pin);
+      if (bad) {
+        setActionError(bad);
+        return;
+      }
+    }
+    void write(step.label, () => api.advanceDelivery(job.id, step.path, step.needsPin ? pin.trim() : undefined), () => setPin(''));
+  }
+
   const end = job ? customerEnd(job) : null;
+  const step = job ? nextDeliveryStep(job) : null;
 
   return (
     <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ padding: 16 }}>
@@ -221,10 +239,27 @@ export default function DeliveryDetail() {
                 </View>
               ) : null}
               {canDeclineDelivery(job) && !uncertain ? <Button label="Pass on this job" variant="secondary" onPress={() => setDeclining(true)} /> : null}
-              {laterStepsOnWebOnly(job) ? (
-                <Banner tone="warn">
-                  You have accepted this job. Confirming pickup, the trip, delivery and problem reports are done on the website for now.
-                </Banner>
+              {step && !uncertain ? (
+                <Card>
+                  <SectionLabel>{step.needsPin ? 'At the pickup' : 'Next step'}</SectionLabel>
+                  {step.needsPin ? (
+                    <>
+                      <Text style={{ color: colors.muted, marginBottom: 8 }}>Enter the pickup code the vendor gives you at hand-off.</Text>
+                      <TextInput
+                        value={pin}
+                        onChangeText={setPin}
+                        keyboardType="number-pad"
+                        autoComplete="one-time-code"
+                        placeholder="Pickup code"
+                        style={{ ...inputStyle, marginBottom: 10 }}
+                      />
+                    </>
+                  ) : null}
+                  <Button label={step.label} busy={busy} onPress={() => advance(step)} />
+                </Card>
+              ) : null}
+              {finishOnWebOnly(job) ? (
+                <Banner tone="warn">Completing the delivery and reporting a problem are done on the website for now.</Banner>
               ) : null}
             </>
           )}
