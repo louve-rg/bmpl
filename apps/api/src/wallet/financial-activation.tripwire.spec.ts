@@ -67,6 +67,23 @@ describe('financial activation tripwire', () => {
     expect(gateAt).toBeLessThan(createAt); // checked BEFORE anything is written
   });
 
+  it('postTransaction balances the draft before writing anything', () => {
+    // MDF-1817. assertBalanced's four refusals (UNBALANCED, EMPTY,
+    // SINGLE_SIDED, NON_POSITIVE_AMOUNT) are proven as a PURE FUNCTION in
+    // packages/wallet/src/index.test.ts, and proven to map to the right HTTP
+    // status in src/common/ledger-error.filter.spec.ts. Neither notices if the
+    // CALL goes missing from the one sanctioned posting path: before MDF-1817
+    // every draft in the whole test corpus was balanced, so deleting
+    // `assertBalanced(draft)` reddened nothing anywhere. Same check, and the
+    // same ordering argument, as the activation gate above.
+    const wallet = files.find((f) => f.rel === 'wallet/wallet.service.ts')!.text;
+    const body = wallet.slice(wallet.indexOf('async postTransaction('));
+    const balanceAt = body.indexOf('assertBalanced(');
+    const createAt = body.indexOf('walletTransaction.create');
+    expect(balanceAt).toBeGreaterThan(-1);
+    expect(balanceAt).toBeLessThan(createAt); // refused BEFORE anything is written
+  });
+
   it('no code path turns real-money activation on', () => {
     const svc = files.find((f) => f.rel === 'wallet/financial-activation.service.ts')!.text;
     expect(svc).not.toMatch(/data\s*:\s*\{[^}]*realMoneyEnabled\s*:\s*true/);
