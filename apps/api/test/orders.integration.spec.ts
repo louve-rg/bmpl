@@ -429,4 +429,21 @@ describe('M10.1 — reservation release (admin operational)', () => {
     await request(ctx.server).get('/api/admin/orders').set('Cookie', roCookies).expect(200); // read allowed
     await release(roCookies).expect(403); // manage denied
   });
+
+  /**
+   * MDF-1815 tier 2: the test above only proves settlements.read's sibling,
+   * orders.read, is not enough -- every actual release() call in this file
+   * runs as the full SUPER_ADMIN bundle, which would pass release-reservations
+   * even if its decorator were missing or pointed at a different permission
+   * entirely. An actor holding EXACTLY orders.manage (no orders.read) closes
+   * that gap -- the order is already released by this point in the file, so
+   * this proves the gate lets the request through, not a fresh release.
+   */
+  it('MDF-1815: exactly orders.manage (no orders.read) is sufficient for release-reservations', async () => {
+    const granted = await seedLimitedAdmin(ctx.prisma, 'rel_manage@example.bz', ['orders.manage']);
+    const gCookies = await login(granted.email, granted.password);
+    const res = await release(gCookies);
+    expect(res.status).toBe(201);
+    expect(res.body.alreadyReleased).toBe(true);
+  });
 });

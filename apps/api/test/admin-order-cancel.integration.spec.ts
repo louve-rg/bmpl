@@ -314,6 +314,24 @@ describe('admin cancel and the read additions: authorization and validation', ()
     expect((await orderRow(orderId)).status).toBe('PENDING'); // none of the refused attempts did anything
   });
 
+  /**
+   * MDF-1815 tier 2: the refusal above (read-only admin) only proves
+   * orders.read is not enough -- every successful cancel() call in this file
+   * runs as the full SUPER_ADMIN bundle, which would still succeed even if
+   * the decorator on this route were missing or named some other permission.
+   * An actor holding EXACTLY orders.manage (no orders.read) closes that gap.
+   */
+  it('L - exactly orders.manage (no orders.read) is sufficient to cancel', async () => {
+    const vendor = await makeVendor();
+    const { orderId } = await checkout(vendor, 'PICKUP');
+    const email = `aoc-manage-${uniq()}@example.bz`;
+    const granted = await seedLimitedAdmin(ctx.prisma, email, ['orders.manage']);
+    const gCookies = await login(email, granted.password);
+    const res = await cancel(orderId, { reason: 'Scoped-permission proof.' }, gCookies);
+    expect(res.status).toBe(201);
+    expect(res.body.status).toBe('CANCELLED');
+  });
+
   it('I - the read states what a live order is holding, and what may be done to it', async () => {
     const vendor = await makeVendor();
     const { orderId } = await checkout(vendor, 'DELIVERY');
