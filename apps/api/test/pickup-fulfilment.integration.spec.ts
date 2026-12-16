@@ -153,6 +153,31 @@ describe('pickup fulfilment', () => {
     expect((await post(roC, `admin/orders/vendor-orders/${o2.vendorOrderId}/confirm-pickup`, { reason: 'x' })).status).toBe(403);
   });
 
+  /**
+   * MDF-1815 tier 2 / MDF-1816 census: confirmPickup's admin override is
+   * DOUBLE-ENFORCED -- gated by the route's own `orders.manage` decorator
+   * AND, independently, by a hardcoded `actor.permissions?.includes('orders.manage')`
+   * check inside PickupService.adminConfirmPickup (pickup.service.ts:97). That
+   * second check means this test CANNOT prove the decorator string is correct
+   * on its own: mutating or removing the decorator would still 403 here,
+   * caught by the service-level check instead, so a red/green flip on the
+   * decorator alone would not show up. What this test DOES prove: an actor
+   * holding EXACTLY orders.manage (no orders.read, no other admin permission)
+   * is sufficient to pass BOTH checks and successfully override. It is a
+   * proof of the service-level gate (and of the route being reachable with
+   * that permission alone), not an independent proof of the decorator.
+   */
+  it('MDF-1815/MDF-1816: exactly orders.manage (no orders.read) is sufficient for the admin pickup override (service-level check, pickup.service.ts:97 -- not an independent proof of the decorator, see comment above)', async () => {
+    const vendor = await makeVendor();
+    const o = await makePickupOrder(vendor, 1);
+    await post(vendor.cookies, `vendor/orders/${o.vendorOrderId}/ready-for-pickup`).expect(201);
+    const granted = await seedLimitedAdmin(ctx.prisma, `manage_${uniq()}@example.bz`, ['orders.manage']);
+    const gC = await login(granted.email, granted.password);
+    const res = await post(gC, `admin/orders/vendor-orders/${o.vendorOrderId}/confirm-pickup`, { reason: 'Scoped-permission proof.' });
+    expect(res.status).toBe(201);
+    expect(res.body.status).toBe('PICKED_UP');
+  });
+
   it('rejects readying a delivery order for pickup', async () => {
     const vendor = await makeVendor();
     const s = uniq();

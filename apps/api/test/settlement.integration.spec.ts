@@ -699,6 +699,23 @@ describe('reads, permissions, reconciliation, fee config', () => {
   });
 
   /**
+   * MDF-1815 tier 2: the refusal above (readOnly) only proves settlements.read
+   * is not enough; the only "granted" actor on this route anywhere in this
+   * file is the full SUPER_ADMIN bundle, which would pass just as well if the
+   * decorator had been left off or swapped to some other permission. An actor
+   * holding EXACTLY settlements.manage, and nothing else, closes that gap.
+   */
+  it('MDF-1815: fee-config PATCH requires settlements.manage specifically, and exactly that permission (no settlements.read) is sufficient', async () => {
+    const granted = await seedLimitedAdmin(ctx.prisma, `fc_manage_${uniq()}@example.bz`, ['settlements.manage']);
+    const gCookies = await login(granted.email, granted.password);
+    const res = await patch(gCookies, 'admin/settlements/fee-config', { commissionBps: 1200 });
+    expect(res.status).toBe(200);
+    expect(res.body.commissionBps).toBe(1200);
+    // restore default for other tests
+    await patch(adminCookies, 'admin/settlements/fee-config', { commissionBps: 1000 });
+  });
+
+  /**
    * MDF-777 exclusion #3: a simulation payment (admin test-credit — always
    * isTest:true by design, wallet.service.ts) must never reach the admin
    * reconciliation's escrow/platform figures; a real one (fundRealWallet

@@ -555,6 +555,34 @@ describe('metrics, reports, and admin gating', () => {
   // MDF-758: homepage.manage had zero test coverage anywhere -- no test
   // called GET/PUT admin/marketing/homepage at all, not even a happy-path
   // super-admin call.
+  /**
+   * MDF-1815 tier 2: the gating test above (line ~498) only ever proves an
+   * actor holding NOTHING is refused -- it never proves coupons.manage is
+   * what's actually required, nor that holding exactly that permission (no
+   * other admin permission at all) is sufficient. A scoped actor on each
+   * side closes both gaps: refused with a real, different admin permission
+   * (promotions.read), then granted across all four platform-coupon routes
+   * with coupons.manage alone.
+   */
+  it('MDF-1815: admin/marketing/coupons routes require coupons.manage specifically, and exactly that permission is sufficient', async () => {
+    const readOnly = await seedLimitedAdmin(ctx.prisma, `cpn_ro_${uniq()}@ex.bz`, ['promotions.read']);
+    const roCookies = await login(readOnly.email, readOnly.password);
+    expect((await get(roCookies, 'admin/marketing/coupons')).status).toBe(403);
+    expect((await post(roCookies, 'admin/marketing/coupons', { code: couponCode('RO'), discountType: 'PERCENTAGE', percentOff: 5 })).status).toBe(403);
+
+    const granted = await seedLimitedAdmin(ctx.prisma, `cpn_ok_${uniq()}@ex.bz`, ['coupons.manage']);
+    const gCookies = await login(granted.email, granted.password);
+    expect((await get(gCookies, 'admin/marketing/coupons')).status).toBe(200);
+    const created = await post(gCookies, 'admin/marketing/coupons', { code: couponCode('OK'), discountType: 'PERCENTAGE', percentOff: 10 });
+    expect(created.status).toBe(201);
+    const updated = await patch(gCookies, `admin/marketing/coupons/${created.body.id}`, { percentOff: 15 });
+    expect(updated.status).toBe(200);
+    expect(updated.body.percentOff).toBe(15);
+    const statusRes = await post(gCookies, `admin/marketing/coupons/${created.body.id}/status`, { status: 'ACTIVE' });
+    expect(statusRes.status).toBe(201);
+    expect(statusRes.body.status).toBe('ACTIVE');
+  });
+
   it('MDF-758: admin/marketing/homepage requires homepage.manage, not promotions.read, and curation actually applies', async () => {
     const vendor = await makeApprovedVendor();
     const productId = await makeProduct(vendor);
