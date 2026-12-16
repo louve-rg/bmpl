@@ -173,6 +173,16 @@ export class InventoryService {
     // Detect an out-of-stock → in-stock crossing so we can fire back-in-stock alerts.
     let becameInStock = false;
     await this.prisma.$transaction(async (tx) => {
+      // MDF-1824: same lock as reserve()/release()/finalizeReservation() above
+      // (BMPL-256) — this is a read-modify-write on `quantity`, not a flag
+      // check, so there is nothing to CAS on. Without the lock, two concurrent
+      // admin adjustments both read the same base `current.quantity`, both
+      // compute their own `newQty` from it, and the second `update` overwrites
+      // the first's — a lost update, not a double-apply. Taking the lock
+      // before the read, not after, makes the second caller's own read wait
+      // for the first's commit and see its result, the same ordering
+      // reserve()'s own comment describes.
+      await tx.$queryRaw`SELECT id FROM inventory WHERE id = ${inv.id} FOR UPDATE`;
       const current = await tx.inventory.findUniqueOrThrow({ where: { id: inv.id } });
       const newQty = current.quantity + dto.delta;
       if (newQty < 0) {

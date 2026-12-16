@@ -5,7 +5,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
-import { bootApp, cookiesOf, resetDb, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
+import { bootApp, cookiesOf, raceWithRequiredOverlap, resetDb, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
 import { InventoryService } from '../src/products/inventory.service';
 
 let ctx: TestContext;
@@ -306,5 +306,60 @@ describe('reservation concurrency (BMPL-256)', () => {
     const after = await ctx.prisma.inventory.findUniqueOrThrow({ where: { id: inv.id } });
     expect(after.reserved).toBe(1);
     expect(after.quantity - after.reserved).toBe(0);
+  });
+});
+
+describe('adjust() concurrency (MDF-1824)', () => {
+  /**
+   * adjust() is a read-modify-write on `quantity`, not an already-done flag
+   * — there is no marker to CAS on, so this is a lost-update bug, not a
+   * double-apply. Before the fix, two concurrent adjustments both read the
+   * same base `quantity`, both compute their own absolute `newQty` from it,
+   * and the second plain `update` overwrites the first's: one adjustment
+   * silently disappears, and both inventoryChange rows record the SAME
+   * previousQty — the audit trail doesn't reconcile even once the quantity
+   * itself is checked.
+   *
+   * All five deltas below are positive, so there is no Math.max floor here
+   * to hide anything (unlike reserve()/release()'s own clamp) — a lost
+   * update shows up directly as a wrong final quantity.
+   */
+  it('five concurrent adjustments all land — no lost update, and no duplicated previousQty in the history', async () => {
+    const v = await makeVendorWithProduct('inv_adjust_race@example.bz', 'AdjustRace');
+    await request(ctx.server)
+      .post(`/api/vendor/products/${v.productId}/inventory/adjust`)
+      .set('Cookie', v.cookies)
+      .send({ delta: 50, reason: 'RESTOCK' })
+      .expect(201);
+
+    const deltas = [1, 2, 3, 4, 5];
+    const probe = await raceWithRequiredOverlap(
+      ctx.prisma,
+      deltas.map((delta) => async () =>
+        request(ctx.server)
+          .post(`/api/vendor/products/${v.productId}/inventory/adjust`)
+          .set('Cookie', v.cookies)
+          .send({ delta, reason: 'RESTOCK' }),
+      ),
+    );
+    for (const r of probe.responses) expect(r.status).toBe(201);
+
+    // THE PROPERTY. Lost update: whichever call's absolute write lands last
+    // wins, so the final quantity would be 50 + (one single delta), not the
+    // sum of all five — correct is every delta actually applied.
+    const inv = await ctx.prisma.inventory.findFirstOrThrow({ where: { productId: v.productId, variantId: null } });
+    expect(inv.quantity).toBe(50 + deltas.reduce((a, b) => a + b, 0));
+
+    // SECOND HALF OF THE DAMAGE. Under the bug every concurrent caller reads
+    // the SAME pre-race quantity (50), so every new history row would record
+    // previousQty: 50 — a duplicate that never reconciles. The lock forces
+    // each loser's read to wait for the winner ahead of it to commit, so the
+    // five new rows' previousQty values must all be distinct.
+    const rows = await ctx.prisma.inventoryChange.findMany({
+      where: { inventoryId: inv.id, reason: 'RESTOCK', delta: { in: deltas } },
+      select: { previousQty: true },
+    });
+    expect(rows).toHaveLength(5);
+    expect(new Set(rows.map((r) => r.previousQty)).size).toBe(5);
   });
 });
