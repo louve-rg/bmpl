@@ -115,7 +115,7 @@ export default function CouponsPage() {
         <PageHeader eyebrow="Marketing" title="Coupons" />
         <EmptyState
           title="Coupons are for stores"
-          description="Coupons apply to marketplace orders, so they're available to vendors with a store. Set up your store to start offering discount codes to your customers."
+          description="Coupons are for vendors with a store. Set up your store to create discount codes. Codes are not yet accepted at checkout, so customers cannot apply them to an order."
         />
       </div>
     );
