@@ -212,4 +212,25 @@ describe('authorization matrix', () => {
   it('rejects an unauthenticated mutation', async () => {
     await request(ctx.server).post('/api/admin/categories').send({ name: 'Nope' }).expect(401);
   });
+
+  /**
+   * MDF-1815 tier 4: the refusal above only proves an actor holding nothing
+   * is refused. Every actual list/create/update/delete call in this file
+   * runs as the full super-admin session. An actor holding EXACTLY
+   * categories.manage (no other admin permission) closes that gap across
+   * all four routes.
+   */
+  it('MDF-1815: exactly categories.manage is sufficient for list/create/update/delete', async () => {
+    const granted = await seedLimitedAdmin(ctx.prisma, 'cat_manage_only@example.bz', ['categories.manage']);
+    const gCookies = await login(granted.email, granted.password);
+
+    expect((await request(ctx.server).get('/api/admin/categories').set('Cookie', gCookies)).status).toBe(200);
+    const created = await createCategory(gCookies, { name: `Scoped Cat ${Date.now()}` });
+    expect(created.status).toBe(201);
+    const id = created.body.id;
+    const updated = await request(ctx.server).patch(`/api/admin/categories/${id}`).set('Cookie', gCookies).send({ name: 'Scoped Cat Renamed' });
+    expect(updated.status).toBe(200);
+    expect(updated.body.name).toBe('Scoped Cat Renamed');
+    expect((await request(ctx.server).delete(`/api/admin/categories/${id}`).set('Cookie', gCookies)).status).toBe(200);
+  });
 });

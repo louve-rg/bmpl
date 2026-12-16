@@ -233,4 +233,24 @@ describe('ownership, deletion, authorization', () => {
     await request(ctx.server).get('/api/admin/products').set('Cookie', lc).expect(200);
     await request(ctx.server).post(`/api/admin/products/${aProductId}/suspend`).set('Cookie', lc).send({}).expect(403);
   });
+
+  /**
+   * MDF-1815 tier 4: the refusal above only proves products.read is not
+   * enough. Every suspend/restore call elsewhere in this file runs as the
+   * full super-admin session. An actor holding EXACTLY products.moderate
+   * (no products.read) closes that gap. approve/reject (products.service.ts's
+   * MOD table) only fire from PENDING_REVIEW, and nothing in the live create
+   * path ever puts a product there -- every product this suite can produce
+   * goes straight to PUBLISHED -- so only suspend/restore are reachable
+   * through the real API to prove this permission against.
+   */
+  it('MDF-1815: exactly products.moderate (no products.read) is sufficient for suspend/restore', async () => {
+    const granted = await seedLimitedAdmin(ctx.prisma, 'p_moderate_only@example.bz', ['products.moderate']);
+    const gCookies = await login(granted.email, granted.password);
+    const p = await request(ctx.server).post('/api/vendor/products').set('Cookie', a.cookies).send({ title: 'Scoped Moderate Widget', sku: 'SMW-1', categoryId, priceMinor: 500 });
+    expect(p.body.status).toBe('PUBLISHED');
+
+    expect((await request(ctx.server).post(`/api/admin/products/${p.body.id}/suspend`).set('Cookie', gCookies).send({ note: 'Scoped-permission proof.' })).status).toBe(201);
+    expect((await request(ctx.server).post(`/api/admin/products/${p.body.id}/restore`).set('Cookie', gCookies).send({})).status).toBe(201);
+  });
 });

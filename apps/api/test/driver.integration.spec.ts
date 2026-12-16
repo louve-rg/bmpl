@@ -672,6 +672,39 @@ describe('admin driver management', () => {
     await post(lc, `admin/drivers/vehicles/${v.body.id}/approve`, {}).expect(403);
   });
 
+  /**
+   * MDF-1815 tier 4: the refusal above only proves users.read is not enough,
+   * and every actual list/detail/approve/reject/test-mode call elsewhere in
+   * this file runs as the full super-admin session. drivers.read and
+   * drivers.moderate gate different routes on this controller (list/detail
+   * vs vehicle moderation/test-mode), so each gets its own exactly-one-
+   * permission actor -- read-only must still be refused on the moderate
+   * routes, and moderate-only must still be refused on the read routes.
+   */
+  it('MDF-1815: drivers.read and drivers.moderate are independently scoped — each is sufficient for its own routes and refused on the other\'s', async () => {
+    const { cookies, userId } = await registerCustomer('drv_scoped_target@example.bz');
+    await put(cookies, 'driver/profile', profilePayload({ displayName: 'Scoped Target' }));
+    const v = await post(cookies, 'driver/vehicles', vehiclePayload());
+    await setDriverRole(userId, 'APPROVED');
+    const profile = await ctx.prisma.driverProfile.findUniqueOrThrow({ where: { userId } });
+
+    const readOnly = await seedLimitedAdmin(ctx.prisma, 'drv_read_only@example.bz', ['drivers.read']);
+    const roCookies = await login(readOnly.email, readOnly.password);
+    expect((await get(roCookies, 'admin/drivers')).status).toBe(200);
+    expect((await get(roCookies, `admin/drivers/${profile.id}`)).status).toBe(200);
+    expect((await post(roCookies, `admin/drivers/vehicles/${v.body.id}/approve`, {})).status).toBe(403);
+    expect((await patch(roCookies, `admin/drivers/${profile.id}/test-mode`, { isTest: true, reason: 'x' })).status).toBe(403);
+
+    const moderateOnly = await seedLimitedAdmin(ctx.prisma, 'drv_moderate_only@example.bz', ['drivers.moderate']);
+    const moCookies = await login(moderateOnly.email, moderateOnly.password);
+    expect((await get(moCookies, 'admin/drivers')).status).toBe(403);
+    expect((await get(moCookies, `admin/drivers/${profile.id}`)).status).toBe(403);
+    expect((await post(moCookies, `admin/drivers/vehicles/${v.body.id}/approve`, {})).status).toBe(201);
+    const flipped = await patch(moCookies, `admin/drivers/${profile.id}/test-mode`, { isTest: true, reason: 'Scoped-permission proof.' });
+    expect(flipped.status).toBe(200);
+    expect(flipped.body.isTest).toBe(true);
+  });
+
   it('a customer cannot reach admin driver endpoints', async () => {
     const { cookies } = await registerCustomer('drv_cust_noadmin@example.bz');
     await get(cookies, 'admin/drivers').expect(403);

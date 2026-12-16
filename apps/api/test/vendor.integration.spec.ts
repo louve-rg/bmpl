@@ -336,4 +336,29 @@ describe('rejection + ownership + authorization', () => {
       .send({});
     expect(res.status).toBe(403);
   });
+
+  /**
+   * MDF-1815 tier 4: the refusal above only proves vendors.read is not
+   * enough. Every actual approve/reject/suspend/restore/test-mode call in
+   * this file runs as the full super-admin session, which would still
+   * succeed even with a wrong or missing decorator. An actor holding
+   * EXACTLY vendors.moderate (no vendors.read) closes that gap.
+   */
+  it('MDF-1815: exactly vendors.moderate (no vendors.read) is sufficient for approve/reject/suspend/restore/test-mode', async () => {
+    const granted = await seedLimitedAdmin(ctx.prisma, 'm2_moderate_only@example.bz', ['vendors.moderate']);
+    const gCookies = await login(granted.email, granted.password);
+
+    const v = await makeVendor('m2_mod_target@example.bz');
+    const created = await request(ctx.server).post('/api/vendor/profile').set('Cookie', v.cookies).send({ businessName: 'Scoped Moderate Store', contactEmail: 'mod@example.bz' });
+    expect(created.status).toBe(201);
+    const id = created.body.profile.id;
+    await request(ctx.server).post('/api/vendor/profile/submit').set('Cookie', v.cookies).expect(201);
+
+    expect((await request(ctx.server).post(`/api/admin/vendors/${id}/approve`).set('Cookie', gCookies).send({})).status).toBe(201);
+    expect((await request(ctx.server).post(`/api/admin/vendors/${id}/suspend`).set('Cookie', gCookies).send({ note: 'Scoped-permission proof.' })).status).toBe(201);
+    expect((await request(ctx.server).post(`/api/admin/vendors/${id}/restore`).set('Cookie', gCookies).send({})).status).toBe(201);
+    expect((await request(ctx.server).patch(`/api/admin/vendors/${id}/test-mode`).set('Cookie', gCookies).send({ isTest: true, reason: 'Scoped-permission proof.' })).status).toBe(200);
+    // restore it to a real store so it cannot leak into any later test in this file
+    await request(ctx.server).patch(`/api/admin/vendors/${id}/test-mode`).set('Cookie', gCookies).send({ isTest: false, reason: 'Scoped-permission proof cleanup.' });
+  });
 });
