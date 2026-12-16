@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 
 // MDF-1776: an offered job's terminal shows its hours in the list, before the courier accepts. jsdom, NOT a device.
@@ -23,7 +23,12 @@ const h = (o: Record<string, unknown> = {}) => ({ hubId: 'h1', at: '2026-12-16T1
 const job = (id: string, pickup: unknown) => ({ id, kind: 'LAST_MILE', kindLabel: 'Shipping delivery', reference: `REF-${id}`, pickup, dropoff: { kind: 'ADDRESS', name: null, area: 'Town' }, load: '1 parcel', status: 'ASSIGNED', statusLabel: 'Offered', view: 'available', feeMinor: 100, offerExpiresAt: null });
 const hubPlace = (hours: unknown) => ({ kind: 'HUB', name: 'Belize City Terminal', area: 'Belize City', hours });
 
-beforeEach(() => cleanup());
+beforeEach(() => {
+  cleanup();
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.setSystemTime(new Date('2026-12-16T15:00:00.000Z')); // when the fixtures' snapshots were served
+});
+afterEach(() => vi.useRealTimers());
 
 describe('a terminal’s hours on an offered job', () => {
   it('shows open and closed terminals’ hours, the name and "Terminal" still there', async () => {

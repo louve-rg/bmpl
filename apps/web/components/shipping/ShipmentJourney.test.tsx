@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ShipmentJourney } from './ShipmentJourney';
 import type { HubHoursStatus, ShipmentLegHub, ShipmentLegView, ShipmentView } from '../../lib/shipping';
 
@@ -182,6 +182,13 @@ describe('ShipmentJourney — pickup code (SHIPPING-E2E)', () => {
  * the hub is selectable or remove it from anything.
  */
 describe('ShipmentJourney — hub hours (HUB-HOURS-NO-CONSUMER)', () => {
+  // The device clock is read against the snapshot's `at` to tell fresh data from old: serve and read at the same moment.
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-29T18:00:00.000Z'));
+  });
+  afterEach(() => vi.useRealTimers());
+
   const collectingAt = (destinationHub: ShipmentLegHub) =>
     shipment({
       status: 'AWAITING_COLLECTION',
@@ -225,6 +232,38 @@ describe('ShipmentJourney — hub hours (HUB-HOURS-NO-CONSUMER)', () => {
     );
     expect(el.textContent).toContain('Closed');
     expect(el.textContent).toContain('Closed for Garifuna Settlement Day');
+  });
+
+  // MDF-1776: a label left on screen must not outlive its own closing time. Belize is UTC-6:
+  // the snapshot below is 09:00 Belize, open until 17:00.
+  describe('while the screen stays open', () => {
+    const snap = { at: '2026-12-16T15:00:00.000Z', isOpen: true, openTime: '08:00', closeTime: '17:00' };
+    const later = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+    it('says Open now before closing and not after it', () => {
+      vi.setSystemTime(new Date(snap.at));
+      const el = mount(collectingAt(hub({ hours: hubHoursStatus(snap) })));
+      expect(el.textContent).toMatch(/Open now · closes (5:00|17:00)/i);
+      later(7 * 3_600_000 + 59 * 60_000); // 16:59
+      expect(el.textContent).toContain('Open now');
+      later(2 * 60_000); // 17:01
+      expect(el.textContent).not.toContain('Open now');
+      expect(el.textContent).toContain('Closed');
+    });
+
+    it('says a neutral "may be out of date" once the Belize day has changed, never a guess', () => {
+      vi.setSystemTime(new Date(snap.at));
+      const el = mount(collectingAt(hub({ hours: hubHoursStatus(snap) })));
+      later(16 * 3_600_000); // 01:00 next day
+      expect(el.textContent).toContain('Hours may be out of date');
+      expect(el.textContent).not.toContain('Open now');
+    });
+  });
+
+  it('a snapshot already an hour old when the screen opens (remount from cache) is neutral, not "Open now"', () => {
+    vi.setSystemTime(new Date(Date.parse('2026-11-29T18:00:00.000Z') + 3_600_000));
+    const el = mount(collectingAt(hub({ hours: hubHoursStatus({ isOpen: true, openTime: '09:00', closeTime: '23:00' }) })));
+    expect(el.textContent).toContain('Hours may be out of date');
+    expect(el.textContent).not.toContain('Open now');
   });
 
   it('does not crash when hours is absent entirely (web/api deploy independently)', () => {

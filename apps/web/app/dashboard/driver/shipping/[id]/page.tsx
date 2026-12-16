@@ -10,6 +10,7 @@ import { uploadFile } from '../../../../../lib/uploads';
 import { driverLegAction, isExceptionBlocked, showsOwnHandoffCode } from '@bmpl/shared';
 import { pickupPhotoSection, reportIssueState } from '../../../../../lib/driver-shipping-job';
 import { hubHoursSummary, type HubHoursStatus } from '../../../../../lib/shipping';
+import { useLiveHubHours } from '../../../../../lib/use-live-hub-hours';
 import {
   Alert,
   Button,
@@ -185,7 +186,8 @@ const errMessage = (e: unknown) => (e as ApiError)?.message ?? 'Something went w
  * renders nothing for `configured: false` rather than inventing a status).
  */
 function HubHours({ hours }: { hours: HubHoursStatus | null | undefined }) {
-  const summary = hubHoursSummary(hours ?? null);
+  const live = useLiveHubHours(hours);
+  const summary = hubHoursSummary(live.hours, live.stale);
   if (!summary) return null;
   return (
     <p className={`mt-2 text-sm font-medium ${summary.tone === 'open' ? 'text-emerald-700' : 'text-amber-700'}`}>

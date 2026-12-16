@@ -15,6 +15,7 @@ import {
   type JobSummary,
   type JobView,
 } from '../../lib/driver-legs';
+import { useLiveHubHours } from '../../lib/use-live-hub-hours';
 import { Banner, Card, colors } from '../../components/ui';
 import { DriverAvailability } from '../../components/driver-availability';
 import { DriverEligibility } from '../../components/driver-eligibility';
@@ -27,7 +28,8 @@ const timeOf = (d: Date) => d.toLocaleTimeString(undefined, { hour: 'numeric', m
 function Place({ label, p }: { label: string; p: JobSummary['pickup'] }) {
   // MDF-1776: additive — "· Terminal" and hours only ever add to this line,
   // never replace the name/area text that was already here.
-  const summary = p.kind === 'HUB' ? hubHoursSummary(p.hours ?? null) : null;
+  const live = useLiveHubHours(p.kind === 'HUB' ? p.hours : null);
+  const summary = p.kind === 'HUB' ? hubHoursSummary(live.hours, live.stale) : null;
   return (
     <View>
       <Text style={{ color: colors.text, marginTop: 2 }}>

@@ -284,3 +284,65 @@ export function windowStartInstant(window: NextOpenWindow, from: Date): Date {
   const instant = window.openTime ? new Date(dayStart.getTime() + parseMinutes(window.openTime) * 60_000) : dayStart;
   return instant.getTime() > from.getTime() ? instant : from;
 }
+
+/**
+ * MDF-1776: the same hours, read again LATER. `HubHoursStatusView` is a
+ * snapshot of "open or closed at `at`"; a screen that stays open past closing
+ * time would otherwise keep saying "Open now". This moves only the live
+ * open/closed INTERPRETATION: the schedule (today's open/close times, the next
+ * open date) is still the server's, and which day's hours apply is still the
+ * server's call.
+ *
+ * `elapsedMs` is how long the client has held the snapshot, measured on its own
+ * clock. The current instant is `at + elapsedMs`, so a wrong device clock or
+ * timezone cannot shift the result. That only measures time since the snapshot
+ * reached the screen, though; a snapshot that was already old when it arrived
+ * (a remount from cache, a device whose clock is wrong) must not look new. So
+ * `arrivalAgeMs` (device clock at arrival minus `at`) is used ONLY as a
+ * staleness detector: outside [-ARRIVAL_SKEW_MS, ARRIVAL_MAX_AGE_MS] the answer
+ * is `stale: true`. The device clock is never the source of truth for open or
+ * closed. A wrong clock therefore gives an over-cautious neutral label, never a
+ * confident wrong one: this MUST fail toward caution. Rules:
+ *  - the Belize calendar day has changed since `at`: the served times belong to
+ *    another day, which the client must not guess at -> `stale: true`, show a
+ *    neutral state until the screen refetches;
+ *  - same day, a window was served: open iff now is inside it (the exact compare
+ *    `resolveHoursStatus` makes, kept equal by a test);
+ *  - a `nextOpen` served for today that has already passed is dropped, not shown.
+ * Anything it cannot interpret (an unparsable `at`) is returned untouched.
+ */
+/** A snapshot older than this when it reaches a screen is not shown as live. */
+export const ARRIVAL_MAX_AGE_MS = 5 * 60_000;
+/** A device clock behind the server's by more than this makes the snapshot look like it is from the future. */
+export const ARRIVAL_SKEW_MS = 5 * 60_000;
+
+export function liveHubHours(
+  hours: HubHoursStatusView,
+  elapsedMs: number,
+  arrivalAgeMs = 0,
+): { hours: HubHoursStatusView; stale: boolean } {
+  const served = Date.parse(hours.at);
+  if (!hours.configured) return { hours, stale: false };
+  if (Number.isNaN(served)) return { hours, stale: true }; // cannot tell how old it is: toward caution
+  if (!(arrivalAgeMs >= -ARRIVAL_SKEW_MS && arrivalAgeMs <= ARRIVAL_MAX_AGE_MS)) return { hours, stale: true };
+  if (!(elapsedMs > 0)) return { hours, stale: false };
+  const servedAt = new Date(served);
+  const now = new Date(served + elapsedMs);
+  const servedDay = belizeCalendarDateKey(servedAt);
+  if (belizeCalendarDateKey(now) !== servedDay) return { hours, stale: true };
+  const minutes = minutesOfDayBelize(now);
+
+  let isOpen = hours.isOpen;
+  if (hours.openTime != null && hours.closeTime != null) {
+    isOpen = minutes >= parseMinutes(hours.openTime) && minutes < parseMinutes(hours.closeTime);
+  }
+  let nextOpen = hours.nextOpen;
+  if (isOpen) {
+    nextOpen = null;
+  } else if (nextOpen && nextOpen.date === servedDay && (nextOpen.openTime == null || minutes >= parseMinutes(nextOpen.openTime))) {
+    // It was going to open later today and that moment has passed without being open
+    // (we are past today's close): the served "next open" no longer describes the future.
+    nextOpen = null;
+  }
+  return { hours: { ...hours, isOpen, nextOpen }, stale: false };
+}

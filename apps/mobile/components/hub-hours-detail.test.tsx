@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, render, screen } from '@testing-library/react';
 
 // MDF-1776: the courier's leg screen shows a terminal's opening hours. jsdom + react-native-web, NOT a device.
 let job: Record<string, unknown> = {};
@@ -20,7 +20,14 @@ const show = async () => {
   await screen.findByText(/REF-1/);
 };
 
-beforeEach(() => cleanup());
+// The snapshot is served at AT; the device clock is read against it to tell fresh data from old data.
+const AT = '2026-12-16T15:00:00.000Z';
+beforeEach(() => {
+  cleanup();
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.setSystemTime(new Date(AT));
+});
+afterEach(() => vi.useRealTimers());
 
 describe('a terminal’s hours on the leg screen', () => {
   it('open: today’s closing time, as the server resolved it, in 12-hour Belize wall-clock text', async () => {
@@ -53,5 +60,43 @@ describe('a terminal’s hours on the leg screen', () => {
     screen.getByText('Open now · closes 5:30 PM');
     expect(screen.getAllByText('Navigate').length).toBe(2);
     expect(screen.getAllByText('Call').length).toBe(2);
+  });
+});
+
+describe('while the leg screen stays open (MDF-1776: the label must not outlive its closing time)', () => {
+  // Belize is UTC-6: the fixture snapshot is 09:00 Belize, open until 17:30.
+  const later = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+
+  it('says Open now before closing and not after it', async () => {
+    job = leg();
+    await show();
+    screen.getByText('Open now · closes 5:30 PM');
+    await later(8 * 3_600_000 + 20 * 60_000); // 17:20
+    screen.getByText('Open now · closes 5:30 PM');
+    await later(11 * 60_000); // 17:31
+    expect(screen.queryByText(/Open now/)).toBeNull();
+    screen.getByText('Closed');
+  });
+
+  it('goes neutral once the Belize day has changed', async () => {
+    job = leg();
+    await show();
+    await later(16 * 3_600_000); // 01:00 next day
+    expect(screen.queryByText(/Open now/)).toBeNull();
+    screen.getByText('Hours may be out of date · refresh to update');
+  });
+  it('a snapshot already an hour old when the screen opens (remount from cache) is neutral, not "Open now"', async () => {
+    vi.setSystemTime(new Date(Date.parse(AT) + 60 * 60_000));
+    job = leg();
+    await show();
+    expect(screen.queryByText(/Open now/)).toBeNull();
+    screen.getByText('Hours may be out of date · refresh to update');
+  });
+  it('a device clock far behind the server is neutral too, never a confident answer', async () => {
+    vi.setSystemTime(new Date(Date.parse(AT) - 60 * 60_000));
+    job = leg();
+    await show();
+    expect(screen.queryByText(/Open now/)).toBeNull();
+    screen.getByText('Hours may be out of date · refresh to update');
   });
 });

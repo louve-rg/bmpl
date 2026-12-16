@@ -799,7 +799,9 @@ export interface HubHoursSummary {
  * "closed" for one would invent a status nobody configured — exactly the
  * fabrication root CLAUDE.md sec 5 forbids. Render nothing rather than guess.
  */
-export function hubHoursSummary(hours: HubHoursStatus | null | undefined): HubHoursSummary | null {
+export function hubHoursSummary(hours: HubHoursStatus | null | undefined, stale = false): HubHoursSummary | null {
+  // The Belize day has changed since this was read: the served times belong to another day. Neutral, never a guess.
+  if (stale && hours?.configured) return { tone: 'closed', text: 'Hours may be out of date · refresh to update', reason: null };
   if (!hours || !hours.configured) return null;
   const reason = hours.isException ? hours.reason : null;
   if (hours.isOpen) {

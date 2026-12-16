@@ -21,6 +21,7 @@ import {
   type LegJob,
   type LegPlace,
 } from '../../lib/driver-legs';
+import { useLiveHubHours } from '../../lib/use-live-hub-hours';
 import { PickupPhotos } from '../../components/pickup-photos';
 import { Banner, Button, Card, SectionLabel, colors } from '../../components/ui';
 
@@ -42,7 +43,8 @@ const inputStyle = {
  * for `configured: false` rather than inventing a status).
  */
 function HubHours({ hours }: { hours: LegPlace['hours'] }) {
-  const summary = hubHoursSummary(hours ?? null);
+  const live = useLiveHubHours(hours);
+  const summary = hubHoursSummary(live.hours, live.stale);
   if (!summary) return null;
   return (
     <Text style={{ color: summary.tone === 'open' ? '#047857' : '#b45309', fontWeight: '600', marginTop: 4 }}>

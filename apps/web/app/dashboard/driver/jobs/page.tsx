@@ -15,6 +15,7 @@ import { api, type ApiError } from '../../../../lib/api';
 import { driverFee } from '../../../../lib/driver-fee';
 import { formatWindow } from '../../../../lib/availability-window';
 import { hubHoursSummary, type HubHoursStatus } from '../../../../lib/shipping';
+import { useLiveHubHours } from '../../../../lib/use-live-hub-hours';
 import { Alert, Button, Card, EmptyState, PageHeader, Spinner, StatusBadge } from '../../../../components/ui';
 import { DeliveryQueue } from '../../../../components/driver/DeliveryQueue';
 import { DriverBreadcrumb } from '../../../../components/driver/DriverBreadcrumb';
@@ -37,7 +38,8 @@ function money(minor: number): string {
  * display only, renders nothing for `configured: false`.
  */
 function HoursCaption({ hours }: { hours: HubHoursStatus | null | undefined }) {
-  const summary = hubHoursSummary(hours ?? null);
+  const live = useLiveHubHours(hours);
+  const summary = hubHoursSummary(live.hours, live.stale);
   if (!summary) return null;
   return (
     <p className={`break-words text-xs font-medium ${summary.tone === 'open' ? 'text-emerald-700' : 'text-amber-700'}`}>
