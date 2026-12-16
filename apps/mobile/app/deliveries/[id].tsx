@@ -3,7 +3,8 @@ import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { ActivityIndicator, Linking, ScrollView, Text, TextInput, View } from 'react-native';
 import { useAuth } from '../../lib/auth-context';
 import { mobileApi } from '../../lib/api';
-import { ApiError, isNetworkError } from '../../lib/http';
+import { ApiError, errorMessage, isNetworkError } from '../../lib/http';
+import { choosePhoto, uploadFile } from '../../lib/files';
 import { driverApi } from '../../lib/driver-api';
 import { checkReason, formatFee } from '../../lib/driver-legs';
 import {
@@ -11,7 +12,11 @@ import {
   customerEnd,
   canAcceptDelivery,
   canDeclineDelivery,
+  MAX_POD_PHOTOS,
+  canCompleteDelivery,
+  checkCompletion,
   checkPickupPin,
+  completionBody,
   finishOnWebOnly,
   nextDeliveryStep,
   type DeliveryAddress,
@@ -69,7 +74,7 @@ function Place({ title, name, place, instructions, navigationUrl, phone, locked 
   );
 }
 
-/** One marketplace delivery on the driver's plate: read it, accept it or pass on it, confirm pickup, start the trip and mark arriving. Completing the delivery is still on the website. */
+/** One marketplace delivery on the driver's plate: read it, accept it or pass on it, confirm pickup, start the trip and mark arriving. complete the delivery with the recipient's code. Reporting a problem is still on the website. */
 export default function DeliveryDetail() {
   const { me } = useAuth();
   const router = useRouter();
@@ -85,6 +90,11 @@ export default function DeliveryDetail() {
   const [declining, setDeclining] = useState(false);
   const [reason, setReason] = useState('');
   const [pin, setPin] = useState('');
+  const [recipient, setRecipient] = useState('');
+  const [notes, setNotes] = useState('');
+  /** Storage keys of proof photos already uploaded. Kept across a no-answer so a retry does not upload them again. */
+  const [photoKeys, setPhotoKeys] = useState<string[]>([]);
+  const [photoBusy, setPhotoBusy] = useState(false);
 
   const load = useCallback(async (): Promise<boolean> => {
     try {
@@ -107,6 +117,9 @@ export default function DeliveryDetail() {
     // Another delivery (or a fresh visit): drop whatever was held, so a post-accept payload can never be read by a pre-accept render.
     setJob(null);
     setPin('');
+    setRecipient('');
+    setNotes('');
+    setPhotoKeys([]);
     setLoading(true);
     void load();
   }, [load]);
@@ -156,6 +169,32 @@ export default function DeliveryDetail() {
       }
     }
     void write(step.label, () => api.advanceDelivery(job.id, step.path, step.needsPin ? pin.trim() : undefined), () => setPin(''));
+  }
+
+  async function addPhoto() {
+    if (!job) return;
+    setPhotoBusy(true);
+    setActionError(null);
+    try {
+      const file = await choosePhoto();
+      if (!file) return;
+      const key = await uploadFile(mobileApi, `/driver/jobs/${job.id}/pod/upload`, file, 'photo');
+      setPhotoKeys((k) => [...k, key]);
+    } catch (e) {
+      setActionError(errorMessage(e, 'The photo was not added.'));
+    } finally {
+      setPhotoBusy(false);
+    }
+  }
+
+  function complete() {
+    if (!job) return;
+    const bad = checkCompletion(pin, recipient);
+    if (bad) {
+      setActionError(bad);
+      return;
+    }
+    void write('Complete delivery', () => api.completeDelivery(job.id, completionBody(pin, recipient, notes, photoKeys)));
   }
 
   const end = job ? customerEnd(job) : null;
@@ -258,9 +297,27 @@ export default function DeliveryDetail() {
                   <Button label={step.label} busy={busy} onPress={() => advance(step)} />
                 </Card>
               ) : null}
-              {finishOnWebOnly(job) ? (
-                <Banner tone="warn">Completing the delivery and reporting a problem are done on the website for now.</Banner>
+              {canCompleteDelivery(job) && !uncertain ? (
+                <Card>
+                  <SectionLabel>At the door</SectionLabel>
+                  <Text style={{ color: colors.muted, marginBottom: 8 }}>The recipient gives you the delivery code. Enter it with their name.</Text>
+                  <TextInput value={pin} onChangeText={setPin} keyboardType="number-pad" autoComplete="one-time-code" placeholder="Delivery code" style={{ ...inputStyle, marginBottom: 10 }} />
+                  <TextInput value={recipient} onChangeText={setRecipient} placeholder="Who received the delivery?" style={{ ...inputStyle, marginBottom: 10 }} />
+                  <TextInput value={notes} onChangeText={setNotes} multiline placeholder="Notes (optional)" style={{ ...inputStyle, minHeight: 64, textAlignVertical: 'top', marginBottom: 10 }} />
+                  {photoKeys.length > 0 ? (
+                    <Text style={{ color: colors.text, marginBottom: 6 }}>
+                      {photoKeys.length === 1 ? '1 proof photo added' : `${photoKeys.length} proof photos added`}
+                    </Text>
+                  ) : null}
+                  {photoKeys.length < MAX_POD_PHOTOS ? (
+                    <View style={{ marginBottom: 10 }}>
+                      <Button label="Add a proof photo (optional)" variant="secondary" busy={photoBusy} onPress={() => void addPhoto()} />
+                    </View>
+                  ) : null}
+                  <Button label="Complete delivery" busy={busy || photoBusy} onPress={complete} />
+                </Card>
               ) : null}
+              {finishOnWebOnly(job) ? <Banner tone="warn">Reporting a problem is done on the website for now.</Banner> : null}
             </>
           )}
         </>

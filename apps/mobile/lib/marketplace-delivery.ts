@@ -82,7 +82,30 @@ export const nextDeliveryStep = (j: Pick<DeliveryJob, 'status'>): DeliveryStep |
 /** The pickup code field is checked only for being empty; its format is the server's (packages/validation). */
 export const checkPickupPin = (pin: string): string | null => (pin.trim() ? null : 'Enter the pickup code.');
 
-/** Completing the delivery and reporting a problem are not on the phone yet; say so only where they would apply. */
+/** Completing a delivery: open only at the door (ARRIVING), by the same table the API enforces. */
+export const canCompleteDelivery = (j: Pick<DeliveryJob, 'status'>): boolean => canPerform('DELIVER', j.status as DeliveryStatus);
+
+/** At most this many proof photos per delivery (the API's limit, packages/validation confirmDeliverySchema). */
+export const MAX_POD_PHOTOS = 6;
+
+/** Empty-field checks only: the code's format and attempt limit are the server's. */
+export function checkCompletion(pin: string, recipientName: string): string | null {
+  if (!pin.trim()) return 'Enter the delivery code the recipient gives you.';
+  if (!recipientName.trim()) return 'Enter who received the delivery.';
+  return null;
+}
+
+/** The body of POST /driver/jobs/:id/confirm-delivery. Empty notes and no photos are left out, as the website does. */
+export function completionBody(pin: string, recipientName: string, notes: string, photoKeys: string[]) {
+  return {
+    pin: pin.trim(),
+    recipientName: recipientName.trim(),
+    notes: notes.trim() || undefined,
+    podPhotoKeys: photoKeys.length > 0 ? photoKeys : undefined,
+  };
+}
+
+/** Reporting a problem is not on the phone yet; say so only in the statuses where it would apply. */
 export const finishOnWebOnly = (j: Pick<DeliveryJob, 'status'>): boolean =>
   ['PICKUP_CONFIRMED', 'IN_TRANSIT', 'ARRIVING'].includes(j.status);
 
