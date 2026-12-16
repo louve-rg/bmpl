@@ -2484,6 +2484,48 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /admin/logistics/providers/{id}/test-mode:
+    patch:
+      tags: [AdminLogistics]
+      summary: Flip a carrier between real and simulation (logistics.manage; audited)
+      description: >-
+        MDF-758: the admin-set-only simulation flag, repairable — the
+        shipping counterpart to `admin/passengers/providers/{id}/test-mode`.
+        Same tier as the member/status writes above: correcting which side
+        of the simulation boundary an organization sits on is network
+        configuration, not day-to-day leg work. Refuses the flip (400) while
+        the carrier still operates any `LogisticsRoute`, or has any
+        transport leg open (not `COMPLETED`/`CANCELLED`) — reassign or
+        finish those first. A no-op call (the carrier is already on the
+        requested side) short-circuits before either check and returns
+        200 unchanged.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string }, description: Carrier profile id }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [isTest]
+              properties:
+                isTest: { type: boolean }
+                reason: { type: string, maxLength: 500 }
+      responses:
+        "200":
+          description: The new flag
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string }
+                  businessName: { type: string }
+                  isTest: { type: boolean }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /admin/logistics/providers/{id}/revoke:
     post:
       tags: [AdminLogistics]

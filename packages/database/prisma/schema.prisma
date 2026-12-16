@@ -442,6 +442,11 @@ enum AuditAction {
   // resubmission) — the verb and actor-type travel in newValue, same
   // precedent as SHIPPING_PROVIDER_MEMBER_CHANGED immediately above.
   SHIPPING_PROVIDER_STATUS_CHANGED
+  // MDF-758: the admin-set-only simulation flag repair, mirroring
+  // DRIVER_TEST_MODE_CHANGED / PASSENGER_PROVIDER_TEST_MODE_CHANGED for the
+  // one carrier-organization model that had no admin door back to this flag
+  // once self-registration stamped it.
+  SHIPPING_PROVIDER_TEST_MODE_CHANGED
   // MDF-COURIER D3: mutual consent on an assigned LINE_HAUL leg. Two
   // distinct actions, not one generic "responded" — mirrors the existing
   // SHIPMENT_LEG_ACCEPTED/SHIPMENT_LEG_DECLINED split for driver legs above.

@@ -239,6 +239,62 @@ export class ShippingProviderService {
   }
 
   /**
+   * MDF-758 — the admin-set-only simulation flag, repairable. upsertProfile
+   * derives isTest from the creating account at birth and never revisits it
+   * (see that method's own comment); this is the one door back, mirroring
+   * AdminPassengerService.setProviderTestMode's gate exactly: same
+   * permission tier (logistics.manage, the moderate-tier equivalent of
+   * passengers.moderate), same refuse-while-committed shape, same audit
+   * code family.
+   *
+   * What differs from the passenger sibling, and why there is no cascade
+   * here: a PassengerProviderProfile OWNS vehicles and publishes its own
+   * routes, so those rows' isTest had to be re-derived on a flip. A
+   * ShippingProviderProfile owns neither — LogisticsRoute and ShipmentLeg
+   * are admin-entered network infrastructure (root CLAUDE.md §5) the
+   * carrier only ever CLAIMS or is PROPOSED, never creates, so their isTest
+   * is independent business data that this flip must never touch. Instead
+   * of cascading, this refuses outright while the carrier holds any live
+   * route or leg assignment — exactly like the passenger gate refuses while
+   * trips are open — because flipping underneath a live assignment would
+   * otherwise leave a route/leg's own isTest silently mismatched against
+   * its operator with nothing recorded about it.
+   */
+  async setProviderTestMode(actorId: string, profileId: string, isTest: boolean, reason?: string) {
+    const p = await this.prisma.shippingProviderProfile.findUnique({
+      where: { id: profileId },
+      select: { id: true, businessName: true, isTest: true, userId: true },
+    });
+    if (!p) throw new NotFoundException('That carrier does not exist.');
+    if (p.isTest === isTest) return { id: p.id, businessName: p.businessName, isTest };
+    const openRoutes = await this.prisma.logisticsRoute.count({ where: { operatedByProviderId: profileId } });
+    if (openRoutes > 0) {
+      throw new BadRequestException(`This carrier still operates ${openRoutes} route(s). Release them before changing test mode.`);
+    }
+    const openLegs = await this.prisma.shipmentLeg.count({
+      where: { operatedByProviderId: profileId, status: { notIn: ['COMPLETED', 'CANCELLED'] } },
+    });
+    if (openLegs > 0) {
+      throw new BadRequestException(`This carrier has ${openLegs} transport leg(s) still open. Reassign or finish them before changing test mode.`);
+    }
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const u = await tx.shippingProviderProfile.update({ where: { id: profileId }, data: { isTest } });
+      await this.audit.record(
+        {
+          action: 'SHIPPING_PROVIDER_TEST_MODE_CHANGED',
+          actorId,
+          targetUserId: p.userId,
+          previousValue: { providerProfileId: profileId, isTest: p.isTest },
+          newValue: { providerProfileId: profileId, isTest, reason: reason ?? null },
+        },
+        tx,
+      );
+      return u;
+    });
+    return { id: updated.id, businessName: updated.businessName, isTest: updated.isTest };
+  }
+
+  /**
    * D4 — the read-only "why is this carrier ineligible" preview the owner
    * required. Every ACTIVE provider org on the leg's own side of the
    * simulation boundary, each with its full list of failed-gate reasons
