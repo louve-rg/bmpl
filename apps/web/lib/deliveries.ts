@@ -53,7 +53,17 @@ export interface CustomerDeliveryDetail {
 
 /** GET /deliveries/:id/pin */
 export interface DeliveryPin {
-  deliveryPin: string;
+  /**
+   * MDF-1806: null for the whole pre-dispatch window, and this field was
+   * typed `string`. `OrderDelivery.deliveryPin` is nullable and is written
+   * only when an assignment is made — admin assign/reassign, or a driver
+   * claiming the job — so a delivery nobody holds yet has no code to reveal
+   * and this endpoint returns null. Same shape, and the same reason, as
+   * `PickupPinView.pickupPin` in lib/orders.ts. Callers must handle null
+   * rather than render it: a reveal control that sets its state straight
+   * from this shows the customer nothing at all.
+   */
+  deliveryPin: string | null;
   verificationStatus: string;
   status: string;
 }
@@ -82,7 +92,10 @@ export interface VendorDeliveryDetail {
 
 /** GET /vendor/deliveries/:id/pickup-pin */
 export interface VendorPickupPin {
-  pickupPin: string;
+  /** MDF-1806: nullable for the same reason as `DeliveryPin.deliveryPin`
+   *  above — `OrderDelivery.pickupPin` is written with the assignment, so it
+   *  is null until a driver holds the job. */
+  pickupPin: string | null;
   verificationStatus: string;
   status: string;
 }

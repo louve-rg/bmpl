@@ -189,20 +189,45 @@ function estimateText(estimate: DeliveryEstimate | null): string | null {
 
 /* -------------------------------------------------- customer PIN reveal */
 
-function DeliveryCodeReveal({ deliveryId }: { deliveryId: string }) {
+/** MDF-1806: shown instead of the reveal control while no code exists yet.
+ *  The code is created with the driver's assignment, so before that there is
+ *  nothing to reveal — the button used to be offered anyway, fetch null, and
+ *  re-render identically, which read to the customer as a broken button. */
+const DELIVERY_CODE_PENDING = 'Your delivery code appears here once a driver is assigned.';
+
+function DeliveryCodeReveal({
+  deliveryId,
+  driverAssigned,
+}: {
+  deliveryId: string;
+  /** Does a driver hold this delivery right now? `CustomerDeliveryDetail.driver`
+   *  is non-null exactly while one does, and that is also exactly when
+   *  `OrderDelivery.deliveryPin` holds a code for the CURRENT assignment —
+   *  it is written on assign/claim and the driver is cleared again on
+   *  decline. So this one fact answers "is there a code to reveal?". */
+  driverAssigned: boolean;
+}) {
   const [pin, setPin] = useState<string | null>(null);
   const [verified, setVerified] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [notIssued, setNotIssued] = useState(false);
 
   async function reveal() {
     setBusy(true);
     setErr(null);
+    setNotIssued(false);
     try {
       const res = await deliveriesApi.pin(deliveryId);
       if (res.verificationStatus === 'VERIFIED') {
         setVerified(true);
         setPin(null);
+      } else if (!res.deliveryPin) {
+        // Reachable even with driverAssigned true: the driver can decline
+        // between this page loading and the click, which clears the driver
+        // and leaves the fetched code stale/absent. Say so rather than
+        // re-rendering the same button and leaving the customer guessing.
+        setNotIssued(true);
       } else {
         setPin(res.deliveryPin);
       }
@@ -215,6 +240,10 @@ function DeliveryCodeReveal({ deliveryId }: { deliveryId: string }) {
 
   if (verified) {
     return <p className="text-xs font-medium text-emerald-700">Delivery code verified.</p>;
+  }
+
+  if (!driverAssigned || notIssued) {
+    return <p className="text-xs text-slate-500">{DELIVERY_CODE_PENDING}</p>;
   }
 
   return (
@@ -299,7 +328,9 @@ export function DeliveryTracker({ deliveryId }: { deliveryId: string }) {
 
           <DeliveryStepper status={data.status} timeline={data.timeline} />
 
-          {!isDelivered(data.status) && <DeliveryCodeReveal deliveryId={deliveryId} />}
+          {!isDelivered(data.status) && (
+            <DeliveryCodeReveal deliveryId={deliveryId} driverAssigned={data.driver !== null} />
+          )}
 
           {proof && <ProofOfDelivery proof={proof} />}
 
