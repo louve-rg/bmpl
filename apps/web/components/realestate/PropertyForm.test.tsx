@@ -261,3 +261,17 @@ describe('PropertyForm — pin versus visibility (MDF-1775)', () => {
     expect(visibilitySelect().value).toBe('LOCALITY_ONLY');
   });
 });
+
+describe('PropertyForm — visibility option labels (MDF-1775)', () => {
+  it('EXACT_ADDRESS is labelled for what it publishes; stored values are unchanged', async () => {
+    await render(<PropertyForm submitLabel="Save" onSubmit={async () => {}} />);
+    const sel = Array.from(container!.querySelectorAll('select')).find((s) =>
+      Array.from(s.options).some((o) => o.value === 'APPROXIMATE_MAP'),
+    ) as HTMLSelectElement;
+    const byValue = Object.fromEntries(Array.from(sel.options).map((o) => [o.value, o.textContent]));
+    expect(byValue.EXACT_ADDRESS).toBe('Exact location on the map');
+    expect(Object.keys(byValue)).toEqual(['DISTRICT_ONLY', 'LOCALITY_ONLY', 'APPROXIMATE_MAP', 'EXACT_ADDRESS']);
+    // The separate free-text field keeps its own name.
+    expect(container!.textContent).toContain('General address (public)');
+  });
+});

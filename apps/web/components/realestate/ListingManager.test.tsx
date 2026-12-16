@@ -73,3 +73,32 @@ describe('ListingManager — pin hidden by visibility, at the submit step', () =
     expect(el.textContent).not.toContain(noticeText);
   });
 });
+
+describe('ListingManager — the one-click fix keeps unsaved edits (MDF-1775)', () => {
+  it('typed-but-unsaved form text survives choosing a map setting', async () => {
+    const base = {
+      id: 'p1', title: 'A villa', slug: 'a-villa', reference: 'REF-1', status: 'DRAFT', purpose: 'FOR_SALE',
+      propertyType: 'HOUSE', description: 'A lovely family home.', priceMinor: 1000000, currency: 'BZD',
+      rentalPeriod: null, negotiable: false, district: 'BELIZE', locality: 'Belize City', generalAddress: null,
+      latitude: 17.1, longitude: -88.6, locationVisibility: 'LOCALITY_ONLY', amenities: [], utilities: [],
+      images: [], documents: [], statusHistory: [], priceHistory: [], assignments: [],
+    };
+    const api = await mount(() => Promise.resolve(base));
+    (api as unknown as { updateListing: unknown }).updateListing = vi.fn(() =>
+      Promise.resolve({ ...base, locationVisibility: 'APPROXIMATE_MAP' }),
+    );
+    const area = el.querySelector('form textarea') as HTMLTextAreaElement;
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+    await act(async () => {
+      setter.call(area, 'Half-typed description nobody has saved yet.');
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const btn = Array.from(el.querySelectorAll('button')).find((b) => b.textContent === 'Show an approximate map')!;
+    await act(async () => btn.click());
+    expect((el.querySelector('form textarea') as HTMLTextAreaElement).value).toBe('Half-typed description nobody has saved yet.');
+    const sel = Array.from(el.querySelectorAll('form select')).find((s) =>
+      Array.from((s as HTMLSelectElement).options).some((o) => o.value === 'APPROXIMATE_MAP'),
+    ) as HTMLSelectElement;
+    expect(sel.value).toBe('APPROXIMATE_MAP');
+  });
+});

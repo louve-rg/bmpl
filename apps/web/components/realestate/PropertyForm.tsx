@@ -139,6 +139,14 @@ export function PropertyForm({
   onSubmit: (body: PropertyInput) => Promise<void | false>;
 }) {
   const [v, setV] = useState<FormState>(fromDetail(initial));
+  // The parent can change the saved visibility under us (the one-click notice on the
+  // listing page saves it). Follow that one field; never re-seed the rest, or unsaved
+  // edits would be lost.
+  const [seenVisibility, setSeenVisibility] = useState(initial?.locationVisibility);
+  if (initial && initial.locationVisibility !== seenVisibility) {
+    setSeenVisibility(initial.locationVisibility);
+    setV((s) => ({ ...s, locationVisibility: initial.locationVisibility }));
+  }
   const [amenities, setAmenities] = useState<string[]>(initial?.amenities ?? []);
   const [utilities, setUtilities] = useState<string[]>(initial?.utilities ?? []);
   const [amenity, setAmenity] = useState('');

@@ -319,7 +319,6 @@ export function ListingManager({
 
       {editable ? (
         <PropertyForm
-          key={l.locationVisibility /* re-seed when the notice above changes it */}
           initial={l}
           submitLabel="Save changes"
           onSubmit={async (body) => {
