@@ -4,10 +4,19 @@
  * rather than sitting unused. Not a new concurrency finding — reserve()'s
  * SELECT...FOR UPDATE (BMPL-256) is already proven to guard oversell; this
  * file's job is to prove the harness, not the guard.
+ *
+ * Also covers the two pieces MDF-1828 added beside it:
+ * `raceTrialWithOverlapRetry` (moved here from
+ * `passenger-confirm-cancel-race.integration.spec.ts`) and `probeSummary`.
+ * Those two are pure control flow and formatting, so they are proven
+ * against hand-built probes rather than a real race: the DB-level half is
+ * what the first test below already exercises, and running a genuine race
+ * twenty times to prove a `for` loop retries would spend the shared
+ * Postgres (MDF-1303) on something a fixture settles exactly.
  */
 import { afterAll, beforeAll, describe, it, expect } from 'vitest';
 import request from 'supertest';
-import { bootApp, cookiesOf, raceWithRequiredOverlap, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
+import { bootApp, cookiesOf, probeSummary, raceTrialWithOverlapRetry, raceWithRequiredOverlap, seedRoles, seedSuperAdmin, type ConcurrencyProbe, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let admin: string[];
@@ -122,4 +131,49 @@ describe('raceWithRequiredOverlap', () => {
     expect(after.reserved).toBe(1);
     expect(after.quantity).toBe(1);
   }, 30_000);
+});
+
+describe('raceTrialWithOverlapRetry (MDF-1828)', () => {
+  const probe = (observed: boolean): ConcurrencyProbe<number> => ({
+    responses: [1, 2],
+    observed,
+    requested: 2,
+    peakConcurrentActive: observed ? 2 : 1,
+    samples: 40,
+    elapsedMs: 5,
+  });
+
+  it('retries the whole trial until the database proves overlap, and returns THAT attempt', async () => {
+    let calls = 0;
+    const result = await raceTrialWithOverlapRetry(async () => {
+      calls += 1;
+      return probe(calls === 3);
+    }, 15);
+    // The point of retrying: two inconclusive trials are timing, not a
+    // defect, and must not abort a multi-trial proof.
+    expect(calls).toBe(3);
+    expect(result.observed).toBe(true);
+    expect(result.peakConcurrentActive).toBe(2);
+  });
+
+  it('gives up after maxAttempts and calls it inconclusive rather than failing an assertion', async () => {
+    let calls = 0;
+    await expect(
+      raceTrialWithOverlapRetry(async () => {
+        calls += 1;
+        return probe(false);
+      }, 4),
+    ).rejects.toThrow(/inconclusive, not a failing assertion/);
+    expect(calls).toBe(4);
+  });
+});
+
+describe('probeSummary (MDF-1828)', () => {
+  it('reports requested alongside peakConcurrentActive, which is what tells a 2-caller run from a 20-caller one', () => {
+    const line = probeSummary({ responses: [], observed: true, requested: 20, peakConcurrentActive: 2, samples: 177, elapsedMs: 41 });
+    // The gap between those two numbers is the whole point (MDF-1827): 20
+    // fired, 2 ever overlapped, so it was a two-caller race whatever N said.
+    expect(line).toContain('requested=20');
+    expect(line).toContain('peakConcurrentActive=2');
+  });
 });

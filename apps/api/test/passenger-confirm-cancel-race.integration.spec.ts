@@ -16,7 +16,8 @@
  * vehicle and booking — never reused across trials — and the race itself is
  * proven to have genuinely overlapped at the database level
  * (`raceOverSeparateConnections`, test/helpers.ts, retried with fresh
- * fixtures per attempt until it does — `raceTrialWithOverlapRetry` below),
+ * fixtures per attempt until it does — `raceTrialWithOverlapRetry`, which
+ * moved to test/helpers.ts in MDF-1828 so the next author finds it),
  * not merely unawaited in application code.
  *
  * The second describe block is a 20-trial REGRESSION guard on a path the
@@ -28,34 +29,7 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
-import { bootApp, cookiesOf, raceOverSeparateConnections, resetDb, seedRoles, seedSuperAdmin, type ConcurrencyProbe, type TestContext } from './helpers';
-
-/**
- * `raceWithRequiredOverlap` throws on the first non-overlapping attempt,
- * which is fine for a single-shot race but wrong for a multi-trial proof —
- * one inconclusive trial (timing, not a defect) would abort all 20 instead
- * of just that one. This retries the WHOLE trial (fresh fixtures each time,
- * via `attempt`) until the database proves 2+ backends genuinely active at
- * once, up to `maxAttempts`, per the helper's own documented guidance
- * ("rerun, or loosen the setup... never a failing assertion about the guard
- * itself"). A trial whose two calls are both single, fast statements (the
- * rider-cancel/provider-cancel regression) needs more attempts than a
- * heavier one (confirm's lock+fetch+aggregate+update) to reliably overlap.
- */
-async function raceTrialWithOverlapRetry<T>(
-  attempt: () => Promise<ConcurrencyProbe<T>>,
-  maxAttempts = 15,
-): Promise<ConcurrencyProbe<T>> {
-  let last: ConcurrencyProbe<T> | undefined;
-  for (let i = 0; i < maxAttempts; i++) {
-    last = await attempt();
-    if (last.observed) return last;
-  }
-  throw new Error(
-    `raceTrialWithOverlapRetry: never observed 2+ concurrent active backends in ${maxAttempts} attempts ` +
-      `(last peakConcurrentActive=${last?.peakConcurrentActive}) — inconclusive, not a failing assertion.`,
-  );
-}
+import { bootApp, cookiesOf, raceOverSeparateConnections, raceTrialWithOverlapRetry, resetDb, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let admin: string[];

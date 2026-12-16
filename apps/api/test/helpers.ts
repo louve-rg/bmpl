@@ -124,9 +124,34 @@ export async function expectUnchangedBy<T>(
 export interface ConcurrencyProbe<T> {
   responses: T[];
   observed: boolean;
+  /**
+   * How many thunks were fired. Reported next to `peakConcurrentActive`
+   * on purpose: `requested` is what the test ASKED for and
+   * `peakConcurrentActive` is what the database actually saw at once, and
+   * the gap between them is the most useful number here. A run reporting
+   * `requested: 20, peakConcurrentActive: 2` was a two-caller race
+   * whatever the N in the test said. See MDF-1827 under
+   * `raceWithRequiredOverlap` below.
+   */
+  requested: number;
   peakConcurrentActive: number;
   samples: number;
   elapsedMs: number;
+}
+
+/**
+ * One line naming what a probe actually measured, for a throw message or
+ * an `expect(..., message)` argument. It exists because a thin run and a
+ * decisive one should not look alike in the output.
+ */
+export function probeSummary(probe: ConcurrencyProbe<unknown>): string {
+  return [
+    'requested=' + probe.requested,
+    'peakConcurrentActive=' + probe.peakConcurrentActive,
+    'observed=' + probe.observed,
+    'samples=' + probe.samples,
+    'elapsedMs=' + probe.elapsedMs,
+  ].join(' ');
 }
 
 export async function raceOverSeparateConnections<T>(
@@ -155,7 +180,7 @@ export async function raceOverSeparateConnections<T>(
   const responses = await Promise.all(fns.map((fn) => fn()));
   polling = false;
   await poll;
-  return { responses, observed: peak >= 2, peakConcurrentActive: peak, samples, elapsedMs: Date.now() - start };
+  return { responses, observed: peak >= 2, requested: fns.length, peakConcurrentActive: peak, samples, elapsedMs: Date.now() - start };
 }
 
 /**
@@ -181,6 +206,48 @@ export async function raceOverSeparateConnections<T>(
  * race, not that the code under test is broken. Treat a throw as "rerun, or
  * loosen the setup so the calls take long enough to overlap" — never as a
  * failing assertion about the guard itself.
+ *
+ * OVERLAP IS NOT LANDING IN THE CRITICAL WINDOW. This is the one that cost
+ * real time (MDF-1827), and it is sharper than the paragraph above. This
+ * helper proves two backends were active at the same instant. It can never
+ * prove either of them entered the few microseconds a particular guard
+ * protects — `pg_stat_activity` sees that a backend was mid-query, never
+ * which line it was on. Reporting more than that would mean instrumenting
+ * the guard site in `apps/api/src` to be test-observable, which is not a
+ * trade this repo makes.
+ *
+ * Measured, not reasoned: four cap guards of the shape "count the rows,
+ * branch on a limit, then create" were tested with 2 concurrent callers,
+ * and ALL FOUR PASSED AGAINST DELIBERATELY REVERTED, BUGGY CODE. Overlap
+ * was confirmed on those runs and nothing threw — the two calls really
+ * were in flight together; they simply never landed between the count and
+ * the create. At 20 callers all four reddened reliably, 14 to 20
+ * duplicates out of 20. Where the window is WIDE — a numeric accumulation
+ * held under a row lock, or a whole order unwind — a handful of callers
+ * hit it: MDF-1823 had five of five commit, MDF-1824 dropped a delta both
+ * times. Where it is a count-then-create, two callers sail past.
+ *
+ * SO N IS AN OUTPUT, NOT AN INPUT. You cannot pick N from the window
+ * width, because the width is what the run tells you — MDF-1823's window
+ * was known to be wide BECAUSE five of five committed, not beforehand.
+ * Calibrate it: revert the guard, run, read how many of N actually
+ * double-applied, raise N until it reddens on every one of k consecutive
+ * runs, then keep that N. Keep it small where small suffices — this suite
+ * shares one Postgres with every other worktree on the host (MDF-1303),
+ * so a blanket N=20 taxes everyone for cases where 5 is decisive.
+ *
+ * AND STATE THE MARGIN. A race test's pull request reports its
+ * REVERTED-GUARD MARGIN — "X of N double-applied, over k consecutive runs"
+ * — not merely that it reddened. A single red is a sample of one. What
+ * made MDF-1827 expensive was not a thin margin; it was that a 2-caller
+ * green and a 20-caller green looked identical in the output, with nothing
+ * in the result to tell them apart. `requested` and `probeSummary` exist
+ * to make that difference visible at a glance.
+ *
+ * What NOT to do with those two numbers: do not gate on
+ * `peakConcurrentActive >= requested`. Twenty callers are almost never all
+ * `active` at one sampled instant, so that gate would throw on healthy
+ * runs. Report both, and judge the test by whether it reddens.
  */
 export async function raceWithRequiredOverlap<T>(
   prisma: PrismaClient,
@@ -190,12 +257,61 @@ export async function raceWithRequiredOverlap<T>(
   if (!probe.observed) {
     throw new Error(
       `raceWithRequiredOverlap: pg_stat_activity never observed 2+ concurrent active backends ` +
-        `(peakConcurrentActive=${probe.peakConcurrentActive}, samples=${probe.samples}, elapsedMs=${probe.elapsedMs}) ` +
+        `(${probeSummary(probe)}) ` +
         `— this run's calls did not provably overlap, so it proves nothing about the guard under contention. ` +
         `This is an inconclusive run, not a failing assertion about the code under test.`,
     );
   }
   return probe;
+}
+
+/**
+ * `raceWithRequiredOverlap`, but for a MULTI-TRIAL proof: retries the whole
+ * trial — fresh fixtures and all, via `attempt` — until the database proves
+ * overlap, up to `maxAttempts`.
+ *
+ * WHY THIS EXISTS SEPARATELY. `raceWithRequiredOverlap` throws on the first
+ * non-overlapping attempt, which is right for a single-shot race and wrong
+ * for a 20-trial guard: one inconclusive trial (timing, not a defect) would
+ * abort all twenty instead of just that one. Retrying follows that helper's
+ * own documented guidance — "rerun, or loosen the setup" — rather than
+ * treating an inconclusive run as a failure.
+ *
+ * WHEN TO REACH FOR IT RATHER THAN A BIGGER N. An ASYMMETRIC TWO-PARTY race
+ * — confirm against cancel, a lapsed driver against a passing one — has no
+ * larger N available: there is no such thing as twenty of a two-party race.
+ * There the lever is TRIALS, not racers, and raising N would change what the
+ * test is about. `passenger-confirm-cancel-race.integration.spec.ts` is the
+ * worked example: it records that a single-shot version of its race passes
+ * roughly seven times in eight and would therefore certify a broken guard,
+ * and answers that with twenty trials on fixtures built fresh each time.
+ *
+ * A trial whose two calls are both single fast statements needs more
+ * attempts to overlap than a heavier one, so `maxAttempts` is per-caller
+ * rather than fixed. Measured while moving this (MDF-1828): with the retry
+ * removed, that spec's heavier trial (confirm does a lock, a fetch, an
+ * aggregate and an update) still overlapped on its first attempt and
+ * passed, while its lighter one (two single cancel statements) went
+ * inconclusive. Same helper, same host, opposite outcomes — which is why
+ * the retry count belongs to the caller and not to this function.
+ *
+ * Moved here from that spec (MDF-1828) because it had been sitting in one
+ * file's header while the thing an author reads when writing a race test is
+ * this one.
+ */
+export async function raceTrialWithOverlapRetry<T>(
+  attempt: () => Promise<ConcurrencyProbe<T>>,
+  maxAttempts = 15,
+): Promise<ConcurrencyProbe<T>> {
+  let last: ConcurrencyProbe<T> | undefined;
+  for (let i = 0; i < maxAttempts; i++) {
+    last = await attempt();
+    if (last.observed) return last;
+  }
+  throw new Error(
+    `raceTrialWithOverlapRetry: never observed 2+ concurrent active backends in ${maxAttempts} attempts ` +
+      `(last ${last ? probeSummary(last) : 'attempt never ran'}) — inconclusive, not a failing assertion.`,
+  );
 }
 
 /** Wipe all application data between test groups (keeps schema + migrations). */
