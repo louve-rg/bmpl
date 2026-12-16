@@ -4,6 +4,53 @@ import { liveHubHours, type HubHoursStatusView } from '@bmpl/shared';
 /** How often a shown open/closed label is re-read against the clock. */
 const TICK_MS = 30_000;
 
+/** Between automatic re-reads while the data stays out of date (a wrong device clock can keep it so: bounded, not a loop). */
+export const STALE_REFETCH_GAP_MS = 60_000;
+/** Between re-reads when the person comes back to the screen. */
+export const FOREGROUND_REFETCH_GAP_MS = 15_000;
+
+let lastRefetchAt = 0;
+/** Test seam: forget when hours were last re-read. */
+export function resetHubHoursRefetchThrottle(): void {
+  lastRefetchAt = 0;
+}
+/**
+ * Re-read the hours unless they were re-read within `gapMs`. One clock for the whole page on purpose: every row of a
+ * list asks, one request goes out, and a `refetch` that is not memoised cannot turn into a request loop.
+ */
+function runRefetch(refetch: () => unknown, gapMs: number): void {
+  const now = Date.now();
+  if (lastRefetchAt && now - lastRefetchAt < gapMs) return;
+  lastRefetchAt = now;
+  void refetch();
+}
+
+/**
+ * MDF-1783: the staleness DETECTOR is the trigger; this is what resolves it. When the shown hours are out of date,
+ * and whenever the tab or window comes back into view, read them again through `refetch` (the screen's own loader).
+ * While that is pending or fails, the label stays neutral rather than guessing.
+ */
+function useRefetchTriggers(live: boolean, stale: boolean, tick: number, refetch: (() => unknown) | undefined) {
+  const latest = useRef(refetch);
+  latest.current = refetch;
+  const on = !!refetch;
+  useEffect(() => {
+    if (live && stale && latest.current) runRefetch(latest.current, STALE_REFETCH_GAP_MS);
+  }, [live, stale, tick, on]);
+  useEffect(() => {
+    if (!live || !on) return undefined;
+    const onShow = () => {
+      if (document.visibilityState === 'visible' && latest.current) runRefetch(latest.current, FOREGROUND_REFETCH_GAP_MS);
+    };
+    document.addEventListener('visibilitychange', onShow);
+    window.addEventListener('focus', onShow);
+    return () => {
+      document.removeEventListener('visibilitychange', onShow);
+      window.removeEventListener('focus', onShow);
+    };
+  }, [live, on]);
+}
+
 /**
  * MDF-1776: an opening-hours label that stays true while the screen stays open.
  * The server's snapshot is "open or closed at `at`"; this re-interprets it as
@@ -12,22 +59,27 @@ const TICK_MS = 30_000;
  * clock or timezone being wrong cannot shift the result. `stale` means the
  * Belize day has changed: show a neutral state until the data is read again.
  */
-export function useLiveHubHours<T extends HubHoursStatusView>(hours: T | null | undefined): { hours: T | null; stale: boolean } {
+export function useLiveHubHours<T extends HubHoursStatusView>(
+  hours: T | null | undefined,
+  /** The screen's own loader (MDF-1783). With it, out-of-date hours re-read themselves; without it they stay neutral. */
+  refetch?: () => unknown,
+): { hours: T | null; stale: boolean; selfUpdating: boolean } {
   const arrived = useRef<{ at: string; t: number; age: number } | null>(null);
   // `age` is the device clock against the server's `at` at the moment this screen first saw the snapshot. It is
   // a STALENESS DETECTOR only (see liveHubHours): old data, a remount from cache, or a wrong device clock make it
   // fall outside the plausible range and the label goes neutral. It never decides open or closed.
   if (hours && arrived.current?.at !== hours.at) arrived.current = { at: hours.at, t: Date.now(), age: Date.now() - Date.parse(hours.at) };
-  const [, setTick] = useState(0);
+  const [tick, setTick] = useState(0);
   const live = !!hours?.configured;
   useEffect(() => {
     if (!live) return undefined;
     const id = setInterval(() => setTick((n) => n + 1), TICK_MS);
     return () => clearInterval(id);
   }, [live, hours?.at]);
-  if (!hours) return { hours: null, stale: false };
-  const r = liveHubHours(hours, Date.now() - (arrived.current?.t ?? Date.now()), arrived.current?.age ?? 0);
-  return { hours: r.hours as T, stale: r.stale };
+  const r = hours ? liveHubHours(hours, Date.now() - (arrived.current?.t ?? Date.now()), arrived.current?.age ?? 0) : null;
+  useRefetchTriggers(live, !!r?.stale, tick, refetch);
+  if (!hours || !r) return { hours: null, stale: false, selfUpdating: !!refetch };
+  return { hours: r.hours as T, stale: r.stale, selfUpdating: !!refetch };
 }
 
 /**
@@ -36,9 +88,11 @@ export function useLiveHubHours<T extends HubHoursStatusView>(hours: T | null | 
  */
 export function useLiveHubHoursById<T extends { id: string; hours: HubHoursStatusView | null }>(
   hubs: readonly T[],
-): (id: string | undefined) => { hours: HubHoursStatusView | null; stale: boolean } {
+  /** The screen's own hub loader (MDF-1783); see useLiveHubHours. */
+  refetch?: () => unknown,
+): (id: string | undefined) => { hours: HubHoursStatusView | null; stale: boolean; selfUpdating: boolean } {
   const arrived = useRef(new Map<string, { at: string; t: number; age: number }>());
-  const [, setTick] = useState(0);
+  const [tick, setTick] = useState(0);
   for (const h of hubs) {
     if (h.hours && arrived.current.get(h.id)?.at !== h.hours.at) {
       arrived.current.set(h.id, { at: h.hours.at, t: Date.now(), age: Date.now() - Date.parse(h.hours.at) });
@@ -50,10 +104,14 @@ export function useLiveHubHoursById<T extends { id: string; hours: HubHoursStatu
     const id = setInterval(() => setTick((n) => n + 1), TICK_MS);
     return () => clearInterval(id);
   }, [live]);
+  const read = (h: T) => {
+    const a = arrived.current.get(h.id);
+    return liveHubHours(h.hours as HubHoursStatusView, Date.now() - (a?.t ?? Date.now()), a?.age ?? 0);
+  };
+  useRefetchTriggers(live, hubs.some((h) => h.hours?.configured && read(h).stale), tick, refetch);
   return (id) => {
     const h = hubs.find((x) => x.id === id);
-    if (!h?.hours) return { hours: null, stale: false };
-    const a = arrived.current.get(h.id);
-    return liveHubHours(h.hours, Date.now() - (a?.t ?? Date.now()), a?.age ?? 0);
+    if (!h?.hours) return { hours: null, stale: false, selfUpdating: !!refetch };
+    return { ...read(h), selfUpdating: !!refetch };
   };
 }

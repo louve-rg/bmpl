@@ -37,9 +37,9 @@ function money(minor: number): string {
  * HUB-HOURS-NO-CONSUMER discipline as the detail page's own HubHours —
  * display only, renders nothing for `configured: false`.
  */
-function HoursCaption({ hours }: { hours: HubHoursStatus | null | undefined }) {
-  const live = useLiveHubHours(hours);
-  const summary = hubHoursSummary(live.hours, live.stale);
+function HoursCaption({ hours, onRefresh }: { hours: HubHoursStatus | null | undefined; onRefresh: () => void }) {
+  const live = useLiveHubHours(hours, onRefresh);
+  const summary = hubHoursSummary(live.hours, live.stale, live.selfUpdating);
   if (!summary) return null;
   return (
     <p className={`break-words text-xs font-medium ${summary.tone === 'open' ? 'text-emerald-700' : 'text-amber-700'}`}>
@@ -359,6 +359,7 @@ export default function DriverJobsPage() {
                   job={job}
                   view={view}
                   onClaim={claimJob}
+                  onRefreshHours={refresh}
                   claimBusy={claimingId === job.id}
                   claimError={claimErrors[job.id] ?? null}
                 />
@@ -397,15 +398,17 @@ function JobCard({
   onClaim,
   claimBusy,
   claimError,
+  onRefreshHours,
 }: {
   job: JobSummary;
   view: DriverDeliveryView;
+  onRefreshHours: () => void;
   onClaim: (job: JobSummary) => void;
   claimBusy: boolean;
   claimError: string | null;
 }) {
   const claimable = view === 'available' && job.claim != null;
-  const body = <JobCardBody job={job} view={view} />;
+  const body = <JobCardBody job={job} view={view} onRefreshHours={onRefreshHours} />;
 
   if (!claimable) {
     return (
@@ -450,7 +453,7 @@ function JobCard({
   );
 }
 
-function JobCardBody({ job, view }: { job: JobSummary; view: DriverDeliveryView }) {
+function JobCardBody({ job, view, onRefreshHours }: { job: JobSummary; view: DriverDeliveryView; onRefreshHours: () => void }) {
   const shipping = isShipmentJob(job.kind);
   // A parcel leg names both ends; a marketplace job names the store and an area.
   const from = job.pickup.name ?? job.pickup.area;
@@ -494,7 +497,7 @@ function JobCardBody({ job, view }: { job: JobSummary; view: DriverDeliveryView 
             {job.pickup.area && job.pickup.name && (
               <p className="break-words text-xs text-[color:var(--bmpl-text-faint)]">{job.pickup.area}</p>
             )}
-            {job.pickup.kind === 'HUB' && <HoursCaption hours={job.pickup.hours} />}
+            {job.pickup.kind === 'HUB' && <HoursCaption hours={job.pickup.hours} onRefresh={onRefreshHours} />}
             {pickupWindows.length > 0 && (
               <p className="break-words text-xs text-[color:var(--bmpl-text-faint)]">
                 Pickup Window: {pickupWindows.map(formatWindow).join(', ')}
@@ -508,7 +511,7 @@ function JobCardBody({ job, view }: { job: JobSummary; view: DriverDeliveryView 
             {job.dropoff.area && job.dropoff.name && (
               <p className="break-words text-xs text-[color:var(--bmpl-text-faint)]">{job.dropoff.area}</p>
             )}
-            {job.dropoff.kind === 'HUB' && <HoursCaption hours={job.dropoff.hours} />}
+            {job.dropoff.kind === 'HUB' && <HoursCaption hours={job.dropoff.hours} onRefresh={onRefreshHours} />}
             {dropoffWindows.length > 0 && (
               <p className="break-words text-xs text-[color:var(--bmpl-text-faint)]">
                 Delivery Window: {dropoffWindows.map(formatWindow).join(', ')}

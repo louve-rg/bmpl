@@ -185,9 +185,9 @@ const errMessage = (e: unknown) => (e as ApiError)?.message ?? 'Something went w
  * — same discipline (HUB-HOURS-NO-CONSUMER: display only, never a gate;
  * renders nothing for `configured: false` rather than inventing a status).
  */
-function HubHours({ hours }: { hours: HubHoursStatus | null | undefined }) {
-  const live = useLiveHubHours(hours);
-  const summary = hubHoursSummary(live.hours, live.stale);
+function HubHours({ hours, onRefresh }: { hours: HubHoursStatus | null | undefined; onRefresh: () => void }) {
+  const live = useLiveHubHours(hours, onRefresh);
+  const summary = hubHoursSummary(live.hours, live.stale, live.selfUpdating);
   if (!summary) return null;
   return (
     <p className={`mt-2 text-sm font-medium ${summary.tone === 'open' ? 'text-emerald-700' : 'text-amber-700'}`}>
@@ -204,10 +204,12 @@ function PlaceBlock({
   locked,
   windows = [],
   windowLabel,
+  onRefreshHours,
 }: {
   step: number;
   label: string;
   place: Place | null;
+  onRefreshHours: () => void;
   locked: boolean;
   /** SHIP-C: this leg's own governing-role windows, already scoped to this
    *  action point by the caller (pickup gets SENDER's, dropoff gets
@@ -244,7 +246,7 @@ function PlaceBlock({
         </p>
       )}
 
-      {place.kind === 'HUB' && <HubHours hours={place.hours} />}
+      {place.kind === 'HUB' && <HubHours hours={place.hours} onRefresh={onRefreshHours} />}
 
       {place.instructions && (
         <p className="mt-2 rounded-bmpl-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
@@ -324,6 +326,11 @@ export default function DriverShippingJobPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  /** MDF-1783: out-of-date terminal hours re-read the job on their own. Quiet: a failure leaves the neutral label, not an error. */
+  const refreshHours = useCallback(() => {
+    api.get<ShippingJob>(`/driver/shipping-jobs/${id}`).then(setJob, () => undefined);
+  }, [id]);
 
   // MDF-717: fetch the courier's own code the moment this leg's screen is
   // the one that should show it, never otherwise. Keyed on id/jobKind/
@@ -529,6 +536,7 @@ export default function DriverShippingJobPage() {
               locked={!(job.contactUnlocked ?? job.addressUnlocked)}
               windows={(job.availabilityWindows ?? []).filter((w) => w.role === 'SENDER')}
               windowLabel="Pickup Window:"
+              onRefreshHours={refreshHours}
             />
             <PlaceBlock
               step={2}
@@ -537,6 +545,7 @@ export default function DriverShippingJobPage() {
               locked={!(job.contactUnlocked ?? job.addressUnlocked)}
               windows={(job.availabilityWindows ?? []).filter((w) => w.role === 'RECIPIENT')}
               windowLabel="Delivery Window:"
+              onRefreshHours={refreshHours}
             />
 
             {/* The map draws only the pins the server sent: a terminal is a

@@ -99,6 +99,7 @@ export function EndpointPicker({
   allowDoor,
   allowHub,
   contactLabel,
+  onRefreshHubs,
 }: {
   label: string;
   value: EndpointValue;
@@ -108,11 +109,13 @@ export function EndpointPicker({
   allowHub: boolean;
   /** "Sender" or "Recipient" — whose details these are. */
   contactLabel: string;
+  /** Re-read the terminal list (MDF-1783): out-of-date hours then correct themselves while the form stays open. */
+  onRefreshHubs?: () => unknown;
 }) {
   const set = <K extends keyof EndpointValue>(key: K, v: EndpointValue[K]) => onChange({ ...value, [key]: v });
   const showDoor = value.mode === 'DOOR';
   // MDF-1776: "Open now" must not outlive the closing time while the booking form stays open.
-  const liveHours = useLiveHubHoursById(hubs);
+  const liveHours = useLiveHubHoursById(hubs, onRefreshHubs);
 
   return (
     <div className="space-y-3">
@@ -165,7 +168,7 @@ export function EndpointPicker({
               <option value="">Choose a terminal</option>
               {hubs.map((h) => {
                 const l = liveHours(h.id);
-                const summary = hubHoursSummary(l.hours, l.stale);
+                const summary = hubHoursSummary(l.hours, l.stale, l.selfUpdating);
                 return (
                   <option key={h.id} value={h.id}>
                     {h.name} · {h.city}
@@ -191,7 +194,7 @@ export function EndpointPicker({
            */}
           {(() => {
             const l = liveHours(value.hubId);
-            const summary = hubHoursSummary(l.hours, l.stale);
+            const summary = hubHoursSummary(l.hours, l.stale, l.selfUpdating);
             if (!summary) return null;
             return (
               <p className={`mt-2 text-sm font-medium ${summary.tone === 'open' ? 'text-emerald-700' : 'text-amber-700'}`}>

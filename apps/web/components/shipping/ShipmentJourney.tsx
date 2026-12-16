@@ -58,9 +58,9 @@ function messageCourierLabel(kind: ShipmentLegView['kind']): string {
  * rule); CLAUDE.md sec 5 forbids inventing a status for a hub nobody has
  * entered hours for.
  */
-function HubHours({ hours }: { hours: HubHoursStatus | null }) {
-  const live = useLiveHubHours(hours);
-  const summary = hubHoursSummary(live.hours, live.stale);
+function HubHours({ hours, onRefresh }: { hours: HubHoursStatus | null; onRefresh?: () => unknown }) {
+  const live = useLiveHubHours(hours, onRefresh);
+  const summary = hubHoursSummary(live.hours, live.stale, live.selfUpdating);
   if (!summary) return null;
   return (
     <p className={`mt-1 text-xs font-medium ${summary.tone === 'open' ? 'text-emerald-700' : 'text-amber-700'}`}>
@@ -70,7 +70,7 @@ function HubHours({ hours }: { hours: HubHoursStatus | null }) {
   );
 }
 
-function LegRow({ leg, isLast }: { leg: ShipmentLegView; isLast: boolean }) {
+function LegRow({ leg, isLast, onRefreshHours }: { leg: ShipmentLegView; isLast: boolean; onRefreshHours?: () => unknown }) {
   const phase = legPhase(leg);
   const dot =
     phase === 'done'
@@ -163,14 +163,14 @@ function LegRow({ leg, isLast }: { leg: ShipmentLegView; isLast: boolean }) {
         {/* HUB-HOURS-NO-CONSUMER: only for the leg actually in progress, same
             scoping as the instructions line above — a future or completed
             leg's hub hours are not something this customer needs mid-journey. */}
-        {phase === 'current' && <HubHours hours={leg.originHub?.hours ?? null} />}
-        {phase === 'current' && <HubHours hours={leg.destinationHub?.hours ?? null} />}
+        {phase === 'current' && <HubHours hours={leg.originHub?.hours ?? null} onRefresh={onRefreshHours} />}
+        {phase === 'current' && <HubHours hours={leg.destinationHub?.hours ?? null} onRefresh={onRefreshHours} />}
       </div>
     </li>
   );
 }
 
-export function ShipmentJourney({ shipment }: { shipment: ShipmentView }) {
+export function ShipmentJourney({ shipment, onRefreshHours }: { shipment: ShipmentView; onRefreshHours?: () => unknown }) {
   // MDF-1040: the API no longer sends the recipient's own delivery code to
   // the sender — `handoffPinIssued` says only that one currently exists.
   // Falls back to the old field's mere presence when `handoffPinIssued` is
@@ -259,7 +259,7 @@ export function ShipmentJourney({ shipment }: { shipment: ShipmentView }) {
           {/* HUB-HOURS-NO-CONSUMER: the single most useful place for this —
               a customer told "ready to collect" needs to know whether the
               counter is actually open right now, and when it reopens if not. */}
-          <HubHours hours={collectHub.hours} />
+          <HubHours hours={collectHub.hours} onRefresh={onRefreshHours} />
           {collectHub.latitude != null && collectHub.longitude != null && (
             <a
               href={`https://www.google.com/maps/dir/?api=1&destination=${collectHub.latitude},${collectHub.longitude}`}
@@ -277,7 +277,7 @@ export function ShipmentJourney({ shipment }: { shipment: ShipmentView }) {
         <h3 className="text-sm font-semibold text-slate-900">The journey</h3>
         <ol className="mt-4">
           {shipment.legs.map((leg, i) => (
-            <LegRow key={leg.id} leg={leg} isLast={i === shipment.legs.length - 1} />
+            <LegRow key={leg.id} leg={leg} isLast={i === shipment.legs.length - 1} onRefreshHours={onRefreshHours} />
           ))}
         </ol>
       </div>

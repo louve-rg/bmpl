@@ -1,0 +1,153 @@
+// @vitest-environment jsdom
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { HubHoursStatus } from './shipping';
+import { hubHoursSummary } from './shipping';
+import { FOREGROUND_REFETCH_GAP_MS, resetHubHoursRefetchThrottle, STALE_REFETCH_GAP_MS, useLiveHubHours } from './use-live-hub-hours';
+
+// MDF-1783: out-of-date hours re-read themselves; nobody has to refresh by hand. jsdom, not a device.
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const AT = '2026-12-16T15:00:00.000Z'; // 09:00 in Belize
+const snap = (at: string): HubHoursStatus =>
+  ({ hubId: 'h1', at, configured: true, isOpen: true, openTime: '08:00', closeTime: '17:30', isException: false, reason: null, nextOpen: null }) as HubHoursStatus;
+
+let host: HTMLDivElement;
+let root: Root;
+let shown: { hours: HubHoursStatus | null; stale: boolean; selfUpdating: boolean } | null = null;
+
+function Probe({ hours, refetch }: { hours: HubHoursStatus | null; refetch?: () => unknown }) {
+  shown = useLiveHubHours(hours, refetch);
+  return <p>{shown.stale ? 'STALE' : 'FRESH'}</p>;
+}
+const mount = (hours: HubHoursStatus | null, refetch?: () => unknown) => act(() => root.render(<Probe hours={hours} refetch={refetch} />));
+const later = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+const text = () => host.textContent;
+function visibility(state: 'visible' | 'hidden') {
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state });
+  act(() => void document.dispatchEvent(new Event('visibilitychange')));
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(AT));
+  resetHubHoursRefetchThrottle();
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  shown = null;
+  visibility('visible');
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  vi.useRealTimers();
+});
+
+describe('out-of-date hours re-read themselves', () => {
+  it('a snapshot that is already old on arrival triggers one re-read, and the label stays neutral meanwhile', () => {
+    const refetch = vi.fn();
+    mount(snap('2026-12-16T14:50:00.000Z'), refetch); // served 10 minutes ago by the device clock
+    expect(text()).toBe('STALE');
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('fresh hours never trigger a re-read on their own', () => {
+    const refetch = vi.fn();
+    mount(snap(AT), refetch);
+    later(10 * 60_000);
+    expect(refetch).not.toHaveBeenCalled();
+  });
+
+  it('when the Belize day rolls over while the screen sits open, it re-reads without being asked', () => {
+    const refetch = vi.fn();
+    mount(snap(AT), refetch);
+    expect(refetch).not.toHaveBeenCalled();
+    later(16 * 3_600_000); // 01:00 the next Belize day
+    expect(text()).toBe('STALE');
+    expect(refetch).toHaveBeenCalled();
+  });
+
+  it('keeps asking while still stale, but no more often than the gap, and stops once fresh data arrives', () => {
+    const refetch = vi.fn();
+    const old = snap('2026-12-16T14:50:00.000Z');
+    mount(old, refetch);
+    expect(refetch).toHaveBeenCalledTimes(1);
+    later(30_000); // one tick, inside the gap
+    expect(refetch).toHaveBeenCalledTimes(1);
+    later(STALE_REFETCH_GAP_MS); // past the gap
+    expect(refetch).toHaveBeenCalledTimes(2);
+    mount(snap(new Date(Date.now()).toISOString()), refetch); // the answer comes back fresh
+    expect(text()).toBe('FRESH');
+    later(5 * 60_000);
+    expect(refetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('with no loader to call, nothing is re-read and the label still goes neutral (the detector alone)', () => {
+    mount(snap('2026-12-16T14:50:00.000Z'));
+    expect(text()).toBe('STALE');
+    expect(shown?.selfUpdating).toBe(false);
+  });
+
+  it('a loader that is a new function every render cannot cause a request loop', () => {
+    const calls = vi.fn();
+    const old = snap('2026-12-16T14:50:00.000Z');
+    mount(old, () => calls());
+    mount(old, () => calls());
+    mount(old, () => calls());
+    expect(calls).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('coming back to the screen re-reads the hours', () => {
+  it('a tab becoming visible re-reads even when the hours looked fine', () => {
+    const refetch = vi.fn();
+    mount(snap(AT), refetch);
+    visibility('hidden');
+    expect(refetch).not.toHaveBeenCalled(); // hiding costs nothing
+    later(FOREGROUND_REFETCH_GAP_MS + 1);
+    visibility('visible');
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('flicking back and forth does not hammer the server', () => {
+    const refetch = vi.fn();
+    mount(snap(AT), refetch);
+    later(FOREGROUND_REFETCH_GAP_MS + 1);
+    visibility('visible');
+    visibility('hidden');
+    visibility('visible');
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('window focus re-reads too, and unmounting stops listening', () => {
+    const refetch = vi.fn();
+    mount(snap(AT), refetch);
+    later(FOREGROUND_REFETCH_GAP_MS + 1);
+    act(() => void window.dispatchEvent(new Event('focus')));
+    expect(refetch).toHaveBeenCalledTimes(1);
+    act(() => root.unmount());
+    root = createRoot(host);
+    later(FOREGROUND_REFETCH_GAP_MS + 1);
+    act(() => void window.dispatchEvent(new Event('focus')));
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('a terminal with no schedule entered is never re-read (nothing is shown for it)', () => {
+    const refetch = vi.fn();
+    mount({ ...snap(AT), configured: false }, refetch);
+    later(FOREGROUND_REFETCH_GAP_MS + 1);
+    visibility('visible');
+    expect(refetch).not.toHaveBeenCalled();
+  });
+});
+
+describe('the words', () => {
+  it('say "updating" when the screen is re-reading, and still "refresh to update" when nothing will', () => {
+    const h = snap(AT);
+    expect(hubHoursSummary(h, true, true)?.text).toBe('Hours may be out of date · updating');
+    expect(hubHoursSummary(h, true)?.text).toBe('Hours may be out of date · refresh to update');
+    expect(hubHoursSummary(h, false, true)?.text).toMatch(/^Open now/);
+  });
+});

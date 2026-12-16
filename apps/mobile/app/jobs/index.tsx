@@ -25,11 +25,11 @@ const api = driverApi(mobileApi);
 const dayAndTime = (iso: string) => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 const timeOf = (d: Date) => d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 
-function Place({ label, p }: { label: string; p: JobSummary['pickup'] }) {
+function Place({ label, p, onRefreshHours }: { label: string; p: JobSummary['pickup']; onRefreshHours: () => void }) {
   // MDF-1776: additive — "· Terminal" and hours only ever add to this line,
   // never replace the name/area text that was already here.
-  const live = useLiveHubHours(p.kind === 'HUB' ? p.hours : null);
-  const summary = p.kind === 'HUB' ? hubHoursSummary(live.hours, live.stale) : null;
+  const live = useLiveHubHours(p.kind === 'HUB' ? p.hours : null, onRefreshHours);
+  const summary = p.kind === 'HUB' ? hubHoursSummary(live.hours, live.stale, live.selfUpdating) : null;
   return (
     <View>
       <Text style={{ color: colors.text, marginTop: 2 }}>
@@ -97,6 +97,9 @@ export default function Jobs() {
       if (mine === seq.current) setRefreshing(false);
     }
   }, []);
+
+  /** MDF-1783: out-of-date terminal hours re-read the list on their own; one stable function for every row. */
+  const refreshHours = useCallback(() => void load(view), [load, view]);
 
   useFocusEffect(
     useCallback(() => {
@@ -179,8 +182,8 @@ export default function Jobs() {
               <Text style={{ color: colors.brand, fontWeight: '600', marginTop: 2 }}>
                 {j.kindLabel} · {j.statusLabel}
               </Text>
-              <Place label="From" p={j.pickup} />
-              <Place label="To" p={j.dropoff} />
+              <Place label="From" p={j.pickup} onRefreshHours={refreshHours} />
+              <Place label="To" p={j.dropoff} onRefreshHours={refreshHours} />
               {j.load ? <Text style={{ color: colors.muted, marginTop: 4 }}>{j.load}</Text> : null}
               {view === 'available' && j.offerExpiresAt ? (
                 <Text style={{ color: colors.warnText, fontWeight: '600', marginTop: 4 }}>Offer expires {dayAndTime(j.offerExpiresAt)}</Text>

@@ -42,9 +42,9 @@ const inputStyle = {
  * HubHours — same discipline (display only, never a gate; renders nothing
  * for `configured: false` rather than inventing a status).
  */
-function HubHours({ hours }: { hours: LegPlace['hours'] }) {
-  const live = useLiveHubHours(hours);
-  const summary = hubHoursSummary(live.hours, live.stale);
+function HubHours({ hours, onRefresh }: { hours: LegPlace['hours']; onRefresh: () => void }) {
+  const live = useLiveHubHours(hours, onRefresh);
+  const summary = hubHoursSummary(live.hours, live.stale, live.selfUpdating);
   if (!summary) return null;
   return (
     <Text style={{ color: summary.tone === 'open' ? '#047857' : '#b45309', fontWeight: '600', marginTop: 4 }}>
@@ -61,6 +61,7 @@ function PlaceCard({
   windows,
   windowLabel,
   contactLocked,
+  onRefreshHours,
 }: {
   step: number;
   label: string;
@@ -68,6 +69,7 @@ function PlaceCard({
   windows: Array<{ startTime: string; endTime: string }>;
   windowLabel: string;
   contactLocked: boolean;
+  onRefreshHours: () => void;
 }) {
   if (!place) return null;
   return (
@@ -78,7 +80,7 @@ function PlaceCard({
       <Text style={{ fontSize: 17, fontWeight: '700', color: colors.text }}>{place.name ?? place.area ?? '—'}</Text>
       {place.address ? <Text style={{ color: colors.muted, marginTop: 2 }}>{place.address}</Text> : null}
       {place.area && place.name ? <Text style={{ color: colors.muted, marginTop: 2 }}>{place.area}</Text> : null}
-      {place.kind === 'HUB' ? <HubHours hours={place.hours} /> : null}
+      {place.kind === 'HUB' ? <HubHours hours={place.hours} onRefresh={onRefreshHours} /> : null}
       {windows.length > 0 ? (
         <Text style={{ color: colors.muted, marginTop: 4 }}>
           {windowLabel} {windows.map(formatWindow).join(', ')}
@@ -155,6 +157,11 @@ export default function LegDetail() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  /** MDF-1783: out-of-date terminal hours re-read the job on their own. Quiet: a failure leaves the neutral label, not an error banner. */
+  const refreshHours = useCallback(() => {
+    api.leg(String(id)).then(setJob, () => undefined);
+  }, [id]);
 
   // The courier's OWN code, fetched only on the two terminal-counter moments.
   const showCode = job ? showsOwnHandoffCode(job.jobKind, job.status) : false;
@@ -301,6 +308,7 @@ export default function LegDetail() {
             windows={(job.availabilityWindows ?? []).filter((w) => w.role === 'SENDER')}
             windowLabel="Pickup window:"
             contactLocked={!(job.contactUnlocked ?? job.addressUnlocked)}
+            onRefreshHours={refreshHours}
           />
           <PlaceCard
             step={2}
@@ -309,6 +317,7 @@ export default function LegDetail() {
             windows={(job.availabilityWindows ?? []).filter((w) => w.role === 'RECIPIENT')}
             windowLabel="Delivery window:"
             contactLocked={!(job.contactUnlocked ?? job.addressUnlocked)}
+            onRefreshHours={refreshHours}
           />
 
           <Card>
