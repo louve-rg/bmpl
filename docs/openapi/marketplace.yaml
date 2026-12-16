@@ -504,10 +504,12 @@ components:
         currency: { type: string, example: BZD }
         itemCount: { type: integer }
         subtotalMinor: { type: integer }
-        totalMinor: { type: integer, description: "== subtotalMinor in M10 (no tax/shipping/fees)" }
+        deliveryFeeMinor: { type: integer, description: Sum of every vendor-order's own deliveryFeeMinor (OrdersService.serializeOrder) -- no longer "no tax/shipping/fees" as the sibling totalMinor note below once said; that was M10, this field is what changed it. }
+        totalMinor: { type: integer, description: subtotalMinor + deliveryFeeMinor }
         placedAt: { type: string, format: date-time }
         deliveryAddress: { type: [object, "null"] }
         vendorOrders: { type: array, items: { $ref: "#/components/schemas/VendorOrder" } }
+        replayed: { type: boolean, description: Present (true) only when this response answers an idempotency-key replay of an existing order, never a new one -- absent, not false, on a first-time response (OrdersService.getOwn). Same name and semantics as WalletService's TransferReceipt.replayed. }
     WalletHold:
       type: object
       description: A SOFT hold — reservation of intent to pay. Never moves money in M11.
