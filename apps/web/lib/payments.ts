@@ -6,8 +6,12 @@ export { money };
 export interface PaymentCard {
   id: string;
   paymentNumber: string;
-  orderNumber: string;
-  itemCount: number;
+  // A payment belongs to an order or a shipment, never both.
+  resourceType: 'ORDER' | 'SHIPMENT';
+  resourceRef: string | null;
+  orderNumber: string | null;
+  shipmentReference: string | null;
+  itemCount: number | null;
   status: string;
   methodType: string;
   amountMinor: number;
@@ -37,7 +41,10 @@ export interface PaymentDetail {
   currency: string;
   authorizedAt: string | null;
   createdAt: string;
-  order: { id: string; orderNumber: string; itemCount: number; totalMinor: number; vendorOrders: Array<{ id: string; orderNumber: string; businessName: string; subtotalMinor: number }> };
+  // A payment belongs to an order or a shipment, never both.
+  resourceType: 'ORDER' | 'SHIPMENT';
+  order: { id: string; orderNumber: string; itemCount: number; totalMinor: number; vendorOrders: Array<{ id: string; orderNumber: string; businessName: string; subtotalMinor: number }> } | null;
+  shipment: { id: string; reference: string; service: string; status: string; totalMinor: number } | null;
   holds: WalletHoldView[];
   ledgerReferences: Array<{ id: string; purpose: string; direction: string; amountMinor: number; status: string; walletTransactionId: string | null }>;
   events: Array<{ type: string; fromStatus: string | null; toStatus: string | null; createdAt: string }>;

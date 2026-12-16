@@ -72,9 +72,15 @@ export default function PaymentDetailPage() {
                 description={new Date(p.createdAt).toLocaleString()}
                 actions={
                   <div className="flex items-center gap-3">
-                    <Link href={`/orders/${p.order.id}`} className="text-sm text-[color:var(--bmpl-link)] hover:underline">
-                      Order {p.order.orderNumber}
-                    </Link>
+                    {p.order ? (
+                      <Link href={`/orders/${p.order.id}`} className="text-sm text-[color:var(--bmpl-link)] hover:underline">
+                        Order {p.order.orderNumber}
+                      </Link>
+                    ) : p.shipment ? (
+                      <Link href={`/dashboard/shipments/${encodeURIComponent(p.shipment.reference)}`} className="text-sm text-[color:var(--bmpl-link)] hover:underline">
+                        Shipment {p.shipment.reference}
+                      </Link>
+                    ) : null}
                     <PaymentStatusBadge status={p.status} />
                   </div>
                 }
