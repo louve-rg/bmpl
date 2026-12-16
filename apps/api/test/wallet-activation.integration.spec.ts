@@ -739,6 +739,49 @@ describe('holds that were never authorized', () => {
     const entries = await ctx.prisma.walletLedgerEntry.count({ where: { account: { userId: c.userId } } });
     expect(entries).toBe(0);
   });
+
+  // Every test above calls this route with the full super-admin session, so
+  // none of them ever exercised the wallet.reconcile gate itself -- grep for
+  // the permission string across apps/api/src and apps/api/test before this
+  // pair found exactly one hit, the @RequirePermission decorator. A stale
+  // hold releases a real reservation; an administrator holding payments.read
+  // (which this route does NOT require) had never actually been proven unable
+  // to sweep one.
+  it('is refused without wallet.reconcile', async () => {
+    const c = await unpaidOrderWithHold();
+    await ctx.prisma.payment.update({
+      where: { id: c.hold.paymentId },
+      data: { createdAt: new Date(Date.now() - 48 * 60 * 60 * 1000) },
+    });
+    const weak = await seedLimitedAdmin(ctx.prisma, `noreconcile_${uniq()}@example.com`, ['payments.read']);
+    const login = await request(ctx.server).post('/api/auth/login').send({ email: weak.email, password: weak.password });
+
+    const res = await post(cookiesOf(login), 'admin/payments/expire-stale-holds', { olderThanHours: 24 });
+    expect(res.status).toBe(403);
+    const after = await ctx.prisma.walletHold.findUniqueOrThrow({ where: { id: c.hold.id } });
+    expect(after.status).toBe('HELD');
+  });
+
+  // Positive control (CLAUDE.md s12): the 403 above proves nothing on its own
+  // -- it could just as easily mean this route refuses every limited admin
+  // outright. The SAME shape of actor, granted wallet.reconcile on top of the
+  // same payments.read, succeeding at the exact same call is what shows that
+  // permission specifically is the gate.
+  it('succeeds for the same kind of administrator once wallet.reconcile is granted', async () => {
+    const c = await unpaidOrderWithHold();
+    await ctx.prisma.payment.update({
+      where: { id: c.hold.paymentId },
+      data: { createdAt: new Date(Date.now() - 48 * 60 * 60 * 1000) },
+    });
+    const reconciler = await seedLimitedAdmin(ctx.prisma, `withreconcile_${uniq()}@example.com`, ['payments.read', 'wallet.reconcile']);
+    const login = await request(ctx.server).post('/api/auth/login').send({ email: reconciler.email, password: reconciler.password });
+
+    const res = await post(cookiesOf(login), 'admin/payments/expire-stale-holds', { olderThanHours: 24 });
+    expect(res.status).toBe(201);
+    expect(res.body.expired).toContain(c.hold.paymentId);
+    const after = await ctx.prisma.walletHold.findUniqueOrThrow({ where: { id: c.hold.id } });
+    expect(after.status).toBe('RELEASED');
+  });
 });
 
 describe('administrative test credit', () => {
