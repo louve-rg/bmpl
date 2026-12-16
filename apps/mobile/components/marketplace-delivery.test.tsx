@@ -276,7 +276,7 @@ describe('completing the delivery at the door', () => {
     fill('4821', 'Pat Lee');
     fireEvent.click(screen.getByText('Complete delivery'));
     await waitFor(() => expect(posted).toHaveLength(1));
-    expect(posted[0].body).toMatchObject({ podPhotoKeys: ['pod-key-1', 'pod-key-2'] });
+    expect(posted[0]?.body).toMatchObject({ podPhotoKeys: ['pod-key-1', 'pod-key-2'] });
   });
 
   it('stops offering photos at the limit of six', async () => {
