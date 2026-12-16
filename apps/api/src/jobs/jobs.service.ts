@@ -208,7 +208,7 @@ export class JobsService {
       where: { employerProfileId: employer.id, ...(status ? { status: status as never } : {}) },
       orderBy: { updatedAt: 'desc' },
       take: 200,
-      include: { _count: { select: { applications: true } } },
+      include: { _count: { select: { applications: true } }, jobCategory: { select: { name: true, slug: true } } },
     });
     return rows.map((j) => ({ ...this.card(j), status: j.status, applicationCount: j._count.applications, updatedAt: j.updatedAt }));
   }
@@ -226,7 +226,7 @@ export class JobsService {
       ...(filter.status ? { status: filter.status as never } : {}),
       ...(filter.reported ? { reports: { some: { status: 'OPEN' } } } : {}),
     };
-    const rows = await this.prisma.jobListing.findMany({ where, orderBy: { updatedAt: 'desc' }, take: 200, include: { employerProfile: { select: { companyName: true, slug: true } }, _count: { select: { applications: true, reports: true } } } });
+    const rows = await this.prisma.jobListing.findMany({ where, orderBy: { updatedAt: 'desc' }, take: 200, include: { employerProfile: { select: { companyName: true, slug: true } }, jobCategory: { select: { name: true, slug: true } }, _count: { select: { applications: true, reports: true } } } });
     return rows.map((j) => ({ ...this.card(j), status: j.status, company: j.employerProfile.companyName, applicationCount: j._count.applications, reportCount: j._count.reports, moderationReason: j.moderationReason }));
   }
 
@@ -311,7 +311,7 @@ export class JobsService {
   // Serialization
   // ===========================================================================
   /** Compact card for lists. */
-  card(j: { id: string; title: string; slug: string; employmentType: string; workArrangement: string; district: string | null; city: string | null; salaryMinMinor: bigint | null; salaryMaxMinor: bigint | null; salaryPeriod: string | null; salaryVisibility: string; applicationDeadline: Date | null; publishedAt: Date | null; createdAt: Date }) {
+  card(j: { id: string; title: string; slug: string; employmentType: string; workArrangement: string; district: string | null; city: string | null; salaryMinMinor: bigint | null; salaryMaxMinor: bigint | null; salaryPeriod: string | null; salaryVisibility: string; applicationDeadline: Date | null; publishedAt: Date | null; createdAt: Date; jobCategory: { name: string; slug: string } | null }) {
     const showSalary = j.salaryVisibility !== 'HIDDEN' && (j.salaryMinMinor != null || j.salaryMaxMinor != null);
     return {
       id: j.id,
@@ -325,6 +325,7 @@ export class JobsService {
       applicationDeadline: j.applicationDeadline,
       publishedAt: j.publishedAt,
       createdAt: j.createdAt,
+      category: j.jobCategory ? { name: j.jobCategory.name, slug: j.jobCategory.slug } : null,
     };
   }
 

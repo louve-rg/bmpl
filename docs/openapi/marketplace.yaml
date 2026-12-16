@@ -773,6 +773,7 @@ components:
         applicationDeadline: { type: [string, "null"], format: date-time }
         publishedAt: { type: [string, "null"], format: date-time }
         createdAt: { type: string, format: date-time }
+        category: { type: [object, "null"], properties: { name: { type: string }, slug: { type: string } } }
     JobAdminListRow:
       description: "JobsService.adminList() — each row is a top-level `.map()` of `{ ...this.card(j), status, company, applicationCount, reportCount, moderationReason }`. Omits type:object deliberately (allOf is involved — see MDF-1765's standing rule): the per-item literal spreads JobCard, so this is never itself the single flat key set a resolver could match."
       allOf:
