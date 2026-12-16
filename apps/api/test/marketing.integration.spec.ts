@@ -8,7 +8,8 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
-import { bootApp, cookiesOf, raceOverSeparateConnections, resetDb, seedLimitedAdmin, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
+import { bootApp, cookiesOf, raceOverSeparateConnections, raceWithRequiredOverlap, resetDb, seedLimitedAdmin, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
+import { CouponsService } from '../src/marketing/coupons.service';
 
 let ctx: TestContext;
 let admin: string[];
@@ -41,6 +42,11 @@ async function makeApprovedVendor() {
   await post(cookies, 'vendor/profile/submit');
   await post(admin, `admin/vendors/${vpId}/approve`, {});
   return { cookies, vpId, userId: user.id };
+}
+async function register(email: string) {
+  const reg = await request(ctx.server).post('/api/auth/register').send({ email, password: 'CustomerPass123', firstName: 'C', lastName: 'U', acceptedTerms: true });
+  expect(reg.status).toBe(201);
+  return { cookies: cookiesOf(reg), userId: (await ctx.prisma.user.findUniqueOrThrow({ where: { email } })).id };
 }
 async function makeProduct(vendor: { cookies: string[] }) {
   const r = await post(vendor.cookies, 'vendor/products', { title: `Item ${uniq()}`, sku: `SKU-${uniq()}`, categoryId, priceMinor: 5999 });
@@ -728,5 +734,77 @@ describe('ROLE-AUTHZ-VERDICT: an owner cannot undo an admin decision or rank abo
     const live = await publishPromotion(vendor, productId);
     await request(ctx.server).post(`/api/marketing/promotions/${live}/track`).send({ event: 'click', placement: 'HOMEPAGE_FEATURED_PRODUCTS' });
     expect(await ctx.prisma.promotionMetricDaily.count({ where: { promotionId: live } })).toBe(1);
+  });
+});
+
+describe('CouponsService.redeem() cap enforcement under a real race (MDF-1835)', () => {
+  /**
+   * redeem() has no caller/route yet (it is the future checkout hook) and
+   * CouponUsage has no unique constraint behind either of its two caps
+   * (maxUses global, perUserLimit per user) -- the exact count-then-create
+   * shape MDF-1827 fixed four times elsewhere. Called directly via
+   * `ctx.app.get(CouponsService)`, same as the already-accepted MDF-1766
+   * pattern for an untested-but-correct service method with no route.
+   *
+   * This is the REPLAY half of the discriminator: a retried request for the
+   * SAME checkout attempt (same coupon, same user, same order) must commit
+   * a success -- the original redemption's result -- not abort with a 400
+   * and not silently double the discount. Twenty racers sharing one
+   * orderId, perUserLimit: 1: every one of them is, by definition, the same
+   * logical attempt, so every one must come back with the SAME usage id,
+   * and exactly one CouponUsage row / one usedCount increment must exist
+   * afterward -- not twenty, and not zero.
+   */
+  it('MDF-1835: twenty concurrent redeems of the SAME coupon+user+order are idempotent, not a race to refuse', async () => {
+    const vendor = await makeApprovedVendor();
+    const customer = await register(`cpn_replay_${uniq()}@ex.bz`);
+    const c = await post(vendor.cookies, 'business/marketing/coupons', { code: couponCode('REP'), discountType: 'FIXED_AMOUNT', amountOffMinor: 500, perUserLimit: 1 });
+    expect(c.status).toBe(201);
+    expect((await post(vendor.cookies, `business/marketing/coupons/${c.body.id}/status`, { status: 'ACTIVE' })).status).toBe(201);
+    const couponId = c.body.id as string;
+    const orderId = `order_${uniq()}`;
+    const coupons = ctx.app.get(CouponsService);
+
+    const probe = await raceWithRequiredOverlap(
+      ctx.prisma,
+      Array.from({ length: 20 }, () => () => coupons.redeem(couponId, customer.userId, 500, orderId)),
+    );
+    const ids = new Set(probe.responses.map((r) => r.id));
+    expect(ids.size).toBe(1); // every one of the 20 calls returned the SAME usage row, not 20 different ones
+    expect(await ctx.prisma.couponUsage.count({ where: { couponId, userId: customer.userId } })).toBe(1);
+    expect((await ctx.prisma.coupon.findUniqueOrThrow({ where: { id: couponId } })).usedCount).toBe(1);
+  });
+
+  /**
+   * The REFUSAL half: a genuinely new attempt (a different order each time,
+   * not a replay of one already-recorded attempt) still only lets perUserLimit
+   * through -- replay-not-refusal must not become "every repeat succeeds,"
+   * which would let a perUserLimit:1 coupon be reused without limit. Same
+   * cap-under-race shape and margin-reporting convention as the four MDF-1827
+   * guards (jobs.integration.spec.ts, realestate.integration.spec.ts).
+   */
+  it('MDF-1835: twenty concurrent redeems of the SAME coupon+user, twenty DIFFERENT orders, only let one claim a perUserLimit of 1', async () => {
+    const vendor = await makeApprovedVendor();
+    const customer = await register(`cpn_cap_${uniq()}@ex.bz`);
+    const c = await post(vendor.cookies, 'business/marketing/coupons', { code: couponCode('CAP'), discountType: 'FIXED_AMOUNT', amountOffMinor: 500, perUserLimit: 1 });
+    expect(c.status).toBe(201);
+    expect((await post(vendor.cookies, `business/marketing/coupons/${c.body.id}/status`, { status: 'ACTIVE' })).status).toBe(201);
+    const couponId = c.body.id as string;
+    const coupons = ctx.app.get(CouponsService);
+
+    const call = (orderId: string) =>
+      coupons.redeem(couponId, customer.userId, 500, orderId).then(
+        (r) => ({ ok: true as const, r }),
+        (e: { getStatus?: () => number; message?: string }) => ({ ok: false as const, status: e.getStatus?.(), message: e.message }),
+      );
+    const probe = await raceWithRequiredOverlap(
+      ctx.prisma,
+      Array.from({ length: 20 }, (_, i) => () => call(`order_${uniq()}_${i}`)),
+    );
+    const oks = probe.responses.filter((r) => r.ok);
+    expect(oks).toHaveLength(1); // 20 of 20 double-applied with the guard reverted -- see PR body for the measured margin
+    for (const r of probe.responses) if (!r.ok) expect(r.status).toBe(400);
+    expect(await ctx.prisma.couponUsage.count({ where: { couponId, userId: customer.userId } })).toBe(1);
+    expect((await ctx.prisma.coupon.findUniqueOrThrow({ where: { id: couponId } })).usedCount).toBe(1);
   });
 });

@@ -4872,6 +4872,14 @@ model CouponUsage {
   discountAppliedMinor BigInt   @default(0)
   redeemedAt           DateTime @default(now())
 
+  // MDF-1835: scoped to redemptions that carry an orderId -- Postgres treats
+  // each NULL as distinct in a unique index, so this constrains nothing for a
+  // redemption with no order context (no caller has one yet) and guarantees
+  // at most one usage row per (coupon, user, order) once checkout wiring
+  // gives every call a real orderId. Backstop for redeem()'s own row lock,
+  // not a replacement for it -- a future direct write to this table that
+  // skips redeem() entirely still cannot double-insert the same order.
+  @@unique([couponId, userId, orderId])
   @@index([couponId, userId])
   @@index([userId])
   @@map("coupon_usages")
