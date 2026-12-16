@@ -56,7 +56,9 @@ export default function PaymentsPage() {
                   <Card className="flex flex-wrap items-center justify-between gap-3 p-4 transition hover:border-belize-accent hover:shadow-bmpl-md">
                     <div>
                       <p className="font-semibold text-[color:var(--bmpl-text)]">{p.paymentNumber}</p>
-                      <p className="text-xs text-[color:var(--bmpl-text-muted)]">Order {p.orderNumber} · {new Date(p.createdAt).toLocaleDateString()} · {p.methodType === 'WALLET' ? 'Wallet' : p.methodType}</p>
+                      <p className="text-xs text-[color:var(--bmpl-text-muted)]">
+                        {p.resourceType === 'SHIPMENT' ? `Shipment ${p.shipmentReference}` : `Order ${p.orderNumber}`} · {new Date(p.createdAt).toLocaleDateString()} · {p.methodType === 'WALLET' ? 'Wallet' : p.methodType}
+                      </p>
                     </div>
                     <div className="flex items-center gap-3">
                       <PaymentStatusBadge status={p.status} />
