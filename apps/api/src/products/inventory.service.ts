@@ -173,6 +173,16 @@ export class InventoryService {
     // Detect an out-of-stock → in-stock crossing so we can fire back-in-stock alerts.
     let becameInStock = false;
     await this.prisma.$transaction(async (tx) => {
+      // MDF-1824: same lock as reserve()/release()/finalizeReservation() above
+      // (BMPL-256) — this is a read-modify-write on `quantity`, not a flag
+      // check, so there is nothing to CAS on. Without the lock, two concurrent
+      // admin adjustments both read the same base `current.quantity`, both
+      // compute their own `newQty` from it, and the second `update` overwrites
+      // the first's — a lost update, not a double-apply. Taking the lock
+      // before the read, not after, makes the second caller's own read wait
+      // for the first's commit and see its result, the same ordering
+      // reserve()'s own comment describes.
+      await tx.$queryRaw`SELECT id FROM inventory WHERE id = ${inv.id} FOR UPDATE`;
       const current = await tx.inventory.findUniqueOrThrow({ where: { id: inv.id } });
       const newQty = current.quantity + dto.delta;
       if (newQty < 0) {
@@ -534,9 +544,16 @@ export class InventoryService {
    * locationId set) and audit action, same back-in-stock crossing detection
    * — now evaluated on the product's AGGREGATE availability across all its
    * locations (what a customer sees), not this one location in isolation.
-   * No row lock (`FOR UPDATE`): matches adjust()'s own precedent — a vendor
-   * manually correcting stock is not the concurrent-customer race BMPL-256
-   * exists for.
+   * Row lock (`FOR UPDATE`, BMPL-256), same as adjust() since MDF-1824: this
+   * is the identical read-modify-write on the child row's `quantity`, so it
+   * has the identical lost-update exposure — two concurrent adjustments at
+   * the same location both read the same base quantity and the second
+   * absolute write overwrites the first's. "A vendor manually correcting
+   * stock is not the concurrent-customer race BMPL-256 exists for" was
+   * adjust()'s own precedent for skipping the lock here, and MDF-1824's red
+   * run disproved it for adjust() itself (two staff adjusting the same
+   * product, or one staff member double-submitting, race exactly like a
+   * customer does) — so it does not hold here either, and the lock stays.
    */
   async adjustAtLocation(
     actor: ActorContext,
@@ -552,6 +569,10 @@ export class InventoryService {
     let becameInStock = false;
     await this.prisma.$transaction(async (tx) => {
       const row = await this.ensureLocationInventory(inv.id, locationId, tx);
+      // MDF-1824: lock before the read, same inventory_locations form as
+      // reserveAtLocation()/releaseAtLocation()/finalizeLocationReservation()
+      // above — see this method's own docblock for why.
+      await tx.$queryRaw`SELECT id FROM inventory_locations WHERE id = ${row.id} FOR UPDATE`;
       const current = await tx.inventoryLocation.findUniqueOrThrow({ where: { id: row.id } });
       const newQty = current.quantity + dto.delta;
       if (newQty < 0) {
