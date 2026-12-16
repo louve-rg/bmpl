@@ -3422,7 +3422,7 @@ components:
             for this leg yet".
     ShipmentStatus:
       type: string
-      enum: [DRAFT, AWAITING_PICKUP, FIRST_MILE, AT_ORIGIN_HUB, IN_TRANSIT, AT_DESTINATION_HUB, OUT_FOR_DELIVERY, AWAITING_COLLECTION, DELIVERED, EXCEPTION, CANCELLED]
+      enum: [DRAFT, AWAITING_PICKUP, FIRST_MILE, AT_ORIGIN_HUB, IN_TRANSIT, AT_DESTINATION_HUB, OUT_FOR_DELIVERY, AWAITING_COLLECTION, DELIVERED, EXCEPTION, RETURNED, REROUTED, CANCELLED]
       description: Never set by hand — recomputed from the legs after every transition
     CourierStatus:
       type: string
