@@ -8,7 +8,7 @@ import { ensurePortFree, startDevServer, stopDevServer, waitForRealReadiness, PO
  * rather than trusted from this closure.
  */
 export default async function globalSetup() {
-  ensurePortFree(PORT);
+  await ensurePortFree(PORT);
   const server = startDevServer();
 
   let stderr = '';
