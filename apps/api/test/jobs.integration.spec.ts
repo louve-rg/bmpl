@@ -7,9 +7,11 @@
  * private notes, résumé access, cross-employer isolation), interviews, withdraw, and
  * the security invariants (guest denial, IDOR, admin gating, no marketplace side effects).
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
-import { bootApp, cookiesOf, findPinLeak, mapWithConcurrency, putToPresigned, raceWithRequiredOverlap, resetDb, seedLimitedAdmin, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
+import { bootApp, cookiesOf, findPinLeak, putToPresigned, raceWithRequiredOverlap, resetDb, seedLimitedAdmin, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
+import { StorageService } from '../src/storage/storage.service';
+import { STORAGE_PREFIX } from '@bmpl/shared';
 
 let ctx: TestContext;
 let adminCookies: string[];
@@ -1043,23 +1045,42 @@ describe('cap/CAS guards under a real race (MDF-1827)', () => {
       })),
     });
     // 4 résumés exist now (1 from makeSeekerWithResume + 3 filler); MAX_RESUMES_PER_SEEKER is 5.
-    const upload = async (fileName: string) => {
-      const pre = await post(seeker.cookies, 'job-seeker/resumes/presign', { fileName, contentType: 'application/pdf', sizeBytes: PDF.length });
-      expect(pre.status).toBe(201);
-      expect(await putToPresigned(pre.body.uploadUrl, PDF, 'application/pdf')).toBe(200);
-      return pre.body.key as string;
-    };
-    // MDF-1827: twenty concurrent real PUTs to MinIO here (fixture setup, not the
-    // race under test) reset sockets in CI — chunk setup uploads, not the race.
-    const keys = await mapWithConcurrency(Array.from({ length: 20 }, (_, i) => i), 4, (i) => upload(`race-${i}.pdf`));
 
-    const probe = await raceWithRequiredOverlap(
-      ctx.prisma,
-      keys.map((key, i) => () => post(seeker.cookies, 'job-seeker/resumes', { storageKey: key, label: `Race ${i}` })),
-    );
-    const oks = probe.responses.filter((r) => r.status === 201);
-    for (const r of probe.responses) if (r.status !== 201) expect(r.status).toBe(400);
-    expect(oks).toHaveLength(1);
+    // MDF-1827 (round 2): this test used to generate its 20 racing keys with a REAL
+    // presigned PUT per racer (chunked 4-at-a-time), and confirmResume() itself then
+    // calls storage.headObject() — ALSO real — between its count and its create,
+    // fired 20-way concurrently by the race below. CI's MinIO is a bare, unlimited
+    // `docker run`, and god's report on MDF-1827 is that it drops connections
+    // (ECONNRESET) under the race's 20-way concurrent HEAD specifically. Measured
+    // directly here (not inferred): the chunked real-PUT SETUP phase alone — before
+    // the race ever starts — reproduced the identical ECONNRESET locally in roughly
+    // half of a half-dozen runs, so the setup upload is a second, independent real
+    // dependency on MinIO surviving concurrency, not only the race's own HEAD calls.
+    //
+    // The race's SUBJECT is the Postgres count-then-create guard; nothing in it reads
+    // the uploaded bytes, so neither real call is load-bearing for what this test
+    // asserts — both are incidental plumbing confirmResume happens to pass through.
+    // Removed both: `storage.buildKey()` is the exact, no-network key-generation call
+    // `presignUpload` itself makes, so these 20 keys are real-shaped without a real
+    // upload; `headObject` is stubbed to return metadata consistent with the PDF this
+    // test would otherwise have PUT for real. Their real behaviour against MinIO is
+    // already proven — serially, with no stub, on the SAME storage namespace — by
+    // `makeSeekerWithResume()` (line 66) and the duplicate-résumé test (line ~574).
+    const storage = ctx.app.get(StorageService);
+    const prefix = STORAGE_PREFIX.jobSeekerResume(seeker.userId);
+    const keys = Array.from({ length: 20 }, (_, i) => storage.buildKey(prefix, `race-${i}.pdf`));
+    const headSpy = vi.spyOn(storage, 'headObject').mockResolvedValue({ contentType: 'application/pdf', sizeBytes: PDF.length });
+    try {
+      const probe = await raceWithRequiredOverlap(
+        ctx.prisma,
+        keys.map((key, i) => () => post(seeker.cookies, 'job-seeker/resumes', { storageKey: key, label: `Race ${i}` })),
+      );
+      const oks = probe.responses.filter((r) => r.status === 201);
+      for (const r of probe.responses) if (r.status !== 201) expect(r.status).toBe(400);
+      expect(oks).toHaveLength(1);
+    } finally {
+      headSpy.mockRestore();
+    }
 
     const count = await ctx.prisma.jobSeekerResume.count({ where: { profile: { userId: seeker.userId } } });
     expect(count).toBe(5);

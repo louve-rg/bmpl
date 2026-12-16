@@ -216,6 +216,15 @@ export class ApplicationsService {
 
   async scheduleInterview(actor: Actor, applicationId: string, dto: InterviewInput) {
     const a = await this.ownedApplication(actor.userId, applicationId);
+    // MDF-1827 (round 3): the explicit 15000ms timeout below exists because the FOR
+    // UPDATE lock inside serializes every concurrent interview-schedule on the SAME
+    // application. Under a genuine 20-way burst (this method's own race test) that
+    // serializes 20 queued critical sections through ONE row, Prisma's default 5000ms
+    // interactive-transaction timeout can expire on whichever caller is last in the
+    // queue once the Postgres this runs against is under real load — confirmed by the
+    // identical failure the sibling confirmResume()/confirmImage() hit, and reproduced
+    // locally here the same way (a brief artificial delay after the lock, 20 × 300ms >
+    // 5000ms) before this fix.
     await this.prisma.$transaction(async (tx) => {
       // MDF-1827: a closed-status check has no marker to claim, so lock the parent
       // application row first and keep the whole read-check-create-transition sequence
@@ -237,7 +246,7 @@ export class ApplicationsService {
         await this.applyTransition(tx, a.id, 'SHORTLISTED', 'INTERVIEW_REQUESTED', actor.userId, 'Interview requested');
         await this.applyTransition(tx, a.id, 'INTERVIEW_REQUESTED', 'INTERVIEW_SCHEDULED', actor.userId, 'Interview scheduled');
       }
-    });
+    }, { timeout: 15000 });
     await this.audit.record({ action: 'JOB_INTERVIEW_SCHEDULED', actorId: actor.userId, newValue: { applicationId } });
     await this.notifications.createInApp({ userId: a.applicantId, type: 'MARKETPLACE', category: 'JOB', event: 'JOB_INTERVIEW_SCHEDULED', title: 'Interview scheduled', body: `An interview was scheduled for "${a.job.title}".`, data: { applicationId } });
     await this.messaging.postJobApplicationSystem(a.id, a.applicantId, actor.userId, `Interview scheduled for ${dto.scheduledAt.toISOString()} (${dto.mode}).`);

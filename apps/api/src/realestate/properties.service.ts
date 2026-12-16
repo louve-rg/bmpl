@@ -450,6 +450,15 @@ export class PropertiesService {
     const backToReview = LIVE.includes(from);
     if (backToReview) this.assertPublishable(ctx);
     try {
+      // MDF-1827 (round 3): the explicit 15000ms timeout below exists because the FOR
+      // UPDATE lock inside serializes every concurrent confirm of the SAME listing's
+      // images — by design, that is what makes the cap atomic. Under a genuine 20-way
+      // burst (this method's own race test) that serializes 20 queued critical sections
+      // through ONE row, Prisma's default 5000ms interactive-transaction timeout can
+      // expire on whichever caller is last in the queue once the Postgres this runs
+      // against is under real load — confirmed by the identical failure the sibling
+      // confirmResume() hit on CI, and reproduced locally here the same way (a brief
+      // artificial delay after the lock, 20 × 300ms > 5000ms) before this fix.
       await this.prisma.$transaction(async (tx) => {
         // MDF-1827: lock the listing row before the image-count cap, the same way the
         // status transition below is already a claim (updateMany + count check) on this
@@ -466,7 +475,7 @@ export class PropertiesService {
         await tx.propertyImage.create({
           data: { listingId, storageKey: dto.storageKey, altText: dto.altText ?? null, caption: dto.caption ?? null, areaLabel: dto.areaLabel ?? null, position: count, isPrimary: count === 0 },
         });
-      });
+      }, { timeout: 15000 });
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') throw new BadRequestException('That image was already added.');
       throw e;
