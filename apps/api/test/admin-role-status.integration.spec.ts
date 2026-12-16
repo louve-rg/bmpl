@@ -9,7 +9,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
-import { bootApp, cookiesOf, resetDb, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
+import { bootApp, cookiesOf, resetDb, seedRoles, seedSuperAdmin, seedLimitedAdmin, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let adminCookies: string[];
@@ -220,5 +220,119 @@ describe('MDF-3: suspending CUSTOMER is a marketplace sanction, not a Belize Con
 
     const after = await ctx.prisma.user.findUniqueOrThrow({ where: { id: userId } });
     expect(after.activeRoleCode).toBe('CUSTOMER');
+  });
+});
+
+/**
+ * Permission-coverage sweep (MDF-758 follow-up): every test above calls these
+ * three routes with the full super-admin session. roles.suspend, roles.restore
+ * and roles.revoke each appear exactly once anywhere in apps/api/src -- the
+ * @RequirePermission decorator itself -- so none of them had ever been proven
+ * to actually refuse an admin who lacks it, or to succeed for one who holds
+ * only it.
+ */
+describe('permission boundary: roles.suspend / roles.restore / roles.revoke', () => {
+  it('forbids an admin WITHOUT roles.suspend from suspending a role', async () => {
+    const { userId } = await makeVendorAccount('role_perm_suspend_victim@example.bz');
+    const limited = await seedLimitedAdmin(ctx.prisma, 'role_perm_nosuspend@example.bz', ['users.read']);
+    const limitedCookies = await login(limited.email, limited.password);
+
+    const res = await request(ctx.server)
+      .post('/api/admin/roles/suspend')
+      .set('Cookie', limitedCookies)
+      .send({ userId, roleCode: 'VENDOR', reason: 'should not work' });
+    expect(res.status).toBe(403);
+
+    const role = await ctx.prisma.userRole.findUniqueOrThrow({ where: { userId_roleCode: { userId, roleCode: 'VENDOR' } } });
+    expect(role.status).toBe('APPROVED');
+  });
+
+  // Positive control (CLAUDE.md s12): the same kind of actor, granted
+  // roles.suspend on top of the same users.read, succeeding at the exact same
+  // call -- otherwise the 403 above could just as easily mean every limited
+  // admin is refused regardless of which permission they hold.
+  it('succeeds for the same kind of administrator once roles.suspend is granted', async () => {
+    const { userId } = await makeVendorAccount('role_perm_suspend_ok@example.bz');
+    const granted = await seedLimitedAdmin(ctx.prisma, 'role_perm_withsuspend@example.bz', ['users.read', 'roles.suspend']);
+    const grantedCookies = await login(granted.email, granted.password);
+
+    const res = await request(ctx.server)
+      .post('/api/admin/roles/suspend')
+      .set('Cookie', grantedCookies)
+      .send({ userId, roleCode: 'VENDOR', reason: 'permission probe' });
+    expect(res.status).toBe(201);
+
+    const role = await ctx.prisma.userRole.findUniqueOrThrow({ where: { userId_roleCode: { userId, roleCode: 'VENDOR' } } });
+    expect(role.status).toBe('SUSPENDED');
+  });
+
+  it('forbids an admin WITHOUT roles.restore from restoring a suspended role', async () => {
+    const { userId } = await makeVendorAccount('role_perm_restore_victim@example.bz');
+    await request(ctx.server)
+      .post('/api/admin/roles/suspend')
+      .set('Cookie', adminCookies)
+      .send({ userId, roleCode: 'VENDOR', reason: 'Compliance review.' })
+      .expect(201);
+
+    const limited = await seedLimitedAdmin(ctx.prisma, 'role_perm_norestore@example.bz', ['roles.suspend']);
+    const limitedCookies = await login(limited.email, limited.password);
+    const res = await request(ctx.server)
+      .post('/api/admin/roles/restore')
+      .set('Cookie', limitedCookies)
+      .send({ userId, roleCode: 'VENDOR' });
+    expect(res.status).toBe(403);
+
+    const role = await ctx.prisma.userRole.findUniqueOrThrow({ where: { userId_roleCode: { userId, roleCode: 'VENDOR' } } });
+    expect(role.status).toBe('SUSPENDED');
+  });
+
+  it('succeeds for the same kind of administrator once roles.restore is granted', async () => {
+    const { userId } = await makeVendorAccount('role_perm_restore_ok@example.bz');
+    await request(ctx.server)
+      .post('/api/admin/roles/suspend')
+      .set('Cookie', adminCookies)
+      .send({ userId, roleCode: 'VENDOR', reason: 'Compliance review.' })
+      .expect(201);
+
+    const granted = await seedLimitedAdmin(ctx.prisma, 'role_perm_withrestore@example.bz', ['roles.suspend', 'roles.restore']);
+    const grantedCookies = await login(granted.email, granted.password);
+    const res = await request(ctx.server)
+      .post('/api/admin/roles/restore')
+      .set('Cookie', grantedCookies)
+      .send({ userId, roleCode: 'VENDOR' });
+    expect(res.status).toBe(201);
+
+    const role = await ctx.prisma.userRole.findUniqueOrThrow({ where: { userId_roleCode: { userId, roleCode: 'VENDOR' } } });
+    expect(role.status).toBe('APPROVED');
+  });
+
+  it('forbids an admin WITHOUT roles.revoke from revoking a role', async () => {
+    const { userId } = await makeVendorAccount('role_perm_revoke_victim@example.bz');
+    const limited = await seedLimitedAdmin(ctx.prisma, 'role_perm_norevoke@example.bz', ['users.read']);
+    const limitedCookies = await login(limited.email, limited.password);
+
+    const res = await request(ctx.server)
+      .post('/api/admin/roles/revoke')
+      .set('Cookie', limitedCookies)
+      .send({ userId, roleCode: 'VENDOR', reason: 'should not work' });
+    expect(res.status).toBe(403);
+
+    const role = await ctx.prisma.userRole.findUniqueOrThrow({ where: { userId_roleCode: { userId, roleCode: 'VENDOR' } } });
+    expect(role.status).toBe('APPROVED');
+  });
+
+  it('succeeds for the same kind of administrator once roles.revoke is granted', async () => {
+    const { userId } = await makeVendorAccount('role_perm_revoke_ok@example.bz');
+    const granted = await seedLimitedAdmin(ctx.prisma, 'role_perm_withrevoke@example.bz', ['users.read', 'roles.revoke']);
+    const grantedCookies = await login(granted.email, granted.password);
+
+    const res = await request(ctx.server)
+      .post('/api/admin/roles/revoke')
+      .set('Cookie', grantedCookies)
+      .send({ userId, roleCode: 'VENDOR', reason: 'permission probe' });
+    expect(res.status).toBe(201);
+
+    const role = await ctx.prisma.userRole.findUniqueOrThrow({ where: { userId_roleCode: { userId, roleCode: 'VENDOR' } } });
+    expect(role.status).toBe('REVOKED');
   });
 });

@@ -560,6 +560,56 @@ describe('account suspension', () => {
     expect(restored).toBeTruthy();
   });
 
+  // Permission-coverage sweep (MDF-758 follow-up): 'users.restore' appears
+  // exactly once anywhere in apps/api/src -- the @RequirePermission decorator
+  // -- and every existing call to this route in this file uses the full
+  // super-admin session. Nothing had proven an admin without it refused, or
+  // isolated it from users.suspend (a DIFFERENT admin granted only
+  // users.suspend, the permission that unlocked the suspend half of this
+  // same cycle, is used here specifically so the refusal is shown to track
+  // users.restore and not just "any limited admin").
+  it('forbids an admin WITHOUT users.restore from restoring a suspended account', async () => {
+    await registerCustomer('wf_restoreperm_victim@example.bz');
+    const user = await ctx.prisma.user.findUniqueOrThrow({ where: { email: 'wf_restoreperm_victim@example.bz' } });
+    await request(ctx.server)
+      .post('/api/admin/users/suspend')
+      .set('Cookie', adminCookies)
+      .send({ userId: user.id, reason: 'Abuse report.' })
+      .expect(201);
+
+    const limited = await seedLimitedAdmin(ctx.prisma, 'wf_norestore@example.bz', ['users.suspend']);
+    const limitedCookies = await login(limited.email, limited.password);
+    const res = await request(ctx.server).post('/api/admin/users/restore').set('Cookie', limitedCookies).send({ userId: user.id });
+    expect(res.status).toBe(403);
+
+    const stillBlocked = await request(ctx.server)
+      .post('/api/auth/login')
+      .send({ email: 'wf_restoreperm_victim@example.bz', password: 'CustomerPass123' });
+    expect(stillBlocked.status).toBe(401);
+  });
+
+  // Positive control: the same kind of actor, granted users.restore on top of
+  // the same users.suspend, succeeding at the exact same call.
+  it('succeeds for the same kind of administrator once users.restore is granted', async () => {
+    await registerCustomer('wf_restoreperm_victim2@example.bz');
+    const user = await ctx.prisma.user.findUniqueOrThrow({ where: { email: 'wf_restoreperm_victim2@example.bz' } });
+    await request(ctx.server)
+      .post('/api/admin/users/suspend')
+      .set('Cookie', adminCookies)
+      .send({ userId: user.id, reason: 'Abuse report.' })
+      .expect(201);
+
+    const granted = await seedLimitedAdmin(ctx.prisma, 'wf_withrestore@example.bz', ['users.suspend', 'users.restore']);
+    const grantedCookies = await login(granted.email, granted.password);
+    const res = await request(ctx.server).post('/api/admin/users/restore').set('Cookie', grantedCookies).send({ userId: user.id });
+    expect(res.status).toBe(201);
+
+    const relogin = await request(ctx.server)
+      .post('/api/auth/login')
+      .send({ email: 'wf_restoreperm_victim2@example.bz', password: 'CustomerPass123' });
+    expect(relogin.status).toBe(201);
+  });
+
   it('users/restore rejects a wrong-shaped body cleanly instead of reaching Prisma (MDF-1220)', async () => {
     // Every neighbour route (suspend, test-flag) validates its body with
     // ZodBody; this one didn't. A malformed userId used to fall through to
@@ -714,6 +764,52 @@ describe('authorization & abuse', () => {
       .set('Cookie', limitedCookies)
       .send({ applicationId });
     expect(approve.status).toBe(403);
+  });
+
+  // Permission-coverage sweep (MDF-758 follow-up): grep for 'role_applications.read'
+  // across apps/api/src and apps/api/test found the @RequirePermission decorator
+  // itself plus this file's OWN GET /admin/applications calls -- every one of
+  // those calls used the full super-admin session, so the gate on the
+  // application QUEUE (distinct from role_applications.review, which gates
+  // approve/reject/more-info and already had its own pair above) had never
+  // actually been exercised.
+  it('forbids an admin WITHOUT role_applications.read from viewing the application queue', async () => {
+    const limited = await seedLimitedAdmin(ctx.prisma, 'wf_noappread@example.bz', ['users.read']);
+    const limitedCookies = await login(limited.email, limited.password);
+    const res = await request(ctx.server).get('/api/admin/applications?status=PENDING').set('Cookie', limitedCookies);
+    expect(res.status).toBe(403);
+  });
+
+  // Positive control (CLAUDE.md s12): the 403 above could just as easily mean
+  // this route refuses every limited admin outright. The same kind of actor,
+  // granted role_applications.read on top of the same users.read, succeeding
+  // at the exact same call is what shows that permission specifically is the
+  // gate.
+  it('succeeds for the same kind of administrator once role_applications.read is granted', async () => {
+    // A fresh application, not the module-level `applicationId` -- that one
+    // was already approved by the 'administrator approval workflow' suite
+    // above and so is no longer PENDING by the time this test runs.
+    const freshCookies = await registerCustomer('wf_freshapplicant@example.bz');
+    const freshUser = await ctx.prisma.user.findUniqueOrThrow({ where: { email: 'wf_freshapplicant@example.bz' } });
+    await ctx.prisma.user.update({ where: { id: freshUser.id }, data: { emailVerifiedAt: new Date() } });
+    const presign = await request(ctx.server)
+      .post('/api/roles/applications/VENDOR/documents/presign')
+      .set('Cookie', freshCookies)
+      .send({ fileName: 'trade-licence.pdf', contentType: 'application/pdf', sizeBytes: DOC_BYTES.length });
+    expect(presign.status).toBe(201);
+    expect(await putToPresigned(presign.body.uploadUrl, DOC_BYTES, 'application/pdf')).toBe(200);
+    const submit = await request(ctx.server)
+      .post('/api/roles/applications')
+      .set('Cookie', freshCookies)
+      .send({ roleCode: 'VENDOR', documentKeys: [presign.body.key], message: 'Fresh pending application.' });
+    expect(submit.status).toBe(201);
+    const freshApplicationId = submit.body.applicationId;
+
+    const granted = await seedLimitedAdmin(ctx.prisma, 'wf_withappread@example.bz', ['users.read', 'role_applications.read']);
+    const grantedCookies = await login(granted.email, granted.password);
+    const res = await request(ctx.server).get('/api/admin/applications?status=PENDING').set('Cookie', grantedCookies);
+    expect(res.status).toBe(200);
+    expect(res.body.find((a: { id: string }) => a.id === freshApplicationId)).toBeTruthy();
   });
 
   it('enforces the CORS allow-list (rejects a disallowed origin)', async () => {
