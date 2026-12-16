@@ -446,6 +446,9 @@ export class PropertiesService {
     // text edit does (update()). A "replace" is this plus a delete. Reorder, make-primary
     // and delete introduce nothing and leave the status alone (MDF-22).
     const from = ctx.listing.status;
+    // LIVE ONLY, deliberately - do NOT "complete the mirror" with update()'s SUSPENDED/ARCHIVED
+    // handling. SUSPENDED is an admin action: moving it to SUBMITTED here would let an owner
+    // clear a suspension by uploading a picture. ARCHIVED is not public, so nothing to re-review.
     const backToReview = LIVE.includes(from);
     if (backToReview) this.assertPublishable(ctx);
     try {

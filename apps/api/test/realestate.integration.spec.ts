@@ -511,6 +511,20 @@ describe('listing lifecycle depth', () => {
       expect(await statusOf(id)).toBe('PUBLISHED');
     });
 
+    it('a photo cannot clear an admin suspension (privilege escape), and an archived listing stays archived', async () => {
+      const owner = await makeOwner();
+      const { id } = await publishListing(owner);
+      expect((await moderate(id, 'SUSPEND', 'policy')).body.status).toBe('SUSPENDED');
+      expect((await addPhoto(owner.cookies, id)).status).toBe(201);
+      expect(await statusOf(id)).toBe('SUSPENDED');
+      const o2 = await makeOwner();
+      const arch = await publishListing(o2);
+      expect((await post(o2.cookies, `property-owner/listings/${arch.id}/status`, { action: 'WITHDRAW' })).status).toBe(201);
+      expect((await post(o2.cookies, `property-owner/listings/${arch.id}/status`, { action: 'ARCHIVE' })).body.status).toBe('ARCHIVED');
+      expect((await addPhoto(o2.cookies, arch.id)).status).toBe(201);
+      expect(await statusOf(arch.id)).toBe('ARCHIVED');
+    });
+
     it('a photo on a draft does not change its status', async () => {
       const owner = await makeOwner();
       const c = await post(owner.cookies, 'property-owner/listings', { purpose: 'FOR_SALE', propertyType: 'HOUSE', title: `Draft ${uniq()}`, description: 'A draft listing that is still being put together by its owner.', priceMinor: 30000000, district: 'CAYO' });
