@@ -393,5 +393,26 @@ describe('ORD-RELEASE-NO-CAS, second site: concurrent authorize failures on one 
     expect(releaseAudits).toBe(1);
     const holdReleasedEvents = await ctx.prisma.paymentEvent.count({ where: { paymentId: paymentA, type: 'HOLD_RELEASED' } });
     expect(holdReleasedEvents).toBe(1);
+
+    // A PER-ATTEMPT fact must not be collapsed by a PER-ORDER claim.
+    // WALLET_VALIDATION_FAILED (payments.service.ts:487, the only writer in
+    // the repo) records that THIS attempt failed wallet validation, which is
+    // true of every attempt; the hold and inventory releases above are facts
+    // about the ORDER and must happen once. Moving the claim above that audit
+    // line would dedupe it too, and the audit log would then report one
+    // refusal where several happened - a correctness fix quietly thinning an
+    // audit trail, with every other assertion in this file still green.
+    //
+    // Asserted as an INEQUALITY against releaseAudits, deliberately, and not
+    // as a count or as equality with the number of 409s: equality holds only
+    // while one 409 means exactly one failAuthorization call, so a future
+    // retry or cache layer answering 409 without entering the service would
+    // redden this test while the invariant it guards still held. An assertion
+    // that fails on correct code gets deleted, and takes the real coverage
+    // with it.
+    const refusalAudits = await ctx.prisma.auditLog.count({
+      where: { action: 'WALLET_VALIDATION_FAILED', newValue: { path: ['paymentId'], equals: paymentA } },
+    });
+    expect(refusalAudits).toBeGreaterThan(releaseAudits);
   });
 });
