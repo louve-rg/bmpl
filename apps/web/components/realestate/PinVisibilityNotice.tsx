@@ -1,9 +1,9 @@
 import { type LocationVisibility } from '@bmpl/shared';
 import { Alert, Button } from '../ui';
 
-/** The visibility tiers on which the API (`publicLocation()`) sends coordinates
- *  to the public page. Mirrors apps/api: APPROXIMATE_MAP rounds, EXACT_ADDRESS
- *  sends the pin as dropped. The other two never carry a coordinate. */
+/** The visibility tiers on which the API (`publicLocation()`) sends coordinates to the
+ *  public page. The page then rounds every point to a ~1 km grid, so the exact pin never
+ *  reaches a visitor on any tier. The other two tiers never carry a coordinate. */
 export function showsMapPin(v: LocationVisibility): boolean {
   return v === 'APPROXIMATE_MAP' || v === 'EXACT_ADDRESS';
 }
@@ -41,11 +41,11 @@ export function PinVisibilityNotice({
           Show an approximate map
         </Button>
         <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => onChoose('EXACT_ADDRESS')}>
-          Show the exact pin
+          Show the map and general address
         </Button>
       </div>
       <p className="text-xs">
-        Approximate rounds the pin to roughly a kilometre. Exact shows it as dropped, with the general address.
+        Either way visitors see a map of the area (about 1 km), never your exact pin. The second option also publishes the general address you type.
       </p>
     </Alert>
   );

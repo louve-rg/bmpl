@@ -612,8 +612,18 @@ export const TENURE_LABELS: Record<Tenure, string> = {
 export const LOCATION_VISIBILITY_LABELS: Record<LocationVisibility, string> = {
   DISTRICT_ONLY: 'District only',
   LOCALITY_ONLY: 'Locality & district',
-  APPROXIMATE_MAP: 'Approximate map',
-  EXACT_ADDRESS: 'Exact location on the map',
+  APPROXIMATE_MAP: 'Approximate map (about 1 km)',
+  EXACT_ADDRESS: 'Approximate map + general address',
+};
+
+/** What a visitor actually sees for each setting. The public map is always drawn on a
+ *  ~1 km grid (lib/property-map.ts), whichever map setting is chosen, so the two map
+ *  settings differ only in whether the typed general address is published too. */
+export const LOCATION_VISIBILITY_HELP: Record<LocationVisibility, string> = {
+  DISTRICT_ONLY: 'Visitors see the district only. No map.',
+  LOCALITY_ONLY: 'Visitors see the locality and district. No map.',
+  APPROXIMATE_MAP: 'Visitors see the locality and district, and a map of the area (about 1 km). Your exact pin is never shown.',
+  EXACT_ADDRESS: 'The same area map (about 1 km) as above, and visitors also see the general address you type below. Your exact pin is never shown.',
 };
 
 export const PROPERTY_ENQUIRY_TYPE_LABELS: Record<PropertyEnquiryType, string> = {

@@ -262,15 +262,26 @@ describe('PropertyForm — pin versus visibility (MDF-1775)', () => {
   });
 });
 
-describe('PropertyForm — visibility option labels (MDF-1775)', () => {
+describe('PropertyForm — visibility option labels (MDF-1775, MDF-1793)', () => {
   it('EXACT_ADDRESS is labelled for what it publishes; stored values are unchanged', async () => {
     await render(<PropertyForm submitLabel="Save" onSubmit={async () => {}} />);
     const sel = Array.from(container!.querySelectorAll('select')).find((s) =>
       Array.from(s.options).some((o) => o.value === 'APPROXIMATE_MAP'),
     ) as HTMLSelectElement;
     const byValue = Object.fromEntries(Array.from(sel.options).map((o) => [o.value, o.textContent]));
-    expect(byValue.EXACT_ADDRESS).toBe('Exact location on the map');
+    expect(byValue.EXACT_ADDRESS).toBe('Approximate map + general address');
+    expect(byValue.APPROXIMATE_MAP).toBe('Approximate map (about 1 km)');
     expect(Object.keys(byValue)).toEqual(['DISTRICT_ONLY', 'LOCALITY_ONLY', 'APPROXIMATE_MAP', 'EXACT_ADDRESS']);
+    // MDF-1793: the text under the dropdown predicts the public page and never promises an exact pin.
+    const help = () => container!.querySelector('[data-testid="visibility-help"]')!.textContent!;
+    expect(help()).toContain('No map');
+    await act(async () => {
+      sel.value = 'EXACT_ADDRESS';
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(help()).toContain('about 1 km');
+    expect(help()).toContain('general address');
+    expect(help()).toContain('exact pin is never shown');
     // The separate free-text field keeps its own name.
     expect(container!.textContent).toContain('General address (public)');
   });
