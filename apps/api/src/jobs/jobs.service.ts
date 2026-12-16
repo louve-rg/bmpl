@@ -345,6 +345,7 @@ export class JobsService {
       status: j.status,
       moderationReason: privileged ? j.moderationReason : undefined,
       company: { name: j.employerProfile.companyName, slug: j.employerProfile.slug },
+      jobCategoryId: j.jobCategoryId,
       category: j.jobCategory,
       remoteEligible: j.remoteEligible,
       description: j.description,

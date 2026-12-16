@@ -234,6 +234,49 @@ describe('employer + job lifecycle + public', () => {
   });
 
   /**
+   * MDF-1799: serializeFull() joined the JobCategory relation and returned it
+   * as `category`, but never returned the raw `jobCategoryId` scalar itself.
+   * The employer edit form seeds its own "which category is selected" state
+   * from that field on the GET response. Missing it there is invisible --
+   * no error, no 4xx -- until the next save, which rebuilds its payload from
+   * that same (now-undefined) form state and can silently clear the category
+   * a real employer already chose.
+   */
+  it('MDF-1799: employer/jobs/:id carries jobCategoryId, so an edit that round-trips it does not silently drop the category', async () => {
+    await ctx.prisma.$executeRaw`
+      INSERT INTO "job_categories" ("id", "name", "slug", "isVisible", "sortOrder", "createdAt", "updatedAt")
+      VALUES ('jobcat_accounting-finance', 'Accounting & Finance', 'accounting-finance', true, 10, now(), now())
+      ON CONFLICT ("slug") DO NOTHING`;
+
+    const emp = await makeEmployer();
+    const create = await post(emp.cookies, 'employer/jobs', {
+      title: `Accountant ${uniq()}`,
+      jobCategoryId: 'jobcat_accounting-finance',
+      employmentType: 'FULL_TIME',
+      description: 'Keep the books straight. '.repeat(3),
+    });
+    expect(create.status).toBe(201);
+    const jobId = create.body.id;
+    expect(create.body.jobCategoryId).toBe('jobcat_accounting-finance');
+
+    // The employer edit form reads exactly this response to seed itself.
+    const detail = await get(emp.cookies, `employer/jobs/${jobId}`);
+    expect(detail.status).toBe(200);
+    expect(detail.body.jobCategoryId).toBe('jobcat_accounting-finance');
+
+    // Edit only the title, from a form that re-sends whatever the GET gave
+    // it for jobCategoryId (falling back to null the same way a cleared
+    // select would) -- this is the exact real-world shape of the data loss.
+    const edit = await patch(emp.cookies, `employer/jobs/${jobId}`, {
+      title: 'Senior Accountant',
+      jobCategoryId: detail.body.jobCategoryId ?? null,
+    });
+    expect(edit.status).toBe(200);
+    expect(edit.body.jobCategoryId).toBe('jobcat_accounting-finance');
+    expect((await ctx.prisma.jobListing.findUniqueOrThrow({ where: { id: jobId } })).jobCategoryId).toBe('jobcat_accounting-finance');
+  });
+
+  /**
    * MDF-1774: jobCategoryId never got the '' -> null treatment every other
    * optional field in jobCore gets from optText. A cleared category select
    * sending '' (rather than omitting the field) failed jobCategoryIdSchema's
