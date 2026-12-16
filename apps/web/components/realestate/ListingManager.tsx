@@ -19,6 +19,7 @@ import { PropertyForm } from './PropertyForm';
 import { ImageManager } from './ImageManager';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { ListingPreview } from './ListingPreview';
+import { PinVisibilityNotice } from './PinVisibilityNotice';
 import { DocumentManager } from './DocumentManager';
 import { RevokeAgentControl } from './RevokeAgentControl';
 import { AgencyListingControl, type AgentAgencyContext } from './AgencyListingControl';
@@ -182,6 +183,13 @@ export function ListingManager({
         }
       />
 
+      {canSubmit && (
+        <PinVisibilityNotice
+          hasPin={l.latitude != null && l.longitude != null}
+          visibility={l.locationVisibility}
+          onChoose={(x) => runAction(() => api.updateListing(l.id, { locationVisibility: x }))}
+        />
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <StatusBadge status={l.status} />
         <Button size="sm" variant="outline" aria-expanded={preview} onClick={() => setPreview((v) => !v)}>
@@ -311,6 +319,7 @@ export function ListingManager({
 
       {editable ? (
         <PropertyForm
+          key={l.locationVisibility /* re-seed when the notice above changes it */}
           initial={l}
           submitLabel="Save changes"
           onSubmit={async (body) => {

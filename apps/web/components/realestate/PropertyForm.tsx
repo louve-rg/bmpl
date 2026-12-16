@@ -37,6 +37,7 @@ import {
   LOCATION_VISIBILITY_LABELS,
 } from '../../lib/realestate';
 import { Alert, Badge, Button, Card, Field, Input, Select } from '../ui';
+import { PinVisibilityNotice } from './PinVisibilityNotice';
 
 /** Browser-only: Leaflet touches `window` at import time. Same picker
  *  checkout, vendor pickup locations and saved addresses all use, so an
@@ -332,6 +333,11 @@ export function PropertyForm({
           district={v.district || undefined}
           heading="Exact pin (private)"
           hint="Drop the pin on the exact property. This is never shown to the public beyond what the location-visibility setting above allows."
+        />
+        <PinVisibilityNotice
+          hasPin={v.coordinates != null}
+          visibility={v.locationVisibility}
+          onChoose={(x) => set('locationVisibility', x)}
         />
       </Card>
 
