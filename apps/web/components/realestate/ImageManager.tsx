@@ -87,6 +87,12 @@ export function ImageManager({
         </Badge>
       </div>
       {notice && <Alert tone="success">{notice}</Alert>}
+      {(listing.status === 'PUBLISHED' || listing.status === 'UNDER_OFFER') && (
+        <Alert tone="warning">
+          Adding a photo sends this listing back for review and takes it off the public site until it is approved
+          again, the same as editing its details. Reordering, changing the cover and removing photos do not.
+        </Alert>
+      )}
       <p className="text-sm text-[color:var(--bmpl-text-muted-strong)]">
         Choose files to upload. The photo marked Primary is the cover shown in search results; press
         Primary on another photo to change it. The arrows set the order on the listing page.

@@ -462,6 +462,77 @@ describe('listing lifecycle depth', () => {
     expect((await guest(`properties/${slug}`)).body.title).toBe('Edited while live');
   });
 
+  /** MDF-22: only a photo ATTACH can put unreviewed content on a live listing. */
+  describe('photos on a live listing (MDF-22)', () => {
+    async function addPhoto(cookies: string[], id: string) {
+      const pre = await post(cookies, `property-owner/listings/${id}/images/presign`, { fileName: 'p.png', contentType: 'image/png', sizeBytes: PNG.length });
+      expect(pre.status).toBe(201);
+      expect(await putToPresigned(pre.body.uploadUrl, PNG, 'image/png')).toBe(200);
+      return post(cookies, `property-owner/listings/${id}/images`, { storageKey: pre.body.key });
+    }
+    const statusOf = async (id: string) => (await ctx.prisma.propertyListing.findUniqueOrThrow({ where: { id } })).status;
+
+    it('adding a photo to a live listing sends it back to review and off the public site, like a text edit', async () => {
+      const owner = await makeOwner();
+      const { id, slug } = await publishListing(owner);
+      const r = await addPhoto(owner.cookies, id);
+      expect(r.status).toBe(201);
+      expect(r.body.status).toBe('SUBMITTED');
+      expect(await statusOf(id)).toBe('SUBMITTED');
+      expect((await guest(`properties/${slug}`)).status).toBe(404);
+      expect((await moderate(id, 'APPROVE')).body.status).toBe('PUBLISHED');
+    });
+
+    it('a replace (add the new photo, delete the old) goes back to review; the delete alone does not', async () => {
+      const owner = await makeOwner();
+      const { id } = await publishListing(owner);
+      const first = await addPhoto(owner.cookies, id); // live -> SUBMITTED
+      expect((await moderate(id, 'APPROVE')).body.status).toBe('PUBLISHED');
+      const oldId = first.body.images[0].id;
+      const second = await addPhoto(owner.cookies, id);
+      expect(second.body.status).toBe('SUBMITTED');
+      expect((await moderate(id, 'APPROVE')).body.status).toBe('PUBLISHED');
+      const del = await request(ctx.server).delete(`/api/property-owner/listings/${id}/images/${oldId}`).set('Cookie', owner.cookies);
+      expect(del.status).toBe(200);
+      expect(await statusOf(id)).toBe('PUBLISHED');
+    });
+
+    it('reorder and make-primary leave a live listing published', async () => {
+      const owner = await makeOwner();
+      const { id } = await publishListing(owner);
+      await addPhoto(owner.cookies, id);
+      expect((await moderate(id, 'APPROVE')).body.status).toBe('PUBLISHED');
+      const two = await addPhoto(owner.cookies, id);
+      expect((await moderate(id, 'APPROVE')).body.status).toBe('PUBLISHED');
+      const ids: string[] = two.body.images.map((i: { id: string }) => i.id);
+      expect((await post(owner.cookies, `property-owner/listings/${id}/images/reorder`, { imageIds: [...ids].reverse() })).status).toBe(201);
+      expect(await statusOf(id)).toBe('PUBLISHED');
+      expect((await post(owner.cookies, `property-owner/listings/${id}/images/${ids[1]}/primary`)).status).toBe(201);
+      expect(await statusOf(id)).toBe('PUBLISHED');
+    });
+
+    it('a photo cannot clear an admin suspension (privilege escape), and an archived listing stays archived', async () => {
+      const owner = await makeOwner();
+      const { id } = await publishListing(owner);
+      expect((await moderate(id, 'SUSPEND', 'policy')).body.status).toBe('SUSPENDED');
+      expect((await addPhoto(owner.cookies, id)).status).toBe(201);
+      expect(await statusOf(id)).toBe('SUSPENDED');
+      const o2 = await makeOwner();
+      const arch = await publishListing(o2);
+      expect((await post(o2.cookies, `property-owner/listings/${arch.id}/status`, { action: 'WITHDRAW' })).status).toBe(201);
+      expect((await post(o2.cookies, `property-owner/listings/${arch.id}/status`, { action: 'ARCHIVE' })).body.status).toBe('ARCHIVED');
+      expect((await addPhoto(o2.cookies, arch.id)).status).toBe(201);
+      expect(await statusOf(arch.id)).toBe('ARCHIVED');
+    });
+
+    it('a photo on a draft does not change its status', async () => {
+      const owner = await makeOwner();
+      const c = await post(owner.cookies, 'property-owner/listings', { purpose: 'FOR_SALE', propertyType: 'HOUSE', title: `Draft ${uniq()}`, description: 'A draft listing that is still being put together by its owner.', priceMinor: 30000000, district: 'CAYO' });
+      expect((await addPhoto(owner.cookies, c.body.id)).status).toBe(201);
+      expect(await statusOf(c.body.id)).toBe('DRAFT');
+    });
+  });
+
   it('an archived listing restores to a draft, and an edit does the same, never straight to public', async () => {
     const owner = await makeOwner();
     const stranger = await makeOwner();

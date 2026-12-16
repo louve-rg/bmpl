@@ -51,10 +51,9 @@ const round2 = (v: number | null | undefined) => (v == null ? null : Math.round(
  * PUBLICLY DISCOVERABLE (submit → admin approve → PUBLISHED) — a lister cannot put an
  * unapproved listing in front of a public search. That gate does NOT extend to every
  * later write on an already-published listing: TEXT edits (update()) send it back to
- * SUBMITTED for a fresh review, but the image methods below
- * (upload/replace/reorder/delete) go through requireManageable() only — ownership, not
- * status — so a lister CAN add, swap or remove a published listing's photos with no
- * re-review (MDF-22 audit, 2026-10-10). Every write is ownership-scoped — an owner
+ * SUBMITTED for a fresh review, and so does ATTACHING a photo (confirmImage) to a live
+ * listing, since that is the one image write that can introduce unreviewed content. Reorder,
+ * make-primary and delete introduce nothing and leave the status alone (MDF-22). Every write is ownership-scoped — an owner
  * reaches only their own listings, an agent only ones with an ACCEPTED assignment (or
  * listing.agentProfileId) pointing to them; cross access is a 404. Private documents and
  * the exact address are NEVER exposed on public surfaces.
@@ -435,20 +434,41 @@ export class PropertiesService {
   }
 
   async confirmImage(actor: Actor, listingId: string, dto: PropertyImageConfirmInput) {
-    await this.requireManageable(actor, listingId);
+    const ctx = await this.requireManageable(actor, listingId);
     this.storage.assertKeyInNamespace(dto.storageKey, STORAGE_PREFIX.propertyImage(listingId));
     const count = await this.prisma.propertyImage.count({ where: { listingId } });
     if (count >= MAX_PROPERTY_IMAGES) throw new BadRequestException(`At most ${MAX_PROPERTY_IMAGES} images per listing.`);
     const meta = await this.storage.headObject(dto.storageKey, 'public');
     if (!meta) throw new BadRequestException('The uploaded image could not be found in storage.');
     if (!isAllowedProductImageMime(meta.contentType)) throw new BadRequestException('Use a JPEG, PNG, or WebP image.');
+    // Attaching a photo is the one image write that can put UNREVIEWED content in front of
+    // the public, so on a live listing it takes the listing back to review exactly as a
+    // text edit does (update()). A "replace" is this plus a delete. Reorder, make-primary
+    // and delete introduce nothing and leave the status alone (MDF-22).
+    const from = ctx.listing.status;
+    // LIVE ONLY, deliberately - do NOT "complete the mirror" with update()'s SUSPENDED/ARCHIVED
+    // handling. SUSPENDED is an admin action: moving it to SUBMITTED here would let an owner
+    // clear a suspension by uploading a picture. ARCHIVED is not public, so nothing to re-review.
+    const backToReview = LIVE.includes(from);
+    if (backToReview) this.assertPublishable(ctx);
     try {
-      await this.prisma.propertyImage.create({
-        data: { listingId, storageKey: dto.storageKey, altText: dto.altText ?? null, caption: dto.caption ?? null, areaLabel: dto.areaLabel ?? null, position: count, isPrimary: count === 0 },
+      await this.prisma.$transaction(async (tx) => {
+        if (backToReview) {
+          const claimed = await tx.propertyListing.updateMany({ where: { id: listingId, status: from }, data: { status: 'SUBMITTED' } });
+          if (!claimed.count) throw new ConflictException('This listing changed while you were editing it. Reload and try again.');
+          await tx.propertyStatusHistory.create({ data: { listingId, fromStatus: from, toStatus: 'SUBMITTED', actorId: actor.userId, note: 'Photo added by the lister.' } });
+        }
+        await tx.propertyImage.create({
+          data: { listingId, storageKey: dto.storageKey, altText: dto.altText ?? null, caption: dto.caption ?? null, areaLabel: dto.areaLabel ?? null, position: count, isPrimary: count === 0 },
+        });
       });
     } catch (e) {
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') throw new BadRequestException('That image was already added.');
       throw e;
+    }
+    if (backToReview) {
+      await this.audit.record({ action: 'PROPERTY_UPDATED', actorId: actor.userId, newValue: { listingId, photoAdded: true, from, to: 'SUBMITTED' } });
+      await this.notifications.notifyAdmins('properties.read', { type: 'MARKETPLACE', event: 'ADMIN_PROPERTY_LISTING_SUBMITTED', title: 'Edited listing awaiting review', body: `"${ctx.listing.title}" had a photo added while live and needs review.`, data: { listingId } });
     }
     return this.managedDetail(actor, listingId);
   }
