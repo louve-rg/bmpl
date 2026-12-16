@@ -10,7 +10,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { randomUUID } from 'node:crypto';
-import { LedgerError } from '@bmpl/wallet';
+import { LedgerError, type DraftTransaction } from '@bmpl/wallet';
 import { bootApp, cookiesOf, resetDb, seedLimitedAdmin, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
 import { ENV } from '../src/config/config.module';
 import { WalletService } from '../src/wallet/wallet.service';
@@ -201,5 +201,103 @@ describe('financial activation control', () => {
     const res = await send(s.cookies, r.userId, 1_000);
     expect(res.status).toBe(409);
     expect(await transfersFrom(s.userId)).toBe(0);
+  });
+});
+
+/**
+ * MDF-1817: the double-entry balancing rule is WIRED INTO the one sanctioned
+ * posting path, not merely correct in isolation.
+ *
+ * The tripwire (src/wallet/financial-activation.tripwire.spec.ts) asserts the
+ * call's position in the source. These assert its effect at runtime, and the
+ * part a position check cannot give you: that a refused draft writes NOTHING,
+ * rather than throwing after a partial write.
+ *
+ * Each draft below is deliberately malformed. None of them can move money -
+ * that is the point - and all are between two synthetic SYSTEM accounts.
+ */
+describe('the balancing rule is enforced inside postTransaction', () => {
+  /** Two synthetic system accounts to draw a malformed draft between. */
+  async function accounts() {
+    const a = await ctx.prisma.walletAccount.create({ data: { type: 'SYSTEM_ESCROW', currency: 'BZD' } });
+    const b = await ctx.prisma.walletAccount.create({ data: { type: 'SYSTEM_TOPUP_CLEARING', currency: 'BZD' } });
+    return [a.id, b.id] as const;
+  }
+  const malformed = (reference: string, lines: DraftTransaction['lines']): DraftTransaction & { reference: string } => ({
+    type: 'TOPUP',
+    currency: 'BZD',
+    reference,
+    description: 'synthetic malformed draft',
+    lines,
+  });
+  const send = (d: DraftTransaction & { reference: string }) => ctx.prisma.$transaction((tx) => wallet.postTransaction(tx, d, true));
+  const written = async () => ({
+    transactions: await ctx.prisma.walletTransaction.count(),
+    entries: await ctx.prisma.walletLedgerEntry.count(),
+  });
+
+  it('refuses an UNBALANCED draft - debits and credits that do not net to zero - and writes nothing', async () => {
+    const [a, b] = await accounts();
+    const before = await written();
+    await expect(
+      send(
+        malformed(`unbalanced-${uniq()}`, [
+          { accountId: a, direction: 'CREDIT', amountMinor: 500n },
+          { accountId: b, direction: 'DEBIT', amountMinor: 400n },
+        ]),
+      ),
+    ).rejects.toMatchObject({ name: 'LedgerError', code: 'UNBALANCED' });
+    expect(await written()).toEqual(before);
+  });
+
+  it('refuses a SINGLE_SIDED draft - two credits and no debit - and writes nothing', async () => {
+    const [a, b] = await accounts();
+    const before = await written();
+    await expect(
+      send(
+        malformed(`single-sided-${uniq()}`, [
+          { accountId: a, direction: 'CREDIT', amountMinor: 500n },
+          { accountId: b, direction: 'CREDIT', amountMinor: 500n },
+        ]),
+      ),
+    ).rejects.toMatchObject({ name: 'LedgerError', code: 'SINGLE_SIDED' });
+    expect(await written()).toEqual(before);
+  });
+
+  it('refuses a NON_POSITIVE_AMOUNT draft - a zero line that nets to zero and would otherwise look balanced - and writes nothing', async () => {
+    const [a, b] = await accounts();
+    const before = await written();
+    // This one is the reason a net-zero check alone is not enough: the sum IS
+    // zero, so only the per-line positivity rule can refuse it.
+    await expect(
+      send(
+        malformed(`non-positive-${uniq()}`, [
+          { accountId: a, direction: 'CREDIT', amountMinor: 0n },
+          { accountId: b, direction: 'DEBIT', amountMinor: 0n },
+        ]),
+      ),
+    ).rejects.toMatchObject({ name: 'LedgerError', code: 'NON_POSITIVE_AMOUNT' });
+    expect(await written()).toEqual(before);
+  });
+
+  it('refuses an EMPTY draft - no lines at all - and writes nothing', async () => {
+    const before = await written();
+    await expect(send(malformed(`empty-${uniq()}`, []))).rejects.toMatchObject({ name: 'LedgerError', code: 'EMPTY' });
+    expect(await written()).toEqual(before);
+  });
+
+  it('positive control: the SAME shape, balanced, posts - so the four refusals above are about the draft and not about this harness', async () => {
+    const [a, b] = await accounts();
+    const before = await written();
+    const txn = await send(
+      malformed(`balanced-control-${uniq()}`, [
+        { accountId: a, direction: 'CREDIT', amountMinor: 500n },
+        { accountId: b, direction: 'DEBIT', amountMinor: 500n },
+      ]),
+    );
+    expect(txn.id).toBeTruthy();
+    const after = await written();
+    expect(after.transactions).toBe(before.transactions + 1);
+    expect(after.entries).toBe(before.entries + 2);
   });
 });
