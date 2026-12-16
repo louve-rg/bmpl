@@ -24,6 +24,8 @@ export function driverApi(api: Pick<ApiClient, 'get' | 'post' | 'patch'>) {
     delivery: (id: string) => api.get<DeliveryJob>(`/driver/jobs/${id}`),
     acceptDelivery: (id: string) => api.post<unknown>(`/driver/jobs/${id}/accept`, {}),
     declineDelivery: (id: string, reason: string) => api.post<unknown>(`/driver/jobs/${id}/decline`, { reason }),
+    advanceDelivery: (id: string, path: 'confirm-pickup' | 'in-transit' | 'arriving', pin?: string) =>
+      api.post<unknown>(`/driver/jobs/${id}/${path}`, pin === undefined ? undefined : { pin }),
     leg: (id: string) => api.get<LegJob>(`/driver/shipping-jobs/${id}`),
     ownCode: (id: string) =>
       api.get<{ kind: string; code: string | null; attempts: number }>(`/driver/shipping-jobs/${id}/code`),
