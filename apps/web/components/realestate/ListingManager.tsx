@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { PROPERTY_STATUS_LABELS, type PropertyStatus } from '@bmpl/shared';
+import { PROPERTY_STATUS_LABELS, type LocationVisibility, type PropertyStatus } from '@bmpl/shared';
 import { type ApiError } from '../../lib/api';
 import {
   type ManagedProperty,
@@ -19,7 +19,7 @@ import { PropertyForm } from './PropertyForm';
 import { ImageManager } from './ImageManager';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { ListingPreview } from './ListingPreview';
-import { PinVisibilityNotice } from './PinVisibilityNotice';
+import { PinVisibilityNotice, widenDescription } from './PinVisibilityNotice';
 import { DocumentManager } from './DocumentManager';
 import { RevokeAgentControl } from './RevokeAgentControl';
 import { AgencyListingControl, type AgentAgencyContext } from './AgencyListingControl';
@@ -94,6 +94,8 @@ export function ListingManager({
   const [justCreated, setJustCreated] = useState(false);
   // Editing a live listing waits on this: resolve(true) saves, resolve(false) backs out.
   const [pendingEdit, setPendingEdit] = useState<{ resolve: (go: boolean) => void } | null>(null);
+  // A live listing's one-click map choice, waiting on the first of its two confirmations (MDF-1834).
+  const [pendingWiden, setPendingWiden] = useState<LocationVisibility | null>(null);
   const [reviewNote, setReviewNote] = useState('');
   const [reviewSent, setReviewSent] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -132,6 +134,18 @@ export function ListingManager({
     } catch (e) {
       setAction((e as ApiError).message ?? 'Action failed.');
     }
+  }
+
+  /** Resolves true only if the owner agrees to take the live listing off the public site. */
+  async function confirmOffline(): Promise<boolean> {
+    const go = await new Promise<boolean>((resolve) => setPendingEdit({ resolve }));
+    setPendingEdit(null);
+    return go;
+  }
+
+  async function publishPinOnLive(id: string, visibility: LocationVisibility) {
+    setPendingWiden(null);
+    if (await confirmOffline()) await runAction(() => api.updateListing(id, { locationVisibility: visibility }));
   }
 
   async function remove(id: string) {
@@ -183,13 +197,25 @@ export function ListingManager({
         }
       />
 
-      {canSubmit && (
+      {(canSubmit || live) && (
         <PinVisibilityNotice
           hasPin={l.latitude != null && l.longitude != null}
           visibility={l.locationVisibility}
-          onChoose={(x) => runAction(() => api.updateListing(l.id, { locationVisibility: x }))}
+          live={live}
+          onChoose={(x) => (live ? setPendingWiden(x) : void runAction(() => api.updateListing(l.id, { locationVisibility: x })))}
         />
       )}
+      <ConfirmDialog
+        open={pendingWiden !== null}
+        title="Show a map of this location?"
+        description={widenDescription(pendingWiden ?? 'APPROXIMATE_MAP')}
+        confirmLabel="Yes, show the map"
+        cancelLabel="Keep it private"
+        destructive={false}
+        busy={false}
+        onConfirm={() => void publishPinOnLive(l.id, pendingWiden!)}
+        onClose={() => setPendingWiden(null)}
+      />
       <div className="flex flex-wrap items-center gap-2">
         <StatusBadge status={l.status} />
         <Button size="sm" variant="outline" aria-expanded={preview} onClick={() => setPreview((v) => !v)}>
@@ -323,9 +349,7 @@ export function ListingManager({
           submitLabel="Save changes"
           onSubmit={async (body) => {
             if (live) {
-              const go = await new Promise<boolean>((resolve) => setPendingEdit({ resolve }));
-              setPendingEdit(null);
-              if (!go) return false;
+              if (!(await confirmOffline())) return false;
             }
             setListing(await api.updateListing(l.id, body));
           }}

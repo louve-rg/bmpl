@@ -13,6 +13,11 @@ const HIDDEN_BY: Partial<Record<LocationVisibility, string>> = {
   LOCALITY_ONLY: 'only the locality and district',
 };
 
+/** What the owner is asked before a hidden pin becomes a public map. Shared by the form and the live listing page. */
+export function widenDescription(visibility: LocationVisibility): string {
+  return `Once this listing is approved, everyone will be able to see a map of the area around your pin (about 1 km, never the exact pin)${visibility === 'EXACT_ADDRESS' ? ' and the general address you typed' : ''}. You can switch back to a more private setting at any time.`;
+}
+
 /**
  * Shown when a listing has a pin but its visibility setting means the pin will
  * never reach a visitor. Nothing is changed until the owner presses a button;
@@ -23,11 +28,14 @@ export function PinVisibilityNotice({
   visibility,
   onChoose,
   busy = false,
+  live = false,
 }: {
   hasPin: boolean;
   visibility: LocationVisibility;
   onChoose: (v: LocationVisibility) => void;
   busy?: boolean;
+  /** The listing is public now and the buttons save: say what that does to it (MDF-1834). */
+  live?: boolean;
 }) {
   if (!hasPin || showsMapPin(visibility)) return null;
   return (
@@ -36,6 +44,12 @@ export function PinVisibilityNotice({
         Location visibility is set so visitors see {HIDDEN_BY[visibility]}. The pin you dropped stays private and
         the listing shows no map. Choose a map setting to publish it.
       </p>
+      {live && (
+        <p data-testid="pin-live-next">
+          This listing is live, so you will be asked to confirm twice. Then the change is saved, an administrator reviews
+          the listing again, and it is off the public site until approved.
+        </p>
+      )}
       <div className="mt-2 flex flex-wrap gap-2">
         <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => onChoose('APPROXIMATE_MAP')}>
           Show an approximate map
