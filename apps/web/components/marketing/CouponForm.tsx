@@ -161,6 +161,9 @@ export function CouponForm({
           />
           Stackable with other coupons
         </label>
+        <p className="basis-full text-xs text-[color:var(--bmpl-text-muted-strong)]" data-testid="stackable-hint">
+          Saved with the coupon, but stacking is not applied yet. Coupons are not accepted at checkout.
+        </p>
       </div>
 
       <div className="flex items-center gap-3">

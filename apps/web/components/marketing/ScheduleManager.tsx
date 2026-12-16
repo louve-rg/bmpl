@@ -45,6 +45,10 @@ export function ScheduleManager({
   return (
     <Card className="space-y-4 p-5">
       <h2 className="bmpl-eyebrow">Schedules</h2>
+      <p className="text-xs text-[color:var(--bmpl-text-muted-strong)]" data-testid="schedule-hint">
+        Schedules are saved with the campaign but do not affect delivery yet. A promotion shows according to its own
+        start and end dates.
+      </p>
       {error && <Alert tone="error">{error}</Alert>}
 
       {campaign.schedules.length === 0 ? (

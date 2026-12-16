@@ -50,7 +50,7 @@ export function CampaignForm({
         <Textarea rows={3} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={2000} />
       </Field>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Type">
+        <Field label="Type" hint="Used as a label only. It does not change how the campaign is delivered.">
           <Select value={type} onChange={(e) => setType(e.target.value as CampaignType)}>
             {CAMPAIGN_TYPES.map((t) => (
               <option key={t} value={t}>
@@ -59,7 +59,7 @@ export function CampaignForm({
             ))}
           </Select>
         </Field>
-        <Field label="Timezone">
+        <Field label="Timezone" hint="Only used for campaign schedules, which do not affect delivery yet.">
           <Input value={timezone} onChange={(e) => setTimezone(e.target.value)} maxLength={64} />
         </Field>
       </div>
