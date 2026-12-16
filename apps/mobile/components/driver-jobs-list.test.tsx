@@ -3,11 +3,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 const calls: string[] = [];
+const pushed: string[] = [];
 const lists: Record<string, unknown> = {};
 
 vi.mock('expo-router', () => ({
   Redirect: () => null,
-  useRouter: () => ({ push: () => {} }),
+  useRouter: () => ({ push: (p: string) => pushed.push(p) }),
   useFocusEffect: (cb: () => void) => useEffect(cb, [cb]),
 }));
 vi.mock('../lib/auth-context', () => ({ useAuth: () => ({ me: { id: 'u1', roles: [] } }) }));
@@ -40,29 +41,39 @@ const deadline = () => screen.queryByText(/^Offer expires /);
 beforeEach(() => {
   cleanup();
   calls.length = 0;
+  pushed.length = 0;
   for (const k of Object.keys(lists)) delete lists[k];
 });
 
 describe('driver job list', () => {
   it('each tab badge counts the jobs that tab shows, not the ones it hides', async () => {
-    lists.assigned = [job('a1', { view: 'assigned' }), market('m1')];
-    lists.active = [market('m2')];
+    lists.assigned = [job('a1', { view: 'assigned' }), claimable('c0')];
+    lists.active = [claimable('c9')];
     lists.available = [job('o1'), job('o2'), claimable('c1'), market('m3')];
     render(<Jobs />);
     await screen.findByText('REF-a1');
-    expect(tabs()).toEqual(['Assigned (1)', 'Active (0)', 'Offered (2)', 'Completed (0)']);
+    // A driver's own marketplace delivery counts and shows; unclaimed work stays on the website.
+    expect(tabs()).toEqual(['Assigned (1)', 'Active (0)', 'Offered (3)', 'Completed (0)']);
+  });
+
+  it('opens a marketplace delivery on its own screen and a shipment leg on the leg screen', async () => {
+    lists.assigned = [job('a1', { view: 'assigned' }), market('m1')];
+    render(<Jobs />);
+    fireEvent.click(await screen.findByText('REF-m1'));
+    fireEvent.click(screen.getByText('REF-a1'));
+    expect(pushed).toEqual(['/deliveries/m1', '/jobs/a1']);
   });
 
   it('does not say there is nothing and then that there is more', async () => {
-    lists.assigned = [market('m1'), market('m2')];
+    lists.assigned = [claimable('c1'), claimable('c2')];
     render(<Jobs />);
-    expect(await screen.findByText(/^2 jobs here are marketplace deliveries or unclaimed work/)).toBeTruthy();
+    expect(await screen.findByText(/^2 jobs here are unclaimed work/)).toBeTruthy();
     expect(screen.queryByText(/^Nothing /)).toBeNull();
     expect(screen.queryByText(/more job/)).toBeNull();
   });
 
   it('opens on the first tab with work it can actually show', async () => {
-    lists.active = [market('m1')];
+    lists.active = [claimable('c1')];
     lists.available = [job('o1')];
     render(<Jobs />);
     expect(await screen.findByText('REF-o1')).toBeTruthy();

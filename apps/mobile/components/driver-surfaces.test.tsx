@@ -129,7 +129,7 @@ describe('a driver’s notifications open a phone screen', () => {
     expect(mobileTarget({ category: 'ROLE_APPLICATION' as never, event: 'X', data: { roleCode: 'DELIVERY_DRIVER' } }, ['CUSTOMER'])).toBe('/driver-setup/apply');
   });
 
-  it('a marketplace delivery still opens nothing: the phone has no screen for it', () => {
-    expect(at('DELIVERY', { deliveryId: 'd1' })).toBeNull();
+  it('a marketplace delivery notification opens the delivery screen', () => {
+    expect(at('DELIVERY', { deliveryId: 'd1' })).toBe('/deliveries/d1');
   });
 });

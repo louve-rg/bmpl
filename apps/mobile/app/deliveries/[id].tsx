@@ -1,0 +1,235 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
+import { ActivityIndicator, Linking, ScrollView, Text, TextInput, View } from 'react-native';
+import { useAuth } from '../../lib/auth-context';
+import { mobileApi } from '../../lib/api';
+import { ApiError, isNetworkError } from '../../lib/http';
+import { driverApi } from '../../lib/driver-api';
+import { checkReason, formatFee } from '../../lib/driver-legs';
+import {
+  addressParts,
+  customerEnd,
+  canAcceptDelivery,
+  canDeclineDelivery,
+  laterStepsOnWebOnly,
+  type DeliveryAddress,
+  type DeliveryJob,
+  type DeliveryPickup,
+} from '../../lib/marketplace-delivery';
+import { Banner, Button, Card, SectionLabel, colors } from '../../components/ui';
+
+const api = driverApi(mobileApi);
+
+const inputStyle = {
+  borderWidth: 1,
+  borderColor: colors.border,
+  borderRadius: 10,
+  padding: 12,
+  fontSize: 18,
+  backgroundColor: '#fff',
+  color: colors.text,
+} as const;
+
+function Place({ title, name, place, instructions, navigationUrl, phone, locked }: {
+  title: string;
+  name?: string | null;
+  place: DeliveryAddress | DeliveryPickup | null;
+  instructions?: string | null;
+  navigationUrl?: string | null;
+  phone?: string | null;
+  locked?: boolean;
+}) {
+  const parts = addressParts(place);
+  return (
+    <Card>
+      <SectionLabel>{title}</SectionLabel>
+      {name ? <Text style={{ fontSize: 17, fontWeight: '700', color: colors.text }}>{name}</Text> : null}
+      {parts.length > 0 ? <Text style={{ color: colors.muted, marginTop: 2 }}>{parts.join(', ')}</Text> : null}
+      {parts.length === 0 && !name ? <Text style={{ color: colors.muted }}>Not on file.</Text> : null}
+      {instructions ? (
+        <Text style={{ backgroundColor: colors.warnBg, color: colors.warnText, padding: 10, borderRadius: 8, marginTop: 8 }}>{instructions}</Text>
+      ) : null}
+      {locked ? <Text style={{ color: colors.muted, marginTop: 8 }}>The street address, name and phone number appear once you accept.</Text> : null}
+      <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+        {navigationUrl ? (
+          <View style={{ flex: 1 }}>
+            <Button label="Navigate" onPress={() => void Linking.openURL(navigationUrl)} />
+          </View>
+        ) : null}
+        {phone ? (
+          <View style={{ flex: 1 }}>
+            <Button label="Call" variant="secondary" onPress={() => void Linking.openURL(`tel:${phone}`)} />
+          </View>
+        ) : null}
+      </View>
+    </Card>
+  );
+}
+
+/** One marketplace delivery on the driver's plate: read it, accept it or pass on it. Later steps are still on the website. */
+export default function DeliveryDetail() {
+  const { me } = useAuth();
+  const router = useRouter();
+  const { id } = useLocalSearchParams<{ id: string }>();
+
+  const [job, setJob] = useState<DeliveryJob | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<{ offline: boolean; message: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  /** A write got no answer: it may or may not have happened. Block a blind retry until the job is re-read. */
+  const [uncertain, setUncertain] = useState<string | null>(null);
+  const [declining, setDeclining] = useState(false);
+  const [reason, setReason] = useState('');
+
+  const load = useCallback(async (): Promise<boolean> => {
+    try {
+      setJob(await api.delivery(String(id)));
+      setLoadError(null);
+      return true;
+    } catch (e) {
+      const status = e instanceof ApiError ? e.status : null;
+      setLoadError({
+        offline: isNetworkError(e),
+        message: isNetworkError(e) ? 'No connection.' : status === 404 ? 'This job is no longer yours.' : ((e as Error).message ?? 'Could not load this job.'),
+      });
+      return false;
+    } finally {
+      setLoading(false);
+    }
+  }, [id]);
+
+  useEffect(() => {
+    // Another delivery (or a fresh visit): drop whatever was held, so a post-accept payload can never be read by a pre-accept render.
+    setJob(null);
+    setLoading(true);
+    void load();
+  }, [load]);
+
+  if (!me) return <Redirect href="/login" />;
+
+  /** Run a write. A network failure on a write is "unknown", never "failed" and never "done". */
+  async function write(label: string, fn: () => Promise<unknown>, onDone?: () => void): Promise<void> {
+    setBusy(true);
+    setActionError(null);
+    try {
+      await fn();
+      setUncertain(null);
+      onDone?.();
+      await load();
+    } catch (e) {
+      if (isNetworkError(e)) setUncertain(label);
+      else setActionError((e as Error).message ?? 'Something went wrong.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function checkStatus() {
+    setBusy(true);
+    if (await load()) setUncertain(null);
+    setBusy(false);
+  }
+
+  function submitDecline() {
+    if (!job) return;
+    const bad = checkReason(reason, 3);
+    if (bad) {
+      setActionError(bad);
+      return;
+    }
+    void write('Pass on job', () => api.declineDelivery(job.id, reason.trim()), () => router.replace('/jobs'));
+  }
+
+  const end = job ? customerEnd(job) : null;
+
+  return (
+    <ScrollView style={{ flex: 1, backgroundColor: colors.bg }} contentContainerStyle={{ padding: 16 }}>
+      {loading ? <ActivityIndicator style={{ marginTop: 32 }} /> : null}
+      {loadError ? (
+        <Banner tone={loadError.offline ? 'warn' : 'error'} actionLabel="Try again" onAction={() => void load()}>
+          {loadError.message}
+        </Banner>
+      ) : null}
+
+      {job ? (
+        <>
+          <Card>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+              <Text style={{ fontWeight: '700', color: colors.text }}>Order {job.orderNumber}</Text>
+              <Text style={{ fontWeight: '700', color: colors.text }}>{formatFee(job.feeMinor, job.currency)}</Text>
+            </View>
+            <Text style={{ color: colors.brand, fontWeight: '600', marginTop: 2 }}>{job.statusLabel}</Text>
+            <Text style={{ color: colors.muted, marginTop: 2 }}>From {job.vendor.businessName}</Text>
+            {job.isTest ? <Text style={{ color: colors.warnText, fontWeight: '600', marginTop: 4 }}>Simulation order. Not a real customer.</Text> : null}
+          </Card>
+
+          {job.items.length > 0 ? (
+            <Card>
+              <SectionLabel>Items</SectionLabel>
+              {job.items.map((it, i) => (
+                <Text key={i} style={{ color: colors.text, marginTop: 2 }}>
+                  {it.quantity} × {it.productTitle}
+                  {it.variantTitle ? ` (${it.variantTitle})` : ''}
+                </Text>
+              ))}
+            </Card>
+          ) : null}
+
+          <Place
+            title="1 · Pick up"
+            name={job.pickupLocation?.label ?? job.vendor.businessName}
+            place={job.pickupLocation}
+            instructions={end?.unlocked ? job.pickupLocation?.pickupInstructions : null}
+            navigationUrl={job.pickupLocation?.navigationUrl}
+          />
+          <Place
+            title="2 · Deliver to"
+            name={end?.unlocked ? end.place?.fullName : null}
+            place={end?.place ?? null}
+            instructions={end?.unlocked ? job.deliveryInstructions : null}
+            navigationUrl={end?.unlocked ? job.navigationUrl : null}
+            phone={end?.unlocked ? end.place?.phone : null}
+            locked={!end?.unlocked}
+          />
+
+          {actionError ? <Banner tone="error">{actionError}</Banner> : null}
+          {uncertain ? (
+            <Banner tone="warn" actionLabel="Check status" onAction={() => void checkStatus()}>
+              No connection. We can’t tell whether “{uncertain}” went through. Check the status before trying again.
+            </Banner>
+          ) : null}
+
+          {declining ? (
+            <Card>
+              <SectionLabel>Why are you passing on this job?</SectionLabel>
+              <TextInput value={reason} onChangeText={setReason} multiline placeholder="Reason" style={{ ...inputStyle, minHeight: 80, textAlignVertical: 'top' }} />
+              <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
+                <View style={{ flex: 1 }}>
+                  <Button label="Cancel" variant="secondary" onPress={() => { setDeclining(false); setReason(''); setActionError(null); }} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Button label="Pass on job" busy={busy} onPress={submitDecline} />
+                </View>
+              </View>
+            </Card>
+          ) : (
+            <>
+              {canAcceptDelivery(job) && !uncertain ? (
+                <View style={{ marginBottom: 12 }}>
+                  <Button label="Accept job" busy={busy} onPress={() => void write('Accept job', () => api.acceptDelivery(job.id))} />
+                </View>
+              ) : null}
+              {canDeclineDelivery(job) && !uncertain ? <Button label="Pass on this job" variant="secondary" onPress={() => setDeclining(true)} /> : null}
+              {laterStepsOnWebOnly(job) ? (
+                <Banner tone="warn">
+                  You have accepted this job. Confirming pickup, the trip, delivery and problem reports are done on the website for now.
+                </Banner>
+              ) : null}
+            </>
+          )}
+        </>
+      ) : null}
+    </ScrollView>
+  );
+}

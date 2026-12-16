@@ -75,9 +75,9 @@ describe('where a notification opens on the phone', () => {
     expect(mobileTarget({ category: 'ORDER', event: 'VENDOR_ORDER', data: { vendorOrderId: 'vo1' } }, roles)).toBeNull(); // a sub-order id is not an order id
     expect(mobileTarget({ category: 'SYSTEM', event: 'ANNOUNCEMENT', data: null }, roles)).toBeNull();
   });
-  it('a lister, owner or driver notification is not sent to a customer screen', () => {
+  it('a lister or owner notification is not sent to a customer screen, and a driver one goes to the driver screen', () => {
     expect(mobileTarget({ category: 'PROPERTY', event: 'PROPERTY_ENQUIRY_CREATED', data: { enquiryId: 'e1', listingId: 'l1' } }, ['CUSTOMER', 'PROPERTY_OWNER'])).toBeNull();
-    expect(mobileTarget({ category: 'DELIVERY', event: 'OFFER', data: { deliveryId: 'd1' } }, ['CUSTOMER', 'DELIVERY_DRIVER'])).toBeNull();
+    expect(mobileTarget({ category: 'DELIVERY', event: 'OFFER', data: { deliveryId: 'd1' } }, ['CUSTOMER', 'DELIVERY_DRIVER'])).toBe('/deliveries/d1'); // the driver's screen, never a customer order
   });
   it('relative time reads plainly', () => {
     const now = Date.parse('2027-01-10T12:00:00Z');
