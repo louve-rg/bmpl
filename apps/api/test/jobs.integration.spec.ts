@@ -277,6 +277,51 @@ describe('employer + job lifecycle + public', () => {
   });
 
   /**
+   * MDF-1800: jobCategoryIdSchema's own id-shape check (cuid2 or cuid or the
+   * real jobcat_<slug> pattern) has no way to know whether a WELL-FORMED id
+   * actually exists -- that is a database question, not a shape question.
+   * Before this fix, nothing in apps/api/src/jobs checked existence, so a
+   * shape-valid id for a row that was never seeded hit the JobCategory
+   * foreign key on INSERT/UPDATE and surfaced as an unhandled Postgres
+   * error (500), not a clean 400 naming the field.
+   */
+  it('MDF-1800: a well-formed but nonexistent jobCategoryId is a clean 400, not a 500 from the foreign key', async () => {
+    const emp = await makeEmployer();
+    // Passes jobCategoryIdSchema's cuid2 check (lowercase alphanumeric,
+    // starts with a letter) but was never seeded or created -- exactly the
+    // "well-formed, does not exist" case the id-shape validator cannot catch.
+    const fakeId = 'cm2doesnotexist00000000000';
+
+    const create = await post(emp.cookies, 'employer/jobs', {
+      title: `Phantom Category ${uniq()}`,
+      jobCategoryId: fakeId,
+      employmentType: 'FULL_TIME',
+      description: 'x'.repeat(30),
+    });
+    expect(create.status).toBe(400);
+    expect(create.body.message).toMatch(/category/i);
+
+    // Same check on edit: a draft that already has a real category cannot be
+    // repointed at one that doesn't exist either.
+    await ctx.prisma.$executeRaw`
+      INSERT INTO "job_categories" ("id", "name", "slug", "isVisible", "sortOrder", "createdAt", "updatedAt")
+      VALUES ('jobcat_other', 'Other', 'other', true, 200, now(), now())
+      ON CONFLICT ("slug") DO NOTHING`;
+    const draft = await post(emp.cookies, 'employer/jobs', {
+      title: `Real Category ${uniq()}`,
+      jobCategoryId: 'jobcat_other',
+      employmentType: 'FULL_TIME',
+      description: 'x'.repeat(30),
+    });
+    expect(draft.status).toBe(201);
+    const edit = await patch(emp.cookies, `employer/jobs/${draft.body.id}`, { jobCategoryId: fakeId });
+    expect(edit.status).toBe(400);
+    expect(edit.body.message).toMatch(/category/i);
+    // The job's real category must be untouched by the rejected edit.
+    expect((await ctx.prisma.jobListing.findUniqueOrThrow({ where: { id: draft.body.id } })).jobCategoryId).toBe('jobcat_other');
+  });
+
+  /**
    * MDF-1774: jobCategoryId never got the '' -> null treatment every other
    * optional field in jobCore gets from optText. A cleared category select
    * sending '' (rather than omitting the field) failed jobCategoryIdSchema's

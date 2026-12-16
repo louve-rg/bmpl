@@ -51,8 +51,15 @@ export class JobsService {
   // ===========================================================================
   // Employer job authoring
   // ===========================================================================
+  private async assertCategoryExists(jobCategoryId: string | null | undefined) {
+    if (!jobCategoryId) return;
+    const cat = await this.prisma.jobCategory.findUnique({ where: { id: jobCategoryId }, select: { id: true } });
+    if (!cat) throw new BadRequestException('Job category not found.');
+  }
+
   async create(actor: Actor, dto: CreateJobInput) {
     const employer = await this.employers.requirePublishable(actor.userId);
+    await this.assertCategoryExists(dto.jobCategoryId);
     const job = await this.prisma.jobListing.create({
       data: {
         employerProfileId: employer.id,
@@ -92,6 +99,7 @@ export class JobsService {
   async update(actor: Actor, jobId: string, dto: UpdateJobInput) {
     const { job } = await this.ownedJob(actor.userId, jobId);
     if (!EDITABLE.includes(job.status)) throw new BadRequestException('Only draft, rejected, or more-info jobs can be edited. Close and duplicate a published job instead.');
+    await this.assertCategoryExists(dto.jobCategoryId);
     await this.prisma.$transaction(async (tx) => {
       await tx.jobListing.update({
         where: { id: jobId },
