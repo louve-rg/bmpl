@@ -9,6 +9,19 @@ export const STALE_REFETCH_GAP_MS = 60_000;
 /** Between re-reads when the person comes back to the screen. */
 export const FOREGROUND_REFETCH_GAP_MS = 15_000;
 
+/**
+ * MDF-1829: the oldest data a screen left in front keeps showing. Past this the hours are read again, so a change made
+ * at the terminal (an edit, a same-day closure) arrives with no action. Only while the screen is visible.
+ */
+export const MAX_SHOWN_AGE_MS = 5 * 60_000;
+/**
+ * While an age-driven re-read keeps failing, the data stays old: it is retried this often, not at the 60s stale gap,
+ * so open screens do not press a failing server. So the cadence is five minutes whether the read succeeds or fails.
+ */
+const AGED_RETRY_GAP_MS = MAX_SHOWN_AGE_MS;
+/** Per loader: rows sharing one make one request a period, and another screen's loader cannot use up this one's turn. */
+const agedAskedAt = new WeakMap<() => unknown, number>();
+
 let lastRefetchAt = 0;
 /** Test seam: forget when hours were last re-read. */
 export function resetHubHoursRefetchThrottle(): void {
@@ -18,11 +31,12 @@ export function resetHubHoursRefetchThrottle(): void {
  * Re-read the hours unless they were re-read within `gapMs`. One clock for the whole page on purpose: every row of a
  * list asks, one request goes out, and a `refetch` that is not memoised cannot turn into a request loop.
  */
-function runRefetch(refetch: () => unknown, gapMs: number): void {
+function runRefetch(refetch: () => unknown, gapMs: number): boolean {
   const now = Date.now();
-  if (lastRefetchAt && now - lastRefetchAt < gapMs) return;
+  if (lastRefetchAt && now - lastRefetchAt < gapMs) return false;
   lastRefetchAt = now;
   void refetch();
+  return true;
 }
 
 /**
@@ -30,13 +44,27 @@ function runRefetch(refetch: () => unknown, gapMs: number): void {
  * and whenever the tab or window comes back into view, read them again through `refetch` (the screen's own loader).
  * While that is pending or fails, the label stays neutral rather than guessing.
  */
-function useRefetchTriggers(live: boolean, stale: boolean, tick: number, refetch: (() => unknown) | undefined) {
+function useRefetchTriggers(live: boolean, stale: boolean, aged: boolean, tick: number, refetch: (() => unknown) | undefined) {
   const latest = useRef(refetch);
   latest.current = refetch;
   const on = !!refetch;
+  /** This screen's own last age-driven ask: holds the cadence even for a loader that is a new function each render. */
+  const askedAt = useRef(0);
   useEffect(() => {
-    if (live && stale && latest.current) runRefetch(latest.current, STALE_REFETCH_GAP_MS);
-  }, [live, stale, tick, on]);
+    const load = latest.current;
+    if (!live || !load) return;
+    if (stale) {
+      runRefetch(load, STALE_REFETCH_GAP_MS);
+      return;
+    }
+    if (!aged || document.visibilityState !== 'visible') return;
+    const now = Date.now();
+    if (now - Math.max(askedAt.current, agedAskedAt.get(load) ?? 0) < AGED_RETRY_GAP_MS) return;
+    if (runRefetch(load, STALE_REFETCH_GAP_MS)) {
+      askedAt.current = now;
+      agedAskedAt.set(load, now);
+    }
+  }, [live, stale, aged, tick, on]);
   useEffect(() => {
     if (!live || !on) return undefined;
     const onShow = () => {
@@ -77,7 +105,8 @@ export function useLiveHubHours<T extends HubHoursStatusView>(
     return () => clearInterval(id);
   }, [live, hours?.at]);
   const r = hours ? liveHubHours(hours, Date.now() - (arrived.current?.t ?? Date.now()), arrived.current?.age ?? 0) : null;
-  useRefetchTriggers(live, !!r?.stale, tick, refetch);
+  const aged = !!arrived.current && Date.now() - arrived.current.t >= MAX_SHOWN_AGE_MS;
+  useRefetchTriggers(live, !!r?.stale, aged, tick, refetch);
   if (!hours || !r) return { hours: null, stale: false, selfUpdating: !!refetch };
   return { hours: r.hours as T, stale: r.stale, selfUpdating: !!refetch };
 }
@@ -108,7 +137,8 @@ export function useLiveHubHoursById<T extends { id: string; hours: HubHoursStatu
     const a = arrived.current.get(h.id);
     return liveHubHours(h.hours as HubHoursStatusView, Date.now() - (a?.t ?? Date.now()), a?.age ?? 0);
   };
-  useRefetchTriggers(live, hubs.some((h) => h.hours?.configured && read(h).stale), tick, refetch);
+  const aged = hubs.some((h) => h.hours?.configured && Date.now() - (arrived.current.get(h.id)?.t ?? Date.now()) >= MAX_SHOWN_AGE_MS);
+  useRefetchTriggers(live, hubs.some((h) => h.hours?.configured && read(h).stale), aged, tick, refetch);
   return (id) => {
     const h = hubs.find((x) => x.id === id);
     if (!h?.hours) return { hours: null, stale: false, selfUpdating: !!refetch };

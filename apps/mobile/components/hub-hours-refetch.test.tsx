@@ -23,7 +23,7 @@ vi.mock('../lib/api', () => ({
 }));
 
 import Leg from '../app/jobs/[id]';
-import { FOREGROUND_REFETCH_GAP_MS, resetHubHoursRefetchThrottle, useLiveHubHours } from '../lib/use-live-hub-hours';
+import { FOREGROUND_REFETCH_GAP_MS, MAX_SHOWN_AGE_MS, resetHubHoursRefetchThrottle, useLiveHubHours } from '../lib/use-live-hub-hours';
 import { hubHoursSummary } from '../lib/driver-legs';
 
 const AT = '2026-12-16T15:00:00.000Z';
@@ -74,6 +74,21 @@ describe('the leg screen corrects its own terminal hours', () => {
   });
 });
 
+describe('a same-day change reaches a leg screen left open', () => {
+  it('re-reads by itself once the data is old enough and shows the new hours', async () => {
+    const closed = leg(AT);
+    const after = new Date(Date.parse(AT) + MAX_SHOWN_AGE_MS).toISOString();
+    closed.dropoff.hours = { ...hours(after), isOpen: false, isException: true, reason: 'Closed early' } as never;
+    jobs.push(leg(AT), closed);
+    render(<Leg />);
+    await screen.findByText('Open now · closes 5:30 PM');
+    expect(gets).toBe(1);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(MAX_SHOWN_AGE_MS)));
+    await vi.waitFor(() => expect(screen.queryByText(/Open now/)).toBeNull());
+    expect(gets).toBe(2);
+  });
+});
+
 describe('returning to the app re-reads the hours', () => {
   function Probe({ refetch }: { refetch: () => unknown }) {
     const live = useLiveHubHours(hours(AT), refetch);
@@ -96,6 +111,15 @@ describe('returning to the app re-reads the hours', () => {
     state('hidden');
     state('visible');
     expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks nothing while the app is out of view, however old the data gets', () => {
+    const refetch = vi.fn();
+    state('visible');
+    render(<Probe refetch={refetch} />);
+    state('hidden');
+    act(() => void vi.advanceTimersByTime(3 * MAX_SHOWN_AGE_MS));
+    expect(refetch).not.toHaveBeenCalled();
   });
 
   it('the words: "updating" when the screen re-reads, the old instruction when nothing will', () => {
