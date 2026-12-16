@@ -1406,3 +1406,44 @@ describe('MDF-1719: an absurdly large priceMin/priceMax must 400, never 500', ()
     expect(res.body).toHaveProperty('items');
   });
 });
+
+// MDF-758: real_estate_agents.read and real_estate_agents.moderate had zero
+// test coverage anywhere -- no test called any admin/properties/agents route
+// at all, not even a happy-path super-admin call. Placed at the end of the
+// file, deliberately away from the hunks #1277/#1286/#1288 already touch in
+// this file, per god's instruction to avoid a conflict on rebase.
+describe('MDF-758: admin/properties/agents permission coverage', () => {
+  it('admin/properties/agents requires real_estate_agents.read, not properties.read', async () => {
+    const agent = await makeAgent();
+
+    const adminList = await get(admin, 'admin/properties/agents');
+    expect(adminList.status).toBe(200);
+    expect(adminList.body.some((a: { id: string }) => a.id === agent.agentProfileId)).toBe(true);
+
+    const limited = await seedLimitedAdmin(ctx.prisma, `rea_read_ro_${uniq()}@ex.bz`, ['properties.read']);
+    const lc = await login(limited.email, limited.password);
+    expect((await get(lc, 'admin/properties/agents')).status).toBe(403);
+    expect((await get(lc, `admin/properties/agents/${agent.agentProfileId}`)).status).toBe(403);
+
+    const granted = await seedLimitedAdmin(ctx.prisma, `rea_read_ok_${uniq()}@ex.bz`, ['properties.read', 'real_estate_agents.read']);
+    const gc = await login(granted.email, granted.password);
+    expect((await get(gc, 'admin/properties/agents')).status).toBe(200);
+    const detail = await get(gc, `admin/properties/agents/${agent.agentProfileId}`);
+    expect(detail.status).toBe(200);
+    expect(detail.body.id).toBe(agent.agentProfileId);
+  });
+
+  it('admin/properties/agents/:id/suspend requires real_estate_agents.moderate, not properties.moderate', async () => {
+    const agent = await makeAgent();
+
+    const limited = await seedLimitedAdmin(ctx.prisma, `rea_mod_ro_${uniq()}@ex.bz`, ['properties.read', 'properties.moderate']);
+    const lc = await login(limited.email, limited.password);
+    expect((await post(lc, `admin/properties/agents/${agent.agentProfileId}/suspend`, { reason: 'test' })).status).toBe(403);
+
+    const granted = await seedLimitedAdmin(ctx.prisma, `rea_mod_ok_${uniq()}@ex.bz`, ['real_estate_agents.read', 'real_estate_agents.moderate']);
+    const gc = await login(granted.email, granted.password);
+    const res = await post(gc, `admin/properties/agents/${agent.agentProfileId}/suspend`, { reason: 'test' });
+    expect(res.status).toBe(201);
+    expect(res.body.approvalStatus).toBe('SUSPENDED');
+  });
+});
