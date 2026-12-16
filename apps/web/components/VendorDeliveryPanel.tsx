@@ -18,20 +18,40 @@ import { Alert, Button, Card, Spinner, StatusBadge } from './ui';
 
 /* -------------------------------------------------- vendor pickup PIN reveal */
 
-function PickupCodeReveal({ deliveryId }: { deliveryId: string }) {
+/** MDF-1806: the vendor-side twin of DELIVERY_CODE_PENDING — the pickup code
+ *  is written with the driver's assignment, so there is nothing to reveal
+ *  before one holds the job. */
+const PICKUP_CODE_PENDING = 'The pickup code appears here once a driver is assigned.';
+
+function PickupCodeReveal({
+  deliveryId,
+  driverAssigned,
+}: {
+  deliveryId: string;
+  /** `VendorDeliveryDetail.driver` is non-null exactly while a driver holds
+   *  this delivery, which is exactly when `OrderDelivery.pickupPin` holds a
+   *  code for the current assignment. See DeliveryCodeReveal for the detail. */
+  driverAssigned: boolean;
+}) {
   const [pin, setPin] = useState<string | null>(null);
   const [verified, setVerified] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [notIssued, setNotIssued] = useState(false);
 
   async function reveal() {
     setBusy(true);
     setErr(null);
+    setNotIssued(false);
     try {
       const res = await deliveriesApi.vendorPickupPin(deliveryId);
       if (res.verificationStatus === 'VERIFIED') {
         setVerified(true);
         setPin(null);
+      } else if (!res.pickupPin) {
+        // Still reachable with driverAssigned true — the driver can decline
+        // between load and click. Tell the vendor, do not fail silently.
+        setNotIssued(true);
       } else {
         setPin(res.pickupPin);
       }
@@ -44,6 +64,10 @@ function PickupCodeReveal({ deliveryId }: { deliveryId: string }) {
 
   if (verified) {
     return <p className="text-xs font-medium text-emerald-700">Pickup code verified.</p>;
+  }
+
+  if (!driverAssigned || notIssued) {
+    return <p className="text-xs text-slate-500">{PICKUP_CODE_PENDING}</p>;
   }
 
   return (
@@ -117,7 +141,7 @@ export function VendorDeliveryPanel({ deliveryId }: { deliveryId: string }) {
           <DeliveryStepper status={data.status} timeline={data.timeline} />
 
           {data.pickupVerificationStatus !== 'VERIFIED' && !isDelivered(data.status) && (
-            <PickupCodeReveal deliveryId={deliveryId} />
+            <PickupCodeReveal deliveryId={deliveryId} driverAssigned={data.driver !== null} />
           )}
           {data.pickupVerificationStatus === 'VERIFIED' && (
             <p className="text-xs font-medium text-emerald-700">Pickup code verified.</p>
