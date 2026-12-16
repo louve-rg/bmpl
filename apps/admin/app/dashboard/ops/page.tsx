@@ -12,7 +12,6 @@ import { DriverCoverage } from '../../../components/DriverCoverage';
 
 interface Queues {
   pendingVendorApplications: number;
-  pendingProductModeration: number;
   pendingDriverVehicles: number;
   pendingRoleApplications: number;
   moreInfoRoleApplications: number;
@@ -81,10 +80,19 @@ function errMessage(err: unknown): string {
   return (err as ApiError)?.message ?? 'Something went wrong.';
 }
 
-/* Queue metadata: label + destination admin page, in display order. */
+/*
+ * Queue metadata: label + destination admin page, in display order.
+ *
+ * No "Products awaiting moderation" tile: products.moderate's approve/reject
+ * is inert under the current create path (docs/phase-2/API-INVENTORY.md:139)
+ * — POST /api/vendor/products publishes directly, so no product reaches
+ * PENDING_REVIEW through live traffic, and /dashboard/products has no
+ * PENDING_REVIEW filter to act on a legacy row even if one existed. A tile
+ * that can never be nonzero and, even if it were, links nowhere actionable
+ * is not a queue.
+ */
 const QUEUE_META: Array<{ key: keyof Queues; label: string; href: string }> = [
   { key: 'pendingVendorApplications', label: 'Vendor applications', href: '/dashboard/vendors' },
-  { key: 'pendingProductModeration', label: 'Products awaiting moderation', href: '/dashboard/products' },
   { key: 'pendingDriverVehicles', label: 'Driver vehicles to review', href: '/dashboard/drivers' },
   { key: 'pendingRoleApplications', label: 'Role applications', href: '/dashboard/applications' },
   { key: 'moreInfoRoleApplications', label: 'Applications needing more info', href: '/dashboard/applications' },

@@ -19,7 +19,6 @@ import OpsPage from './page';
 const OVERVIEW = {
   queues: {
     pendingVendorApplications: 0,
-    pendingProductModeration: 0,
     pendingDriverVehicles: 0,
     pendingRoleApplications: 0,
     moreInfoRoleApplications: 0,

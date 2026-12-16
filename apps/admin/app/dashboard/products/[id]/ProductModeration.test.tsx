@@ -17,6 +17,14 @@ import { ProductModeration } from './ProductModeration';
  * next/navigation's useRouter is mocked for the same reason as
  * VendorModeration.test.tsx: called unconditionally, throws outside a real
  * App Router tree.
+ *
+ * MDF-1820: the PENDING_REVIEW cases below are legacy-only. POST
+ * /api/vendor/products (docs/phase-2/API-INVENTORY.md:43) publishes a new
+ * product directly, with no review step, so no product reaches
+ * PENDING_REVIEW through the current create path — these buttons can only
+ * ever act on a PENDING_REVIEW row that predates that path. They are kept
+ * covered because the component still renders that branch for such a row,
+ * not because PENDING_REVIEW is live behaviour today.
  */
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ refresh: () => {} }),
@@ -66,7 +74,7 @@ afterEach(() => {
 });
 
 describe('ProductModeration — write affordances gated on products.moderate (BMPL-281)', () => {
-  it('a reader sees neither Approve nor Reject for a PENDING_REVIEW product, and zero disabled buttons', async () => {
+  it('a reader sees neither Approve nor Reject for a legacy PENDING_REVIEW product, and zero disabled buttons', async () => {
     stubFetch(['products.read']);
     await mount('PENDING_REVIEW');
 
@@ -76,7 +84,7 @@ describe('ProductModeration — write affordances gated on products.moderate (BM
     expect(document.body.querySelectorAll('button[disabled]').length).toBe(0);
   });
 
-  it('a products.moderate holder sees both Approve and Reject for a PENDING_REVIEW product', async () => {
+  it('a products.moderate holder sees both Approve and Reject for a legacy PENDING_REVIEW product (MDF-1820: unreachable via the current create path, kept for any row that predates it)', async () => {
     stubFetch(['products.moderate']);
     await mount('PENDING_REVIEW');
 
