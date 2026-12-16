@@ -676,11 +676,30 @@ export class PassengerOperationsService {
     if (!trip || trip.driverProfileId !== d.id) throw new NotFoundException('Trip not found.');
     if (trip.status !== 'IN_PROGRESS') throw new BadRequestException('Only a departure in progress can be completed.');
     const updated = await this.prisma.$transaction(async (tx) => {
-      const t = await tx.passengerTrip.update({
-        where: { id: trip.id },
+      // MDF-1826: the guard above reads trip.status OUTSIDE this
+      // transaction, so two concurrent completeTrip calls on the SAME trip
+      // both pass it under READ COMMITTED. Claim the row here, before any
+      // of the one-time side effects below — same updateMany+count CAS
+      // shape as MDF-1821/MDF-1823/MDF-1824. Display-only count (confirmed:
+      // completedTrips only feeds the driver's own profile view and the
+      // admin passenger-driver detail page, no ranking/dispatch surface —
+      // see MDF-1826 report), but still worth getting right rather than
+      // silently drifting.
+      const claimed = await tx.passengerTrip.updateMany({
+        where: { id: trip.id, status: 'IN_PROGRESS' },
         data: { status: 'COMPLETED', completedAt: new Date() },
-        select: { id: true, reference: true, status: true, completedAt: true },
       });
+      if (claimed.count === 0) {
+        // Lost the race to a concurrent completeTrip call on the SAME trip
+        // — the winner already did everything below. Replay its result
+        // rather than refusing: a driver's own double-tap should look like
+        // one success from both requests, not one success and one false
+        // "only in progress can be completed."
+        return tx.passengerTrip.findUniqueOrThrow({
+          where: { id: trip.id },
+          select: { id: true, reference: true, status: true, completedAt: true },
+        });
+      }
       // Confirmed riders travelled; their bookings become history. REQUESTED
       // bookings are left untouched — what an unanswered request becomes when
       // the bus leaves is an open product question (EXPIRED timing), not a
@@ -705,7 +724,10 @@ export class PassengerOperationsService {
         },
         tx,
       );
-      return t;
+      return tx.passengerTrip.findUniqueOrThrow({
+        where: { id: trip.id },
+        select: { id: true, reference: true, status: true, completedAt: true },
+      });
     });
     return updated;
   }
