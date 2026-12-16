@@ -484,6 +484,8 @@ export class PaymentsService {
       if (!payment) return;
       if (payment.status !== 'CREATED' && payment.status !== 'PENDING') return; // already terminal — idempotent
 
+      await this.audit.record({ action: 'WALLET_VALIDATION_FAILED', actorId: actor.userId, newValue: { paymentId, reason } }, tx);
+
       // ORD-RELEASE-NO-CAS, second site (MDF-1823): same flag, same defect as
       // #1313/MDF-1821 in orders.service.ts. An order payment's hold release
       // and inventory release must fire at most once, however many authorize
@@ -496,7 +498,11 @@ export class PaymentsService {
       // closed in orders.service.ts. Claiming the row here, before the hold
       // loop as well as the inventory loop, closes both at once: the loser
       // sees count 0 and returns before touching a hold or an item — the
-      // winner already released them.
+      // winner already released them. Kept BELOW the WALLET_VALIDATION_FAILED
+      // audit above: that line is a PER-ATTEMPT fact (this attempt really did
+      // fail wallet validation), not a per-order fact like the hold/inventory
+      // release — deduplicating it would understate how many times the
+      // customer was actually refused.
       let orderId: string | null = null;
       if (payment.orderId && payment.order) {
         const claimed = await tx.order.updateMany({
@@ -506,8 +512,6 @@ export class PaymentsService {
         if (claimed.count === 0) return;
         orderId = payment.orderId;
       }
-
-      await this.audit.record({ action: 'WALLET_VALIDATION_FAILED', actorId: actor.userId, newValue: { paymentId, reason } }, tx);
 
       for (const hold of payment.holds) {
         await tx.walletHold.update({ where: { id: hold.id }, data: { status: 'RELEASED', releasedAt: new Date(), releaseReason } });
