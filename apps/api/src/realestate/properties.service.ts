@@ -754,7 +754,9 @@ export class PropertiesService {
   // Serialization
   // ===========================================================================
   /** Location fields respecting the listing's locationVisibility. Exact address is
-   *  NEVER included; coordinates are rounded to 2 dp for APPROXIMATE_MAP. */
+   *  NEVER included; coordinates are rounded to 2 dp for every tier that emits
+   *  them, APPROXIMATE_MAP and EXACT_ADDRESS alike — no tier emits a finer point
+   *  than the ~1 km grid (MDF-1795). */
   publicLocation(l: { locationVisibility: LocationVisibility; district: string | null; locality: string | null; generalAddress: string | null; latitude: number | null; longitude: number | null }) {
     const vis = l.locationVisibility;
     const base = { visibility: vis, district: l.district ?? null };
@@ -762,8 +764,8 @@ export class PropertiesService {
     const withLocality = { ...base, locality: l.locality ?? null };
     if (vis === 'LOCALITY_ONLY') return withLocality;
     if (vis === 'APPROXIMATE_MAP') return { ...withLocality, latitude: round2(l.latitude), longitude: round2(l.longitude) };
-    // EXACT_ADDRESS — general address + exact coords (still never the private exactAddress field)
-    return { ...withLocality, generalAddress: l.generalAddress ?? null, latitude: l.latitude ?? null, longitude: l.longitude ?? null };
+    // EXACT_ADDRESS — general address + rounded coords (still never the private exactAddress field)
+    return { ...withLocality, generalAddress: l.generalAddress ?? null, latitude: round2(l.latitude), longitude: round2(l.longitude) };
   }
 
   /** Compact card for public + lister lists. Signs the primary image. */

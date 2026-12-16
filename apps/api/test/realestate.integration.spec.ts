@@ -145,8 +145,13 @@ describe('listing lifecycle + public + location privacy', () => {
         expect(raw).not.toContain(String(LAT));
         expect(raw).not.toContain(String(LNG));
       } else {
-        expect(pub.body.location?.latitude).toBe(LAT);
-        expect(pub.body.location?.longitude).toBe(LNG);
+        // MDF-1795: EXACT_ADDRESS publishes generalAddress plus rounded
+        // coordinates -- never the owner's unrounded fix, same ~1 km grid
+        // as APPROXIMATE_MAP. No tier emits a finer point than that.
+        expect(pub.body.location?.latitude).toBe(17.12);
+        expect(pub.body.location?.longitude).toBe(-88.65);
+        expect(raw).not.toContain(String(LAT));
+        expect(raw).not.toContain(String(LNG));
       }
       // The private exact-address text field is never public at any visibility.
       expect(raw).not.toContain('123 Hidden Lane');
@@ -195,6 +200,20 @@ describe('listing lifecycle + public + location privacy', () => {
     expect(pub.body.location?.visibility).toBe('APPROXIMATE_MAP');
     expect(pub.body.location?.latitude).toBe(17.5);
     expect(pub.body.location?.longitude).toBe(-88.19);
+  });
+
+  it('MDF-1795: EXACT_ADDRESS rounds its coordinates to the same grid as APPROXIMATE_MAP -- the exact pin never leaves the API to an anonymous caller', async () => {
+    const owner = await makeOwner();
+    const LAT = 17.123456; const LNG = -88.654321;
+    const { slug } = await publishListing(owner, { title: `Exact Tier Rounding ${uniq()}`, latitude: LAT, longitude: LNG, locationVisibility: 'EXACT_ADDRESS' });
+    const pub = await guest(`properties/${slug}`);
+    expect(pub.status).toBe(200);
+    expect(pub.body.location?.visibility).toBe('EXACT_ADDRESS');
+    expect(pub.body.location?.latitude).toBe(17.12);
+    expect(pub.body.location?.longitude).toBe(-88.65);
+    const raw = JSON.stringify(pub.body);
+    expect(raw).not.toContain(String(LAT));
+    expect(raw).not.toContain(String(LNG));
   });
 
   it('enforces cross-owner isolation and blocks moderation bypass', async () => {
