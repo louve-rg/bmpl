@@ -162,7 +162,9 @@ Paste the real result into your report. "Should pass" is not a result.
 Run the checks appropriate to what you touched. Cheapest useful set, always:
 
 ```bash
-pnpm turbo run typecheck    # 19/19 expected
+pnpm turbo run typecheck    # 21/21 expected (2026-12-16) — this drifts; see
+                            # CLAUDE.md §10 for how to re-derive it rather than
+                            # trusting this comment
 pnpm test:unit
 ```
 

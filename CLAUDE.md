@@ -363,7 +363,8 @@ pnpm dev
 Verification (see §11 for what to run when):
 
 ```bash
-pnpm turbo run typecheck                  # 19/19 expected
+pnpm turbo run typecheck                  # 21/21 expected (2026-12-16) — derived, not
+                                          # fixed; re-derive it, don't retype it (below)
 pnpm test:unit                            # all seven test-bearing packages: wallet, authorization,
                                           # shared, validation, web, admin, api (since PR #86)
 pnpm --filter @bmpl/api test:integration  # needs TEST_DATABASE_URL + pnpm infra:up
@@ -371,6 +372,31 @@ pnpm --filter @bmpl/api test:integration  # needs TEST_DATABASE_URL + pnpm infra
                                           # suite locally" below
 pnpm --filter @bmpl/api build && pnpm --filter @bmpl/web build && pnpm --filter @bmpl/admin build
 ```
+
+**The `N/N` after `typecheck` above is a derived count, not a constant — it drifts
+every time a workspace package is added, removed, or has its `build`/`typecheck`
+script or dependencies changed, which this monorepo does regularly.** `pnpm turbo
+run typecheck` runs one `typecheck` task for every workspace package that declares
+a `typecheck` script, plus one `build` task for every package in the combined
+`^build` dependency closure of those packages that declares a `build` script, plus
+any same-package task those build tasks themselves depend on (currently
+`@bmpl/database#generate`, a dependency of `@bmpl/database#build`). Do not hand-count
+packages to predict this number — ask turbo directly, since it already computes the
+exact task graph `typecheck` will run, without running any of it:
+
+```bash
+pnpm turbo run typecheck --dry=json 2>/dev/null | node -e \
+  'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>console.log(JSON.parse(s).tasks.length))'
+```
+
+21, as of 2026-12-16 — 12 `typecheck` tasks (`apps/admin`, `apps/api`, `apps/mobile`,
+`apps/web`, `packages/{authentication,authorization,database,notifications,shared,
+ui,validation,wallet}`) + 8 `build` tasks in the closure (every `packages/*` above;
+`apps/mobile` has no `build` script and no app is itself a build-closure member,
+since nothing in the workspace depends on an app) + 1 `@bmpl/database#generate`.
+If a forced typecheck run reports a different total than the command above gives
+right now, that is the signal to re-run the derivation and see which package
+changed — not to update this comment with a new hardcoded figure.
 
 ### Known-broken commands — these are not your regression
 
