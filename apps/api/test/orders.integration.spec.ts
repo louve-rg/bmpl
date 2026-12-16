@@ -447,3 +447,60 @@ describe('M10.1 — reservation release (admin operational)', () => {
     expect(res.body.alreadyReleased).toBe(true);
   });
 });
+
+describe('ORD-RELEASE-NO-CAS: concurrent admin release-reservations on one PICKUP order (MDF-1821)', () => {
+  /**
+   * A PICKUP order has no OrderDelivery, so dispatch.cancelForReleasedOrder's
+   * own per-leg compare-and-set never fires here — nothing claims the row.
+   * The fixture MUST reserve a second order against the same product (not
+   * just release everything down to the floor of 0), or a double decrement
+   * is invisible: one order holding 100% of the stock goes 2->0 either way,
+   * broken or fixed. A second order's live reservation is the only thing
+   * that can expose a double release.
+   */
+  it('exactly one winner releases; a concurrent second call cannot eat the OTHER order\'s reservation, and the audit trail never double-records', async () => {
+    const customer1 = await registerCustomer('relc_c1@example.bz');
+    const customer2 = await registerCustomer('relc_c2@example.bz');
+    const vendor = await makeVendor('relc_v@example.bz', 'RaceShop');
+    const productId = await createProduct(vendor.cookies, { title: 'Contested Widget', sku: 'RACE1', priceMinor: 1000 });
+    await setStock(vendor.cookies, productId, 10);
+
+    await addToCart(customer1, { productId, quantity: 2 }).expect(201);
+    const orderA = (await checkout(customer1).expect(201)).body;
+    await addToCart(customer2, { productId, quantity: 2 }).expect(201);
+    const orderB = (await checkout(customer2).expect(201)).body;
+
+    // Both orders' reservations share the same inventory row — reserved=4,
+    // so releasing order A's 2 down to 0 would also silently eat order B's.
+    expect(await reservedFor(productId)).toBe(4);
+
+    const N = 5;
+    const responses = await Promise.all(
+      Array.from({ length: N }, () => request(ctx.server).post(`/api/admin/orders/${orderA.id}/release-reservations`).set('Cookie', adminCookies).send({ reason: 'MDF-1821 concurrency proof.' })),
+    );
+    // Both the winner and a loser return 201 (the endpoint is deliberately
+    // idempotent, not a refusal) — the two cases are told apart by the body,
+    // never by status code.
+    for (const r of responses) expect(r.status).toBe(201);
+    const wins = responses.filter((r) => r.body.alreadyReleased === false);
+    const losses = responses.filter((r) => r.body.alreadyReleased === true);
+    expect(wins).toHaveLength(1);
+    expect(losses).toHaveLength(N - 1);
+
+    // CORRECT is 4 -> 2 (only order A's own 2 released). The bug this guards
+    // against drives it to 0, silently absorbing order B's still-live
+    // reservation.
+    expect(await reservedFor(productId)).toBe(2);
+
+    const orderBRow = await ctx.prisma.order.findUniqueOrThrow({ where: { id: orderB.id } });
+    expect(orderBRow.reservationsReleasedAt).toBeNull();
+    expect(orderBRow.status).toBe('PENDING');
+
+    // (b) the same read-then-branch window could let both racers reach
+    // audit.record — the CAS must close that too, not just the stock write.
+    const audits = await ctx.prisma.auditLog.count({
+      where: { action: 'ORDER_RESERVATION_RELEASED', newValue: { path: ['orderId'], equals: orderA.id } },
+    });
+    expect(audits).toBe(1);
+  });
+});
