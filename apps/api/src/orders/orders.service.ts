@@ -757,27 +757,24 @@ export class OrdersService {
       // SettlementService.settleVendorOrder uses to tell a pickup order's
       // completion from a delivery order's.
       await this.assertNothingCollected(order.vendorOrders, orderId, actorId, reason);
-      await this.dispatch.cancelForReleasedOrder(tx, orderId, actorId);
-      // ORD-RELEASE-NO-CAS: claim the row before touching inventory. The old
-      // code did this write AFTER releaseItemsInTx, so the read-then-branch
-      // check above (:742) left a window open — two concurrent calls could
-      // both pass it and both decrement stock, the second decrement coming
-      // out of a DIFFERENT order's live reservation. updateMany + count,
-      // the same shape finalizeFullyDeclinedOrderInTx uses on `status` 27
-      // lines below, closes it: the loser sees count 0 and returns before
-      // any inventory or audit write.
-      // ORD-RELEASE-NO-CAS: claim the row before touching inventory. The old
-      // code did this write AFTER releaseItemsInTx, so the read-then-branch
-      // check above (:742) left a window open — two concurrent calls could
-      // both pass it and both decrement stock, the second decrement coming
-      // out of a DIFFERENT order's live reservation. updateMany + count,
-      // the same shape finalizeFullyDeclinedOrderInTx uses on `status` 27
-      // lines below, closes it: the loser sees count 0 and returns before
-      // any inventory or audit write.
+      // ORD-RELEASE-NO-CAS: claim the row before calling cancelForReleasedOrder
+      // or touching inventory. The old code wrote this AFTER both, so the
+      // read-then-branch check above (:742) left a window open — two
+      // concurrent calls could both pass it; for a PICKUP order (no
+      // OrderDelivery rows, so cancelForReleasedOrder is a no-op loop) both
+      // would then reach releaseItemsInTx and both decrement stock, the
+      // second decrement coming out of a DIFFERENT order's live reservation.
+      // updateMany + count, the same shape finalizeFullyDeclinedOrderInTx
+      // uses on `status` 27 lines below, closes it: the loser sees count 0
+      // and returns before any further write — uniformly, for every order
+      // type, matching this method's own idempotency doc above (:711) rather
+      // than letting a DELIVERY order's loser instead hit cancelInTx's own
+      // CAS inside cancelForReleasedOrder and throw ConflictException.
       const claimed = await tx.order.updateMany({ where: { id: orderId, reservationsReleasedAt: null }, data: { reservationsReleasedAt: new Date() } });
       if (claimed.count === 0) {
         return { orderId, orderNumber: order.orderNumber, released: false, alreadyReleased: true, itemsReleased: 0 };
       }
+      await this.dispatch.cancelForReleasedOrder(tx, orderId, actorId);
       let itemsReleased = 0;
       for (const vo of order.vendorOrders) {
         // BMPL-175: release against the SAME row reserve() used — see
