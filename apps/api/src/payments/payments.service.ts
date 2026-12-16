@@ -503,6 +503,32 @@ export class PaymentsService {
       // fail wallet validation), not a per-order fact like the hold/inventory
       // release — deduplicating it would understate how many times the
       // customer was actually refused.
+      // MDF-1825: this claim is deliberately ORDER-ONLY, and that is safe
+      // only because of a fact that lives in a DIFFERENT file. A shipment
+      // payment is never left at a committed CREATED/PENDING for this
+      // method to be called against twice: createForShipment and
+      // escrowInTx run as one atomic unit, in the same transaction, at
+      // shipment.service.ts:1076-1087 — either both succeed (status ends
+      // at AUTHORIZED) or the whole transaction rolls back and the payment
+      // row never exists at all. So the race this claim guards against
+      // (two concurrent failAuthorization calls on the SAME payment,
+      // duplicating the hold-release below) has no shipment-payment case
+      // to fire on today. Checked directly, not inferred: createForShipment
+      // has exactly one production call site, and both returnToSender and
+      // rerouteShipment book through that same atomic path.
+      //
+      // WHAT WOULD BREAK THIS: any future shipment flow that creates a
+      // payment WITHOUT escrowing it in the same transaction — a
+      // book-now-pay-later option for shipments, a partial-payment flow, a
+      // retry that commits between the create and the escrow attempt.
+      // createForOrder/escrowInTx already have exactly that split for
+      // orders (createForOrder is unconditional at checkout; escrow is
+      // gated separately on `payWithWallet`, see orders.service.ts:640-656)
+      // — that asymmetry is WHY the order claim below exists and the
+      // shipment side does not. The moment a shipment payment can durably
+      // sit at PENDING the same way, this claim stops being sufficient and
+      // the shipment path needs its own — do not assume this comment is
+      // still true without re-checking it.
       let orderId: string | null = null;
       if (payment.orderId && payment.order) {
         const claimed = await tx.order.updateMany({
