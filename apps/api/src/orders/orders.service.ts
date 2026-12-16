@@ -758,6 +758,26 @@ export class OrdersService {
       // completion from a delivery order's.
       await this.assertNothingCollected(order.vendorOrders, orderId, actorId, reason);
       await this.dispatch.cancelForReleasedOrder(tx, orderId, actorId);
+      // ORD-RELEASE-NO-CAS: claim the row before touching inventory. The old
+      // code did this write AFTER releaseItemsInTx, so the read-then-branch
+      // check above (:742) left a window open — two concurrent calls could
+      // both pass it and both decrement stock, the second decrement coming
+      // out of a DIFFERENT order's live reservation. updateMany + count,
+      // the same shape finalizeFullyDeclinedOrderInTx uses on `status` 27
+      // lines below, closes it: the loser sees count 0 and returns before
+      // any inventory or audit write.
+      // ORD-RELEASE-NO-CAS: claim the row before touching inventory. The old
+      // code did this write AFTER releaseItemsInTx, so the read-then-branch
+      // check above (:742) left a window open — two concurrent calls could
+      // both pass it and both decrement stock, the second decrement coming
+      // out of a DIFFERENT order's live reservation. updateMany + count,
+      // the same shape finalizeFullyDeclinedOrderInTx uses on `status` 27
+      // lines below, closes it: the loser sees count 0 and returns before
+      // any inventory or audit write.
+      const claimed = await tx.order.updateMany({ where: { id: orderId, reservationsReleasedAt: null }, data: { reservationsReleasedAt: new Date() } });
+      if (claimed.count === 0) {
+        return { orderId, orderNumber: order.orderNumber, released: false, alreadyReleased: true, itemsReleased: 0 };
+      }
       let itemsReleased = 0;
       for (const vo of order.vendorOrders) {
         // BMPL-175: release against the SAME row reserve() used — see
@@ -765,7 +785,6 @@ export class OrdersService {
         // (chosen child row, else the parent).
         itemsReleased += await this.inventory.releaseItemsInTx(tx, vo.items, vo.originLocationId);
       }
-      await tx.order.update({ where: { id: orderId }, data: { reservationsReleasedAt: new Date() } });
       // Also release the payment's wallet hold + cancel the payment (M11) — no money moves.
       const payment = await this.payments.releaseForOrder(tx, orderId, actorId ?? null);
       await this.audit.record(
