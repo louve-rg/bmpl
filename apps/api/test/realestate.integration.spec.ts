@@ -6,9 +6,9 @@
  * viewing-status machine, cross-owner/agent isolation, admin gating, and guest denial.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { bootApp, cookiesOf, putToPresigned, resetDb, seedLimitedAdmin, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
+import { bootApp, cookiesOf, mapWithConcurrency, putToPresigned, raceWithRequiredOverlap, resetDb, seedLimitedAdmin, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
 import request from 'supertest';
-import { belizeCalendarDateKey } from '@bmpl/shared';
+import { belizeCalendarDateKey, MAX_PROPERTY_IMAGES } from '@bmpl/shared';
 
 let ctx: TestContext;
 let admin: string[];
@@ -1445,5 +1445,52 @@ describe('MDF-758: admin/properties/agents permission coverage', () => {
     const res = await post(gc, `admin/properties/agents/${agent.agentProfileId}/suspend`, { reason: 'test' });
     expect(res.status).toBe(201);
     expect(res.body.approvalStatus).toBe('SUSPENDED');
+  });
+});
+
+describe('confirmImage() image-count cap under a real race (MDF-1827)', () => {
+  /**
+   * confirmImage() is a genuine count cap (MAX_PROPERTY_IMAGES) with no marker and no
+   * unique constraint behind it — same shape as the cap this method's OWN status
+   * transition three lines below already guards correctly with a claim (updateMany +
+   * count check). Fill to one below the cap directly (this test is about the cap's
+   * atomicity, not about exercising dozens of real uploads), then race the calls that
+   * would all read the same pre-cap count without the lock. Twenty racers, not two —
+   * measured empirically on the sibling cap/CAS races in jobs.integration.spec.ts: two
+   * callers alone passed by accident against the unfixed code too often to prove anything.
+   */
+  it('twenty concurrent image confirms only let one claim the last slot', async () => {
+    const owner = await makeOwner();
+    const c = await post(owner.cookies, 'property-owner/listings', {
+      purpose: 'FOR_SALE', propertyType: 'HOUSE', title: `Image Cap Race ${uniq()}`,
+      description: 'A listing used only to exercise the image-count cap under a race.', priceMinor: 20000000, district: 'BELIZE',
+    });
+    expect(c.status).toBe(201);
+    const id = c.body.id;
+
+    await ctx.prisma.propertyImage.createMany({
+      data: Array.from({ length: MAX_PROPERTY_IMAGES - 1 }, (_, i) => ({ listingId: id, storageKey: `filler/${id}/${i}`, position: i, isPrimary: i === 0 })),
+    });
+
+    const upload = async (fileName: string) => {
+      const pre = await post(owner.cookies, `property-owner/listings/${id}/images/presign`, { fileName, contentType: 'image/png', sizeBytes: PNG.length });
+      expect(pre.status).toBe(201);
+      expect(await putToPresigned(pre.body.uploadUrl, PNG, 'image/png')).toBe(200);
+      return pre.body.key as string;
+    };
+    // MDF-1827: twenty concurrent real PUTs to MinIO here (fixture setup, not the
+    // race under test) reset sockets in CI — chunk setup uploads, not the race.
+    const keys = await mapWithConcurrency(Array.from({ length: 20 }, (_, i) => i), 4, (i) => upload(`race-${i}.png`));
+
+    const probe = await raceWithRequiredOverlap(
+      ctx.prisma,
+      keys.map((key) => () => post(owner.cookies, `property-owner/listings/${id}/images`, { storageKey: key })),
+    );
+    const oks = probe.responses.filter((r) => r.status === 201);
+    for (const r of probe.responses) if (r.status !== 201) expect(r.status).toBe(400);
+    expect(oks).toHaveLength(1);
+
+    const count = await ctx.prisma.propertyImage.count({ where: { listingId: id } });
+    expect(count).toBe(MAX_PROPERTY_IMAGES);
   });
 });

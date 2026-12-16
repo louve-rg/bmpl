@@ -260,15 +260,21 @@ export class JobSeekerService {
 
   async confirmResume(userId: string, dto: ResumeConfirmInput) {
     const p = await this.requireProfile(userId);
-    const count = await this.prisma.jobSeekerResume.count({ where: { profileId: p.id } });
-    if (count >= MAX_RESUMES_PER_SEEKER) throw new BadRequestException(`At most ${MAX_RESUMES_PER_SEEKER} résumés.`);
     this.storage.assertKeyInNamespace(dto.storageKey, STORAGE_PREFIX.jobSeekerResume(userId));
     const meta = await this.storage.headObject(dto.storageKey, 'private');
     if (!meta) throw new BadRequestException('The uploaded file could not be found in storage.');
     if (!isAllowedResumeMime(meta.contentType)) throw new BadRequestException('Upload a PDF or DOCX file.');
     if (meta.sizeBytes <= 0 || meta.sizeBytes > MAX_RESUME_BYTES) throw new BadRequestException('The file exceeds the maximum allowed size.');
-    await this.prisma.jobSeekerResume.create({
-      data: { profileId: p.id, label: dto.label, storageKey: dto.storageKey, mimeType: meta.contentType, fileSizeBytes: meta.sizeBytes, isPrimary: count === 0 },
+    await this.prisma.$transaction(async (tx) => {
+      // MDF-1827: lock the parent profile row before the count cap — a cap has no marker
+      // to claim and no unique constraint behind it, so without this two concurrent
+      // uploads both read the same pre-lock count and both create past the cap.
+      await tx.$queryRaw`SELECT id FROM job_seeker_profiles WHERE id = ${p.id} FOR UPDATE`;
+      const count = await tx.jobSeekerResume.count({ where: { profileId: p.id } });
+      if (count >= MAX_RESUMES_PER_SEEKER) throw new BadRequestException(`At most ${MAX_RESUMES_PER_SEEKER} résumés.`);
+      await tx.jobSeekerResume.create({
+        data: { profileId: p.id, label: dto.label, storageKey: dto.storageKey, mimeType: meta.contentType, fileSizeBytes: meta.sizeBytes, isPrimary: count === 0 },
+      });
     });
     return this.getOwn(userId);
   }
