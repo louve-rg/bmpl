@@ -375,7 +375,7 @@ export interface EmployerJobRow {
   city: string | null;
   applicationDeadline: string | null;
   publishedAt: string | null;
-  applications: number;
+  applicationCount: number;
 }
 
 export interface EmployerJobDetail {

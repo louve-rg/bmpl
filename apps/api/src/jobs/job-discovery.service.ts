@@ -103,7 +103,7 @@ export class JobDiscoveryService {
       total,
       page,
       pageSize,
-      items: rows.map((j) => ({ ...this.jobs.card(j), company: { name: j.employerProfile.companyName, slug: j.employerProfile.slug }, category: j.jobCategory })),
+      items: rows.map((j) => ({ ...this.jobs.card(j), company: { name: j.employerProfile.companyName, slug: j.employerProfile.slug } })),
     };
   }
 
@@ -131,7 +131,7 @@ export class JobDiscoveryService {
       where: { AND: [this.baseWhere(), { id: { not: jobId } }, { OR: [job.jobCategoryId ? { jobCategoryId: job.jobCategoryId } : {}, job.district ? { district: job.district } : {}] }] },
       orderBy: { publishedAt: 'desc' },
       take: limit,
-      include: { employerProfile: { select: { companyName: true, slug: true } } },
+      include: { employerProfile: { select: { companyName: true, slug: true } }, jobCategory: { select: { name: true, slug: true } } },
     });
     return rows.map((j) => ({ ...this.jobs.card(j), company: { name: j.employerProfile.companyName, slug: j.employerProfile.slug } }));
   }
@@ -163,7 +163,7 @@ export class JobDiscoveryService {
     return { jobIds: rows.map((r) => r.jobId) };
   }
   async listSaved(userId: string) {
-    const rows = await this.prisma.savedJob.findMany({ where: { userId, job: { employerProfile: { isTest: false } } }, orderBy: { createdAt: 'desc' }, take: 200, include: { job: { include: { employerProfile: { select: { companyName: true, slug: true } } } } } });
+    const rows = await this.prisma.savedJob.findMany({ where: { userId, job: { employerProfile: { isTest: false } } }, orderBy: { createdAt: 'desc' }, take: 200, include: { job: { include: { employerProfile: { select: { companyName: true, slug: true } }, jobCategory: { select: { name: true, slug: true } } } } } });
     return {
       items: rows.map((r) => {
         const j = r.job;
@@ -181,7 +181,7 @@ export class JobDiscoveryService {
     return { ok: true };
   }
   async listRecentlyViewed(userId: string) {
-    const rows = await this.prisma.recentlyViewedJob.findMany({ where: { userId, job: { employerProfile: { isTest: false } } }, orderBy: { viewedAt: 'desc' }, take: RECENTLY_VIEWED_JOBS_MAX, include: { job: { include: { employerProfile: { select: { companyName: true, slug: true } } } } } });
+    const rows = await this.prisma.recentlyViewedJob.findMany({ where: { userId, job: { employerProfile: { isTest: false } } }, orderBy: { viewedAt: 'desc' }, take: RECENTLY_VIEWED_JOBS_MAX, include: { job: { include: { employerProfile: { select: { companyName: true, slug: true } }, jobCategory: { select: { name: true, slug: true } } } } } });
     return {
       items: rows
         .filter((r) => r.job.status === 'PUBLISHED')

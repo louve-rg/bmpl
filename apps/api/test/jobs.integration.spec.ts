@@ -644,6 +644,48 @@ describe('résumé privacy + saved jobs + admin gating', () => {
     expect((await request(ctx.server).post(`/api/job-seeker/saved/${jobId}`)).status).toBe(401); // guest
   });
 
+  /**
+   * MDF-1803 finding 5: JobCard.category was dropped by 3 of card()'s 4
+   * callers in JobDiscoveryService (related/listSaved/listRecentlyViewed) --
+   * card()'s own input type never included jobCategory, so category was
+   * structurally impossible to add without changing card() itself. Fixed
+   * inside card(), not at the three call sites.
+   */
+  it('MDF-1803: saved, recently-viewed and related jobs all carry their category', async () => {
+    await ctx.prisma.$executeRaw`
+      INSERT INTO "job_categories" ("id", "name", "slug", "isVisible", "sortOrder", "createdAt", "updatedAt")
+      VALUES ('jobcat_mdf1803-test', 'MDF-1803 Category', 'mdf1803-category', true, 50, now(), now())
+      ON CONFLICT ("slug") DO NOTHING`;
+
+    const emp = await makeEmployer();
+    async function publishCategorized(title: string) {
+      const create = await post(emp.cookies, 'employer/jobs', { title, jobCategoryId: 'jobcat_mdf1803-test', employmentType: 'FULL_TIME', description: 'x'.repeat(30) });
+      expect(create.status).toBe(201);
+      const jobId = create.body.id;
+      expect((await post(emp.cookies, `employer/jobs/${jobId}/questions`, { prompt: 'Why you?', type: 'SHORT_TEXT', required: true })).status).toBe(201);
+      expect((await post(emp.cookies, `employer/jobs/${jobId}/submit`)).body.status).toBe('SUBMITTED');
+      expect((await post(adminCookies, `admin/jobs/${jobId}/moderate`, { action: 'APPROVE' })).status).toBe(201);
+      return { jobId, slug: create.body.slug as string };
+    }
+    const first = await publishCategorized(`Categorized Job ${uniq()}`);
+    const second = await publishCategorized(`Sibling Categorized Job ${uniq()}`);
+
+    const seeker = await register(`seek_mdf1803_${uniq()}@example.bz`);
+    expect((await post(seeker.cookies, `job-seeker/saved/${second.jobId}`)).body).toEqual({ saved: true });
+    expect((await post(seeker.cookies, `job-seeker/recently-viewed/${second.jobId}`)).status).toBe(201);
+
+    const saved = await get(seeker.cookies, 'job-seeker/saved');
+    expect(saved.body.items[0].category?.slug).toBe('mdf1803-category');
+
+    const recentlyViewed = await get(seeker.cookies, 'job-seeker/recently-viewed');
+    expect(recentlyViewed.body.items[0].category?.slug).toBe('mdf1803-category');
+
+    const detail = await guest(`jobs/${first.slug}`);
+    expect(detail.status).toBe(200);
+    const related = detail.body.related as Array<{ id: string; category: { slug: string } | null }>;
+    expect(related.some((r) => r.id === second.jobId && r.category?.slug === 'mdf1803-category')).toBe(true);
+  });
+
   it('gates admin moderation + reports behind permissions', async () => {
     const emp = await makeEmployer();
     const { jobId } = await publishJob(emp);

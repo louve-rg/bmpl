@@ -106,7 +106,7 @@ export default function EmployerJobsPage() {
                   </td>
                   <td className="px-4 py-3">
                     <Link href={`/dashboard/employer/applications?jobId=${j.id}`} className="text-belize-blue hover:underline">
-                      {j.applications}
+                      {j.applicationCount}
                     </Link>
                   </td>
                   <td className="px-4 py-3 text-xs text-slate-500">{j.applicationDeadline ? fmtDateOnly(j.applicationDeadline) : '—'}</td>
