@@ -3,7 +3,9 @@
 import { useEffect, useState } from 'react';
 import {
   deliveriesApi,
+  hasLiveDeliveryAssignment,
   isDelivered,
+  isFinishedDelivery,
   type DeliveryProof,
   type VendorDeliveryDetail,
 } from '../lib/deliveries';
@@ -25,13 +27,13 @@ const PICKUP_CODE_PENDING = 'The pickup code appears here once a driver is assig
 
 function PickupCodeReveal({
   deliveryId,
-  driverAssigned,
+  liveAssignment,
 }: {
   deliveryId: string;
-  /** `VendorDeliveryDetail.driver` is non-null exactly while a driver holds
-   *  this delivery, which is exactly when `OrderDelivery.pickupPin` holds a
-   *  code for the current assignment. See DeliveryCodeReveal for the detail. */
-  driverAssigned: boolean;
+  /** Is a driver holding this delivery right now — see
+   *  `hasLiveDeliveryAssignment`, which is also what decides whether this
+   *  control is rendered at all. */
+  liveAssignment: boolean;
 }) {
   const [pin, setPin] = useState<string | null>(null);
   const [verified, setVerified] = useState(false);
@@ -49,8 +51,9 @@ function PickupCodeReveal({
         setVerified(true);
         setPin(null);
       } else if (!res.pickupPin) {
-        // Still reachable with driverAssigned true — the driver can decline
-        // between load and click. Tell the vendor, do not fail silently.
+        // Still reachable with liveAssignment true — the driver can decline,
+        // or an admin can cancel, between load and click. Tell the vendor,
+        // do not fail silently.
         setNotIssued(true);
       } else {
         setPin(res.pickupPin);
@@ -66,7 +69,7 @@ function PickupCodeReveal({
     return <p className="text-xs font-medium text-emerald-700">Pickup code verified.</p>;
   }
 
-  if (!driverAssigned || notIssued) {
+  if (!liveAssignment || notIssued) {
     return <p className="text-xs text-slate-500">{PICKUP_CODE_PENDING}</p>;
   }
 
@@ -140,8 +143,14 @@ export function VendorDeliveryPanel({ deliveryId }: { deliveryId: string }) {
 
           <DeliveryStepper status={data.status} timeline={data.timeline} />
 
-          {data.pickupVerificationStatus !== 'VERIFIED' && !isDelivered(data.status) && (
-            <PickupCodeReveal deliveryId={deliveryId} driverAssigned={data.driver !== null} />
+          {/* MDF-1809: see the matching comment in DeliveryTracker — "not
+              delivered" also admits CANCELLED, which is why a cancelled
+              delivery kept offering a dead pickup code. */}
+          {data.pickupVerificationStatus !== 'VERIFIED' && !isFinishedDelivery(data.status) && (
+            <PickupCodeReveal
+              deliveryId={deliveryId}
+              liveAssignment={hasLiveDeliveryAssignment(data.status)}
+            />
           )}
           {data.pickupVerificationStatus === 'VERIFIED' && (
             <p className="text-xs font-medium text-emerald-700">Pickup code verified.</p>

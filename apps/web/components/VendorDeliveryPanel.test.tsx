@@ -96,6 +96,26 @@ async function click(b: HTMLButtonElement) {
 const pinRequests = () =>
   apiGet.mock.calls.filter((c) => c[0] === '/vendor/deliveries/del-1/pickup-pin').length;
 
+describe('a finished delivery offers no pickup code at all', () => {
+  // MDF-1809 — the vendor-side twin. Same cause: cancel leaves the driver and
+  // the PIN on the row, and "not DELIVERED" admits CANCELLED.
+  it('shows no reveal control on a CANCELLED delivery that still names its driver', async () => {
+    serve({ detail: detail({ status: 'CANCELLED', statusLabel: 'Cancelled', driver }) });
+    await render();
+
+    expect(button('Show pickup code')).toBeNull();
+    expect(pinRequests()).toBe(0);
+  });
+
+  it('does not fall back to the pending explanation on a CANCELLED delivery either', async () => {
+    serve({ detail: detail({ status: 'CANCELLED', statusLabel: 'Cancelled', driver }) });
+    await render();
+
+    expect(container!.textContent).not.toContain(PENDING_MESSAGE);
+    expect(container!.textContent).toContain('Cancelled');
+  });
+});
+
 describe('before a driver is assigned there is no pickup code, and the vendor is told so', () => {
   it('offers no reveal button and explains when the code arrives', async () => {
     serve({ detail: detail({ status: 'PENDING_ASSIGNMENT', driver: null }) });

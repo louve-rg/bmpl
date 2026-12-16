@@ -5,7 +5,9 @@ import { money } from '../lib/cart';
 import {
   deliveriesApi,
   DELIVERY_STEPS,
+  hasLiveDeliveryAssignment,
   isDelivered,
+  isFinishedDelivery,
   type CustomerDeliveryDetail,
   type DeliveryDriver,
   type DeliveryProof,
@@ -197,15 +199,14 @@ const DELIVERY_CODE_PENDING = 'Your delivery code appears here once a driver is 
 
 function DeliveryCodeReveal({
   deliveryId,
-  driverAssigned,
+  liveAssignment,
 }: {
   deliveryId: string;
-  /** Does a driver hold this delivery right now? `CustomerDeliveryDetail.driver`
-   *  is non-null exactly while one does, and that is also exactly when
-   *  `OrderDelivery.deliveryPin` holds a code for the CURRENT assignment —
-   *  it is written on assign/claim and the driver is cleared again on
-   *  decline. So this one fact answers "is there a code to reveal?". */
-  driverAssigned: boolean;
+  /** Is a driver holding this delivery right now — see
+   *  `hasLiveDeliveryAssignment`. True exactly while `OrderDelivery.deliveryPin`
+   *  holds a code for the CURRENT assignment, so it answers "is there a code
+   *  to reveal?" for every status, terminal ones included. */
+  liveAssignment: boolean;
 }) {
   const [pin, setPin] = useState<string | null>(null);
   const [verified, setVerified] = useState(false);
@@ -223,10 +224,10 @@ function DeliveryCodeReveal({
         setVerified(true);
         setPin(null);
       } else if (!res.deliveryPin) {
-        // Reachable even with driverAssigned true: the driver can decline
-        // between this page loading and the click, which clears the driver
-        // and leaves the fetched code stale/absent. Say so rather than
-        // re-rendering the same button and leaving the customer guessing.
+        // Reachable even with liveAssignment true: the driver can decline,
+        // or an admin can cancel, between this page loading and the click.
+        // Say so rather than re-rendering the same button and leaving the
+        // customer guessing.
         setNotIssued(true);
       } else {
         setPin(res.deliveryPin);
@@ -242,7 +243,7 @@ function DeliveryCodeReveal({
     return <p className="text-xs font-medium text-emerald-700">Delivery code verified.</p>;
   }
 
-  if (!driverAssigned || notIssued) {
+  if (!liveAssignment || notIssued) {
     return <p className="text-xs text-slate-500">{DELIVERY_CODE_PENDING}</p>;
   }
 
@@ -328,8 +329,15 @@ export function DeliveryTracker({ deliveryId }: { deliveryId: string }) {
 
           <DeliveryStepper status={data.status} timeline={data.timeline} />
 
-          {!isDelivered(data.status) && (
-            <DeliveryCodeReveal deliveryId={deliveryId} driverAssigned={data.driver !== null} />
+          {/* MDF-1809: "not DELIVERED" also admitted CANCELLED, so a cancelled
+              delivery kept offering a dead code. Two questions, deliberately
+              separate: is the delivery over at all (say nothing), and is a
+              driver holding it right now (button, else explanation). */}
+          {!isFinishedDelivery(data.status) && (
+            <DeliveryCodeReveal
+              deliveryId={deliveryId}
+              liveAssignment={hasLiveDeliveryAssignment(data.status)}
+            />
           )}
 
           {proof && <ProofOfDelivery proof={proof} />}

@@ -101,6 +101,40 @@ async function click(b: HTMLButtonElement) {
 
 const pinRequests = () => apiGet.mock.calls.filter((c) => c[0] === '/deliveries/del-1/pin').length;
 
+describe('a finished delivery offers no code at all', () => {
+  // MDF-1809. Cancelling does NOT clear assignedDriverProfileId
+  // (dispatch.service.ts:475), so a delivery cancelled after assignment still
+  // names its driver and still carries the PIN it was given. The old gate
+  // asked "is this not DELIVERED?", which CANCELLED answers the same way an
+  // in-progress delivery does, so the reveal survived into a dead delivery.
+  it('shows no reveal control on a CANCELLED delivery that still names its driver', async () => {
+    serve({ detail: detail({ status: 'CANCELLED', statusLabel: 'Cancelled', stage: null, stageLabel: null, driver }) });
+    await render();
+
+    expect(button('Show delivery code')).toBeNull();
+    expect(pinRequests()).toBe(0);
+  });
+
+  it('does not fall back to the pending explanation on a CANCELLED delivery either', async () => {
+    // The code is not "coming later" here — it is never coming. Telling the
+    // customer to wait for a driver on a cancelled order would be a second
+    // wrong answer, not a fix.
+    serve({ detail: detail({ status: 'CANCELLED', statusLabel: 'Cancelled', stage: null, stageLabel: null, driver }) });
+    await render();
+
+    expect(container!.textContent).not.toContain(PENDING_MESSAGE);
+    expect(container!.textContent).toContain('Cancelled');
+  });
+
+  it('shows no reveal control once DELIVERED', async () => {
+    serve({ detail: detail({ status: 'DELIVERED', statusLabel: 'Delivered', stage: null, stageLabel: null, driver }) });
+    await render();
+
+    expect(button('Show delivery code')).toBeNull();
+    expect(container!.textContent).not.toContain(PENDING_MESSAGE);
+  });
+});
+
 describe('before a driver is assigned there is no code, and the customer is told so', () => {
   it('offers no reveal button and explains when the code arrives', async () => {
     serve({ detail: detail({ status: 'PENDING_ASSIGNMENT', driver: null }) });
