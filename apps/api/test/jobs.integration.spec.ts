@@ -9,7 +9,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
-import { bootApp, cookiesOf, findPinLeak, putToPresigned, raceWithRequiredOverlap, resetDb, seedLimitedAdmin, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
+import { bootApp, cookiesOf, findPinLeak, mapWithConcurrency, putToPresigned, raceWithRequiredOverlap, resetDb, seedLimitedAdmin, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let adminCookies: string[];
@@ -1049,7 +1049,9 @@ describe('cap/CAS guards under a real race (MDF-1827)', () => {
       expect(await putToPresigned(pre.body.uploadUrl, PDF, 'application/pdf')).toBe(200);
       return pre.body.key as string;
     };
-    const keys = await Promise.all(Array.from({ length: 20 }, (_, i) => upload(`race-${i}.pdf`)));
+    // MDF-1827: twenty concurrent real PUTs to MinIO here (fixture setup, not the
+    // race under test) reset sockets in CI — chunk setup uploads, not the race.
+    const keys = await mapWithConcurrency(Array.from({ length: 20 }, (_, i) => i), 4, (i) => upload(`race-${i}.pdf`));
 
     const probe = await raceWithRequiredOverlap(
       ctx.prisma,

@@ -442,6 +442,30 @@ export async function putToPresigned(
 }
 
 /**
+ * Runs `fn` over `items` with at most `limit` in flight at once. MDF-1827: twenty
+ * concurrent real HTTP PUTs to the MinIO container in a fixture's own setup (not
+ * the race under test) reset sockets in CI — diagnosed as MinIO/network, not
+ * Postgres, since nothing in that setup window touches the database concurrently.
+ * Chunk the uploads with this; leave the actual N-caller race uncapped.
+ */
+export async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  async function worker(): Promise<void> {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await fn(items[i]!, i);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
+/**
  * BMPL-348 / SEC-1: `JSON.stringify(body)` then `.not.toContain(pin)` flattens
  * the whole document into one string first — and a flattened document has
  * substrings that exist in no actual value, manufactured across field

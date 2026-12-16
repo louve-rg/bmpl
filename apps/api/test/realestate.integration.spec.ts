@@ -6,7 +6,7 @@
  * viewing-status machine, cross-owner/agent isolation, admin gating, and guest denial.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { bootApp, cookiesOf, putToPresigned, raceWithRequiredOverlap, resetDb, seedLimitedAdmin, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
+import { bootApp, cookiesOf, mapWithConcurrency, putToPresigned, raceWithRequiredOverlap, resetDb, seedLimitedAdmin, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
 import request from 'supertest';
 import { belizeCalendarDateKey, MAX_PROPERTY_IMAGES } from '@bmpl/shared';
 
@@ -1478,7 +1478,9 @@ describe('confirmImage() image-count cap under a real race (MDF-1827)', () => {
       expect(await putToPresigned(pre.body.uploadUrl, PNG, 'image/png')).toBe(200);
       return pre.body.key as string;
     };
-    const keys = await Promise.all(Array.from({ length: 20 }, (_, i) => upload(`race-${i}.png`)));
+    // MDF-1827: twenty concurrent real PUTs to MinIO here (fixture setup, not the
+    // race under test) reset sockets in CI — chunk setup uploads, not the race.
+    const keys = await mapWithConcurrency(Array.from({ length: 20 }, (_, i) => i), 4, (i) => upload(`race-${i}.png`));
 
     const probe = await raceWithRequiredOverlap(
       ctx.prisma,
