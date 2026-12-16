@@ -64,7 +64,9 @@ of those paths is already inside `railway.json`'s watch patterns** (`apps/api/**
 `packages/validation/**`) — there is no new watch-pattern gap to open for
 these four cards on the API side. The risk for this batch is not "will
 Railway notice," it is sequencing (`DEPLOYMENT.md` §2b): Vercel ships in
-about a minute, Railway in 11–16. If a terminal frontend screen for one of
+about a minute, Railway takes much longer — currently measured at
+34m36s–56m27s (`DEPLOYMENT.md` §2a; an earlier, since-superseded reading
+had put it at 11–16 minutes). If a terminal frontend screen for one of
 these four lands in the same PR or shortly after its API half, deploy and
 verify the API first (`curl -s https://bmplapi-production.up.railway.app/api/health`
 reporting the intended commit) before trusting the web build that calls it —
