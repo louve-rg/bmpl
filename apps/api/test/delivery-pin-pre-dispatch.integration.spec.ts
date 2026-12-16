@@ -22,7 +22,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
-import { DELIVERY_PIN_LENGTH } from '@bmpl/shared';
+import { DELIVERY_PIN_LENGTH, DRIVER_OPEN_STATUSES, type DeliveryStatus } from '@bmpl/shared';
 import { bootApp, cookiesOf, resetDb, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
 
 let ctx: TestContext;
@@ -216,6 +216,77 @@ describe('assignment is what mints the codes', () => {
 
     // And the delivery now names a driver — the fact the UI gate reads.
     expect((await get(customer.cookies, `deliveries/${deliveryId}`).expect(200)).body.driver).not.toBeNull();
+  });
+});
+
+describe('a cancelled delivery keeps both its driver and its code (MDF-1809)', () => {
+  it('still names the driver and still returns the PIN after an admin cancels', async () => {
+    const vendor = await makeVendor();
+    const driver = await makeDriver();
+    const { customer, vendorOrderId, deliveryId } = await checkoutDeliveryOrder(vendor);
+    await post(vendor.vendorCookies, `vendor/orders/${vendorOrderId}/ready`).expect(201);
+    await post(adminCookies, `admin/deliveries/${deliveryId}/assign`, {
+      driverProfileId: driver.driverProfileId,
+      vehicleId: driver.vehicleId,
+    }).expect(201);
+
+    const assignedPin = (await get(customer.cookies, `deliveries/${deliveryId}/pin`).expect(200)).body.deliveryPin;
+    expect(assignedPin).toMatch(new RegExp(`^\\d{${DELIVERY_PIN_LENGTH}}$`));
+
+    await post(adminCookies, `admin/deliveries/${deliveryId}/cancel`, { reason: 'Customer changed their mind' }).expect(201);
+
+    // Unlike DECLINE, cancel clears NEITHER the driver NOR the PIN. Both are
+    // asserted because the fix depends on both: a cancelled delivery still
+    // reads as driver-held, which is why a gate asking only "does a driver
+    // hold this?" would keep offering the code, and the code is genuinely
+    // still there to be offered.
+    const detail = await get(customer.cookies, `deliveries/${deliveryId}`).expect(200);
+    expect(detail.body.status).toBe('CANCELLED');
+    expect(detail.body.driver).not.toBeNull();
+
+    const afterCancel = await get(customer.cookies, `deliveries/${deliveryId}/pin`).expect(200);
+    expect(afterCancel.body.status).toBe('CANCELLED');
+    expect(afterCancel.body.deliveryPin).toBe(assignedPin);
+
+    const vendorAfter = await get(vendor.vendorCookies, `vendor/deliveries/${deliveryId}/pickup-pin`).expect(200);
+    expect(vendorAfter.body.status).toBe('CANCELLED');
+    expect(vendorAfter.body.pickupPin).toMatch(new RegExp(`^\\d{${DELIVERY_PIN_LENGTH}}$`));
+  });
+
+  it('is excluded from the driver open workload, so the dead row costs the driver nothing', async () => {
+    // Why this matters, and why MDF-1809 is a display fix and not a service
+    // change: retaining the driver on a cancelled row is only harmful if
+    // something treats the row as live work. The dispatch engine's workload
+    // count and the driver feeds both filter by status, so they do not.
+    // Clearing assignedDriverProfileId would instead destroy the record of who
+    // held the delivery when it was cancelled - which cancel itself reads, to
+    // notify that driver.
+    const vendor = await makeVendor();
+    const driver = await makeDriver();
+    const { vendorOrderId, deliveryId } = await checkoutDeliveryOrder(vendor);
+    await post(vendor.vendorCookies, `vendor/orders/${vendorOrderId}/ready`).expect(201);
+    await post(adminCookies, `admin/deliveries/${deliveryId}/assign`, {
+      driverProfileId: driver.driverProfileId,
+      vehicleId: driver.vehicleId,
+    }).expect(201);
+    await post(adminCookies, `admin/deliveries/${deliveryId}/cancel`, { reason: 'Store closed' }).expect(201);
+
+    const openWorkload = await ctx.prisma.orderDelivery.count({
+      where: {
+        assignedDriverProfileId: driver.driverProfileId,
+        status: { in: DRIVER_OPEN_STATUSES as DeliveryStatus[] },
+      },
+    });
+    expect(openWorkload).toBe(0);
+
+    // The row itself still points at the driver - it is the STATUS that takes
+    // it off the driver's plate, not the absence of a driver.
+    const row = await ctx.prisma.orderDelivery.findUniqueOrThrow({
+      where: { id: deliveryId },
+      select: { assignedDriverProfileId: true, status: true },
+    });
+    expect(row.status).toBe('CANCELLED');
+    expect(row.assignedDriverProfileId).toBe(driver.driverProfileId);
   });
 });
 

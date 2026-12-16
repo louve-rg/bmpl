@@ -1,3 +1,4 @@
+import { DRIVER_OPEN_STATUSES, isTerminalDeliveryStatus, type DeliveryStatus } from '@bmpl/shared';
 import { api } from './api';
 import type { Address, DeliveryEstimate, OrderItemView } from './orders';
 
@@ -141,4 +142,42 @@ export const DELIVERY_STEPS: ReadonlyArray<{ key: string; label: string }> = [
 
 export function isDelivered(status: string): boolean {
   return status === 'DELIVERED';
+}
+
+/**
+ * MDF-1809: is a driver holding this delivery right now, so that the PIN
+ * stored on the row is the CURRENT assignment's and can still be used?
+ *
+ * Deliberately a positive allow-list, re-using `DRIVER_OPEN_STATUSES` from
+ * `@bmpl/shared` — "every status that puts a delivery on a driver's plate
+ * right now" — rather than a second hand-written status list, and rather than
+ * a negative check. apps/api/CLAUDE.md §6: a negative check ("not delivered")
+ * reads TRUE again once a lifecycle reaches a terminal state, because nothing
+ * is in progress there either. That is exactly how a cancelled delivery kept
+ * offering a code: CANCELLED is not DELIVERED, so `!isDelivered` let it
+ * through. A terminal status was never a member of this list to begin with,
+ * so it cannot make that mistake.
+ *
+ * It also subsumes the pre-dispatch gate added in MDF-1806: PENDING_ASSIGNMENT
+ * and DRIVER_DECLINED are both absent from the list, which is the same answer
+ * the `driver`-field check gave, from the single source the API already uses.
+ */
+export function hasLiveDeliveryAssignment(status: string): boolean {
+  return (DRIVER_OPEN_STATUSES as readonly string[]).includes(status);
+}
+
+/**
+ * MDF-1809: is this delivery over, one way or the other? DELIVERED or
+ * CANCELLED — `isTerminalDeliveryStatus` from `@bmpl/shared`, the same list
+ * the API's own write guards use, not a second copy of it.
+ *
+ * The code reveal asks TWO questions, and collapsing them into one is what
+ * produced both defects in this area. "Is there a code right now?"
+ * (`hasLiveDeliveryAssignment`) decides button-or-explanation. "Will there
+ * ever be one?" (this) decides whether to say anything at all: on a finished
+ * delivery the honest answer is silence, because "your code appears once a
+ * driver is assigned" would be a promise nothing can keep.
+ */
+export function isFinishedDelivery(status: string): boolean {
+  return isTerminalDeliveryStatus(status as DeliveryStatus);
 }
