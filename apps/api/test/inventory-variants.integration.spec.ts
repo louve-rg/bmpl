@@ -362,4 +362,50 @@ describe('adjust() concurrency (MDF-1824)', () => {
     expect(rows).toHaveLength(5);
     expect(new Set(rows.map((r) => r.previousQty)).size).toBe(5);
   });
+
+  /**
+   * adjustAtLocation() is the location-scoped sibling of adjust() above and
+   * had the identical bug: its own docblock cited adjust()'s missing lock as
+   * ITS justification for also having none. Fixing adjust() alone would have
+   * left that comment pointing at a precedent that no longer existed. Same
+   * shape, same proof: full-sum assertion plus distinct previousQty values,
+   * now against the inventory_locations child row.
+   */
+  it('five concurrent location-scoped adjustments all land — no lost update, and no duplicated previousQty in the history', async () => {
+    const v = await makeVendorWithProduct('inv_adjust_loc_race@example.bz', 'AdjustLocRace');
+    const locRes = await request(ctx.server)
+      .post('/api/vendor/profile/locations')
+      .set('Cookie', v.cookies)
+      .send({ label: 'Main', addressLine1: '1 Main St', city: 'Belize City', district: 'BELIZE', isPrimary: true });
+    expect(locRes.status).toBe(201);
+    const locationId = locRes.body.locations.find((l: { label: string }) => l.label === 'Main').id as string;
+
+    await request(ctx.server)
+      .post(`/api/vendor/products/${v.productId}/inventory/locations/${locationId}/adjust`)
+      .set('Cookie', v.cookies)
+      .send({ delta: 50, reason: 'RESTOCK' })
+      .expect(201);
+
+    const deltas = [1, 2, 3, 4, 5];
+    const probe = await raceWithRequiredOverlap(
+      ctx.prisma,
+      deltas.map((delta) => async () =>
+        request(ctx.server)
+          .post(`/api/vendor/products/${v.productId}/inventory/locations/${locationId}/adjust`)
+          .set('Cookie', v.cookies)
+          .send({ delta, reason: 'RESTOCK' }),
+      ),
+    );
+    for (const r of probe.responses) expect(r.status).toBe(201);
+
+    const row = await ctx.prisma.inventoryLocation.findFirstOrThrow({ where: { locationId } });
+    expect(row.quantity).toBe(50 + deltas.reduce((a, b) => a + b, 0));
+
+    const rows = await ctx.prisma.inventoryChange.findMany({
+      where: { locationId, reason: 'RESTOCK', delta: { in: deltas } },
+      select: { previousQty: true },
+    });
+    expect(rows).toHaveLength(5);
+    expect(new Set(rows.map((r) => r.previousQty)).size).toBe(5);
+  });
 });
