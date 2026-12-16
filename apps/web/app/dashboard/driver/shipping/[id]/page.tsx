@@ -11,6 +11,7 @@ import { driverLegAction, isExceptionBlocked, showsOwnHandoffCode } from '@bmpl/
 import { pickupPhotoSection, reportIssueState } from '../../../../../lib/driver-shipping-job';
 import { hubHoursSummary, type HubHoursStatus } from '../../../../../lib/shipping';
 import { useLiveHubHours } from '../../../../../lib/use-live-hub-hours';
+import { amountWithoutCurrency } from '../../../../../lib/driver-fee';
 import {
   Alert,
   Button,
@@ -177,7 +178,6 @@ interface ShippingJob {
   availabilityWindows?: Array<{ role: 'SENDER' | 'RECIPIENT'; startTime: string; endTime: string }>;
 }
 
-const money = (minor: number) => `$${(minor / 100).toFixed(2)}`;
 const errMessage = (e: unknown) => (e as ApiError)?.message ?? 'Something went wrong.';
 
 /**
@@ -517,7 +517,7 @@ export default function DriverShippingJobPage() {
           <div className="mt-4 flex flex-wrap items-center gap-2">
             <StatusBadge status={job.status} label={job.statusLabel} />
             <span className="text-sm font-semibold tabular-nums text-[color:var(--bmpl-text)]">
-              {money(job.feeMinor)}
+              {amountWithoutCurrency(job.feeMinor)}
             </span>
           </div>
 
