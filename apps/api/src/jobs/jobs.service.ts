@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { normalizeApplicationDeadline, slugify, slugWithSuffix } from '@bmpl/shared';
 import type { CreateJobInput, JobCategoryInput, JobModerateInput, JobQuestionInput, UpdateJobInput } from '@bmpl/validation';
-import { Prisma } from '@bmpl/database';
+import { Prisma, type JobStatus } from '@bmpl/database';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -13,7 +13,7 @@ export interface Actor {
   permissions?: string[];
 }
 
-const EDITABLE: string[] = ['DRAFT', 'MORE_INFO_REQUIRED', 'REJECTED'];
+const EDITABLE: JobStatus[] = ['DRAFT', 'MORE_INFO_REQUIRED', 'REJECTED'];
 const n = (v: bigint | null) => (v == null ? null : Number(v));
 
 /**
@@ -146,7 +146,11 @@ export class JobsService {
     await this.employers.requirePublishable(actor.userId);
     const { job } = await this.ownedJob(actor.userId, jobId);
     if (!EDITABLE.includes(job.status)) throw new BadRequestException('This job cannot be submitted from its current status.');
-    await this.prisma.jobListing.update({ where: { id: jobId }, data: { status: 'SUBMITTED', moderationReason: null } });
+    // MDF-1827: CAS, not a plain update — two concurrent submits both read the same
+    // EDITABLE status and both passed the check above; updateMany's own where re-checks
+    // status so only the first actually claims the transition.
+    const claimed = await this.prisma.jobListing.updateMany({ where: { id: jobId, status: { in: EDITABLE } }, data: { status: 'SUBMITTED', moderationReason: null } });
+    if (!claimed.count) throw new BadRequestException('This job cannot be submitted from its current status.');
     await this.audit.record({ action: 'JOB_SUBMITTED', actorId: actor.userId, newValue: { jobId } });
     await this.notifications.notifyAdmins('jobs.read', { type: 'MARKETPLACE', event: 'ADMIN_JOB_LISTING_SUBMITTED', title: 'Job submitted for review', body: `"${job.title}" was submitted for review.`, data: { jobId } });
     return this.employerDetail(actor.userId, jobId);

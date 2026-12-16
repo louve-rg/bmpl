@@ -216,15 +216,28 @@ export class ApplicationsService {
 
   async scheduleInterview(actor: Actor, applicationId: string, dto: InterviewInput) {
     const a = await this.ownedApplication(actor.userId, applicationId);
-    if (a.status === 'WITHDRAWN' || a.status === 'REJECTED' || a.status === 'HIRED') throw new BadRequestException('This application is closed.');
-    await this.prisma.jobInterview.create({ data: { applicationId: a.id, scheduledAt: dto.scheduledAt, timezone: dto.timezone ?? 'America/Belize', mode: dto.mode, location: dto.location ?? null, notes: dto.notes ?? null, createdById: actor.userId } });
-    // Advance the pipeline to INTERVIEW_SCHEDULED when reachable.
-    if (canTransitionApplication(a.status, 'INTERVIEW_SCHEDULED')) {
-      await this.transition(a.id, a.status, 'INTERVIEW_SCHEDULED', actor.userId, 'Interview scheduled');
-    } else if (canTransitionApplication(a.status, 'INTERVIEW_REQUESTED') && a.status === 'SHORTLISTED') {
-      await this.transition(a.id, a.status, 'INTERVIEW_REQUESTED', actor.userId, 'Interview requested');
-      await this.transition(a.id, 'INTERVIEW_REQUESTED', 'INTERVIEW_SCHEDULED', actor.userId, 'Interview scheduled');
-    }
+    await this.prisma.$transaction(async (tx) => {
+      // MDF-1827: a closed-status check has no marker to claim, so lock the parent
+      // application row first and keep the whole read-check-create-transition sequence
+      // inside that lock. Locking only around the create would still leave a window: the
+      // transition below used to run in ITS OWN separate, unlocked transaction, so a second
+      // caller could acquire this lock, see the first caller's committed interview, but
+      // still read the pre-transition status if it won the race to get here before the
+      // first caller's transition committed — both would then replay the same
+      // SHORTLISTED -> INTERVIEW_REQUESTED -> INTERVIEW_SCHEDULED chain off a status that
+      // was already stale, doubling the event trail (and each event's own fromStatus with it).
+      await tx.$queryRaw`SELECT id FROM job_applications WHERE id = ${a.id} FOR UPDATE`;
+      const current = await tx.jobApplication.findUniqueOrThrow({ where: { id: a.id } });
+      if (current.status === 'WITHDRAWN' || current.status === 'REJECTED' || current.status === 'HIRED') throw new BadRequestException('This application is closed.');
+      await tx.jobInterview.create({ data: { applicationId: a.id, scheduledAt: dto.scheduledAt, timezone: dto.timezone ?? 'America/Belize', mode: dto.mode, location: dto.location ?? null, notes: dto.notes ?? null, createdById: actor.userId } });
+      // Advance the pipeline to INTERVIEW_SCHEDULED when reachable.
+      if (canTransitionApplication(current.status, 'INTERVIEW_SCHEDULED')) {
+        await this.applyTransition(tx, a.id, current.status, 'INTERVIEW_SCHEDULED', actor.userId, 'Interview scheduled');
+      } else if (canTransitionApplication(current.status, 'INTERVIEW_REQUESTED') && current.status === 'SHORTLISTED') {
+        await this.applyTransition(tx, a.id, 'SHORTLISTED', 'INTERVIEW_REQUESTED', actor.userId, 'Interview requested');
+        await this.applyTransition(tx, a.id, 'INTERVIEW_REQUESTED', 'INTERVIEW_SCHEDULED', actor.userId, 'Interview scheduled');
+      }
+    });
     await this.audit.record({ action: 'JOB_INTERVIEW_SCHEDULED', actorId: actor.userId, newValue: { applicationId } });
     await this.notifications.createInApp({ userId: a.applicantId, type: 'MARKETPLACE', category: 'JOB', event: 'JOB_INTERVIEW_SCHEDULED', title: 'Interview scheduled', body: `An interview was scheduled for "${a.job.title}".`, data: { applicationId } });
     await this.messaging.postJobApplicationSystem(a.id, a.applicantId, actor.userId, `Interview scheduled for ${dto.scheduledAt.toISOString()} (${dto.mode}).`);
@@ -253,10 +266,14 @@ export class ApplicationsService {
   // Helpers
   // ===========================================================================
   private async transition(applicationId: string, from: JobApplicationStatus, to: JobApplicationStatus, actorId: string, note: string | null, extra: Prisma.JobApplicationUpdateInput = {}) {
-    await this.prisma.$transaction(async (tx) => {
-      await tx.jobApplication.update({ where: { id: applicationId }, data: { status: to, ...extra } });
-      await tx.jobApplicationEvent.create({ data: { applicationId, fromStatus: from, toStatus: to, actorId, note } });
-    });
+    await this.prisma.$transaction((tx) => this.applyTransition(tx, applicationId, from, to, actorId, note, extra));
+  }
+
+  /** The writes `transition()` wraps in its own transaction — pulled out so `scheduleInterview()`
+   *  can run them inside the SAME locked transaction as its own read-check-create (MDF-1827). */
+  private async applyTransition(tx: Prisma.TransactionClient, applicationId: string, from: JobApplicationStatus, to: JobApplicationStatus, actorId: string, note: string | null, extra: Prisma.JobApplicationUpdateInput = {}) {
+    await tx.jobApplication.update({ where: { id: applicationId }, data: { status: to, ...extra } });
+    await tx.jobApplicationEvent.create({ data: { applicationId, fromStatus: from, toStatus: to, actorId, note } });
   }
 
   private async notifyApplicant(applicationId: string, to: JobApplicationStatus, jobTitle: string) {

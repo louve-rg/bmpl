@@ -436,8 +436,6 @@ export class PropertiesService {
   async confirmImage(actor: Actor, listingId: string, dto: PropertyImageConfirmInput) {
     const ctx = await this.requireManageable(actor, listingId);
     this.storage.assertKeyInNamespace(dto.storageKey, STORAGE_PREFIX.propertyImage(listingId));
-    const count = await this.prisma.propertyImage.count({ where: { listingId } });
-    if (count >= MAX_PROPERTY_IMAGES) throw new BadRequestException(`At most ${MAX_PROPERTY_IMAGES} images per listing.`);
     const meta = await this.storage.headObject(dto.storageKey, 'public');
     if (!meta) throw new BadRequestException('The uploaded image could not be found in storage.');
     if (!isAllowedProductImageMime(meta.contentType)) throw new BadRequestException('Use a JPEG, PNG, or WebP image.');
@@ -453,6 +451,13 @@ export class PropertiesService {
     if (backToReview) this.assertPublishable(ctx);
     try {
       await this.prisma.$transaction(async (tx) => {
+        // MDF-1827: lock the listing row before the image-count cap, the same way the
+        // status transition below is already a claim (updateMany + count check) on this
+        // row — a cap has no marker to claim, so without this two concurrent uploads both
+        // read the same pre-lock count and both create past MAX_PROPERTY_IMAGES.
+        await tx.$queryRaw`SELECT id FROM property_listings WHERE id = ${listingId} FOR UPDATE`;
+        const count = await tx.propertyImage.count({ where: { listingId } });
+        if (count >= MAX_PROPERTY_IMAGES) throw new BadRequestException(`At most ${MAX_PROPERTY_IMAGES} images per listing.`);
         if (backToReview) {
           const claimed = await tx.propertyListing.updateMany({ where: { id: listingId, status: from }, data: { status: 'SUBMITTED' } });
           if (!claimed.count) throw new ConflictException('This listing changed while you were editing it. Reload and try again.');

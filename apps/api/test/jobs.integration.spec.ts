@@ -9,7 +9,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
-import { bootApp, cookiesOf, findPinLeak, putToPresigned, resetDb, seedLimitedAdmin, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
+import { bootApp, cookiesOf, findPinLeak, putToPresigned, raceWithRequiredOverlap, resetDb, seedLimitedAdmin, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let adminCookies: string[];
@@ -954,5 +954,112 @@ describe('notification event codes are job-specific, not PRODUCT_MODERATED (BMPL
     const cust = await register(`c_${uniq()}@example.bz`);
     expect((await post(cust.cookies, `job-seeker/report/${jobId}`, { reason: 'SCAM' })).status).toBe(201);
     expect(await latestEvent(adminUserId)).toBe('JOB_REPORTED');
+  });
+});
+
+describe('cap/CAS guards under a real race (MDF-1827)', () => {
+  /**
+   * submit() is a plain status CAS (BMPL-style: updateMany re-checks status, loser gets
+   * the same refusal it would have gotten from a stale read, never a duplicate success).
+   * Before the fix this was a read-then-unconditional-update: two concurrent submits both
+   * read DRAFT, both passed the EDITABLE check, and both updated + both recorded their own
+   * JOB_SUBMITTED audit row — the property to prove is that duplicate audit row, since the
+   * final status (SUBMITTED) looks identical either way.
+   */
+  it('twenty concurrent submits leave exactly one SUBMITTED claim, not several', async () => {
+    const emp = await makeEmployer();
+    const create = await post(emp.cookies, 'employer/jobs', { title: `Submit Race ${uniq()}`, employmentType: 'FULL_TIME', description: 'Build things. '.repeat(5), workArrangement: 'ONSITE', district: 'BELIZE' });
+    expect(create.status).toBe(201);
+    const jobId = create.body.id;
+
+    // Twenty racers, not two — a plain read-then-update's critical window is narrow
+    // enough that a couple of callers alone land outside it too often to prove anything
+    // (measured empirically: 5 never reproduced the duplicate against the unfixed code
+    // in several tries; 20 reliably did). More concurrent callers raises the odds that
+    // some pair's reads genuinely overlap before either's write commits.
+    const probe = await raceWithRequiredOverlap(
+      ctx.prisma,
+      Array.from({ length: 20 }, () => () => post(emp.cookies, `employer/jobs/${jobId}/submit`)),
+    );
+    const oks = probe.responses.filter((r) => r.status === 201);
+    for (const r of probe.responses) if (r.status !== 201) expect(r.status).toBe(400);
+    expect(oks).toHaveLength(1);
+
+    const job = await ctx.prisma.jobListing.findUniqueOrThrow({ where: { id: jobId } });
+    expect(job.status).toBe('SUBMITTED');
+    const submittedRows = await ctx.prisma.auditLog.findMany({ where: { action: 'JOB_SUBMITTED' } });
+    expect(submittedRows.filter((r) => (r.newValue as { jobId?: string } | null)?.jobId === jobId)).toHaveLength(1);
+  });
+
+  /**
+   * scheduleInterview() has no numeric cap (several interviews over time is legitimate) —
+   * its guard is a closed-status check with no marker to claim, so the fix locks the whole
+   * read-check-create-transition sequence on the parent application row. Before the fix, the
+   * SHORTLISTED -> INTERVIEW_REQUESTED -> INTERVIEW_SCHEDULED chain ran off a stale read with
+   * no lock at all, so concurrent callers all replayed the full chain, writing N of each event
+   * instead of 1. The interview rows themselves (N, one per call) are NOT the bug — duplicating
+   * the transition's own event trail is, so that is what this asserts. Twenty racers, not two —
+   * same reason as the submit() race above: measured empirically, two callers alone passed by
+   * accident against the unfixed code too often to prove anything.
+   */
+  it('twenty concurrent interview schedules replay the SHORTLISTED transition only once', async () => {
+    const emp = await makeEmployer();
+    const { jobId, questionId } = await publishJob(emp);
+    const seeker = await makeSeekerWithResume();
+    const applied = await post(seeker.cookies, 'job-seeker/applications', { jobId, resumeId: seeker.resumeId, answers: [{ questionId, text: 'pick me' }] });
+    expect(applied.status).toBe(201);
+    const appId = applied.body.id;
+    expect((await post(emp.cookies, `employer/applications/${appId}/status`, { status: 'SHORTLISTED' })).status).toBe(201);
+
+    const body = { scheduledAt: new Date(Date.now() + 86400000).toISOString(), mode: 'VIDEO', location: 'https://meet.example/race' };
+    const probe = await raceWithRequiredOverlap(
+      ctx.prisma,
+      Array.from({ length: 20 }, () => () => post(emp.cookies, `employer/applications/${appId}/interviews`, body)),
+    );
+    for (const r of probe.responses) expect(r.status).toBe(201);
+
+    const app = await ctx.prisma.jobApplication.findUniqueOrThrow({ where: { id: appId } });
+    expect(app.status).toBe('INTERVIEW_SCHEDULED');
+    const events = await ctx.prisma.jobApplicationEvent.findMany({ where: { applicationId: appId } });
+    expect(events.filter((e) => e.toStatus === 'INTERVIEW_REQUESTED')).toHaveLength(1);
+    expect(events.filter((e) => e.toStatus === 'INTERVIEW_SCHEDULED')).toHaveLength(1);
+  });
+
+  /**
+   * confirmResume() is a genuine count cap (MAX_RESUMES_PER_SEEKER) with no marker and no
+   * unique constraint behind it — the only thing stopping a 6th résumé is the count read.
+   * Fill to one below the cap directly via Prisma (this test is about the cap's atomicity
+   * under a race, not about exercising real uploads for the filler rows), then race twenty
+   * calls that would all read the same pre-lock count without the lock. Twenty, not two —
+   * same reason as the submit()/scheduleInterview() races above: measured empirically, two
+   * callers alone passed by accident against the unfixed code too often to prove anything.
+   */
+  it('twenty concurrent résumé confirms only let one claim the last slot', async () => {
+    const seeker = await makeSeekerWithResume();
+    const profile = await ctx.prisma.jobSeekerProfile.findUniqueOrThrow({ where: { userId: seeker.userId } });
+    await ctx.prisma.jobSeekerResume.createMany({
+      data: Array.from({ length: 3 }, (_, i) => ({
+        profileId: profile.id, label: `Filler ${i}`, storageKey: `filler/${profile.id}/${i}`, mimeType: 'application/pdf', fileSizeBytes: 100,
+      })),
+    });
+    // 4 résumés exist now (1 from makeSeekerWithResume + 3 filler); MAX_RESUMES_PER_SEEKER is 5.
+    const upload = async (fileName: string) => {
+      const pre = await post(seeker.cookies, 'job-seeker/resumes/presign', { fileName, contentType: 'application/pdf', sizeBytes: PDF.length });
+      expect(pre.status).toBe(201);
+      expect(await putToPresigned(pre.body.uploadUrl, PDF, 'application/pdf')).toBe(200);
+      return pre.body.key as string;
+    };
+    const keys = await Promise.all(Array.from({ length: 20 }, (_, i) => upload(`race-${i}.pdf`)));
+
+    const probe = await raceWithRequiredOverlap(
+      ctx.prisma,
+      keys.map((key, i) => () => post(seeker.cookies, 'job-seeker/resumes', { storageKey: key, label: `Race ${i}` })),
+    );
+    const oks = probe.responses.filter((r) => r.status === 201);
+    for (const r of probe.responses) if (r.status !== 201) expect(r.status).toBe(400);
+    expect(oks).toHaveLength(1);
+
+    const count = await ctx.prisma.jobSeekerResume.count({ where: { profile: { userId: seeker.userId } } });
+    expect(count).toBe(5);
   });
 });
