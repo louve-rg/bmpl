@@ -10,6 +10,12 @@ export const STALE_REFETCH_GAP_MS = 60_000;
 /** Between re-reads when the person comes back to the screen. */
 export const FOREGROUND_REFETCH_GAP_MS = 15_000;
 
+/**
+ * MDF-1829: the oldest data a screen left in front keeps showing. Past this the hours are read again, so a change made
+ * at the terminal (an edit, a same-day closure) arrives with no action. Only while the screen is visible.
+ */
+export const MAX_SHOWN_AGE_MS = 5 * 60_000;
+
 let lastRefetchAt = 0;
 /** Test seam: forget when hours were last re-read. */
 export function resetHubHoursRefetchThrottle(): void {
@@ -31,13 +37,14 @@ function runRefetch(refetch: () => unknown, gapMs: number): void {
  * and whenever the app returns to the foreground, read them again through `refetch` (the screen's own loader).
  * While that is pending or fails, the label stays neutral rather than guessing.
  */
-function useRefetchTriggers(live: boolean, stale: boolean, tick: number, refetch: (() => unknown) | undefined) {
+function useRefetchTriggers(live: boolean, stale: boolean, aged: boolean, tick: number, refetch: (() => unknown) | undefined) {
   const latest = useRef(refetch);
   latest.current = refetch;
   const on = !!refetch;
   useEffect(() => {
-    if (live && stale && latest.current) runRefetch(latest.current, STALE_REFETCH_GAP_MS);
-  }, [live, stale, tick, on]);
+    const due = stale || (aged && AppState.currentState === 'active');
+    if (live && due && latest.current) runRefetch(latest.current, STALE_REFETCH_GAP_MS);
+  }, [live, stale, aged, tick, on]);
   useEffect(() => {
     if (!live || !on) return undefined;
     const sub = AppState.addEventListener('change', (s) => {
@@ -73,7 +80,8 @@ export function useLiveHubHours<T extends HubHoursStatusView>(
     return () => clearInterval(id);
   }, [live, hours?.at]);
   const r = hours ? liveHubHours(hours, Date.now() - (arrived.current?.t ?? Date.now()), arrived.current?.age ?? 0) : null;
-  useRefetchTriggers(live, !!r?.stale, tick, refetch);
+  const aged = !!arrived.current && Date.now() - arrived.current.t >= MAX_SHOWN_AGE_MS;
+  useRefetchTriggers(live, !!r?.stale, aged, tick, refetch);
   if (!hours || !r) return { hours: null, stale: false, selfUpdating: !!refetch };
   return { hours: r.hours as T, stale: r.stale, selfUpdating: !!refetch };
 }

@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { HubHoursStatus } from './shipping';
 import { hubHoursSummary } from './shipping';
-import { FOREGROUND_REFETCH_GAP_MS, resetHubHoursRefetchThrottle, STALE_REFETCH_GAP_MS, useLiveHubHours } from './use-live-hub-hours';
+import { FOREGROUND_REFETCH_GAP_MS, MAX_SHOWN_AGE_MS, resetHubHoursRefetchThrottle, STALE_REFETCH_GAP_MS, useLiveHubHours, useLiveHubHoursById } from './use-live-hub-hours';
 
 // MDF-1783: out-of-date hours re-read themselves; nobody has to refresh by hand. jsdom, not a device.
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -53,10 +53,10 @@ describe('out-of-date hours re-read themselves', () => {
     expect(refetch).toHaveBeenCalledTimes(1);
   });
 
-  it('fresh hours never trigger a re-read on their own', () => {
+  it('fresh hours are not re-read before they reach the age limit', () => {
     const refetch = vi.fn();
     mount(snap(AT), refetch);
-    later(10 * 60_000);
+    later(MAX_SHOWN_AGE_MS - 30_000);
     expect(refetch).not.toHaveBeenCalled();
   });
 
@@ -80,7 +80,7 @@ describe('out-of-date hours re-read themselves', () => {
     expect(refetch).toHaveBeenCalledTimes(2);
     mount(snap(new Date(Date.now()).toISOString()), refetch); // the answer comes back fresh
     expect(text()).toBe('FRESH');
-    later(5 * 60_000);
+    later(MAX_SHOWN_AGE_MS - 30_000);
     expect(refetch).toHaveBeenCalledTimes(2);
   });
 
@@ -140,6 +140,43 @@ describe('coming back to the screen re-reads the hours', () => {
     later(FOREGROUND_REFETCH_GAP_MS + 1);
     visibility('visible');
     expect(refetch).not.toHaveBeenCalled();
+  });
+});
+
+describe('hours on a screen left open have a maximum age', () => {
+  it('re-reads once the data is that old, keeping the label meanwhile, and starts again from the new data', () => {
+    const refetch = vi.fn();
+    mount(snap(AT), refetch);
+    later(MAX_SHOWN_AGE_MS);
+    expect(refetch).toHaveBeenCalledTimes(1);
+    expect(text()).toBe('FRESH'); // ageing is not staleness: nothing flickers
+    mount(snap(new Date(Date.now()).toISOString()), refetch);
+    later(MAX_SHOWN_AGE_MS - 30_000);
+    expect(refetch).toHaveBeenCalledTimes(1);
+    later(30_000);
+    expect(refetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks nothing while the tab is hidden', () => {
+    const refetch = vi.fn();
+    mount(snap(AT), refetch);
+    visibility('hidden');
+    later(3 * MAX_SHOWN_AGE_MS);
+    expect(refetch).not.toHaveBeenCalled();
+  });
+
+  it('covers a list of terminals with one request', () => {
+    const refetch = vi.fn();
+    const hubs = [{ id: 'a', hours: snap(AT) }, { id: 'b', hours: snap(AT) }];
+    function List() {
+      useLiveHubHoursById(hubs, refetch);
+      return null;
+    }
+    act(() => root.render(<List />));
+    later(MAX_SHOWN_AGE_MS - 30_000);
+    expect(refetch).not.toHaveBeenCalled();
+    later(30_000);
+    expect(refetch).toHaveBeenCalledTimes(1);
   });
 });
 
