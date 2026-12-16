@@ -793,6 +793,7 @@ components:
             status: { type: string }
             moderationReason: { type: [string, "null"], description: "Only present when called with privileged=true (admin/employer); the public detail view calls this with privileged=false, which sets this key to undefined (omitted from the JSON, not null) — see JobDiscoveryService for that route." }
             company: { type: object, properties: { name: { type: string }, slug: { type: string } } }
+            jobCategoryId: { type: [string, "null"] }
             category: { type: [object, "null"], properties: { name: { type: string }, slug: { type: string } } }
             remoteEligible: { type: boolean }
             description: { type: string }
