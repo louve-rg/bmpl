@@ -35,6 +35,7 @@ import {
   type PropertyInput,
   TENURE_LABELS,
   LOCATION_VISIBILITY_LABELS,
+  LOCATION_VISIBILITY_HELP,
 } from '../../lib/realestate';
 import { Alert, Badge, Button, Card, Field, Input, Select } from '../ui';
 import { PinVisibilityNotice } from './PinVisibilityNotice';
@@ -323,6 +324,9 @@ export function PropertyForm({
                 </option>
               ))}
             </Select>
+            <p className="mt-1 text-xs text-[color:var(--bmpl-text-muted)]" data-testid="visibility-help">
+              {LOCATION_VISIBILITY_HELP[v.locationVisibility]}
+            </p>
           </Field>
         </div>
         {/*
