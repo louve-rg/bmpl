@@ -910,15 +910,33 @@ const MAX_EXTRA_HOPS = 1;
  *  through to its existing UNCHECKABLE in that case. */
 function tryResolveThisCall(trimmed, ctx) {
   if (!ctx) return null;
-  const m = /^this\.(\w+)\(([\s\S]*)\)$/.exec(trimmed);
+  // `await this.<method>(...)` is the same bare call as `this.<method>(...)`
+  // — awaiting a promise doesn't change the shape of what it resolves to —
+  // but every caller of this file always awaits a hop like this in real
+  // code, so stripping the keyword here (once) instead of asking every
+  // caller to pre-strip it is what makes the match actually fire.
+  const unwrapped = stripAwait(trimmed);
+  const m = /^this\.(\w+)\(([\s\S]*)\)$/.exec(unwrapped);
   if (!m) return null;
   // Confirm the matched `(...)` really runs to the END of the expression —
   // `this.x(a).y(b)` would otherwise match too (capturing `a).y(b` as the
   // "arguments"), misreading a real two-call chain as a single bare call.
-  const closeIdx = findMatchingClose(trimmed, trimmed.indexOf('('));
-  if (closeIdx !== trimmed.length - 1) return null;
+  const closeIdx = findMatchingClose(unwrapped, unwrapped.indexOf('('));
+  if (closeIdx !== unwrapped.length - 1) return null;
   const [, methodName] = m;
   return resolveSelfMethodReturn(methodName, ctx, new Set());
+}
+
+/** Strips one leading `await` keyword, the one syntactic difference between
+ *  a bare `this.<method>(...)` call and the identical call inside an async
+ *  context (every `.map(async (x) => ...)` body in this codebase awaits its
+ *  own helper calls, since the array itself is usually wrapped in a single
+ *  outer `Promise.all(...)`, already unwrapped elsewhere in this file) —
+ *  used everywhere a bare-call shape is matched so `await` never has to be
+ *  anticipated by each caller individually. Not a general expression
+ *  evaluator: only the one leading keyword, nothing deeper. */
+function stripAwait(text) {
+  return text.replace(/^await\s+/, '');
 }
 
 /** Resolves `this.<methodName>(...)`'s own shape by reading ITS body on the
@@ -963,7 +981,7 @@ function resolveSelfMethodReturn(methodName, ctx, visited) {
   const returns = topLevelReturns(body);
   if (returns.length === 0) return null;
   if (returns.length === 1) {
-    const soleTrimmed = returns[0].trim().replace(/;\s*$/, '');
+    const soleTrimmed = stripAwait(returns[0].trim().replace(/;\s*$/, ''));
     const relayMatch = /^this\.(\w+)\(([\s\S]*)\)$/.exec(soleTrimmed);
     if (relayMatch) {
       const relayCloseIdx = findMatchingClose(soleTrimmed, soleTrimmed.indexOf('('));
@@ -1147,6 +1165,12 @@ function resolveSpreadKeys(segment, ctx) {
     const closeIdx = findMatchingClose(rest, 0);
     if (closeIdx === rest.length - 1) rest = rest.slice(1, closeIdx).trim();
   }
+  // `...(await this.xShape(p))` is pattern 5 exactly — a private helper's
+  // result spread into the literal — written the only way it CAN be written
+  // when the enclosing literal itself lives inside an async callback. Strip
+  // the keyword before either shape test below, same reasoning as
+  // tryResolveThisCall's own stripAwait call.
+  rest = stripAwait(rest);
   const ternaryBranch = matchEmptyBranchTernary(rest);
   if (ternaryBranch !== null) {
     const closeIdx = findMatchingClose(ternaryBranch, 0);
@@ -1212,17 +1236,35 @@ function classifyObjectLiteral(expr, kind, ctx) {
   return { kind, keys: [...keys, ...spreadKeys] };
 }
 
-/** Resolves one route's real returned shape, only for the pure-passthrough
- *  case this script commits to checking (see header). */
-function resolveCodeShape(route, classIndex) {
-  const controllerEntry = classIndex.get(route.className);
-  if (!controllerEntry) return { kind: 'UNCHECKABLE', reason: `controller class '${route.className}' not found` };
-  const handlerBody = extractMethodBody(controllerEntry, route.methodName);
-  if (!handlerBody) return { kind: 'UNCHECKABLE', reason: `handler method '${route.methodName}' body not found` };
-  const passthroughRe = /^return\s+this\.(\w+)\.(\w+)\(([^]*)\)\s*;?\s*$/;
-  const bodyTrimmed = handlerBody.text.trim();
-  const m = passthroughRe.exec(bodyTrimmed);
-  if (!m) return { kind: 'UNCHECKABLE', reason: 'handler is not a pure single-statement passthrough' };
+/** Resolves the injected-property passthrough shape `this.<prop>.<method>(...)`
+ *  for ONE already-extracted return expression — the original, always-free
+ *  controller->service hop, unchanged. Returns null (never UNCHECKABLE) when
+ *  the expression is not that exact shape, so the caller can fall through to
+ *  classifyReturnExpr instead of stopping here.
+ *
+ *  Deliberately does NOT call resolveSelfMethodReturn here, even though that
+ *  function resolves a bare `this.<method>()` call everywhere else in this
+ *  file — it always spends one hop interpreting whatever method it lands on
+ *  (free only for a SOLE-return pure relay, chased deeper for free; any other
+ *  shape, including a landing method with several differently-reached
+ *  returns, is classified one hop in). That is correct when it is reached AS
+ *  a hop (from inside classifyReturnExpr, already at some depth), but this
+ *  controller->service call was never a hop at all — the service method's
+ *  OWN return(s), however many, were always classified at depth 0 directly,
+ *  same as before this function existed. Routing it through
+ *  resolveSelfMethodReturn here charged an extra hop against every route
+ *  whose named service method has more than one top-level return, which is
+ *  exactly what broke `POST /me/avatar/upload` (UsersService.uploadAvatar,
+ *  several branches, one of them a further bare relay that needs the one hop
+ *  this would have stolen) on first measurement — caught by diffing this
+ *  fix's own before/after route lists for anything that got WORSE, not just
+ *  better, and tracing the regression to source before trusting the numbers. */
+function tryResolvePropertyPassthrough(returnExpr, controllerEntry, classIndex) {
+  const trimmed = stripAwait(returnExpr.trim().replace(/;\s*$/, ''));
+  const m = /^this\.(\w+)\.(\w+)\(([^]*)\)$/.exec(trimmed);
+  if (!m) return null;
+  const closeIdx = findMatchingClose(trimmed, trimmed.indexOf('('));
+  if (closeIdx !== trimmed.length - 1) return null; // `this.x.y(a).z(b)` is not this shape
   const [, prop, serviceMethod] = m;
   // Resolve the constructor-injected property's class name:
   // `private readonly <prop>: <ClassName>` anywhere in the controller class.
@@ -1230,17 +1272,76 @@ function resolveCodeShape(route, classIndex) {
   const wholeClassText = controllerEntry.blanked.slice(0, controllerEntry.bodyEnd);
   const ctorMatch = ctorRe.exec(wholeClassText);
   const serviceClassName = ctorMatch?.[1];
-  if (!serviceClassName) return { kind: 'UNCHECKABLE', reason: `could not resolve injected property 'this.${prop}' to a class` };
+  if (!serviceClassName) return null;
   const serviceEntry = classIndex.get(serviceClassName);
-  if (!serviceEntry) return { kind: 'UNCHECKABLE', reason: `service class '${serviceClassName}' not found` };
+  if (!serviceEntry) return null;
   const serviceMethodBody = extractMethodBody(serviceEntry, serviceMethod);
-  if (!serviceMethodBody) return { kind: 'UNCHECKABLE', reason: `service method '${serviceClassName}.${serviceMethod}' body not found` };
+  if (!serviceMethodBody) return null;
   const returnExprs = topLevelReturns(serviceMethodBody);
-  if (returnExprs.length === 0) return { kind: 'UNCHECKABLE', reason: 'no top-level return found' };
-  // depth: 0 — MAX_EXTRA_HOPS past THIS point is what tryResolveThisCall
-  // spends; the controller->service hop above is free, not counted against it.
+  if (returnExprs.length === 0) return null;
+  // depth: 0 — the controller->service hop itself is free; MAX_EXTRA_HOPS is
+  // spent only once something a hop DEEPER than this named method needs
+  // interpreting (classifyReturnExpr's own tryResolveThisCall fallback
+  // already handles that, unchanged, exactly as it did before this function
+  // existed — a sole bare-call return still chases for free via the tail-
+  // delegation fast path there, same as the reviews create->getById->
+  // serialize chain this whole card is built around).
   const ctx = { classIndex, selfClassName: serviceClassName, depth: 0 };
   const classified = returnExprs.map((r) => classifyReturnExpr(r, ctx));
+  const first = classified[0];
+  const allSame = classified.every((c) => {
+    if (c.kind !== first.kind) return false;
+    if (c.kind === 'UNCHECKABLE') return true;
+    return c.keys.length === first.keys.length && c.keys.every((k) => first.keys.includes(k));
+  });
+  if (!allSame) {
+    return {
+      kind: 'UNCHECKABLE',
+      reason: `service method '${serviceClassName}.${serviceMethod}' has ${returnExprs.length} top-level returns with DIFFERENT shapes (conditional branches) — comparing against just one would be arbitrary`,
+    };
+  }
+  return first;
+}
+
+/** Classifies ONE of a controller handler's own top-level returns (MDF-1767).
+ *  Tries the free injected-service hop first (the original passthrough
+ *  shape); anything else — a direct literal, a `.map()`, a spread, or a bare
+ *  `this.<ownMethod>(...)` delegation into another method on the SAME
+ *  controller class (e.g. `register`/`login` -> `this.deliver(...)`, the
+ *  controller-side counterpart of the service-side tail-delegation chase) —
+ *  falls through to the exact same classifyReturnExpr every service return
+ *  already gets, seeded at depth 0 on the CONTROLLER's own class. */
+function classifyControllerReturnExpr(returnExpr, controllerEntry, ctx) {
+  const propertyHop = tryResolvePropertyPassthrough(returnExpr, controllerEntry, ctx.classIndex);
+  if (propertyHop) return propertyHop;
+  return classifyReturnExpr(stripAwait(returnExpr.trim().replace(/;\s*$/, '')), ctx);
+}
+
+/** Resolves one route's real returned shape (MDF-1767, handler side).
+ *
+ *  Originally this function itself WAS the strict check — the entire
+ *  handler body had to be exactly one statement, `return
+ *  this.<prop>.<method>(...)`, or the route was UNCHECKABLE outright. That
+ *  rejected routes whose handler does real setup first (an await, a
+ *  permission re-check, a `@Res()` header write) and ONLY THEN returns a
+ *  shape the resolver already knows how to read — a validation statement, an
+ *  authorization check or a side effect before a `return` doesn't change
+ *  what gets returned, the same reasoning the service-side tail-delegation
+ *  chase and the `.map()` block-body case already rely on. So, exactly like
+ *  a service method, only the handler's own top-level return(s) matter now;
+ *  everything before them is read for routing/auth purposes elsewhere, not
+ *  by this script. Multiple top-level returns must still agree — a handler
+ *  with an early-return guard and a different-shaped main path is reported,
+ *  not arbitrarily resolved to one of its branches. */
+function resolveCodeShape(route, classIndex) {
+  const controllerEntry = classIndex.get(route.className);
+  if (!controllerEntry) return { kind: 'UNCHECKABLE', reason: `controller class '${route.className}' not found` };
+  const handlerBody = extractMethodBody(controllerEntry, route.methodName);
+  if (!handlerBody) return { kind: 'UNCHECKABLE', reason: `handler method '${route.methodName}' body not found` };
+  const returnExprs = topLevelReturns(handlerBody);
+  if (returnExprs.length === 0) return { kind: 'UNCHECKABLE', reason: 'no top-level return found' };
+  const ctx = { classIndex, selfClassName: route.className, depth: 0 };
+  const classified = returnExprs.map((r) => classifyControllerReturnExpr(r, controllerEntry, ctx));
   const first = classified[0];
   const allSame = classified.every((c) => {
     if (c.kind !== first.kind) return false;
@@ -1250,7 +1351,7 @@ function resolveCodeShape(route, classIndex) {
   if (!allSame) {
     return {
       kind: 'UNCHECKABLE',
-      reason: `method has ${returnExprs.length} top-level returns with DIFFERENT shapes (conditional branches) — comparing against just one would be arbitrary`,
+      reason: `handler has ${returnExprs.length} top-level returns with DIFFERENT shapes (conditional branches) — comparing against just one would be arbitrary`,
     };
   }
   return first;
