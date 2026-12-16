@@ -38,7 +38,8 @@ import {
   LOCATION_VISIBILITY_HELP,
 } from '../../lib/realestate';
 import { Alert, Badge, Button, Card, Field, Input, Select } from '../ui';
-import { PinVisibilityNotice } from './PinVisibilityNotice';
+import { ConfirmDialog } from '../ConfirmDialog';
+import { PinVisibilityNotice, showsMapPin } from './PinVisibilityNotice';
 
 /** Browser-only: Leaflet touches `window` at import time. Same picker
  *  checkout, vendor pickup locations and saved addresses all use, so an
@@ -198,18 +199,39 @@ export function PropertyForm({
     };
   }
 
-  async function save(e: React.FormEvent) {
+  const [confirmWiden, setConfirmWiden] = useState(false);
+  // Where the listing stood when this form opened: the saved tier, or the default for a new one.
+  const startedHidden = !showsMapPin(initial?.locationVisibility ?? 'DISTRICT_ONLY');
+  // MDF-1801: moving from a hidden tier to a map tier with a pin placed is the one save that
+  // makes a location newly visible, so it takes an explicit second step.
+  const widens = startedHidden && showsMapPin(v.locationVisibility) && v.coordinates != null;
+
+  function save(e: React.FormEvent) {
     e.preventDefault();
+    if (!validate()) return;
+    if (widens) {
+      setConfirmWiden(true);
+      return;
+    }
+    void doSave();
+  }
+
+  function validate(): boolean {
     setError(null);
     setSaved(false);
     if (v.title.trim().length < 4 || v.description.trim().length < 20) {
       setError('A title (min 4 chars) and a description (min 20 chars) are required.');
-      return;
+      return false;
     }
     if (v.purpose === 'FOR_RENT' && !v.rentalPeriod) {
       setError('A rental listing needs a rental period.');
-      return;
+      return false;
     }
+    return true;
+  }
+
+  async function doSave() {
+    setError(null);
     setBusy(true);
     try {
       if ((await onSubmit(buildBody())) === false) {
@@ -233,6 +255,20 @@ export function PropertyForm({
   return (
     <form onSubmit={save} className="space-y-6">
       {error && <Alert tone="error">{error}</Alert>}
+      <ConfirmDialog
+        open={confirmWiden}
+        title="Show a map of this location?"
+        description={`Once this listing is approved, everyone will be able to see a map of the area around your pin (about 1 km, never the exact pin)${v.locationVisibility === 'EXACT_ADDRESS' ? ' and the general address you typed' : ''}. You can switch back to a more private setting at any time.`}
+        confirmLabel="Yes, show the map"
+        cancelLabel="Keep it private"
+        destructive={false}
+        busy={false}
+        onConfirm={() => {
+          setConfirmWiden(false);
+          void doSave();
+        }}
+        onClose={() => setConfirmWiden(false)}
+      />
 
       <Card className="space-y-4 p-5 sm:p-6">
         <h2 className="bmpl-eyebrow">Overview</h2>
