@@ -39,7 +39,7 @@ import {
 } from '../../lib/realestate';
 import { Alert, Badge, Button, Card, Field, Input, Select } from '../ui';
 import { ConfirmDialog } from '../ConfirmDialog';
-import { PinVisibilityNotice, showsMapPin } from './PinVisibilityNotice';
+import { PinVisibilityNotice, showsMapPin, widenDescription } from './PinVisibilityNotice';
 
 /** Browser-only: Leaflet touches `window` at import time. Same picker
  *  checkout, vendor pickup locations and saved addresses all use, so an
@@ -258,7 +258,7 @@ export function PropertyForm({
       <ConfirmDialog
         open={confirmWiden}
         title="Show a map of this location?"
-        description={`Once this listing is approved, everyone will be able to see a map of the area around your pin (about 1 km, never the exact pin)${v.locationVisibility === 'EXACT_ADDRESS' ? ' and the general address you typed' : ''}. You can switch back to a more private setting at any time.`}
+        description={widenDescription(v.locationVisibility)}
         confirmLabel="Yes, show the map"
         cancelLabel="Keep it private"
         destructive={false}
