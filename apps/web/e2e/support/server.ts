@@ -1,4 +1,5 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import net from 'node:net';
 import path from 'node:path';
 
 /**
@@ -126,15 +127,43 @@ function killPid(pid: string): void {
   }
 }
 
-export function ensurePortFree(port: number): void {
+/**
+ * Asks the OS directly, by attempting our own bind, whether `port` already
+ * has a listener -- the same kernel call `next dev` itself is about to
+ * make, not a second, possibly-blind opinion about it from a subprocess.
+ *
+ * Replaces a `findPidOnPort`-based check here (2026-11-06, MDF-???):
+ * CONFIRMED on ubuntu-latest (run 39528351760) that `ss` AND `lsof` both
+ * return nothing even when this exact job's own prior dev-server lifecycles
+ * left an orphaned `next-server` process bound to a port -- a tool-inspection
+ * blind spot that made "nothing found" and "genuinely free" indistinguishable
+ * to the PID-based check, so acquiring the port was only as deterministic as
+ * `ss`/`lsof` happened to be on a given runner. `listen()`/`EADDRINUSE` has no
+ * such blind spot: the OS either lets us bind or it does not.
+ */
+function isPortBound(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const probe = net.createServer();
+    probe.once('error', (err: NodeJS.ErrnoException) => {
+      resolve(err.code === 'EADDRINUSE');
+    });
+    probe.once('listening', () => {
+      probe.close(() => resolve(false));
+    });
+    probe.listen(port, '127.0.0.1');
+  });
+}
+
+export async function ensurePortFree(port: number): Promise<void> {
+  if (!(await isPortBound(port))) return;
+  // Best-effort only, for a more actionable message -- the busy/free
+  // decision above no longer depends on this lookup succeeding.
   const pid = findPidOnPort(port);
-  if (pid) {
-    throw new Error(
-      `Port ${port} already has a listener (PID ${pid}). This harness only trusts a server it started itself -- ` +
-        `an existing 200 could be a stale process serving a broken build (BMPL-213). Free the port and retry: ` +
-        `taskkill /PID ${pid} /T /F`,
-    );
-  }
+  throw new Error(
+    `Port ${port} already has a listener${pid ? ` (PID ${pid})` : ' (PID not identifiable via ss/lsof on this runner)'}. ` +
+      `This harness only trusts a server it started itself -- an existing 200 could be a stale process serving a ` +
+      `broken build (BMPL-213). Free the port and retry${pid ? `: taskkill /PID ${pid} /T /F` : '.'}`,
+  );
 }
 
 export function startDevServer(port: number = PORT): ChildProcess {

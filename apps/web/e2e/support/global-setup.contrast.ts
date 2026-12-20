@@ -22,7 +22,7 @@ export default async function globalSetup() {
   // every restart. Global setup runs once regardless of worker restarts.
   fs.rmSync(SWEEP_RESULTS_NDJSON_PATH, { force: true });
 
-  ensurePortFree(CONTRAST_PORT);
+  await ensurePortFree(CONTRAST_PORT);
   const server = startDevServer(CONTRAST_PORT);
 
   let stderr = '';
