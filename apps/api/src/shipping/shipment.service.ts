@@ -1097,13 +1097,25 @@ export class ShipmentService {
       }
 
       const status = this.statusFrom(created.legs, endsAtHub);
-      return tx.shipment.update({ where: { id: created.id }, data: { status }, include: SHIPMENT_INCLUDE });
-    });
+      const updated = await tx.shipment.update({ where: { id: created.id }, data: { status }, include: SHIPMENT_INCLUDE });
 
-    await this.audit.record({
-      action: 'SHIPMENT_CREATED',
-      actorId: userId,
-      newValue: { shipmentId: shipment.id, reference: shipment.reference, service: shipment.service, legs: shipment.legs.length, isTest: simulated },
+      // MDF-1863 (SHIP-D12): this used to run after the transaction above had
+      // already committed — the shipment row and the escrowed money were
+      // durably saved by the time this ran, so any failure here (a slow
+      // audit write under load, same as the ORDER_CREATED precedent this now
+      // matches — orders.service.ts) left exactly what Holly saw: a 500, a
+      // saved shipment, money held, and no SHIPMENT_CREATED record of why.
+      // Passing `tx` (apps/api/CLAUDE.md §7) makes the two atomic: either
+      // both land or neither does.
+      await this.audit.record(
+        {
+          action: 'SHIPMENT_CREATED',
+          actorId: userId,
+          newValue: { shipmentId: updated.id, reference: updated.reference, service: updated.service, legs: updated.legs.length, isTest: simulated },
+        },
+        tx,
+      );
+      return updated;
     });
 
     // If the journey starts at a door, a driver has to go and collect it. Offer

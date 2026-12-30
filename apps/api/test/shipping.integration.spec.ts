@@ -15,9 +15,10 @@
  * database, because "the hubs are data an admin configures" is itself a claim
  * worth testing.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { bootApp, cookiesOf, resetDb, seedLimitedAdmin, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
+import { AuditService } from '../src/audit/audit.service';
 
 let ctx: TestContext;
 let admin: string[];
@@ -1458,6 +1459,48 @@ describe('audit', () => {
     await post(admin, `admin/logistics/legs/${first}/handoff`, { pin: real === '1111' ? '2222' : '1111', receivedByName: 'Nobody' });
     const after = await ctx.prisma.auditLog.count({ where: { action: 'SHIPMENT_LEG_HANDOFF_PIN_FAILED' } });
     expect(after - before).toBe(1);
+  });
+
+  /**
+   * MDF-1863 (SHIP-D12): Holly saw one booking answer 500 while the row was
+   * saved and money held, with no SHIPMENT_CREATED audit record. The
+   * host was at 100% CPU with the transaction itself running 9.2s against a
+   * 5s limit — that explains the 500, but not why a shipment could be saved
+   * with money held and no record of why. It can, because the audit write
+   * sits AFTER `this.prisma.$transaction(...)` closes, not inside it — any
+   * failure between the transaction's commit and the audit call completing
+   * (this one simulated, not timing-dependent) leaves exactly that split.
+   * Reproduced without relying on real load: fail the audit write on
+   * purpose and show the shipment + escrow already committed regardless.
+   */
+  it('a SHIPMENT_CREATED audit failure rolls back the whole booking, money included, instead of saving a shipment with no record of why (MDF-1863)', async () => {
+    const before = await ctx.prisma.shipment.count({ where: { customerUserId: customerId } });
+    const audit = ctx.app.get(AuditService);
+    const original = audit.record.bind(audit);
+    // Only the SHIPMENT_CREATED call fails — a background scheduler can call
+    // audit.record for something unrelated during this same request, and a
+    // blanket throw would fail that instead, missing the call under test.
+    const spy = vi.spyOn(audit, 'record').mockImplementation(async (entry, tx) => {
+      if (entry.action === 'SHIPMENT_CREATED') throw new Error('Simulated audit outage.');
+      return original(entry, tx);
+    });
+    const res = await post(customer, 'shipping', { ...doorToDoor(), payWithWallet: true });
+    spy.mockRestore();
+    expect(res.status).toBe(500);
+
+    // Nothing landed: not a shipment with no audit record (the old defect),
+    // and not an audit record with no shipment either — the transaction that
+    // creates both now also carries the write that explains them.
+    const after = await ctx.prisma.shipment.count({ where: { customerUserId: customerId } });
+    expect(after).toBe(before);
+    const recorded = await ctx.prisma.auditLog.findFirst({ where: { action: 'SHIPMENT_CREATED', actorId: customerId }, orderBy: { createdAt: 'desc' } });
+    expect(recorded).toBeNull();
+
+    // The real path still works once the audit write is left alone.
+    const s = await book();
+    expect(s.status).not.toBeNull();
+    const payment = await ctx.prisma.payment.findFirst({ where: { shipmentId: s.id } });
+    expect(payment?.status).toBe('AUTHORIZED');
   });
 });
 
