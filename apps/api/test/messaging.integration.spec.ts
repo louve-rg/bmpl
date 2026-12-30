@@ -295,6 +295,24 @@ describe('delivery conversations + reassignment', () => {
     expect((await post(driver2.cookies, `conversations/${conv.id}/messages`, { body: 'I took over' })).status).toBe(201);
   });
 
+  it('MDF-1838: after a reassignment the replaced driver is not alerted about new messages', async () => {
+    const vendor = await makeVendor();
+    const order = await makeDeliveryOrder(vendor);
+    const driver1 = await makeDriver();
+    await assign(order.deliveryId, driver1);
+    const conv = (await post(order.customerCookies, `conversations/delivery/${order.deliveryId}`)).body;
+    const driver2 = await makeDriver();
+    expect((await post(adminCookies, `admin/deliveries/${order.deliveryId}/reassign`, { driverProfileId: driver2.driverProfileId, vehicleId: driver2.vehicleId, reason: 'swap' })).status).toBe(201);
+    const alertsFor = (userId: string) => ctx.prisma.notification.count({ where: { event: 'MESSAGE_RECEIVED', recipients: { some: { userId } } } });
+    expect((await post(driver2.cookies, `driver/jobs/${order.deliveryId}/accept`)).status).toBe(201);
+    const before = await alertsFor(driver1.userId);
+
+    expect((await post(order.customerCookies, `conversations/${conv.id}/messages`, { body: 'Where are you?' })).status).toBe(201);
+
+    expect(await alertsFor(driver1.userId)).toBe(before);
+    expect(await alertsFor(driver2.userId)).toBe(1);
+  });
+
   it('vendor↔driver pickup thread is not visible to the customer', async () => {
     const vendor = await makeVendor();
     const order = await makeDeliveryOrder(vendor);

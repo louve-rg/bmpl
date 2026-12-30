@@ -261,7 +261,7 @@ export class MessagingService {
    * The customer and driver never need this: `ensureShipmentLegThread`
    * already seeds them as initial participants the moment a driver accepts
    * the leg, so they reach it through the ordinary conversation list. A
-   * recipient is never an initial member (claiming happens independently,
+   * recipient is never an initial member (the courier writing first is what else adds them, see `addLinkedRecipient`) (claiming happens independently,
    * often after acceptance), so without this they would have no discovery
    * path at all even once `authorize()` recognises them — a correct
    * permission check with nothing that leads to it is still a missing
@@ -503,21 +503,27 @@ export class MessagingService {
   }
 
   /**
+   * A participant row outlives the relationship that created it, so the row alone
+   * grants nothing to these two roles: a DRIVER must still be the current driver
+   * (MDF-1328), a RECIPIENT must still be the linked recipient. Read, send, list,
+   * unread count and notifications all ask this one question (MDF-1838).
+   */
+  private hasLostAccess(userId: string, role: string | null, contextType: ConversationRow['contextType'], parties: ContextParties): boolean {
+    if (role === 'DRIVER') return this.isDriverScoped(contextType) && userId !== parties.currentDriverUserId;
+    if (role === 'RECIPIENT') return userId !== parties.recipientUserId;
+    return false;
+  }
+
+  /**
    * Throw unless the actor may READ this conversation right now.
    *
-   * MDF-1328: a driver's own participant row never stops saying DRIVER once
-   * they are reassigned off — `authorize()` above still resolves it that way
-   * deliberately, because `close`/`reopen`/`assertCanSend` all need `role`
-   * resolved in order to apply their OWN, already-correct 403 logic for an
-   * ex-driver. This is the one additional gate the plain read needs: for a
-   * driver-scoped conversation, a driver who is not the CURRENT driver gets
-   * the same "not found" a stranger would, same as a reassigned driver
-   * already gets for SEND. Everyone else (customer, vendor, recipient,
-   * support, the current driver) is untouched.
+   * `authorize()` still resolves an ex-driver as DRIVER deliberately, because
+   * `close`/`reopen`/`assertCanSend` need the role in order to apply their own
+   * 403 logic. This is the one extra gate the plain read needs: somebody who has
+   * lost access gets the same "not found" a stranger would.
    */
   private assertCanRead(actor: Actor, ctx: { conv: ConversationRow; role: ConversationParticipantRole | 'SUPPORT' | null; parties: ContextParties }) {
-    if (ctx.role !== 'DRIVER') return;
-    if (this.isDriverScoped(ctx.conv.contextType) && actor.userId !== ctx.parties.currentDriverUserId) {
+    if (this.hasLostAccess(actor.userId, ctx.role, ctx.conv.contextType, ctx.parties)) {
       throw new NotFoundException('Conversation not found.');
     }
   }
@@ -531,8 +537,11 @@ export class MessagingService {
       if (!this.canRespondSupport(actor)) throw new ForbiddenException('You cannot reply here.');
       return;
     }
-    // Only the CURRENT driver may send.
-    if (role === 'DRIVER' && this.isDriverScoped(ctx.conv.contextType) && actor.userId !== parties.currentDriverUserId) {
+    // Only the CURRENT driver (and the still-linked recipient) may send.
+    if (role === 'RECIPIENT' && this.hasLostAccess(actor.userId, role, ctx.conv.contextType, parties)) {
+      throw new ForbiddenException('You cannot send messages here.');
+    }
+    if (role === 'DRIVER' && this.hasLostAccess(actor.userId, role, ctx.conv.contextType, parties)) {
       throw new ForbiddenException(
         ctx.conv.contextType === 'SHIPMENT_LEG'
           ? 'You are no longer carrying this shipment.'
@@ -555,6 +564,7 @@ export class MessagingService {
     // have a row yet) so read state + isolation work.
     await this.ensureSelfParticipant(actor, ctx);
     await this.persistMessage(actor, conversationId, dto, 'USER');
+    if (ctx.role === 'DRIVER') await this.addLinkedRecipient(ctx);
     await this.notifyOthers(ctx, actor.userId, dto.attachmentKeys?.length ? 'attachment' : 'message');
     return this.getConversation(actor, conversationId);
   }
@@ -646,9 +656,22 @@ export class MessagingService {
   }
 
   async unreadCount(actor: Actor) {
-    const parts = await this.prisma.conversationParticipant.findMany({ where: { userId: actor.userId }, select: { conversationId: true, lastReadAt: true } });
+    const parts = await this.prisma.conversationParticipant.findMany({
+      where: { userId: actor.userId },
+      select: { conversationId: true, lastReadAt: true, role: true, conversation: { select: { contextType: true, contextId: true } } },
+    });
     let total = 0;
     for (const p of parts) {
+      if (p.role === 'DRIVER' || p.role === 'RECIPIENT') {
+        // A badge must not count messages the reader can no longer open.
+        const { contextType, contextId } = p.conversation;
+        try {
+          if (this.hasLostAccess(actor.userId, p.role, contextType, await this.resolveParties(contextType, contextId))) continue;
+        } catch (err) {
+          if (!(err instanceof NotFoundException)) throw err;
+          continue; // listForUser shows an unresolvable row with nothing unread
+        }
+      }
       total += await this.countUnread(p.conversationId, actor.userId, p.lastReadAt, this.isSupport(actor));
     }
     return { count: total };
@@ -708,10 +731,9 @@ export class MessagingService {
             degraded: true,
           };
         }
-        // MDF-1328: same rule as getConversation/assertCanRead — a driver who
-        // is no longer the current one on a driver-scoped conversation has no
-        // business need to see it in their list either, preview included.
-        if (p.role === 'DRIVER' && this.isDriverScoped(conv.contextType) && actor.userId !== parties.currentDriverUserId) {
+        // Same rule as getConversation/assertCanRead — no row in the list for
+        // somebody who has lost access, preview included.
+        if (this.hasLostAccess(actor.userId, p.role, conv.contextType, parties)) {
           return null;
         }
         const last = await this.prisma.message.findFirst({ where: { conversationId: conv.id, deletedAt: null, ...(isSupport ? {} : { type: { not: 'INTERNAL_NOTE' } }) }, orderBy: { createdAt: 'desc' }, select: { body: true, type: true, createdAt: true } });
@@ -862,7 +884,7 @@ export class MessagingService {
     // Same audience sendMessage() already tells about a new message (BMPL-231)
     // — this was the one moment in the module that audited an action but told
     // nobody: whoever didn't close it got nothing pushed.
-    const others = ctx.conv.participants.filter((p) => p.userId !== actor.userId).map((p) => p.userId);
+    const others = this.audienceOf(ctx, actor.userId);
     await this.notifications.notifyUsers(others, {
       type: 'MARKETPLACE',
       category: 'MESSAGE',
@@ -963,8 +985,34 @@ export class MessagingService {
    * cross-consumer reason: the property-seeker mobile screen's own unread
    * fetch filters on `category: 'PROPERTY'` before it ever looks at `data`.
    */
+  /** Everyone to tell about this thread: participants who can still read it. */
+  private audienceOf(ctx: { conv: ConversationRow; parties: ContextParties }, exceptUserId: string): string[] {
+    return ctx.conv.participants
+      .filter((p) => p.userId !== exceptUserId && !this.hasLostAccess(p.userId, p.role, ctx.conv.contextType, ctx.parties))
+      .map((p) => p.userId);
+  }
+
+  /**
+   * MDF-1838: the courier writing to somebody who never pressed "Message your
+   * courier" must still reach them — at the door, nobody answering. Joined on
+   * the courier's first message rather than at thread creation, so no empty
+   * thread appears in a recipient's list. `recipientUserId` is only set for a
+   * linked recipient on a LAST_MILE/DIRECT leg.
+   */
+  private async addLinkedRecipient(ctx: { conv: ConversationRow; parties: ContextParties }) {
+    const userId = ctx.parties.recipientUserId;
+    if (!userId || ctx.conv.participants.some((p) => p.userId === userId)) return;
+    const added = await this.prisma.conversationParticipant.upsert({
+      where: { conversationId_userId: { conversationId: ctx.conv.id, userId } },
+      create: { conversationId: ctx.conv.id, userId, role: 'RECIPIENT', canSend: true },
+      update: {},
+      include: CONV_INCLUDE.participants.include,
+    });
+    ctx.conv.participants.push(added);
+  }
+
   private async notifyOthers(ctx: { conv: ConversationRow; parties: ContextParties }, senderId: string, kind: 'message' | 'attachment') {
-    const recipients = ctx.conv.participants.filter((p) => p.userId !== senderId).map((p) => p.userId);
+    const recipients = this.audienceOf(ctx, senderId);
     const isEnquiryReply = ctx.conv.contextType === 'PROPERTY_ENQUIRY';
     await this.notifications.notifyUsers(recipients, {
       type: 'MARKETPLACE',

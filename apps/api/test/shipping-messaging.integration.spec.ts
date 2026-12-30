@@ -57,6 +57,9 @@ async function claimAsRecipient(shipmentId: string, cookies: string[]) {
 
 const openCourierConversation = (cookies: string[], reference: string) => post(cookies, `shipping/incoming/${reference}/courier-conversation`);
 
+const messageNotices = (userId: string, event = 'MESSAGE_RECEIVED') =>
+  ctx.prisma.notification.findMany({ where: { event: event as never, recipients: { some: { userId } } } });
+
 async function makeDriver() {
   const s = uniq();
   const { cookies, userId } = await registerUser(`msgdrv_${s}@example.com`);
@@ -541,27 +544,60 @@ describe('the shipment payload names each leg\'s own conversation (BMPL-290)', (
   });
 });
 
+async function walkToAcceptedLastMile() {
+  const firstDriver = await makeDriver();
+  const s = await book();
+  const rows = await legsOf(s.id);
+  const first = rows.find((l) => l.kind === 'FIRST_MILE')!;
+  await ctx.prisma.shipmentLeg.update({ where: { id: first.id }, data: { assignedDriverProfileId: firstDriver.driverProfileId, courierStatus: 'ASSIGNED', acceptedAt: null } });
+  await driveLeg(firstDriver, first.id);
+  for (const lh of rows.filter((l) => l.kind === 'LINE_HAUL')) await flyLineHaul(lh.id);
+  const last = (await legsOf(s.id)).find((l) => l.kind === 'LAST_MILE')!;
+  const lastDriver = await makeDriver();
+  // assignedVehicleId must move with assignedDriverProfileId — see
+  // twoLegShipment's comment above for why.
+  await ctx.prisma.shipmentLeg.update({ where: { id: last.id }, data: { assignedDriverProfileId: lastDriver.driverProfileId, assignedVehicleId: lastDriver.vehicleId, courierStatus: 'ASSIGNED', acceptedAt: null } });
+  expect((await post(lastDriver.cookies, `driver/shipping-jobs/${last.id}/accept`)).status).toBe(201);
+  return { s, first, last, lastDriver };
+}
+
 describe('a genuinely linked recipient can reach the same courier too (BMPL-359)', () => {
   /** Walk a door-to-door shipment all the way to an ACCEPTED last-mile leg —
    *  the only leg kind a recipient may ever reach (see resolveParties' own
    *  comment on why FIRST_MILE/LINE_HAUL are excluded). Shared by every test
    *  below that needs a real, reachable thread, so the walk is written once. */
-  async function walkToAcceptedLastMile() {
-    const firstDriver = await makeDriver();
-    const s = await book();
-    const rows = await legsOf(s.id);
-    const first = rows.find((l) => l.kind === 'FIRST_MILE')!;
-    await ctx.prisma.shipmentLeg.update({ where: { id: first.id }, data: { assignedDriverProfileId: firstDriver.driverProfileId, courierStatus: 'ASSIGNED', acceptedAt: null } });
-    await driveLeg(firstDriver, first.id);
-    for (const lh of rows.filter((l) => l.kind === 'LINE_HAUL')) await flyLineHaul(lh.id);
-    const last = (await legsOf(s.id)).find((l) => l.kind === 'LAST_MILE')!;
-    const lastDriver = await makeDriver();
-    // assignedVehicleId must move with assignedDriverProfileId — see
-    // twoLegShipment's comment above for why.
-    await ctx.prisma.shipmentLeg.update({ where: { id: last.id }, data: { assignedDriverProfileId: lastDriver.driverProfileId, assignedVehicleId: lastDriver.vehicleId, courierStatus: 'ASSIGNED', acceptedAt: null } });
-    expect((await post(lastDriver.cookies, `driver/shipping-jobs/${last.id}/accept`)).status).toBe(201);
-    return { s, first, last, lastDriver };
-  }
+
+it('MDF-1838: a driver who writes first reaches a linked recipient who never opened the chat', async () => {
+    const { s, last, lastDriver } = await walkToAcceptedLastMile();
+    const recipient = await registerMatchingRecipient(`mdf1838a_${uniq()}@example.com`);
+    await claimAsRecipient(s.id, recipient.cookies);
+    const thread = (await threadFor(last.id))!;
+
+    expect((await post(lastDriver.cookies, `conversations/${thread.id}/messages`, { body: 'I am at the door.' })).status).toBe(201);
+
+    const notices = await messageNotices(recipient.userId);
+    expect(notices).toHaveLength(1);
+    expect(notices[0]!.data).toEqual({ conversationId: thread.id });
+    expect(notices[0]!.body).toBe('You received a new message.');
+    const list = await get(recipient.cookies, 'conversations');
+    expect(list.body.map((c: { id: string }) => c.id)).toEqual([thread.id]);
+    const read = await get(recipient.cookies, `conversations/${thread.id}`);
+    expect(read.status).toBe(200);
+    expect(read.body.messages.map((m: { body: string }) => m.body)).toContain('I am at the door.');
+    expect((await get(recipient.cookies, 'conversations/unread-count')).body.count).toBeGreaterThan(0);
+  });
+
+  it('MDF-1838: the sender writing to the driver does not pull the recipient into the thread', async () => {
+    const { s, last } = await walkToAcceptedLastMile();
+    const recipient = await registerMatchingRecipient(`mdf1838b_${uniq()}@example.com`);
+    await claimAsRecipient(s.id, recipient.cookies);
+    const thread = (await threadFor(last.id))!;
+
+    expect((await post(customer, `conversations/${thread.id}/messages`, { body: 'Gate is blue.' })).status).toBe(201);
+
+    expect(await messageNotices(recipient.userId)).toHaveLength(0);
+    expect((await get(recipient.cookies, 'conversations')).body).toEqual([]);
+  });
 
   it('refuses before any driver has ACCEPTED anything — dispatch merely offering the first-mile job is not enough', async () => {
     // assignedDriverProfileId is set the moment dispatch OFFERS a leg, well
@@ -969,5 +1005,59 @@ describe('a replaced driver on a shipment-leg thread: close/reopen AND read now 
     const { thread, newDriver, recipient } = await reassignedLastMile();
     expect((await post(newDriver.cookies, `conversations/${thread.id}/close`, {})).status).toBe(201);
     expect((await post(recipient.cookies, `conversations/${thread.id}/reopen`, {})).status).toBe(403);
+  });
+
+  /** The real operations route, and the replacement ACCEPTS — so they hold their
+   *  own participant row, as they would in production. */
+  async function reassignedForReal() {
+    const { s, last, lastDriver: oldDriver } = await walkToAcceptedLastMile();
+    const thread = (await threadFor(last.id))!;
+    const newDriver = await makeDriver();
+    const r = await post(admin, `admin/logistics/legs/${last.id}/reassign`, { driverProfileId: newDriver.driverProfileId, vehicleId: newDriver.vehicleId, reason: 'Vehicle fault' });
+    expect(r.status).toBe(201);
+    expect((await post(newDriver.cookies, `driver/shipping-jobs/${last.id}/accept`)).status).toBe(201);
+    return { s, thread, oldDriver, newDriver };
+  }
+
+  it('MDF-1838: a replaced driver is not notified, counted or let in; the new driver gets everything', async () => {
+    const { thread, oldDriver, newDriver } = await reassignedForReal();
+
+    expect((await post(customer, `conversations/${thread.id}/messages`, { body: 'Ring twice.' })).status).toBe(201);
+    expect((await post(newDriver.cookies, `conversations/${thread.id}/messages`, { body: 'Will do.' })).status).toBe(201);
+
+    expect(await messageNotices(oldDriver.userId)).toHaveLength(0);
+    expect((await get(oldDriver.cookies, `conversations/${thread.id}`)).status).toBe(404);
+    expect((await get(oldDriver.cookies, 'conversations/unread-count')).body.count).toBe(0);
+    expect(await messageNotices(newDriver.userId)).toHaveLength(1);
+    expect(await messageNotices(customerId)).toHaveLength(1);
+    const read = await get(newDriver.cookies, `conversations/${thread.id}`);
+    expect(read.status).toBe(200);
+    expect(read.body.messages.map((m: { body: string }) => m.body)).toEqual(expect.arrayContaining(['Ring twice.', 'Will do.']));
+  });
+
+  it('MDF-1838: a replaced driver is not told the thread was closed', async () => {
+    const { thread, oldDriver, newDriver } = await reassignedForReal();
+
+    expect((await post(newDriver.cookies, `conversations/${thread.id}/close`, {})).status).toBe(201);
+
+    expect(await messageNotices(oldDriver.userId, 'CONVERSATION_CLOSED')).toHaveLength(0);
+    expect(await messageNotices(customerId, 'CONVERSATION_CLOSED')).toHaveLength(1);
+  });
+
+  it('MDF-1838: a recipient who is unlinked loses the thread and its alerts', async () => {
+    const { s, thread, newDriver } = await reassignedForReal();
+    const recipient = await registerMatchingRecipient(`mdf1838u_${uniq()}@example.com`);
+    await claimAsRecipient(s.id, recipient.cookies);
+    expect((await post(newDriver.cookies, `conversations/${thread.id}/messages`, { body: 'Outside.' })).status).toBe(201);
+    expect(await messageNotices(recipient.userId)).toHaveLength(1);
+
+    await ctx.prisma.shipment.update({ where: { id: s.id }, data: { recipientUserId: null } });
+    expect((await post(newDriver.cookies, `conversations/${thread.id}/messages`, { body: 'Still outside.' })).status).toBe(201);
+
+    expect(await messageNotices(recipient.userId)).toHaveLength(1);
+    expect((await get(recipient.cookies, `conversations/${thread.id}`)).status).toBe(404);
+    expect((await post(recipient.cookies, `conversations/${thread.id}/messages`, { body: 'me?' })).status).toBe(403);
+    expect((await get(recipient.cookies, 'conversations')).body).toEqual([]);
+    expect((await get(recipient.cookies, 'conversations/unread-count')).body.count).toBe(0);
   });
 });
