@@ -2709,3 +2709,81 @@ describe('TerminalWorkspacePage (TERM-11)', () => {
     });
   });
 });
+
+/** SHIP-D10: the lock is whatever the API reports on the row, so it is still there after a reload. */
+describe('TerminalWorkspacePage — a locked collection (SHIP-D10)', () => {
+  const LOCKED = { ...COLLECT_ROW, collectionPinAttemptsRemaining: 0, collectionUnlockRequested: false, locked: true };
+  const unlockButton = () => Array.from(container!.querySelectorAll('button')).find((b) => b.textContent === 'Request unlock');
+
+  it('says the code is locked on load and offers no code form', async () => {
+    stubFetch({ queueRows: [LOCKED] });
+    await mount();
+    expect(container!.textContent).toContain('Too many wrong collection codes');
+    expect(container!.querySelector('#collect-code-ship_1')).toBeNull();
+  });
+
+  it('gives a non-manager no unlock control', async () => {
+    stubFetch({ queueRows: [LOCKED] });
+    await mount();
+    expect(unlockButton()).toBeUndefined();
+    expect(container!.textContent).toContain('terminal manager');
+  });
+
+  it('lets a manager request an unlock, confirms it, and then shows it as requested', async () => {
+    const calls = stubFetch({ workspaceBody: MANAGER_WORKSPACE, queueRows: [LOCKED], queueRowsAfter: [{ ...LOCKED, collectionUnlockRequested: true }] });
+    await mount();
+    setValue(container!.querySelector('#unlock-note-ship_1') as HTMLInputElement, 'Recipient showed ID');
+    await clickButton('Request unlock');
+
+    const call = calls.find((c) => c.url.includes('/request-unlock'));
+    expect(call?.url).toContain('/terminal/shipments/ship_1/request-unlock');
+    expect(call?.body).toEqual({ note: 'Recipient showed ID' });
+    expect(container!.textContent).toContain('Unlock requested for BML-5.');
+    expect(container!.textContent).toContain('Waiting on an administrator');
+    expect(unlockButton()).toBeUndefined();
+  });
+
+  it('refuses a reason shorter than the API accepts, without posting', async () => {
+    const calls = stubFetch({ workspaceBody: MANAGER_WORKSPACE, queueRows: [LOCKED] });
+    await mount();
+    setValue(container!.querySelector('#unlock-note-ship_1') as HTMLInputElement, 'x');
+    await clickButton('Request unlock');
+    expect(calls.find((c) => c.url.includes('/request-unlock'))).toBeUndefined();
+    expect(container!.textContent).toContain('Say why this unlock is being requested.');
+  });
+
+  it('shows the API refusal when the request is turned down', async () => {
+    stubFetch({ workspaceBody: MANAGER_WORKSPACE, queueRows: [LOCKED], actionStatus: 400, actionBody: { message: 'This collection code is not locked.' } });
+    await mount();
+    setValue(container!.querySelector('#unlock-note-ship_1') as HTMLInputElement, 'Recipient showed ID');
+    await clickButton('Request unlock');
+    expect(container!.textContent).toContain('This collection code is not locked.');
+  });
+
+  it('shows the lock as soon as the wrong code that caused it is refused', async () => {
+    stubFetch({ queueRows: [COLLECT_ROW], queueRowsAfter: [LOCKED], actionStatus: 400, actionBody: { message: 'That code is not right, and that was the last try.' } });
+    await mount();
+    setValue(container!.querySelector('#collect-code-ship_1') as HTMLInputElement, '1111');
+    setValue(container!.querySelector('#collect-who-ship_1') as HTMLInputElement, 'Maria Lopez');
+    await clickButton('Record collection');
+    expect(container!.textContent).toContain('that was the last try');
+    expect(container!.textContent).toContain('Too many wrong collection codes');
+  });
+
+  it('shows the lock on the On Hand list', async () => {
+    stubFetch({ queueRows: [], custodyItems: [{ ...CUSTODY_ROW, collectionPinAttemptsRemaining: null, collectionUnlockRequested: false, locked: true }] });
+    await mount();
+    await clickTab('On Hand');
+    expect(container!.textContent).toContain('Release from this terminal is on hold');
+  });
+
+  it('shows the lock on a reference lookup', async () => {
+    stubFetch({ queueRows: [], lookupBody: { ...LOOKUP_RESULT, collectionPinAttemptsRemaining: 0, collectionUnlockRequested: true, locked: true } });
+    await mount();
+    await clickTab('Lookup');
+    setValue(container!.querySelector('#lookup-reference') as HTMLInputElement, 'BML-9');
+    await clickButton('Look up');
+    expect(container!.textContent).toContain('Too many wrong collection codes');
+    expect(container!.textContent).toContain('Waiting on an administrator');
+  });
+});

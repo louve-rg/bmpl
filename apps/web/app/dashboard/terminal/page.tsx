@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, type ApiError } from '../../../lib/api';
 import { Alert, Badge, Button, Card, EmptyState, Field, Input, LoadingRow, PageHeader, Select, StatusBadge } from '../../../components/ui';
+import { requestCollectionUnlockSchema } from '@bmpl/validation';
 import type { MeView } from '../../../lib/types';
 import { legStatusLabel } from '../../../lib/shipping';
 import { CodeLookupPanel, isValidLookupCode, type CodeLookupCandidate, type CodeLookupState } from './code-lookup-panel';
@@ -243,7 +244,16 @@ interface LookupLeg {
   completedAt: string | null;
 }
 
-interface LookupResult {
+/** SHIP-D10/D11: lock state exactly as the counter reads report it. Absent from older API builds. */
+interface LockFields {
+  /** 0 means the collection code is locked; null means there is no code to try. */
+  collectionPinAttemptsRemaining?: number | null;
+  collectionUnlockRequested?: boolean;
+  /** Also true when release to a courier from this member's hub is on hold. */
+  locked?: boolean;
+}
+
+interface LookupResult extends LockFields {
   shipmentId: string;
   reference: string;
   status: string;
@@ -268,7 +278,7 @@ interface InboundRow {
   isTest: boolean;
 }
 
-interface CustodyRow {
+interface CustodyRow extends LockFields {
   shipmentId: string;
   hubId: string;
   reference: string;
@@ -329,7 +339,7 @@ type QueueRow =
       courier: string | null;
     }
   | { action: 'RELEASE_TO_COURIER'; legId: string; hubId: string; reference: string; parcel: string; courier: string | null; isTest: boolean }
-  | { action: 'COLLECT'; shipmentId: string; hubId: string; reference: string; parcel: string; isTest: boolean };
+  | ({ action: 'COLLECT'; shipmentId: string; hubId: string; reference: string; parcel: string; isTest: boolean } & LockFields);
 
 const SECTION_ORDER: Array<{ action: QueueRow['action']; title: string }> = [
   { action: 'DEPART', title: 'Ready to depart' },
@@ -881,8 +891,22 @@ export default function TerminalWorkspacePage() {
       await refreshAfterAction();
     } catch (e) {
       setRowErr((prev) => ({ ...prev, [shipmentId]: errMessage(e, 'Could not record this collection.') }));
+      // The refusal that used the last try also locks the code; re-read so the screen says so now.
+      await Promise.all([loadQueue(), loadCustody()]);
     } finally {
       setBusy(null);
+    }
+  }
+
+  // Throws on refusal: CollectionLock shows the reason beside its own field.
+  async function requestUnlock(shipmentId: string, reference: string, note: string) {
+    await api.post(`/terminal/shipments/${shipmentId}/request-unlock`, { note });
+    showHandoffNotice(`Unlock requested for ${reference}.`);
+    await Promise.all([loadQueue(), loadCustody()]);
+    if (lookupResult?.shipmentId === shipmentId) {
+      const seq = lookupSeqRef.current;
+      const fresh = await api.get<LookupResult>(`/terminal/shipments/${encodeURIComponent(reference)}`).catch(() => null);
+      if (fresh && seq === lookupSeqRef.current) setLookupResult(fresh);
     }
   }
 
@@ -1003,6 +1027,8 @@ export default function TerminalWorkspacePage() {
               onHandoffCancel={cancelHandoffConfirm}
               onRelease={release}
               onCollect={collect}
+              isManager={workspace?.memberRole === 'MANAGER'}
+              onRequestUnlock={requestUnlock}
             />
           ))}
         </div>
@@ -1229,7 +1255,7 @@ export default function TerminalWorkspacePage() {
         {tab === 'INBOUND' ? (
           <InboundPanel rows={inbound} loading={inboundLoading} error={inboundErr} hasMore={inboundHasMore} onRetry={() => void loadInbound()} />
         ) : tab === 'CUSTODY' ? (
-          <CustodyPanel rows={custody} loading={custodyLoading} error={custodyErr} hasMore={custodyHasMore} onRetry={() => void loadCustody()} />
+          <CustodyPanel isManager={workspace?.memberRole === 'MANAGER'} onRequestUnlock={requestUnlock} rows={custody} loading={custodyLoading} error={custodyErr} hasMore={custodyHasMore} onRetry={() => void loadCustody()} />
         ) : tab === 'STAFF' ? (
           <StaffRosterPanel staff={staff} currentUserId={currentUserId} loading={staffLoading} error={staffErr} onRetry={() => void loadStaff()} />
         ) : tab === 'HISTORY' ? (
@@ -1250,6 +1276,8 @@ export default function TerminalWorkspacePage() {
             loading={lookupLoading}
             searched={lookupSearched}
             result={lookupResult}
+            isManager={workspace?.memberRole === 'MANAGER'}
+            onRequestUnlock={requestUnlock}
             error={lookupErr}
           />
         ) : (
@@ -1342,7 +1370,11 @@ function QueueRowCard({
   onHandoffCancel,
   onRelease,
   onCollect,
+  isManager,
+  onRequestUnlock,
 }: {
+  isManager: boolean;
+  onRequestUnlock: RequestUnlock;
   row: QueueRow;
   hub: HubRef | null;
   busy: string | null;
@@ -1391,7 +1423,7 @@ function QueueRowCard({
           </Badge>
         )}
         {row.action === 'HANDOFF' && row.arrived && <Badge tone="success">Arrived</Badge>}
-        {row.action === 'HANDOFF' && row.locked && <Badge tone="warning">Locked</Badge>}
+        {(row.action === 'HANDOFF' || row.action === 'COLLECT') && row.locked && <Badge tone="warning">Locked</Badge>}
         {/* T-7/MDF-736: same text-only Demo badge as the workspace header and
             the Lookup tab's own result -- one visual language for the one
             fact, not a second marker invented for the queue. */}
@@ -1493,6 +1525,10 @@ function QueueRowCard({
         )}
 
         {row.action === 'COLLECT' && (
+          <CollectionLock shipmentId={row.shipmentId} reference={row.reference} lock={row} isManager={isManager} onRequestUnlock={onRequestUnlock} />
+        )}
+
+        {row.action === 'COLLECT' && row.collectionPinAttemptsRemaining !== 0 && (
           <>
             <p className="text-xs text-[color:var(--bmpl-text-muted)]">
               Ask the recipient for the code on their own device, and their name.
@@ -1527,6 +1563,77 @@ function QueueRowCard({
         {error && <p className="mt-2 break-words text-xs font-medium text-amber-800">{error}</p>}
       </div>
     </Card>
+  );
+}
+
+type RequestUnlock = (shipmentId: string, reference: string, note: string) => Promise<void>;
+
+/**
+ * SHIP-D10: a held parcel's lock, as the API reports it. Nothing here counts
+ * tries. Only a manager may ask for an unlock; only an administrator grants it.
+ */
+function CollectionLock({
+  shipmentId,
+  reference,
+  lock,
+  isManager,
+  onRequestUnlock,
+}: {
+  shipmentId: string;
+  reference: string;
+  lock: LockFields;
+  isManager: boolean;
+  onRequestUnlock: RequestUnlock;
+}) {
+  const [note, setNote] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+
+  if (lock.collectionPinAttemptsRemaining !== 0) {
+    return lock.locked ? (
+      <Alert tone="warning" title="Locked">
+        Release from this terminal is on hold. An administrator must resume it.
+      </Alert>
+    ) : null;
+  }
+
+  async function send() {
+    const parsed = requestCollectionUnlockSchema.safeParse({ note });
+    if (!parsed.success) {
+      setError(parsed.error.issues[0]?.message ?? 'Say why this unlock is being requested.');
+      return;
+    }
+    setSending(true);
+    setError(null);
+    try {
+      await onRequestUnlock(shipmentId, reference, parsed.data.note);
+    } catch (e) {
+      setError(errMessage(e, 'Could not request the unlock.'));
+    } finally {
+      setSending(false);
+    }
+  }
+
+  return (
+    <div className="mt-2 space-y-2">
+      <Alert tone="warning" title="Locked">
+        Too many wrong collection codes. The code will not be accepted here even if it is correct -- an administrator must unlock it.{' '}
+        {lock.collectionUnlockRequested
+          ? 'An unlock has been requested. Waiting on an administrator.'
+          : !isManager && 'Ask your terminal manager to request an unlock.'}
+      </Alert>
+      {isManager && !lock.collectionUnlockRequested && (
+        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-end">
+          <Field label="Why it should be unlocked" htmlFor={`unlock-note-${shipmentId}`}>
+            <Input id={`unlock-note-${shipmentId}`} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
+          </Field>
+          <Button onClick={() => void send()} disabled={sending} className="w-full sm:w-auto">
+            {sending ? 'Requesting…' : 'Request unlock'}
+          </Button>
+        </div>
+      )}
+      {error && <p className="break-words text-xs font-medium text-amber-800">{error}</p>}
+    </div>
   );
 }
 
@@ -1616,7 +1723,11 @@ function CustodyPanel({
   error,
   hasMore,
   onRetry,
+  isManager,
+  onRequestUnlock,
 }: {
+  isManager: boolean;
+  onRequestUnlock: RequestUnlock;
   rows: CustodyRow[] | null;
   loading: boolean;
   error: string | null;
@@ -1664,6 +1775,7 @@ function CustodyPanel({
             {row.isTest && <Badge tone="neutral">Demo</Badge>}
           </div>
           <p className="mt-2 text-xs text-[color:var(--bmpl-text-muted)]">Held since {when(row.heldSince)}</p>
+          <CollectionLock shipmentId={row.shipmentId} reference={row.reference} lock={row} isManager={isManager} onRequestUnlock={onRequestUnlock} />
         </Card>
       ))}
     </div>
@@ -2539,7 +2651,11 @@ function LookupPanel({
   searched,
   result,
   error,
+  isManager,
+  onRequestUnlock,
 }: {
+  isManager: boolean;
+  onRequestUnlock: RequestUnlock;
   value: string;
   onChange: (v: string) => void;
   onSearch: () => void;
@@ -2592,6 +2708,7 @@ function LookupPanel({
           <p className="mt-2 text-sm text-[color:var(--bmpl-text-muted-strong)]">
             From {result.senderName} to {result.recipientName}
           </p>
+          <CollectionLock key={result.shipmentId} shipmentId={result.shipmentId} reference={result.reference} lock={result} isManager={isManager} onRequestUnlock={onRequestUnlock} />
 
           <ul className="mt-3 space-y-2 border-t border-[color:var(--bmpl-border-soft)] pt-3">
             {result.legs.map((leg) => (
