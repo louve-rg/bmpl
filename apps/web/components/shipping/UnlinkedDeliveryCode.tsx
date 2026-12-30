@@ -36,7 +36,7 @@ function formatRemaining(ms: number): string {
  * real server-side cooldown reads as "wait a bit", not as broken.
  */
 export function UnlinkedDeliveryCode({ token }: { token: string }) {
-  const [phase, setPhase] = useState<'idle' | 'sent' | 'revealed'>('idle');
+  const [phase, setPhase] = useState<'idle' | 'enter' | 'sent' | 'revealed'>('idle');
   const [requesting, setRequesting] = useState(false);
   const [requestError, setRequestError] = useState<string | null>(null);
 
@@ -114,7 +114,7 @@ export function UnlinkedDeliveryCode({ token }: { token: string }) {
             </Alert>
           )}
 
-          {phase === 'sent' && (
+          {(phase === 'sent' || phase === 'enter') && (
             <div className="mt-3 flex flex-wrap items-end gap-2">
               <label className="block">
                 <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-500">
@@ -164,6 +164,15 @@ export function UnlinkedDeliveryCode({ token }: { token: string }) {
                   ? 'Resend code'
                   : 'Email me a delivery code'}
           </Button>
+
+          {/* A reload or a return from the mail app resets this card. Asking
+              for another email would replace the code already sent, so
+              offer the entry box on its own. */}
+          {phase === 'idle' && (
+            <Button variant="ghost" size="sm" className="mt-3 min-h-[44px]" onClick={() => setPhase('enter')}>
+              I already have a code from my email
+            </Button>
+          )}
         </>
       )}
     </div>
