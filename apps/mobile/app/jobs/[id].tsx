@@ -12,6 +12,7 @@ import {
   canReportIssue,
   checkAction,
   checkReason,
+  handoverTries,
   formatFee,
   formatWindow,
   hubHoursSummary,
@@ -24,6 +25,7 @@ import {
 import { useLiveHubHours } from '../../lib/use-live-hub-hours';
 import { PickupPhotos } from '../../components/pickup-photos';
 import { Banner, Button, Card, SectionLabel, colors } from '../../components/ui';
+import { FailedAttemptReasons } from '../../components/failed-attempt-reasons';
 
 const api = driverApi(mobileApi);
 
@@ -197,6 +199,8 @@ export default function LegDetail() {
 
   const action = job ? legAction(job) : null;
   const blocked = job ? isExceptionBlocked(job) : false;
+  const tries = job ? handoverTries(action, job.pinAttemptsRemaining) : null;
+  const locked = tries?.locked ?? false;
 
   /** Run a write. A network failure on a write is "unknown", never "failed" and never "done". */
   async function write(label: string, fn: () => Promise<unknown>, onDone?: () => void): Promise<void> {
@@ -212,6 +216,8 @@ export default function LegDetail() {
         setUncertain(label);
       } else {
         setActionError((e as Error).message ?? 'Something went wrong.');
+        // The server counts a wrong code: read the job again so the tries left are its figure, not a guess.
+        if (action?.needsCode) void load();
       }
     } finally {
       setBusy(false);
@@ -356,7 +362,13 @@ export default function LegDetail() {
             </Card>
           ) : null}
 
-          {action?.needsCode ? (
+          {locked ? (
+            <Banner tone="error">
+              This handover is locked after too many wrong codes. Contact BMPL staff; they can unlock it.
+            </Banner>
+          ) : null}
+
+          {action?.needsCode && !locked ? (
             <Card>
               <SectionLabel>{action.needsReceivedBy ? 'Finish the handover' : 'Confirm the collection code'}</SectionLabel>
               <Text style={{ color: colors.muted }}>
@@ -364,6 +376,7 @@ export default function LegDetail() {
                   ? `Ask ${job.handoffCodeHeldBy} for the code and enter it here.`
                   : 'Ask the sender for the collection code and enter it here.'}
               </Text>
+              {tries?.text ? <Text style={{ color: colors.warnText, fontWeight: '600', marginTop: 6 }}>{tries.text}</Text> : null}
               <TextInput
                 value={code}
                 onChangeText={setCode}
@@ -390,6 +403,7 @@ export default function LegDetail() {
           {form ? (
             <Card>
               <SectionLabel>{form === 'decline' ? 'Why are you passing on this job?' : 'What went wrong?'}</SectionLabel>
+              {form === 'report' ? <FailedAttemptReasons onPick={setReason} /> : null}
               <TextInput
                 value={reason}
                 onChangeText={setReason}
@@ -420,7 +434,7 @@ export default function LegDetail() {
             </Card>
           ) : (
             <>
-              {action && !uncertain ? (
+              {action && !uncertain && !locked ? (
                 <View style={{ marginBottom: 12 }}>
                   <Button label={action.label} busy={busy} onPress={run} />
                 </View>

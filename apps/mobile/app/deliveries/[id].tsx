@@ -26,6 +26,7 @@ import {
   type DeliveryPickup,
 } from '../../lib/marketplace-delivery';
 import { Banner, Button, Card, SectionLabel, colors } from '../../components/ui';
+import { FailedAttemptReasons } from '../../components/failed-attempt-reasons';
 
 const api = driverApi(mobileApi);
 
@@ -342,6 +343,7 @@ export default function DeliveryDetail() {
                     <Text style={{ color: colors.muted, marginBottom: 8 }}>
                       This stops the delivery and tells the team. You cannot restart it from the phone; they will contact you.
                     </Text>
+                    <FailedAttemptReasons onPick={setProblem} />
                     <TextInput value={problem} onChangeText={setProblem} multiline placeholder="Describe the problem" style={{ ...inputStyle, minHeight: 80, textAlignVertical: 'top' }} />
                     <View style={{ flexDirection: 'row', gap: 8, marginTop: 10 }}>
                       <View style={{ flex: 1 }}>

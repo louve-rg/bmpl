@@ -352,6 +352,19 @@ describe('completing the delivery at the door', () => {
 describe('reporting a problem mid-delivery', () => {
   const holding = (status = 'IN_TRANSIT') => ({ ...accepted(), status, statusLabel: 'On the way' });
 
+  it('quick reasons for a failed attempt fill the description, which stays editable', async () => {
+    job = holding();
+    afterPost = { '/report-exception': { ...holding('EXCEPTION'), statusLabel: 'Problem reported' } };
+    await open();
+    fireEvent.click(screen.getByText('Report a problem'));
+    fireEvent.click(screen.getByText('Recipient refused the parcel'));
+    const box = screen.getByPlaceholderText('Describe the problem') as HTMLTextAreaElement;
+    expect(box.value).toBe('Recipient refused the parcel');
+    fireEvent.click(screen.getByText('Send report'));
+    await screen.findByText('Problem reported');
+    expect(posted).toEqual([{ path: '/driver/jobs/d1/report-exception', body: { reason: 'Recipient refused the parcel' } }]);
+  });
+
   it('needs a description, sends it to report-exception, and leaves the delivery with no further step', async () => {
     job = holding();
     afterPost = { '/report-exception': { ...holding('EXCEPTION'), statusLabel: 'Problem reported' } };

@@ -8,6 +8,7 @@
  */
 
 import {
+  DELIVERY_PIN_MAX_ATTEMPTS,
   formatBZD,
   canDeclineLeg,
   canReportLegIssue,
@@ -140,6 +141,17 @@ export function actionBody(action: LegAction, code: string, receivedBy: string):
     pin: code.trim(),
     ...(action.needsReceivedBy ? { receivedByName: receivedBy.trim() } : {}),
   };
+}
+
+/**
+ * The handover code has a limited number of tries (the server counts and locks). Only the handover has this
+ * counter in the job; the pickup code's count is not sent, so nothing is said about it. Null: nothing to say.
+ */
+export function handoverTries(action: LegAction | null, remaining: number): { locked: boolean; text: string | null } | null {
+  if (action?.path !== 'handoff') return null;
+  if (remaining <= 0) return { locked: true, text: null };
+  if (remaining >= DELIVERY_PIN_MAX_ATTEMPTS) return { locked: false, text: null };
+  return { locked: false, text: `${remaining} ${remaining === 1 ? 'try' : 'tries'} left before this handover locks.` };
 }
 
 export const checkReason = (reason: string, min: number): string | null =>
