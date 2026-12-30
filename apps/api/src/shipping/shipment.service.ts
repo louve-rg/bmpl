@@ -3194,6 +3194,11 @@ export class ShipmentService {
         restored,
         releasedDriverProfileId,
         legKind: leg.kind,
+        // MDF-1886: the admin screen must say a code was replaced without
+        // guessing or showing the value -- these mirror the audit row's own
+        // *Rotated flags above exactly, so the two can never read differently.
+        handoffPinRotated: input.resolution === 'RESUME' && handoffPinWasLocked,
+        pickupPinRotated: input.resolution === 'RESUME' && pickupPinWasLocked,
       };
     });
 
@@ -3237,7 +3242,12 @@ export class ShipmentService {
     }
 
     const shipment = await this.prisma.shipment.findUniqueOrThrow({ where: { id: outcome.shipmentId }, include: SHIPMENT_INCLUDE });
-    return this.serialize(shipment, { audience: 'STAFF' });
+    return {
+      ...this.serialize(shipment, { audience: 'STAFF' }),
+      // Never the PIN value itself -- only whether RESUME replaced it, so the
+      // screen can say "a new code was issued" without guessing (MDF-1886).
+      codeRotated: { pickup: outcome.pickupPinRotated, handoff: outcome.handoffPinRotated },
+    };
   }
 
   /**
@@ -4596,7 +4606,10 @@ export class ShipmentService {
       reason: note,
       newValue: { shipmentId: s.id, reference: s.reference, kind: 'collection', collectionPinAttemptsReset: true, collectionPinRotated: true },
     });
-    return { shipmentId: s.id, reference: s.reference, collectionVerificationStatus: 'PENDING' as const };
+    // Always true on this success path -- unlockCollection always rotates the
+    // code as part of the same claim (MDF-1886: say a new code was issued,
+    // never the value).
+    return { shipmentId: s.id, reference: s.reference, collectionVerificationStatus: 'PENDING' as const, collectionPinRotated: true };
   }
 
   /**
