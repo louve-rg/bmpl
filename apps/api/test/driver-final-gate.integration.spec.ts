@@ -357,7 +357,7 @@ describe('Part 6 — decline re-offers to the next driver, exactly once', () => 
     expect(assignments.filter((x) => x.status === 'ACCEPTED')).toHaveLength(1);
   });
 
-  it('a re-offered delivery still settles exactly one earning when delivered', async () => {
+  it('a re-offer creates no earning for the driver who declined', async () => {
     const vendor = await makeVendor();
     const order = await makeOrder(vendor);
     const a = await makeDriver();
@@ -378,6 +378,28 @@ describe('Part 6 — decline re-offers to the next driver, exactly once', () => 
     ).toBe(201);
 
     // At most one earning, and it can only belong to the driver who delivered.
+    //
+    // MDF-1842: `toBeLessThanOrEqual(1)` passes with ZERO earnings, so this
+    // assertion cannot tell 'settled exactly one earning' from 'settled
+    // nothing at all' — which is what this test used to be CALLED ('a
+    // re-offered delivery still settles exactly one earning when
+    // delivered'), and it has been renamed to what it proves. It was changed to
+    // `toHaveLength(1)` and the test went RED on an unmodified tree, twice:
+    // `makeOrder` above builds its order graph with raw prisma creates and
+    // never creates a Payment, so `settleVendorOrder` returns early and NO
+    // delivery in this file ever settles. The weak assertion is therefore
+    // the only one this fixture can satisfy, and the title overstates what
+    // is being proved. Strengthening it needs the fixture to fund a real
+    // AUTHORIZED payment first — a separate change, not a one-line edit.
+    // An audit of all 18 titles in this file against what `makeOrder` can
+    // physically do found this was the only one that claimed an outcome the
+    // fixture cannot perform.
+    //
+    // The behaviour the title describes IS proved, on a journey that really
+    // settles, in delivery-earning-positive-control.integration.spec.ts.
+    // What the two assertions below genuinely prove here is the thing this
+    // test is really about: a re-offer creates no earning for the driver who
+    // declined.
     const earnings = await ctx.prisma.driverEarning.findMany({ where: { orderDeliveryId: order.deliveryId } });
     expect(earnings.length).toBeLessThanOrEqual(1);
     for (const e of earnings) expect(e.driverProfileId).toBe(b.driverProfileId);
