@@ -445,6 +445,12 @@ describe('EDW-P1/P2: a chained FIRST_MILE -> LINE_HAUL pair shares one handoff c
       note: 'Confirmed with the courier by phone; code is correct, lockout cleared.',
     });
     expect(resumed.status).toBe(201);
+    // god, 2026-12-30: a caller must be able to tell that the successor
+    // LINE_HAUL leg's code was ALSO rotated, not just this leg's own —
+    // a determined fact (at most one leg can ever share this code), not a
+    // maybe, so the flag reports it outright.
+    expect(resumed.body.codeRotated.handoff).toBe(true);
+    expect(resumed.body.codeRotated.lineHaulPropagated).toBe(true);
 
     const rotatedFirstMile = await legRow(firstMile.id);
     const rotatedLineHaul = await legRow(lineHaul.id);
@@ -506,6 +512,10 @@ describe('EDW-P1/P2: a chained FIRST_MILE -> LINE_HAUL pair shares one handoff c
       note: 'Confirmed with the destination terminal by phone; code is correct, lockout cleared.',
     });
     expect(resumed.status).toBe(201);
+    // No propagation backward into a finished leg — the flag must say so,
+    // not just the DB row.
+    expect(resumed.body.codeRotated.handoff).toBe(true);
+    expect(resumed.body.codeRotated.lineHaulPropagated).toBe(false);
 
     expect((await legRow(lineHaul.id)).handoffPin).not.toBe(theCode);
     // The already-COMPLETED FIRST_MILE leg's own column is left exactly as

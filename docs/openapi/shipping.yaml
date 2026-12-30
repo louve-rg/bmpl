@@ -3979,6 +3979,13 @@ components:
               properties:
                 pickup: { type: boolean }
                 handoff: { type: boolean }
+                lineHaulPropagated:
+                  type: boolean
+                  description: >-
+                    Whether a successor LINE_HAUL leg's code was ALSO rotated
+                    by the EDW-P1 shared-code propagation, when `handoff` is
+                    true. A determined fact, not a maybe: at most one
+                    LINE_HAUL leg can ever share a FIRST_MILE leg's code.
     ShipmentRef:
       type: object
       description: "BMPL-367. A pointer to the shipment that settled this one's return or reroute."

@@ -3018,6 +3018,9 @@ export class ShipmentService {
 
       let restored: LegStatus;
       let releasedDriverProfileId: string | null = null;
+      // Set true only inside the EDW-P1 propagation branch below, and only
+      // when it actually matched a successor LINE_HAUL leg's row.
+      let lineHaulPinPropagated = false;
       // MDF-2: a leg EXCEPTION-ed by a PIN locking out (`verifyLegPinOrThrow`,
       // either counter reaching DELIVERY_PIN_MAX_ATTEMPTS) is not actually
       // un-stuck by RESUME alone — that guard reads the attempt counter, not
@@ -3090,7 +3093,7 @@ export class ShipmentService {
         // lockout already rotated it) or it already completed, there is
         // nothing shared left to fix.
         if (handoffPinWasLocked && leg.kind === 'FIRST_MILE' && leg.destinationHubId) {
-          await tx.shipmentLeg.updateMany({
+          const propagated = await tx.shipmentLeg.updateMany({
             where: {
               shipmentId: leg.shipmentId,
               kind: 'LINE_HAUL',
@@ -3100,6 +3103,12 @@ export class ShipmentService {
             },
             data: { handoffPin: newHandoffPin },
           });
+          // MDF-1859 follow-up (god): whether this UPDATE actually matched a
+          // row is a determined fact at this point, not a maybe -- only one
+          // LINE_HAUL leg can ever share a FIRST_MILE leg's code (Holly's
+          // D9), so `count > 0` means that exact successor leg's code just
+          // changed too. Captured here so a caller never has to guess.
+          lineHaulPinPropagated = propagated.count > 0;
         }
       } else {
         // RELEASE_DRIVER
@@ -3193,6 +3202,7 @@ export class ShipmentService {
             pickupPinAttemptsReset: input.resolution === 'RESUME' && pickupPinWasLocked,
             handoffPinRotated: input.resolution === 'RESUME' && handoffPinWasLocked,
             pickupPinRotated: input.resolution === 'RESUME' && pickupPinWasLocked,
+            lineHaulPinPropagated,
           },
         },
         tx,
@@ -3214,6 +3224,7 @@ export class ShipmentService {
         // *Rotated flags above exactly, so the two can never read differently.
         handoffPinRotated: input.resolution === 'RESUME' && handoffPinWasLocked,
         pickupPinRotated: input.resolution === 'RESUME' && pickupPinWasLocked,
+        lineHaulPinPropagated,
       };
     });
 
@@ -3261,7 +3272,13 @@ export class ShipmentService {
       ...this.serialize(shipment, { audience: 'STAFF' }),
       // Never the PIN value itself -- only whether RESUME replaced it, so the
       // screen can say "a new code was issued" without guessing (MDF-1886).
-      codeRotated: { pickup: outcome.pickupPinRotated, handoff: outcome.handoffPinRotated },
+      // `lineHaulPropagated`: whether a successor LINE_HAUL leg's code was
+      // ALSO rotated by the EDW-P1 propagation above -- a determined fact at
+      // this leg's unlock (Holly's D9: exactly one leg can ever share this
+      // FIRST_MILE leg's code), not a maybe, so Darryl's screen can say "the
+      // next leg's code also changed" outright rather than hedge with "may
+      // have changed."
+      codeRotated: { pickup: outcome.pickupPinRotated, handoff: outcome.handoffPinRotated, lineHaulPropagated: outcome.lineHaulPinPropagated },
     };
   }
 
