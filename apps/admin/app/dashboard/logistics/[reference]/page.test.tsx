@@ -1178,6 +1178,14 @@ describe('ShipmentOpsPage — collection-code lockout visibility and unlock (TER
     expect(document.body.querySelectorAll('button[disabled]').length).toBe(0);
   });
 
+  it('SHIP-D9: offers the unlock when no attempts remain, even though the status is still PENDING', async () => {
+    stubFetchLocked(['logistics.operate'], { ...SHIPMENT, collectionVerificationStatus: 'PENDING' as const, collectionPinAttemptsRemaining: 0 });
+    await mount();
+
+    expect(document.body.textContent).toMatch(/Collection code:\s*Locked/);
+    expect(buttonTexts()).toContain('Unlock collection code');
+  });
+
   it('does not offer the unlock control when the status is PENDING, even for an operator', async () => {
     stubFetchLocked(['logistics.operate'], { ...SHIPMENT, collectionVerificationStatus: 'PENDING' as const, collectionPinAttemptsRemaining: 5 });
     await mount();
