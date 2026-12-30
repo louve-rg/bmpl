@@ -76,8 +76,15 @@ export function driverLegAction(job: DriverLegActionInput): DriverLegAction | nu
   }
 }
 
-/** Mirrors the API's REPORTABLE_COURIER_STATUSES. */
-const REPORTABLE_STATUSES: ReadonlySet<string> = new Set(['PICKUP_CONFIRMED', 'IN_TRANSIT', 'ARRIVING']);
+/**
+ * Every courier status a driver may report a problem from, once they have
+ * accepted the job. The one list: the API enforces it and the web and mobile
+ * buttons follow it (MDF-1844). A positive allow-list. `ASSIGNED` is absent
+ * because a driver who was only offered the job declines it instead;
+ * `DRIVER_ACCEPTED` is a failed collection.
+ */
+export const REPORTABLE_COURIER_STATUSES = ['DRIVER_ACCEPTED', 'PICKUP_CONFIRMED', 'IN_TRANSIT', 'ARRIVING'] as const;
+const REPORTABLE_STATUSES: ReadonlySet<string> = new Set(REPORTABLE_COURIER_STATUSES);
 
 export function canReportLegIssue(job: { status: string; legStatus?: string | null }): boolean {
   return !isExceptionBlocked(job) && REPORTABLE_STATUSES.has(job.status);

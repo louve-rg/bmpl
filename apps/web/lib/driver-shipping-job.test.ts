@@ -80,15 +80,15 @@ describe('pickupPhotoSection', () => {
 });
 
 describe('reportIssueState', () => {
-  it('is available once the driver actually holds the parcel — PICKUP_CONFIRMED, IN_TRANSIT, ARRIVING', () => {
+  it('is available once the driver has accepted — DRIVER_ACCEPTED (a failed collection), PICKUP_CONFIRMED, IN_TRANSIT, ARRIVING', () => {
+    expect(reportIssueState('DRIVER_ACCEPTED', false)).toBe('available');
     expect(reportIssueState('PICKUP_CONFIRMED', false)).toBe('available');
     expect(reportIssueState('IN_TRANSIT', false)).toBe('available');
     expect(reportIssueState('ARRIVING', false)).toBe('available');
   });
 
-  it('is unavailable before pickup — nothing attempted yet, matching the server\'s own refusal window', () => {
+  it('is unavailable before the job is accepted, matching the server\'s own refusal window', () => {
     expect(reportIssueState('ASSIGNED', false)).toBe('unavailable');
-    expect(reportIssueState('DRIVER_ACCEPTED', false)).toBe('unavailable');
   });
 
   it('is unavailable once the leg is terminal — DELIVERED, CANCELLED', () => {
