@@ -1,6 +1,7 @@
 import { randomInt } from 'node:crypto';
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, HttpStatus, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import {
+  isRecipientContactEditable,
   belizeCalendarDateKey,
   belizeMidday,
   DELIVERY_PIN_LENGTH,
@@ -409,29 +410,6 @@ export const SCHEDULABLE_LEG_STATUSES: LegStatus[] = ['PENDING', 'READY', 'IN_PR
  * for its own reason.
  */
 const LEG_NEVER_NEEDS_DRIVER_STATUSES: LegStatus[] = ['CANCELLED', 'COMPLETED'];
-
-/**
- * Edward-reported dead end: the statuses where a shipment's recipient
- * contact details (name/phone/email) are still meaningfully correctable —
- * a POSITIVE allow-list, not "not yet one of the terminal ones" (apps/api
- * CLAUDE.md §6's own warning against that exact shape), so a status added
- * to `ShipmentStatus` later is excluded by default rather than silently
- * included. Shared by `updateRecipientContact` (gates the write) and
- * `listForOps`'s `noDeliverableCodeChannel` (gates whether the ops board
- * still flags it) — one list, so the two cannot drift apart about what
- * "still relevant" means.
- */
-const RECIPIENT_CONTACT_EDITABLE_STATUSES: ShipmentStatus[] = [
-  'DRAFT',
-  'AWAITING_PICKUP',
-  'FIRST_MILE',
-  'AT_ORIGIN_HUB',
-  'IN_TRANSIT',
-  'AT_DESTINATION_HUB',
-  'OUT_FOR_DELIVERY',
-  'AWAITING_COLLECTION',
-  'EXCEPTION',
-];
 
 @Injectable()
 export class ShipmentService {
@@ -1817,10 +1795,10 @@ export class ShipmentService {
         // recipient without opening Prisma Studio, because `destination`
         // just below has never carried email at all (CUSTOMER never sees it
         // either, so it was never added there to leak it). True only while
-        // still relevant (RECIPIENT_CONTACT_EDITABLE_STATUSES) — a finished
+        // still relevant (isRecipientContactEditable) — a finished
         // shipment's missing email is history, not something an operator
         // still needs to scan for.
-        noDeliverableCodeChannel: !s.destinationEmail && RECIPIENT_CONTACT_EDITABLE_STATUSES.includes(s.status),
+        noDeliverableCodeChannel: !s.destinationEmail && isRecipientContactEditable(s.status),
         createdAt: s.createdAt,
         legs: s.legs.map((l) => ({
           id: l.id,
@@ -4973,7 +4951,7 @@ export class ShipmentService {
     // self-service correction, not a staff action, so the check stays inline rather than calling a
     // helper that would let staff through too. See ownShipment()'s own comment for why. (MDF-1436)
     if (!shipment || shipment.customerUserId !== userId) throw new NotFoundException('No shipment with that reference.');
-    if (!RECIPIENT_CONTACT_EDITABLE_STATUSES.includes(shipment.status)) {
+    if (!isRecipientContactEditable(shipment.status)) {
       throw new BadRequestException('This shipment is already finished, so its recipient contact details can no longer be changed.');
     }
 

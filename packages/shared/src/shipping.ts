@@ -176,6 +176,28 @@ export const SHIPMENT_STATUSES = [
 ] as const;
 export type ShipmentStatus = (typeof SHIPMENT_STATUSES)[number];
 
+/**
+ * MDF-746: the statuses in which the recipient's contact details are still
+ * meaningfully correctable. A POSITIVE allow-list (apps/api CLAUDE.md §6), so a
+ * status added later is excluded by default. Shared by the API's write gate,
+ * the ops board's "no code channel" flag and the sender's correction form.
+ */
+const RECIPIENT_CONTACT_EDITABLE_STATUSES: readonly string[] = [
+  'DRAFT',
+  'AWAITING_PICKUP',
+  'FIRST_MILE',
+  'AT_ORIGIN_HUB',
+  'IN_TRANSIT',
+  'AT_DESTINATION_HUB',
+  'OUT_FOR_DELIVERY',
+  'AWAITING_COLLECTION',
+  'EXCEPTION',
+] satisfies ShipmentStatus[];
+
+export function isRecipientContactEditable(status: string): boolean {
+  return RECIPIENT_CONTACT_EDITABLE_STATUSES.includes(status);
+}
+
 export const SHIPMENT_STATUS_LABELS: Record<ShipmentStatus, string> = {
   DRAFT: 'Not yet booked',
   AWAITING_PICKUP: 'Waiting to be collected',

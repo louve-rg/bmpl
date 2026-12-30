@@ -1,4 +1,5 @@
 import { api } from './api';
+import type { UpdateRecipientContactInput } from '@bmpl/validation';
 
 /**
  * Multi-leg shipping, from the customer's side.
@@ -514,6 +515,9 @@ export const shippingApi = {
     api.post<ShipmentView>('/shipping', body, { 'idempotency-key': idempotencyKey }),
   mine: () => api.get<ShipmentView[]>('/shipping'),
   track: (reference: string) => api.get<ShipmentView>(`/shipping/${encodeURIComponent(reference)}`),
+  /** The sender adds or corrects the recipient's name, phone or email. */
+  updateRecipientContact: (reference: string, input: UpdateRecipientContactInput) =>
+    api.patch<ShipmentView>(`/shipping/${encodeURIComponent(reference)}/recipient-contact`, input),
   cancel: (id: string, reason: string) => api.post<ShipmentView>(`/shipping/${id}/cancel`, { reason }),
   /**
    * Whatever staff has prepared and is awaiting this customer's own

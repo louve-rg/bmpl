@@ -15,6 +15,8 @@ import {
   type LegKind,
   type LegStatus,
   type LegView,
+  SHIPMENT_STATUSES,
+  isRecipientContactEditable,
 } from './shipping';
 
 /** Terse leg builder: sequence, kind, status. Mode rarely matters here. */
@@ -259,5 +261,12 @@ describe('legAwaitingHandoff (MDF-1709)', () => {
     expect(legAwaitingHandoff({ kind: 'FIRST_MILE', status: 'IN_PROGRESS', arrivedAt: new Date() })).toBe(false);
     expect(legAwaitingHandoff({ kind: 'LAST_MILE', status: 'IN_PROGRESS', arrivedAt: new Date() })).toBe(false);
     expect(legAwaitingHandoff({ kind: 'DIRECT', status: 'IN_PROGRESS', arrivedAt: new Date() })).toBe(false);
+  });
+});
+
+describe('isRecipientContactEditable', () => {
+  it('is false only for finished shipments', () => {
+    const editable = SHIPMENT_STATUSES.filter(isRecipientContactEditable);
+    expect(SHIPMENT_STATUSES.filter((s) => !editable.includes(s))).toEqual(['DELIVERED', 'RETURNED', 'REROUTED', 'CANCELLED']);
   });
 });
