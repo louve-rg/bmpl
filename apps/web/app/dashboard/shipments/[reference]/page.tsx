@@ -6,6 +6,7 @@ import { useParams } from 'next/navigation';
 import { shippingApi, type ShipmentView } from '../../../../lib/shipping';
 import { ShipmentJourney } from '../../../../components/shipping/ShipmentJourney';
 import { ShareTrackingLink } from '../../../../components/shipping/ShareTrackingLink';
+import { RecipientInstructions } from '../../../../components/shipping/RecipientInstructions';
 import { SenderCollectionCode } from '../../../../components/shipping/SenderCollectionCode';
 import { AvailabilityWindows } from '../../../../components/shipping/AvailabilityWindows';
 import { RoutingProposalConfirm } from '../../../../components/shipping/RoutingProposalConfirm';
@@ -117,6 +118,8 @@ export default function TrackShipmentPage() {
           {shipment.recipientTrackingToken && !shipment.cancelledAt && (
             <ShareTrackingLink token={shipment.recipientTrackingToken} reference={shipment.reference} />
           )}
+
+          {!shipment.cancelledAt && !shipment.deliveredAt && <RecipientInstructions reference={shipment.reference} />}
 
           {/* REL-CODE-UNREACHABLE-NO-CONTACT: the only way a recipient with
               no email or phone on file ever learns their collection code —
