@@ -362,3 +362,38 @@ describe('MDF-1667: admin support console paging', () => {
     expect(c.textContent).toContain('oldest');
   });
 });
+
+/** MDF-1843: a case raised about an order or delivery is navigable from here. */
+describe('admin support case — what it is about', () => {
+  async function open(related: Record<string, unknown>) {
+    stubFetch({ ...detailWith([]), ...related });
+    const c = await mountSupport();
+    return { text: c.textContent ?? '', links: Array.from(c.querySelectorAll('a')).map((a) => a.getAttribute('href')) };
+  }
+
+  it.each([
+    ['ORDER', '/dashboard/orders/abc123'],
+    ['DELIVERY', '/dashboard/dispatch/abc123'],
+  ])('links a %s case to it, and says the link is unverified', async (relatedType, href) => {
+    const { text, links } = await open({ relatedType, relatedId: 'abc123' });
+    expect(links).toContain(href);
+    expect(text).toContain('not verified');
+  });
+
+  it('names a vendor order without linking, since the console has no screen for one', async () => {
+    const { text, links } = await open({ relatedType: 'VENDOR_ORDER', relatedId: 'abc123' });
+    expect(text).toContain('abc123');
+    expect(links.filter((h) => h?.startsWith('/dashboard/'))).toEqual([]);
+  });
+
+  // The id is whatever the requester's client sent.
+  it.each(['..', '../users', 'a/b', 'a?x=1'])('never builds a link from the id %s', async (relatedId) => {
+    const { links } = await open({ relatedType: 'ORDER', relatedId });
+    expect(links.filter((h) => h?.startsWith('/dashboard/'))).toEqual([]);
+  });
+
+  it.each([{}, { relatedType: null, relatedId: null }])('shows nothing when the case has no link (%o)', async (related) => {
+    const { text } = await open(related);
+    expect(text).not.toContain('not verified');
+  });
+});

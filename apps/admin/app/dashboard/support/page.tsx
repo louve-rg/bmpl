@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api, type ApiError } from '../../../lib/api';
 import { relativeTime } from '../../../lib/notifications';
@@ -57,11 +58,37 @@ interface SupportParticipant {
   canSend: boolean;
 }
 
+/**
+ * The record a case was raised about. The id comes from the requester's own
+ * client and ownership is never checked, so it is a lead, not proof — and it
+ * only becomes a link when it looks like an id, never a path.
+ */
+function RelatedRecord({ type, id }: { type: 'ORDER' | 'VENDOR_ORDER' | 'DELIVERY'; id: string }) {
+  const label = type === 'ORDER' ? 'Order' : type === 'DELIVERY' ? 'Delivery' : 'Vendor order';
+  const base = type === 'ORDER' ? '/dashboard/orders' : type === 'DELIVERY' ? '/dashboard/dispatch' : null;
+  return (
+    <p className="mt-1 text-sm text-[color:var(--bmpl-text-muted-strong)]">
+      Raised about:{' '}
+      {base && /^[A-Za-z0-9_-]+$/.test(id) ? (
+        <Link href={`${base}/${id}`} className="font-semibold text-[color:var(--bmpl-link)] hover:underline">
+          Open the {label.toLowerCase()}
+        </Link>
+      ) : (
+        <span>{label} <span className="break-all font-mono">{id}</span></span>
+      )}{' '}
+      <span className="text-xs">(as sent by the requester, not verified)</span>
+    </p>
+  );
+}
+
 interface SupportDetail {
   id: string;
   contextType: string;
   subject: string;
   contextLabel: string | null;
+  /** What the requester said the case is about. Optional: older API builds omit both. */
+  relatedType?: 'ORDER' | 'VENDOR_ORDER' | 'DELIVERY' | null;
+  relatedId?: string | null;
   status: SupportStatus;
   viewerRole: string | null;
   canSend: boolean;
@@ -425,6 +452,7 @@ function ConversationDetail({ id, onChanged }: { id: string; onChanged: () => vo
             <StatusBadge status={detail.status} />
           </div>
           {detail.contextLabel && <p className="mt-1 text-xs font-medium text-[color:var(--bmpl-text-muted-strong)]">{detail.contextLabel}</p>}
+          {detail.relatedType && detail.relatedId && <RelatedRecord type={detail.relatedType} id={detail.relatedId} />}
           <p className="mt-1 text-sm text-slate-500">
             {requester ? requester.name : 'Requester'}
             {detail.viewerRole && <span className="ml-2 text-xs text-[color:var(--bmpl-text-muted-strong)]">· You: {detail.viewerRole.replace(/_/g, ' ')}</span>}
