@@ -4986,12 +4986,26 @@ export class ShipmentService {
       }
     }
 
+    // MDF-1844: an unlock token already mailed to the old address must die with
+    // it, and the new address must not wait out the old one's cooldown (which
+    // starts even when there was no address to send to).
+    const emailChanged = input.email !== undefined && normalizeEmail(input.email) !== normalizeEmail(shipment.destinationEmail);
     const updated = await this.prisma.shipment.update({
       where: { id: shipment.id },
       data: {
         ...(input.name !== undefined ? { destinationName: input.name } : {}),
         ...(input.phone !== undefined ? { destinationPhone: input.phone } : {}),
         ...(input.email !== undefined ? { destinationEmail: input.email } : {}),
+        ...(emailChanged
+          ? {
+              deliveryCodeRevealToken: null,
+              deliveryCodeRevealTokenExpiresAt: null,
+              deliveryCodeRevealRequestedAt: null,
+              collectionCodeRevealToken: null,
+              collectionCodeRevealTokenExpiresAt: null,
+              collectionCodeRevealRequestedAt: null,
+            }
+          : {}),
       },
       include: SHIPMENT_INCLUDE,
     });
@@ -4999,7 +5013,18 @@ export class ShipmentService {
     await this.audit.record({
       action: 'SHIPMENT_RECIPIENT_CONTACT_UPDATED',
       actorId: userId,
+      // MDF-1844: a sender who controls the address can obtain the code, so
+      // this records the change rather than blocking it (a sender may properly
+      // be their own recipient). Addresses stay in the audit log only.
+      previousValue: emailChanged ? { email: shipment.destinationEmail } : undefined,
       newValue: {
+        ...(emailChanged
+          ? {
+              email: input.email,
+              unlockCodeHadBeenSent:
+                !!shipment.destinationEmail && !!(shipment.deliveryCodeRevealRequestedAt || shipment.collectionCodeRevealRequestedAt),
+            }
+          : {}),
         shipmentId: shipment.id,
         reference: shipment.reference,
         fieldsChanged: Object.keys(input),
@@ -5274,14 +5299,17 @@ export class ShipmentService {
     if (s.destinationEmail) {
       const revealToken = this.generateDeliveryCodeRevealToken();
       const expiresAt = new Date(Date.now() + DELIVERY_CODE_REVEAL_TTL_MINUTES * 60_000);
-      await this.prisma.shipment.update({
-        where: { id: s.id },
+      // Written only while the address is still the one read above, so a
+      // correction landing in between cannot leave a live token at the old one.
+      const stored = await this.prisma.shipment.updateMany({
+        where: { id: s.id, destinationEmail: s.destinationEmail },
         data: {
           deliveryCodeRevealToken: revealToken,
           deliveryCodeRevealTokenExpiresAt: expiresAt,
           deliveryCodeRevealRequestedAt: new Date(),
         },
       });
+      if (stored.count === 0) return { requested: true };
       // CLOSE-19: sendDetailed(), not send() — the plain boolean told nobody
       // apart from the Nest logger whether this actually reached Resend. The
       // outcome is recorded below in the SAME audit row rather than a new
@@ -5414,14 +5442,17 @@ export class ShipmentService {
     if (s.destinationEmail) {
       const revealToken = this.generateDeliveryCodeRevealToken();
       const expiresAt = new Date(Date.now() + DELIVERY_CODE_REVEAL_TTL_MINUTES * 60_000);
-      await this.prisma.shipment.update({
-        where: { id: s.id },
+      // Written only while the address is still the one read above, so a
+      // correction landing in between cannot leave a live token at the old one.
+      const stored = await this.prisma.shipment.updateMany({
+        where: { id: s.id, destinationEmail: s.destinationEmail },
         data: {
           collectionCodeRevealToken: revealToken,
           collectionCodeRevealTokenExpiresAt: expiresAt,
           collectionCodeRevealRequestedAt: new Date(),
         },
       });
+      if (stored.count === 0) return { requested: true };
       const subject = `Your collection code for shipment ${s.reference}`;
       // MDF-709 follow-up (urgent): this token is NOT the collection code
       // — it only unlocks the tracking page so the real code can be
