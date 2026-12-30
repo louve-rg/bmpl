@@ -268,3 +268,19 @@ describe('the order a case was raised about (MDF-1837)', () => {
     expect(own.body).not.toHaveProperty('relatedId');
   });
 });
+
+describe('a case raised about a shipment (MDF-1843)', () => {
+  it('accepts SHIPMENT and returns the tracking reference the admin screen is keyed on', async () => {
+    const customer = await registerCustomer();
+    const reader = await limitedAdmin(['support.read']);
+    const shipment = await ctx.prisma.shipment.create({ data: { reference: `SUPSHIP-${uniq()}`, service: 'DOOR_TO_DOOR' } });
+    const id = (
+      await post(customer.cookies, 'conversations/support', {
+        subject: 'My parcel', message: 'Where is it?', relatedType: 'SHIPMENT', relatedId: shipment.id,
+      }).expect(201)
+    ).body.id as string;
+
+    const res = await get(reader.cookies, `admin/support/${id}`).expect(200);
+    expect(res.body).toMatchObject({ relatedType: 'SHIPMENT', relatedId: shipment.id, relatedReference: shipment.reference });
+  });
+});

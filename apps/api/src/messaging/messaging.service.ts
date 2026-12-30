@@ -802,7 +802,14 @@ export class MessagingService {
       select: { newValue: true },
     });
     const value = (created?.newValue ?? null) as { relatedType?: string | null; relatedId?: string | null } | null;
-    return { ...conversation, relatedType: value?.relatedType ?? null, relatedId: value?.relatedId ?? null };
+    const relatedType = value?.relatedType ?? null;
+    const relatedId = value?.relatedId ?? null;
+    // Admin shipment screens are keyed on the tracking reference, not the id.
+    const shipment =
+      relatedType === 'SHIPMENT' && relatedId
+        ? await this.prisma.shipment.findUnique({ where: { id: relatedId }, select: { reference: true } })
+        : null;
+    return { ...conversation, relatedType, relatedId, relatedReference: shipment?.reference ?? null };
   }
 
   private computeCanSend(actor: Actor, ctx: { conv: ConversationRow; role: ConversationParticipantRole | 'SUPPORT' | null; parties: ContextParties }): boolean {

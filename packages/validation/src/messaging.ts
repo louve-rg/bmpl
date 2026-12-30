@@ -44,7 +44,7 @@ export type SendMessageInput = z.infer<typeof sendMessageSchema>;
 export const createSupportConversationSchema = z.object({
   subject: z.string().trim().min(1, 'A subject is required.').max(200),
   message: messageBody,
-  relatedType: z.enum(['ORDER', 'VENDOR_ORDER', 'DELIVERY']).optional(),
+  relatedType: z.enum(['ORDER', 'VENDOR_ORDER', 'DELIVERY', 'SHIPMENT']).optional(),
   relatedId: cuid.optional(),
 });
 export type CreateSupportConversationInput = z.infer<typeof createSupportConversationSchema>;
