@@ -17,7 +17,8 @@
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
-import { bootApp, cookiesOf, resetDb, seedLimitedAdmin, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
+import { bootApp, cookiesOf, raceOverSeparateConnections, raceTrialWithOverlapRetry, resetDb, seedLimitedAdmin, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
+import { DELIVERY_PIN_MAX_ATTEMPTS } from '@bmpl/shared';
 
 let ctx: TestContext;
 let admin: string[];
@@ -1013,6 +1014,50 @@ describe('collecting from a terminal', () => {
       const stillLocked = await post(admin, `admin/logistics/shipments/${s.id}/collect`, { collectedByName: 'Maria Cruz', code: real });
       expect(stillLocked.status).toBe(403);
       expect((await ctx.prisma.shipment.findUniqueOrThrow({ where: { id: s.id } })).collectedAt).toBeNull();
+    });
+
+    /**
+     * SHIP-D15 (MDF-1876): the test above proves the cap under SEQUENTIAL
+     * wrong attempts — each one fully resolved, including its own write,
+     * before the next starts. That can never exercise the actual defect,
+     * which is concurrent callers each reading `collectionPinAttempts`
+     * BEFORE any of them commits an increment. Fires DELIVERY_PIN_MAX_ATTEMPTS
+     * concurrent wrong codes at a shipment already one guess from the cap,
+     * via the real admin endpoint, over separate connections.
+     * `raceTrialWithOverlapRetry` retries with a fresh fixture until the
+     * database proves genuine overlap (raceWithRequiredOverlap's own doc in
+     * ./helpers.ts) — a sampled pass with no proven overlap is a coin
+     * landing heads, not evidence.
+     */
+    it('SHIP-D15: N concurrent wrong codes racing the last slot still lock the shipment at exactly the cap', async () => {
+      let shipmentId = '';
+      const probe = await raceTrialWithOverlapRetry(async () => {
+        const s = await awaitingCollection();
+        const real = await collectionCodeOf(s.id);
+        const wrong = real === '0000' ? '1111' : '0000';
+        await ctx.prisma.shipment.update({ where: { id: s.id }, data: { collectionPinAttempts: DELIVERY_PIN_MAX_ATTEMPTS - 1 } });
+        shipmentId = s.id;
+
+        return raceOverSeparateConnections(
+          ctx.prisma,
+          Array.from({ length: DELIVERY_PIN_MAX_ATTEMPTS }, () => () => post(admin, `admin/logistics/shipments/${s.id}/collect`, { collectedByName: 'Maria Cruz', code: wrong })),
+        );
+      });
+
+      // Whichever racer actually crosses the cap gets the ordinary
+      // "last try" 400; anyone racing against the atomic claim's own
+      // WHERE clause after that gets the live 403 instead — never a
+      // second 400 that would mean the counter overshot the cap.
+      for (const r of probe.responses) expect([400, 403]).toContain(r.status);
+
+      const after = await ctx.prisma.shipment.findUniqueOrThrow({ where: { id: shipmentId } });
+      // The core proof: no matter how many concurrent wrong codes raced in,
+      // the counter lands on EXACTLY the cap, never over it. Before this
+      // fix, this shape was measured to overshoot (Holly's report: 9 of 9
+      // concurrent guesses counted against a cap of 5).
+      expect(after.collectionPinAttempts).toBe(DELIVERY_PIN_MAX_ATTEMPTS);
+      expect(after.collectionVerificationStatus).toBe('FAILED');
+      expect(after.collectedAt).toBeNull();
     });
 
     it('reveals the code to the customer while waiting, never to staff, and no longer once collected', async () => {
