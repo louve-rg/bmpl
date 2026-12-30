@@ -378,6 +378,23 @@ describe('Part 6 — decline re-offers to the next driver, exactly once', () => 
     ).toBe(201);
 
     // At most one earning, and it can only belong to the driver who delivered.
+    //
+    // MDF-1842: `toBeLessThanOrEqual(1)` passes with ZERO earnings, so this
+    // assertion cannot tell 'settled exactly one earning' — what the test's
+    // own title claims — from 'settled nothing at all'. It was changed to
+    // `toHaveLength(1)` and the test went RED on an unmodified tree, twice:
+    // `makeOrder` above builds its order graph with raw prisma creates and
+    // never creates a Payment, so `settleVendorOrder` returns early and NO
+    // delivery in this file ever settles. The weak assertion is therefore
+    // the only one this fixture can satisfy, and the title overstates what
+    // is being proved. Strengthening it needs the fixture to fund a real
+    // AUTHORIZED payment first — a separate change, not a one-line edit.
+    //
+    // The behaviour the title describes IS proved, on a journey that really
+    // settles, in delivery-earning-positive-control.integration.spec.ts.
+    // What the two assertions below genuinely prove here is the thing this
+    // test is really about: a re-offer creates no earning for the driver who
+    // declined.
     const earnings = await ctx.prisma.driverEarning.findMany({ where: { orderDeliveryId: order.deliveryId } });
     expect(earnings.length).toBeLessThanOrEqual(1);
     for (const e of earnings) expect(e.driverProfileId).toBe(b.driverProfileId);
