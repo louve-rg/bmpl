@@ -636,4 +636,28 @@ describe('MDF-1886: the recipient is told when their code is replaced', () => {
     expect(told).toHaveLength(1);
     expect(findPinLeak(told[0], await pinOf(lastMile.id))).toBeNull();
   });
+
+  it('tells the sender when resuming replaces the pickup code they hold, without the code', async () => {
+    const net = await makeNetwork();
+    const sender = await fundedSenderWithId();
+    const booked = await bookDoorToHub(sender.cookies, net);
+    const firstMile = (await legsOf(booked.id)).find((l) => l.kind === 'FIRST_MILE')!;
+    const pickupCode = async () =>
+      (await ctx.prisma.shipmentLeg.findUniqueOrThrow({ where: { id: firstMile.id }, select: { pickupPin: true } })).pickupPin!;
+    const resume = async (pickupPinAttempts: number) => {
+      await ctx.prisma.shipmentLeg.update({ where: { id: firstMile.id }, data: { status: 'EXCEPTION', pickupPinAttempts } });
+      const res = await post(admin, `admin/logistics/legs/${firstMile.id}/resolve-exception`, { resolution: 'RESUME', note: 'Checked.' });
+      expect(res.status).toBe(201);
+    };
+
+    await resume(0);
+    expect(await replacedNotices(sender.userId)).toHaveLength(0);
+
+    const oldCode = await pickupCode();
+    await resume(5);
+    const told = await replacedNotices(sender.userId);
+    expect(told).toHaveLength(1);
+    expect(findPinLeak(told[0], oldCode)).toBeNull();
+    expect(findPinLeak(told[0], await pickupCode())).toBeNull();
+  });
 });

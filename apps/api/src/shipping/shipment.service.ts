@@ -3261,6 +3261,7 @@ export class ShipmentService {
     if (outcome.handoffPinRotated && (outcome.legKind === 'LAST_MILE' || outcome.legKind === 'DIRECT')) {
       await this.notifyRecipientCodeReplaced(outcome.shipmentId);
     }
+    if (outcome.pickupPinRotated) await this.notifySenderPickupCodeReplaced(outcome.shipmentId);
 
     const shipment = await this.prisma.shipment.findUniqueOrThrow({ where: { id: outcome.shipmentId }, include: SHIPMENT_INCLUDE });
     return {
@@ -4412,6 +4413,23 @@ export class ShipmentService {
     await this.audit.record({
       action: 'SHIPMENT_CODE_REPLACED_EMAIL_SENT',
       newValue: { shipmentId, reference: s.reference, delivered: sendResult.delivered, outcome: sendResult.outcome },
+    });
+  }
+
+  /** MDF-1886: the sender holds the pickup code, so is told the same way. */
+  private async notifySenderPickupCodeReplaced(shipmentId: string) {
+    const s = await this.prisma.shipment.findUniqueOrThrow({
+      where: { id: shipmentId },
+      select: { reference: true, customerUserId: true },
+    });
+    if (!s.customerUserId) return;
+    await this.notifications.notifyUsers([s.customerUserId], {
+      type: 'MARKETPLACE',
+      category: 'DELIVERY',
+      event: 'SHIPMENT_STATUS',
+      title: `Your code was replaced for shipment ${s.reference}`,
+      body: `The pickup code for shipment ${s.reference} was replaced. The old one no longer works, so please do not use it. Open the shipment to get the new code.`,
+      data: { shipmentId, reference: s.reference },
     });
   }
 
