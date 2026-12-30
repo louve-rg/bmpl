@@ -24,12 +24,11 @@
 -- PIN field — verifyPinOrThrow never reads it once already OVERRIDDEN)
 -- completes the step as normal.
 --
--- Scoped to OrderDelivery only. ShipmentLeg's own pickup/handoff PIN
--- lockout shares the identical gap (same VerificationStatus enum, same
--- DELIVERY_PIN_MAX_ATTEMPTS constant) but is a different lifecycle, in a
--- different file, owned by a different workstream (MDF-1837) — flagged to
--- Michael rather than fixed here, so the two are not built twice with two
--- different shapes.
+-- Scoped to OrderDelivery only, and ShipmentLeg needs no equivalent. A leg
+-- never gets a FAILED verification status: its pickup/handoff lock is the
+-- attempt counter reaching DELIVERY_PIN_MAX_ATTEMPTS, and admin
+-- resolve-exception with RESUME zeroes that counter
+-- (ShipmentService.resolveException, MDF-2).
 --
 -- ADD ONLY: nothing in this migration references either new value — the
 -- code that writes them (DispatchService.overridePin) ships in this same
