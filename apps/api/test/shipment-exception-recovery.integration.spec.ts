@@ -807,3 +807,20 @@ describe('cancellation with an exception on board', () => {
     expect(ship.status).toBe('CANCELLED');
   });
 });
+
+describe('resume — pickup PIN locked out (MDF-2)', () => {
+  it('resets the pickup counter on resume, and the driver can collect with the same code', async () => {
+    const driver = await makeDriver();
+    const { legId } = await bookedWithAssignedFirstMile(driver);
+    expect((await post(driver.cookies, `driver/shipping-jobs/${legId}/accept`)).status).toBe(201);
+    const real = await pickupPinFor(legId);
+    const collect = (pin: string) => post(driver.cookies, `driver/shipping-jobs/${legId}/pickup`, { pin });
+    for (let i = 0; i < 5; i++) expect((await collect(real === '0000' ? '1111' : '0000')).status).toBe(400);
+    const locked = await ctx.prisma.shipmentLeg.findUniqueOrThrow({ where: { id: legId } });
+    expect(locked).toMatchObject({ status: 'EXCEPTION', pickupPinAttempts: 5 });
+
+    expect((await resolve(legId, { resolution: 'RESUME', note: 'Sender confirmed by phone; let the driver try again.' })).status).toBe(201);
+    expect(await ctx.prisma.shipmentLeg.findUniqueOrThrow({ where: { id: legId } })).toMatchObject({ pickupPinAttempts: 0, pickupPin: real });
+    expect((await collect(real)).status).toBe(201);
+  });
+});
