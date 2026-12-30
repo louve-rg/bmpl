@@ -3271,6 +3271,38 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /admin/logistics/shipments/{id}/unlink-recipient:
+    post:
+      tags: [AdminLogistics]
+      summary: Remove a wrong linked recipient and replace their codes (logistics.operate)
+      description: >-
+        MDF-1875. Unlinks the recipient account, issues a new collection code and
+        door-delivery code where not yet used, cancels outstanding reveal tokens,
+        and clears whichever of the destination email and phone that account
+        matched. Attempt counters are not reset. 400 when no account is linked.
+      parameters: [ { $ref: "#/components/parameters/shipmentId" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [note]
+              properties:
+                note: { type: string, minLength: 4, maxLength: 500 }
+      responses:
+        "201":
+          description: >-
+            instructionSent is true when the email provider accepted a message
+            to the destination email; it does not confirm delivery.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  shipmentId: { type: string }
+                  reference: { type: string }
+                  instructionSent: { type: boolean }
   /admin/logistics/shipments/{id}/unlock-collection:
     post:
       tags: [AdminLogistics]

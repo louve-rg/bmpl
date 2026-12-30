@@ -396,6 +396,8 @@ export const AUDIT_ACTIONS = [
   // SHIPMENT_COLLECTION_CODE_EMAIL_REQUESTED depend on to reach an unlinked
   // recipient at all. Never carries handoffPin/collectionPin.
   'SHIPMENT_RECIPIENT_CONTACT_UPDATED',
+  'SHIPMENT_RECIPIENT_UNLINKED',
+  'SHIPMENT_RECIPIENT_INSTRUCTION_SENT',
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];

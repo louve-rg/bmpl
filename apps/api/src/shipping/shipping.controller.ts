@@ -38,6 +38,8 @@ import {
   shipmentQuoteSchema,
   testModeSchema,
   unlockShipmentCollectionSchema,
+  unlinkShipmentRecipientSchema,
+  type UnlinkShipmentRecipientInput,
   updateCourierLaneSchema,
   updateHubSchema,
   updateRecipientContactSchema,
@@ -1056,6 +1058,18 @@ export class AdminLogisticsController {
    * `logistics.operate`, the same tier `/collect` and `/resolve-exception`
    * already use. Clears the attempt counter, not the code itself.
    */
+  /** MDF-1875: removes a wrong linked recipient and replaces the codes they
+   *  could read. */
+  @RequirePermission('logistics.operate')
+  @Post('shipments/:id/unlink-recipient')
+  unlinkRecipient(
+    @CurrentUser() u: AuthContext,
+    @Param('id') id: string,
+    @Body(ZodBody(unlinkShipmentRecipientSchema)) dto: UnlinkShipmentRecipientInput,
+  ) {
+    return this.shipments.unlinkRecipientByStaff(id, dto.note, { userId: u.userId });
+  }
+
   @RequirePermission('logistics.operate')
   @Post('shipments/:id/unlock-collection')
   unlockCollection(

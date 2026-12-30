@@ -1631,7 +1631,8 @@ export class ShipmentService {
     }
 
     const claimed = await this.prisma.shipment.updateMany({
-      where: { id: s.id, recipientUserId: null },
+      // The details matched above must still be the ones on the row (MDF-1875).
+      where: { id: s.id, recipientUserId: null, destinationEmail: s.destinationEmail, destinationPhone: s.destinationPhone },
       data: { recipientUserId: userId, recipientClaimedAt: new Date() },
     });
     if (claimed.count === 0) {
@@ -4986,22 +4987,66 @@ export class ShipmentService {
       }
     }
 
-    const updated = await this.prisma.shipment.update({
+    // MDF-1844: an unlock token already mailed to the old address must die with
+    // it, and the new address must not wait out the old one's cooldown (which
+    // starts even when there was no address to send to).
+    const emailChanged = input.email !== undefined && normalizeEmail(input.email) !== normalizeEmail(shipment.destinationEmail);
+    const phoneChanged = input.phone !== undefined && normalizePhone(input.phone) !== normalizePhone(shipment.destinationPhone);
+    let unlinkedRecipientUserId: string | null = null;
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const row = await tx.shipment.update({
       where: { id: shipment.id },
       data: {
         ...(input.name !== undefined ? { destinationName: input.name } : {}),
         ...(input.phone !== undefined ? { destinationPhone: input.phone } : {}),
         ...(input.email !== undefined ? { destinationEmail: input.email } : {}),
+        ...(emailChanged
+          ? {
+              deliveryCodeRevealToken: null,
+              deliveryCodeRevealTokenExpiresAt: null,
+              deliveryCodeRevealRequestedAt: null,
+              collectionCodeRevealToken: null,
+              collectionCodeRevealTokenExpiresAt: null,
+              collectionCodeRevealRequestedAt: null,
+            }
+          : {}),
       },
       include: SHIPMENT_INCLUDE,
+      });
+      // MDF-1875: a linked account must still pass the rule that let it link
+      // (claimAsRecipient: email or phone matches). Read from the updated row,
+      // inside the transaction, so a claim landing just before is seen.
+      if (!(emailChanged || phoneChanged) || !row.recipientUserId) return row;
+      const linked = await tx.user.findUnique({ where: { id: row.recipientUserId }, select: { email: true, phone: true } });
+      const email = normalizeEmail(linked?.email);
+      const phone = normalizePhone(linked?.phone);
+      if ((email != null && email === normalizeEmail(row.destinationEmail)) || (phone != null && phone === normalizePhone(row.destinationPhone))) {
+        return row;
+      }
+      unlinkedRecipientUserId = row.recipientUserId;
+      await this.unlinkRecipient(tx, row.id, { actorId: null, cause: 'SENDER_CONTACT_CHANGE' });
+      return tx.shipment.findUniqueOrThrow({ where: { id: row.id }, include: SHIPMENT_INCLUDE });
     });
+    if (unlinkedRecipientUserId) await this.sendRecipientInstruction(updated);
 
     await this.audit.record({
       action: 'SHIPMENT_RECIPIENT_CONTACT_UPDATED',
       actorId: userId,
+      // MDF-1844: a sender who controls the address can obtain the code, so
+      // this records the change rather than blocking it (a sender may properly
+      // be their own recipient). Addresses stay in the audit log only.
+      previousValue: emailChanged ? { email: shipment.destinationEmail } : undefined,
       newValue: {
+        ...(emailChanged
+          ? {
+              email: input.email,
+              unlockCodeHadBeenSent:
+                !!shipment.destinationEmail && !!(shipment.deliveryCodeRevealRequestedAt || shipment.collectionCodeRevealRequestedAt),
+            }
+          : {}),
         shipmentId: shipment.id,
         reference: shipment.reference,
+        ...(unlinkedRecipientUserId ? { unlinkedRecipientUserId } : {}),
         fieldsChanged: Object.keys(input),
         // Specifically callable out: this is the one fact that matters for
         // the gap this card closes — did a shipment that had no delivery-
@@ -5011,6 +5056,118 @@ export class ShipmentService {
     });
 
     return this.serialize(updated, { audience: 'CUSTOMER' });
+  }
+
+  /**
+   * MDF-1875: the one way a linked recipient comes off a shipment. Besides the
+   * link, it replaces every code that account could read (collection code,
+   * door-delivery code) and cancels outstanding reveal tokens: a code a wrong
+   * person has seen is compromised. The sender's pickup code is untouched, and
+   * so are the attempt counters — unlinking must never clear a lock.
+   */
+  private async unlinkRecipient(
+    tx: Prisma.TransactionClient,
+    shipmentId: string,
+    opts: { actorId: string | null; cause: 'SENDER_CONTACT_CHANGE' | 'STAFF'; reason?: string; clearContact?: { email?: null; phone?: null } },
+  ) {
+    const s = await tx.shipment.findUniqueOrThrow({
+      where: { id: shipmentId },
+      select: {
+        reference: true,
+        recipientUserId: true,
+        collectedAt: true,
+        collectionPinGrandfathered: true,
+        legs: { select: { id: true, kind: true, status: true } },
+      },
+    });
+    const replaceCollection = !s.collectedAt && !s.collectionPinGrandfathered;
+    const deliveryLegs = s.legs.filter(
+      (l) => (l.kind === 'LAST_MILE' || l.kind === 'DIRECT') && l.status !== 'COMPLETED' && l.status !== 'CANCELLED',
+    );
+    for (const leg of deliveryLegs) {
+      await tx.shipmentLeg.update({ where: { id: leg.id }, data: { handoffPin: this.genPin() } });
+    }
+    await tx.shipment.update({
+      where: { id: shipmentId },
+      data: {
+        recipientUserId: null,
+        recipientClaimedAt: null,
+        ...(replaceCollection ? { collectionPin: this.genPin() } : {}),
+        ...(opts.clearContact && 'email' in opts.clearContact ? { destinationEmail: null } : {}),
+        ...(opts.clearContact && 'phone' in opts.clearContact ? { destinationPhone: null } : {}),
+        deliveryCodeRevealToken: null,
+        deliveryCodeRevealTokenExpiresAt: null,
+        deliveryCodeRevealRequestedAt: null,
+        collectionCodeRevealToken: null,
+        collectionCodeRevealTokenExpiresAt: null,
+        collectionCodeRevealRequestedAt: null,
+      },
+    });
+    await this.audit.record(
+      {
+        action: 'SHIPMENT_RECIPIENT_UNLINKED',
+        actorId: opts.actorId,
+        reason: opts.reason,
+        newValue: {
+          shipmentId,
+          reference: s.reference,
+          cause: opts.cause,
+          unlinkedRecipientUserId: s.recipientUserId,
+          deliveryCodeReplaced: deliveryLegs.length > 0,
+          collectionCodeReplaced: replaceCollection,
+        },
+      },
+      tx,
+    );
+  }
+
+  /** Tells the recipient on file where to get their code. Never carries one.
+   *  Returns false when there is no email on file (no SMS exists here). */
+  private async sendRecipientInstruction(s: { id: string; reference: string; destinationEmail: string | null; recipientToken: string | null }) {
+    if (!s.destinationEmail || !s.recipientToken) return false;
+    const result = await this.email.sendDetailed({
+      to: s.destinationEmail,
+      subject: `Shipment ${s.reference}: get your current code`,
+      body: `You are listed as the recipient of shipment ${s.reference}. Any code for it that you were given before no longer works. Get your current code from your tracking page: ${this.env.NEXT_PUBLIC_SITE_URL}/track/${s.recipientToken}\n\nThis email does not contain a code.`,
+    });
+    await this.audit.record({
+      action: 'SHIPMENT_RECIPIENT_INSTRUCTION_SENT',
+      newValue: { shipmentId: s.id, reference: s.reference, delivered: result.delivered, outcome: result.outcome },
+    });
+    return result.delivered;
+  }
+
+  /** MDF-1875: staff take a wrong recipient off a shipment. Also clears the
+   *  contact detail that account matched on, or it could simply link again. */
+  async unlinkRecipientByStaff(id: string, note: string, actor: { userId: string }) {
+    const s = await this.prisma.$transaction(async (tx) => {
+      // Row lock: two operators must not both unlink, and a second rotation
+      // would silently replace the code the first one just issued.
+      await tx.$queryRaw`SELECT id FROM shipments WHERE id = ${id} FOR UPDATE`;
+      const row = await tx.shipment.findUnique({
+        where: { id },
+        select: { recipientUserId: true, destinationEmail: true, destinationPhone: true },
+      });
+      if (!row) throw new NotFoundException('Shipment not found.');
+      if (!row.recipientUserId) throw new BadRequestException('No account is linked to this shipment as its recipient.');
+      const linked = await tx.user.findUnique({ where: { id: row.recipientUserId }, select: { email: true, phone: true } });
+      const email = normalizeEmail(linked?.email);
+      const phone = normalizePhone(linked?.phone);
+      await this.unlinkRecipient(tx, id, {
+        actorId: actor.userId,
+        cause: 'STAFF',
+        reason: note,
+        clearContact: {
+          ...(email != null && email === normalizeEmail(row.destinationEmail) ? { email: null } : {}),
+          ...(phone != null && phone === normalizePhone(row.destinationPhone) ? { phone: null } : {}),
+        },
+      });
+      return tx.shipment.findUniqueOrThrow({
+        where: { id },
+        select: { id: true, reference: true, destinationEmail: true, recipientToken: true },
+      });
+    });
+    return { shipmentId: s.id, reference: s.reference, instructionSent: await this.sendRecipientInstruction(s) };
   }
 
   async setAvailabilityWindows(id: string, input: SetAvailabilityWindowsInput, actor: { userId: string }) {
@@ -5274,14 +5431,17 @@ export class ShipmentService {
     if (s.destinationEmail) {
       const revealToken = this.generateDeliveryCodeRevealToken();
       const expiresAt = new Date(Date.now() + DELIVERY_CODE_REVEAL_TTL_MINUTES * 60_000);
-      await this.prisma.shipment.update({
-        where: { id: s.id },
+      // Written only while the address is still the one read above, so a
+      // correction landing in between cannot leave a live token at the old one.
+      const stored = await this.prisma.shipment.updateMany({
+        where: { id: s.id, destinationEmail: s.destinationEmail },
         data: {
           deliveryCodeRevealToken: revealToken,
           deliveryCodeRevealTokenExpiresAt: expiresAt,
           deliveryCodeRevealRequestedAt: new Date(),
         },
       });
+      if (stored.count === 0) return { requested: true };
       // CLOSE-19: sendDetailed(), not send() — the plain boolean told nobody
       // apart from the Nest logger whether this actually reached Resend. The
       // outcome is recorded below in the SAME audit row rather than a new
@@ -5414,14 +5574,17 @@ export class ShipmentService {
     if (s.destinationEmail) {
       const revealToken = this.generateDeliveryCodeRevealToken();
       const expiresAt = new Date(Date.now() + DELIVERY_CODE_REVEAL_TTL_MINUTES * 60_000);
-      await this.prisma.shipment.update({
-        where: { id: s.id },
+      // Written only while the address is still the one read above, so a
+      // correction landing in between cannot leave a live token at the old one.
+      const stored = await this.prisma.shipment.updateMany({
+        where: { id: s.id, destinationEmail: s.destinationEmail },
         data: {
           collectionCodeRevealToken: revealToken,
           collectionCodeRevealTokenExpiresAt: expiresAt,
           collectionCodeRevealRequestedAt: new Date(),
         },
       });
+      if (stored.count === 0) return { requested: true };
       const subject = `Your collection code for shipment ${s.reference}`;
       // MDF-709 follow-up (urgent): this token is NOT the collection code
       // — it only unlocks the tracking page so the real code can be
