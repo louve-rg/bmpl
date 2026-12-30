@@ -2784,7 +2784,32 @@ export class ShipmentService {
 
     if (!isAssignedCourier || !codeMatches) {
       const attemptsField = kind === 'pickup' ? 'pickupPinAttempts' : 'handoffPinAttempts';
-      await this.prisma.shipmentLeg.update({ where: { id: leg.id }, data: { [attemptsField]: { increment: 1 } } });
+      /*
+       * SHIP-D15 (MDF-1876): the early cap gate above decides from `attempts`,
+       * read at the start of this call — same stale-read shape as the
+       * collection-pin cap above it, same measured consequence: concurrent
+       * wrong-code/wrong-courier submissions can all read the same
+       * under-cap value, all increment separately, and all compute
+       * `left > 0` from their own stale snapshot, so the alert this block
+       * exists to fire (MDF-96 parity) never fires even once the real
+       * counter has crossed the cap. Folded the increment and the
+       * threshold decision into one atomic UPDATE ... RETURNING, gated on
+       * the live column, so exactly one caller observes the crossing value
+       * and fires the alert. `attemptsField` is one of two fixed literal
+       * strings derived from `kind` above, never request input, so
+       * splicing it in via `Prisma.raw` as a column identifier (never a
+       * bound parameter — a column name can't be one) carries no injection
+       * risk, same convention as promotion-discovery.service.ts.
+       */
+      const attemptsCol = Prisma.raw(`"${attemptsField}"`);
+      const claimed = await this.prisma.$queryRaw<{ attempts: number }[]>`
+        UPDATE shipment_legs
+        SET ${attemptsCol} = ${attemptsCol} + 1
+        WHERE id = ${leg.id} AND ${attemptsCol} < ${DELIVERY_PIN_MAX_ATTEMPTS}
+        RETURNING ${attemptsCol} AS attempts
+      `;
+      const [row] = claimed;
+      if (!row) throw new ForbiddenException(`Too many incorrect codes. An administrator has to confirm this ${label}.`);
       await this.audit.record({
         // Reuses the existing handoff action for both kinds rather than
         // adding a new AuditAction enum value (a second migration this
@@ -2799,7 +2824,7 @@ export class ShipmentService {
           ...(presentedCourierUserId ? { presentedCourierUserId } : {}),
         },
       });
-      const left = DELIVERY_PIN_MAX_ATTEMPTS - attempts - 1;
+      const left = DELIVERY_PIN_MAX_ATTEMPTS - row.attempts;
       if (left <= 0) {
         // MDF-96 parity fix: marketplace delivery already auto-notifies admins
         // the instant ITS OWN PIN counter locks (driver-jobs.service.ts,
@@ -4432,34 +4457,55 @@ export class ShipmentService {
     }
     if (!code) throw new BadRequestException('Enter the collection code.');
 
+    /*
+     * SHIP-D15 (MDF-1876): the early cap gate above reads `s.collectionPinAttempts`
+     * at the start of this call, so two concurrent WRONG-code submissions can
+     * both read the same under-cap value, both pass that gate, and both go on
+     * to increment separately — overshooting the real cap (measured: 9 of 9
+     * concurrent guesses got through against a cap of 5). The gate above is
+     * left in place as a cheap fast-path for the common case (a caller already
+     * known to be locked skips straight to the 403 without a write), but it is
+     * no longer the real enforcement — this atomic UPDATE ... RETURNING is.
+     * Its WHERE clause re-checks the live row, not the stale `s`, so a caller
+     * who slips past the stale gate above still cannot claim an attempt once
+     * the real counter has reached the cap, right code or wrong: the WHERE
+     * binds regardless of `codeMatches`, because the business rule is that
+     * once locked, nothing short of an admin override unlocks it, not even
+     * the correct code arriving in the same race window. Same CASE-in-UPDATE
+     * shape #1359 (SHIP-D9) already established for the status transition;
+     * extended here to also cover the gate itself.
+     */
     const codeMatches = !!s.collectionPin && timingSafeEqualStr(code, s.collectionPin);
-    if (!codeMatches) {
-      const nextAttempts = s.collectionPinAttempts + 1;
-      await this.prisma.shipment.update({
-        where: { id: s.id },
-        data: {
-          collectionPinAttempts: { increment: 1 },
-          ...(nextAttempts >= DELIVERY_PIN_MAX_ATTEMPTS ? { collectionVerificationStatus: 'FAILED' } : {}),
-        },
-      });
-      // Reuses the existing leg-handoff-pin-failure action rather than
-      // adding a new AuditAction value for a shipment-level failure — same
-      // reasoning the leg-level SHIPPING-E2E migration gave for reusing
-      // 'handoff' across pickup/handoff: `kind` in the payload
-      // disambiguates, and this already-populated migration did not need a
-      // second enum value to say "collection" too.
-      await this.audit.record({
-        action: 'SHIPMENT_LEG_HANDOFF_PIN_FAILED',
-        actorId: actor.userId,
-        newValue: { shipmentId: s.id, reference: s.reference, kind: 'collection' },
-      });
-      const left = DELIVERY_PIN_MAX_ATTEMPTS - nextAttempts;
-      throw new BadRequestException(
-        left > 0 ? `That code is not right. ${left} ${left === 1 ? 'try' : 'tries'} left.` : 'That code is not right, and that was the last try.',
-      );
-    }
+    const claimed = await this.prisma.$queryRaw<{ collectionPinAttempts: number }[]>`
+      UPDATE shipments
+      SET "collectionPinAttempts" = CASE WHEN ${codeMatches} THEN "collectionPinAttempts" ELSE "collectionPinAttempts" + 1 END,
+          "collectionVerificationStatus" = CASE
+            WHEN ${codeMatches} THEN 'VERIFIED'::"VerificationStatus"
+            WHEN "collectionPinAttempts" + 1 >= ${DELIVERY_PIN_MAX_ATTEMPTS} THEN 'FAILED'::"VerificationStatus"
+            ELSE "collectionVerificationStatus"
+          END
+      WHERE id = ${s.id} AND "collectionPinAttempts" < ${DELIVERY_PIN_MAX_ATTEMPTS}
+      RETURNING "collectionPinAttempts"
+    `;
+    const [row] = claimed;
+    if (!row) throw new ForbiddenException('Too many incorrect codes. An administrator has to confirm this collection.');
+    if (codeMatches) return;
 
-    await this.prisma.shipment.update({ where: { id: s.id }, data: { collectionVerificationStatus: 'VERIFIED' } });
+    // Reuses the existing leg-handoff-pin-failure action rather than
+    // adding a new AuditAction value for a shipment-level failure — same
+    // reasoning the leg-level SHIPPING-E2E migration gave for reusing
+    // 'handoff' across pickup/handoff: `kind` in the payload
+    // disambiguates, and this already-populated migration did not need a
+    // second enum value to say "collection" too.
+    await this.audit.record({
+      action: 'SHIPMENT_LEG_HANDOFF_PIN_FAILED',
+      actorId: actor.userId,
+      newValue: { shipmentId: s.id, reference: s.reference, kind: 'collection' },
+    });
+    const left = DELIVERY_PIN_MAX_ATTEMPTS - row.collectionPinAttempts;
+    throw new BadRequestException(
+      left > 0 ? `That code is not right. ${left} ${left === 1 ? 'try' : 'tries'} left.` : 'That code is not right, and that was the last try.',
+    );
   }
 
   /**

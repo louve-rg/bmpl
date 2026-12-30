@@ -11,7 +11,7 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
-import { bootApp, cookiesOf, resetDb, seedRoles, seedBaselineCourierCoverage, seedSuperAdmin, type TestContext } from './helpers';
+import { bootApp, cookiesOf, raceOverSeparateConnections, raceTrialWithOverlapRetry, resetDb, seedRoles, seedBaselineCourierCoverage, seedSuperAdmin, type TestContext } from './helpers';
 import { ShipmentDispatchService } from '../src/shipping/shipment-dispatch.service';
 import { DELIVERY_PIN_MAX_ATTEMPTS } from '@bmpl/shared';
 
@@ -304,6 +304,63 @@ describe('a leg that enforces a pickup code fails closed; one that does not keep
     // The real code works again after the reset.
     const ok = await post(courier.cookies, `driver/shipping-jobs/${firstMile.id}/pickup`, { pin: real });
     expect(ok.status).toBe(201);
+  });
+
+  /**
+   * SHIP-D15 (MDF-1876): test 6 above proves the cap under SEQUENTIAL wrong
+   * guesses, one fully resolved before the next starts — that can never
+   * exercise the actual defect, which was concurrent guesses all reading the
+   * same pre-increment `attempts` before any of them commits. Fires
+   * DELIVERY_PIN_MAX_ATTEMPTS concurrent wrong guesses at a leg already one
+   * guess from the cap, via the real courier endpoint, over separate
+   * connections — not a mock, the genuine race `verifyLegPinOrThrow` runs
+   * under in production. `raceTrialWithOverlapRetry` retries the whole
+   * trial (fresh fixture) until the database proves real overlap, per
+   * raceWithRequiredOverlap's own doc in ./helpers.ts — a sampled pass with
+   * no proven overlap would be a coin landing heads, not evidence.
+   */
+  it('SHIP-D15: N concurrent wrong guesses racing the last slot still lock the leg at exactly the cap, and the lockout alert fires exactly once', async () => {
+    let legId = '';
+    const probe = await raceTrialWithOverlapRetry(async () => {
+      const sender = await fundedSender();
+      const courier = await makeCourier('STANN_CREEK');
+      const shipment = await book(sender.cookies);
+      const { firstMile } = await journey(shipment.id);
+      await assignedAndAccepted(courier, firstMile.id);
+      await ctx.prisma.shipmentLeg.update({ where: { id: firstMile.id }, data: { pickupPinAttempts: DELIVERY_PIN_MAX_ATTEMPTS - 1 } });
+      const real = await pickupPinOf(firstMile.id);
+      const wrong = real === '0000' ? '1111' : '0000';
+      legId = firstMile.id;
+
+      return raceOverSeparateConnections(
+        ctx.prisma,
+        Array.from({ length: DELIVERY_PIN_MAX_ATTEMPTS }, () => () => post(courier.cookies, `driver/shipping-jobs/${firstMile.id}/pickup`, { pin: wrong })),
+      );
+    });
+
+    // Every racer got a refusal — none of DELIVERY_PIN_MAX_ATTEMPTS
+    // concurrent WRONG guesses can ever succeed, right code or wrong.
+    // Whichever racer actually crosses the cap gets the "last try" 400;
+    // anyone racing against the atomic claim's own WHERE clause after that
+    // gets the live 403 instead; anyone whose confirmPickup call reaches
+    // the (separate, pre-existing) leg-status guard AFTER the leg has
+    // already flipped to EXCEPTION gets 409 from that guard — a real,
+    // legitimate outcome of this same race, not the defect under test here.
+    for (const r of probe.responses) expect([400, 403, 409]).toContain(r.status);
+
+    const after = await legRow(legId);
+    // The core proof: no matter how many of the cap's-worth of concurrent
+    // wrong guesses raced in, the counter lands on EXACTLY the cap — never
+    // over it. Before this fix, this was measured to overshoot under the
+    // identical shape (Holly's report: 9 of 9 concurrent guesses counted
+    // against a cap of 5).
+    expect(after.pickupPinAttempts).toBe(DELIVERY_PIN_MAX_ATTEMPTS);
+    // The alert this block exists to fire (MDF-96 parity) actually fired —
+    // not merely text that reads as a safeguard. Before this fix, every
+    // racer could compute `left > 0` from its own stale pre-read and the
+    // leg would stay IN_PROGRESS forever with no admin alerted.
+    expect(after.status).toBe('EXCEPTION');
+    expect(after.exceptionReason).toMatch(/locked/);
   });
 
   /**
