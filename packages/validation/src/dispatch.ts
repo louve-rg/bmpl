@@ -43,10 +43,11 @@ export const declineJobSchema = z.object({ reason });
 export type DeclineJobInput = z.infer<typeof declineJobSchema>;
 
 /**
- * Driver reports that a job they already hold (PICKUP_CONFIRMED, IN_TRANSIT
- * or ARRIVING) could not be completed — recipient unreachable, wrong
- * address, unsafe handoff, or similar (MDF-927). Reason mandatory; this is
- * the driver's own account, not a staff-entered one.
+ * Driver reports that a job they already hold (DRIVER_ACCEPTED, PICKUP_CONFIRMED,
+ * IN_TRANSIT or ARRIVING) could not be completed — a failed collection
+ * (vendor closed, wrong address, pickup PIN exhausted), recipient unreachable,
+ * unsafe handoff, or similar (MDF-927; DRIVER_ACCEPTED added MDF-1837/MDF-1841).
+ * Reason mandatory; this is the driver's own account, not a staff-entered one.
  */
 export const reportDeliveryExceptionSchema = z.object({ reason });
 export type ReportDeliveryExceptionInput = z.infer<typeof reportDeliveryExceptionSchema>;

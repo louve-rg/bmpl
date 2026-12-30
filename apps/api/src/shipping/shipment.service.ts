@@ -7,14 +7,17 @@ import {
   DELIVERY_PIN_MAX_ATTEMPTS,
   deriveShipmentStatus,
   estimateShipmentEta,
+  isAllowedProductImageMime,
   isLegActionable,
   legAwaitingHandoff,
+  MAX_PRODUCT_IMAGE_BYTES,
   needsFirstMile,
   needsLastMile,
   findCourierLane,
   isLocalDoorToDoor,
   planRoute,
   resolveScheduleStatus,
+  STORAGE_PREFIX,
   classifyDriverLegCoverage,
   userInitials,
   customerFacingExceptionReason,
@@ -267,6 +270,7 @@ const RECIPIENT_VIEW_INCLUDE = {
       description: true,
       completedAt: true,
       handoffPhotoKeys: true,
+      podPhotoKeys: true,
       durationMinutes: true,
       destinationHubId: true,
       startedAt: true,
@@ -1398,6 +1402,10 @@ export class ShipmentService {
       view.steps.map(async (step) => ({
         ...step,
         pickupPhotoUrls: await this.photoUrls(bySequence.get(step.sequence)?.handoffPhotoKeys ?? []),
+        // MDF-1837/MDF-1841: same audience, same reasoning as pickupPhotoUrls
+        // above (this method's own header) — a linked recipient sees proof
+        // their own handoff happened, same as they already see pickup proof.
+        podPhotoUrls: await this.photoUrls(bySequence.get(step.sequence)?.podPhotoKeys ?? []),
       })),
     );
     return { ...view, steps };
@@ -2541,6 +2549,12 @@ export class ShipmentService {
     // would be unreachable — the code could be guessed forever.
     await this.verifyLegPinOrThrow(legId, 'handoff', input.pin, actor, presentedCourierUserId);
 
+    // MDF-1837/MDF-1841: resolved OUTSIDE the transaction below, same reason
+    // the pin is checked outside it — this does real I/O (headObject against
+    // storage) that has no business holding a DB transaction open, and a
+    // storage-side rejection must not leave anything written at all.
+    const podPhotoKeys = await this.resolveHandoffPodKeys(actor.userId, input.podPhotoKeys ?? []);
+
     const result = await this.transition(legId, actor, async (tx, leg, shipment) => {
       // TERM-10 authoritative guard — see the pre-check above this method's
       // pin verification for why both exist; this is the one that is
@@ -2570,6 +2584,11 @@ export class ShipmentService {
           handoffVerifiedAt: new Date(),
           handoffVerificationStatus: 'VERIFIED',
           handoffReceivedByName: input.receivedByName,
+          // MDF-1837/MDF-1841: proof-of-delivery photo(s) for THIS handoff —
+          // a separate column from handoffPhotoKeys (pickup evidence, despite
+          // its name). Empty when none were submitted, same as before this
+          // field existed.
+          ...(podPhotoKeys.length > 0 ? { podPhotoKeys } : {}),
           // DISPATCH-6: a courier-kind leg (FIRST_MILE/LAST_MILE/DIRECT) keeps
           // its own driver-app-facing `courierStatus`/`driverQueuePosition`
           // alongside this shipment-side `status` — a staff/terminal handoff
@@ -2619,6 +2638,30 @@ export class ShipmentService {
     // seconds rather than on the next sweeper tick.
     if (released) await this.offerNewlyReadyCourierLeg(legId);
     return result;
+  }
+
+  /**
+   * MDF-1837/MDF-1841: validate handoff proof-of-delivery photo keys against
+   * the SAME namespace the uploading actor's own upload call used
+   * (STORAGE_PREFIX.shipmentHandoffProof(userId)) — mirrors
+   * ShipmentDriverService.resolvePickupPhotoKeys exactly, for the delivery
+   * side of the same evidence model. Called for BOTH call sites of
+   * completeLeg (the courier's own ShipmentDriverService.completeHandoff,
+   * and staff's direct call from ShippingController) using actor.userId in
+   * either case — whoever is physically handing over is whoever uploaded.
+   */
+  private async resolveHandoffPodKeys(userId: string, keys: string[]): Promise<string[]> {
+    const namespace = STORAGE_PREFIX.shipmentHandoffProof(userId);
+    for (const key of keys) {
+      this.storage.assertKeyInNamespace(key, namespace);
+      const meta = await this.storage.headObject(key, 'private');
+      if (!meta) throw new BadRequestException('An uploaded handoff photo could not be found in storage.');
+      if (!isAllowedProductImageMime(meta.contentType)) throw new BadRequestException('Unsupported image type.');
+      if (meta.sizeBytes <= 0 || meta.sizeBytes > MAX_PRODUCT_IMAGE_BYTES) {
+        throw new BadRequestException('A handoff photo exceeds the maximum allowed size.');
+      }
+    }
+    return keys;
   }
 
   /** Offer whichever courier leg this shipment has just unlocked, if any. */
@@ -5868,6 +5911,10 @@ export class ShipmentService {
         // Per-leg, never pooled: a pickup photo belongs to the leg it was taken
         // on and must not appear on any sibling leg of the same shipment.
         pickupPhotoUrls: await this.photoUrls(l.handoffPhotoKeys),
+        // MDF-1837/MDF-1841: this leg's own proof-of-delivery photo(s) —
+        // separate from pickupPhotoUrls above (pickup evidence). Same
+        // audience (sender/STAFF) as every other field on this leg view.
+        podPhotoUrls: await this.photoUrls(l.podPhotoKeys),
       })),
     );
 

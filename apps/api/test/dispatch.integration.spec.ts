@@ -654,6 +654,7 @@ describe('driver job workflow + verification', () => {
     const row = await ctx.prisma.orderDelivery.findUniqueOrThrow({ where: { id: order.deliveryId } });
     expect(row.pickupVerificationStatus).toBe('FAILED');
   });
+
 });
 
 /**

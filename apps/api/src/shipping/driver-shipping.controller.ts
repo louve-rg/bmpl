@@ -91,6 +91,17 @@ export class DriverShippingController {
     return this.jobs.completeHandoff(this.actor(u, req), id, b);
   }
 
+  /**
+   * MDF-1837/MDF-1841: server-side proof-of-delivery photo upload: raw bytes
+   * in, storage key out. The returned key goes in `podPhotoKeys` on the
+   * `/handoff` call above — no separate confirm step, unlike pickup photos.
+   */
+  @StrictThrottle()
+  @Post(':id/handoff-photo/upload')
+  uploadHandoffPhoto(@CurrentUser() u: AuthContext, @Req() req: Request) {
+    return this.jobs.uploadHandoffPhoto(u.userId, rawBody(req), uploadFileName(req));
+  }
+
   /** Server-side pickup-evidence photo upload: raw bytes in, storage key out. */
   @StrictThrottle()
   @Post(':id/pickup-photo/upload')

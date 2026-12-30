@@ -749,12 +749,13 @@ export class DriverJobService {
 
   /**
    * MDF-927: the driver reports that a job they already hold could not be
-   * completed. The one edge off the forward track once PICKUP_CONFIRMED is
-   * reached — see RAISE_EXCEPTION's own comment in packages/shared/dispatch.ts
-   * for why this is terminal-by-design (no retry edge) rather than a
-   * reassignment. Admin is told immediately: EXCEPTION has no automatic
-   * next step, so a silent one would be the exact "stuck with no next
-   * action" defect this exists to close.
+   * completed — including a failed COLLECTION, not only a failed delivery
+   * (MDF-1837/MDF-1841 widened `from` to DRIVER_ACCEPTED). See
+   * RAISE_EXCEPTION's own comment in packages/shared/dispatch.ts for why this
+   * is terminal-by-design (no retry edge) rather than a reassignment. Admin is
+   * told immediately: EXCEPTION has no automatic next step, so a silent one
+   * would be the exact "stuck with no next action" defect this exists to
+   * close.
    */
   async reportException(actor: Actor, deliveryId: string, dto: ReportDeliveryExceptionInput) {
     const { d } = await this.ownedDelivery(actor.userId, deliveryId);

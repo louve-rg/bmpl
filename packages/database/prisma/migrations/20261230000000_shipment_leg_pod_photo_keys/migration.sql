@@ -1,0 +1,37 @@
+-- MDF-1837/MDF-1841 (routed from Ryan's mobile capability table, directive
+-- section 4 names proof-of-delivery as a driver requirement). A shipment
+-- leg's handoff (the end of the leg — the recipient, or the next stage,
+-- taking custody) had no proof-of-delivery photo field at all.
+-- ShipmentLeg.handoffPhotoKeys already exists, but it is PICKUP evidence
+-- despite its name (written only by ShipmentDriverService.confirmPickupPhoto,
+-- at the START of a leg) — reusing it for delivery proof would make one
+-- leg's pickup and delivery evidence indistinguishable in a dispute.
+--
+-- Confirmed by grep across schema.prisma before writing this migration, not
+-- assumed: `PhotoKeys` appears on exactly two models — OrderDelivery
+-- (`podPhotoKeys`, carried since M15, marketplace side) and ShipmentLeg
+-- (`handoffPhotoKeys`, pickup evidence, this one). No third leg-shaped model
+-- shares this gap, so there is nothing else to flag instead of fixing twice
+-- — unlike MDF-1839's delivery-pin-override migration, which found and
+-- flagged exactly such a second instance. This migration gives ShipmentLeg
+-- the same capability OrderDelivery already has, under the same field name,
+-- for the same reason.
+--
+-- ADD ONLY, per packages/database/CLAUDE.md §1 ("prefer loosening to
+-- tightening"): a new nullable-at-the-SQL-level array column, no DEFAULT, no
+-- NOT NULL. Prisma's client coerces a NULL list to [] on read — the same
+-- shape every other `String[]` column on this table already uses, including
+-- handoffPhotoKeys two lines above it in schema.prisma, which shipped the
+-- same way. No existing column, index, constraint or enum changes — §2's
+-- same-transaction enum rule does not apply here, there is no enum in this
+-- migration. A pre-existing leg simply has no photos until one is attached,
+-- same as a pre-existing leg's handoffPhotoKeys did the day that column
+-- shipped.
+--
+-- ROLLBACK: reversible. Unlike an enum value a row may already hold, a
+-- nullable column with no data depending on it can be dropped cleanly
+-- (`ALTER TABLE "shipment_legs" DROP COLUMN "podPhotoKeys"`) with no
+-- constraint violation and no silent data loss beyond the photos themselves
+-- — not run here, since nothing asks for a rollback, but stated rather than
+-- left unconsidered.
+ALTER TABLE "shipment_legs" ADD COLUMN "podPhotoKeys" TEXT[];

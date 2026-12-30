@@ -1,11 +1,13 @@
 /**
  * MDF-927: the one edge off a marketplace delivery's forward track once a
- * driver already holds the job (PICKUP_CONFIRMED / IN_TRANSIT / ARRIVING).
- * Before this, DELIVERY_ACTIONS had no such edge at all — a driver who
- * could not complete a job after pickup had no legal next action, and
- * neither did an admin. See packages/shared/src/dispatch.ts's own comment
- * on RAISE_EXCEPTION for why this is terminal-by-design (admin CANCEL is
- * the only way out) rather than a retry back to ASSIGNED.
+ * driver already holds the job (DRIVER_ACCEPTED / PICKUP_CONFIRMED /
+ * IN_TRANSIT / ARRIVING — DRIVER_ACCEPTED added by MDF-1837/MDF-1841, a
+ * failed collection happens before pickup ever succeeds). Before MDF-927,
+ * DELIVERY_ACTIONS had no such edge at all — a driver who could not
+ * complete a job after pickup had no legal next action, and neither did an
+ * admin. See packages/shared/src/dispatch.ts's own comment on
+ * RAISE_EXCEPTION for why this is terminal-by-design (admin CANCEL is the
+ * only way out) rather than a retry back to ASSIGNED.
  *
  * Also proves the two standing boundaries this change touches:
  *  - a driver's own job-feed response never carries a staff-entered reason
@@ -186,7 +188,38 @@ describe('MDF-927: driver-reported delivery exception', () => {
     expect((await post(it_.driver.cookies, `driver/jobs/${it_.order.deliveryId}/report-exception`, { reason: 'Address does not exist' })).body.status).toBe('EXCEPTION');
   });
 
-  it('cannot be raised before pickup — the state machine still gates it, this is not a stub', async () => {
+  /**
+   * MDF-1837/MDF-1841: a failed COLLECTION (vendor closed, wrong address,
+   * pickup PIN exhausted) happens before CONFIRM_PICKUP ever succeeds -
+   * before this, RAISE_EXCEPTION's `from` started at PICKUP_CONFIRMED, so a
+   * driver who had accepted the job but could not actually collect had no
+   * self-serve way to say so, the same gap the shipping side's own
+   * REPORTABLE_COURIER_STATUSES closed for the identical reason on
+   * 2026-11-02 ("a driver stuck at a locked door had no way to say so").
+   */
+  it('is now reachable from DRIVER_ACCEPTED too — a failed collection, not only a failed delivery', async () => {
+    const vendor = await makeVendor();
+    const order = await makeDeliveryOrder(vendor);
+    const driver = await makeDriver();
+    await post(adminCookies, `admin/deliveries/${order.deliveryId}/assign`, { driverProfileId: driver.driverProfileId, vehicleId: driver.vehicleId });
+    expect((await post(driver.cookies, `driver/jobs/${order.deliveryId}/accept`)).status).toBe(201);
+
+    const res = await post(driver.cookies, `driver/jobs/${order.deliveryId}/report-exception`, { reason: 'Store was closed, could not collect' });
+    expect(res.status).toBe(201);
+    expect(res.body.status).toBe('EXCEPTION');
+
+    const row = await ctx.prisma.orderDelivery.findUniqueOrThrow({ where: { id: order.deliveryId } });
+    expect(row.status).toBe('EXCEPTION');
+    expect(row.exceptionReason).toBe('Store was closed, could not collect');
+    expect(row.inventoryFinalizedAt).toBeNull(); // never reached pickup, nothing to finalize
+
+    // Still the one legal way out, same as a post-pickup exception.
+    const cancel = await post(adminCookies, `admin/deliveries/${order.deliveryId}/cancel`, { reason: 'Could not collect; cancelling' });
+    expect(cancel.status).toBe(201);
+    expect(cancel.body.status).toBe('CANCELLED');
+  });
+
+  it('still cannot be raised before the driver has even accepted the job — the state machine still gates it, this is not a stub', async () => {
     const vendor = await makeVendor();
     const order = await makeDeliveryOrder(vendor);
     const driver = await makeDriver();

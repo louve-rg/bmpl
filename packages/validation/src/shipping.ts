@@ -439,6 +439,9 @@ export const legScheduleSchema = z
   });
 export type LegScheduleInput = z.infer<typeof legScheduleSchema>;
 
+/** A handoff carries at most this many proof-of-delivery photos per call — same cap as marketplace's confirmDeliverySchema.podPhotoKeys. */
+export const MAX_HANDOFF_POD_PHOTO_KEYS = 6;
+
 /**
  * Confirming a leg's handoff. The PIN is what the RECEIVER holds, so whoever is
  * handing over has to produce it — the same shape as the delivery PIN that
@@ -451,6 +454,16 @@ export const legHandoffSchema = z.object({
     .regex(/^\d{4,8}$/, 'Enter the handoff code.'),
   receivedByName: z.string().trim().min(2).max(120),
   note: z.string().trim().max(500).optional(),
+  /**
+   * MDF-1837/MDF-1841: proof-of-delivery photo(s) for THIS handoff, stored on
+   * ShipmentLeg.podPhotoKeys — distinct from handoffPhotoKeys (pickup
+   * evidence, despite its name; see that column's own schema comment). Taken
+   * by whoever is handing over, at the same moment they produce the PIN, so
+   * it travels in the same call rather than a separate upload-then-attach
+   * round trip — mirroring marketplace's confirmDeliverySchema.podPhotoKeys
+   * shape exactly. Optional: most legs still submit none, same as today.
+   */
+  podPhotoKeys: z.array(z.string().trim().min(1).max(512)).max(MAX_HANDOFF_POD_PHOTO_KEYS).optional(),
   ...coordinates,
   /**
    * TERM-5: who is physically presenting the code, asserted explicitly by
