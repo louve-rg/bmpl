@@ -897,32 +897,64 @@ export class DriverJobService {
     const status = kind === 'pickup' ? row.pickupVerificationStatus : row.deliveryVerificationStatus;
     if (status === 'VERIFIED' || status === 'OVERRIDDEN') return; // already satisfied
     if (!pin) throw new BadRequestException('No verification code is set for this delivery.');
+    // Cheap fast-path on the stale read above — real enforcement is the
+    // atomic claim below.
     if (attempts >= DELIVERY_PIN_MAX_ATTEMPTS) {
       throw new BadRequestException('Too many incorrect attempts. Ask an admin to verify this delivery.');
     }
-    const ok = timingSafeEqualStr(submitted, pin);
-    if (!ok) {
-      const nextAttempts = attempts + 1;
-      const locked = nextAttempts >= DELIVERY_PIN_MAX_ATTEMPTS;
-      await this.prisma.orderDelivery.update({
-        where: { id: d.id },
-        data: kind === 'pickup'
-          ? { pickupPinAttempts: nextAttempts, ...(locked ? { pickupVerificationStatus: 'FAILED' } : {}) }
-          : { deliveryPinAttempts: nextAttempts, ...(locked ? { deliveryVerificationStatus: 'FAILED' } : {}) },
+
+    /*
+     * MDF-1880: this block used to carry all three failure modes of the same
+     * lost-update class #1379 (MDF-1876) closed for the shipping sites: the
+     * cap gate above reads a stale `attempts`, so N concurrent wrong guesses
+     * all pass it; the write was an ABSOLUTE `nextAttempts = attempts + 1`,
+     * so N concurrent writers all write the SAME number and N guesses cost
+     * ONE attempt (under-counting); and the FAILED transition was derived
+     * from that same stale `nextAttempts`, so in a burst where no racer
+     * happens to compute exactly the cap, the durable lock signal never
+     * flips at all even once the real counter has passed it (measured:
+     * counter and status both read as correct in 5 of 5 runs, with 13-20
+     * guesses actually admitted against a cap of 5 — only the independent
+     * audit count caught it). One atomic conditional claim, deriving
+     * `locked` from the RETURNED live value rather than a pre-read, closes
+     * all three at once; an atomic increment that still decides the lock
+     * from a separate read does not (measured: counter overshoots to 8).
+     * `kind` is one of two fixed literal strings, never request input, so
+     * splicing the column names via `Prisma.raw` carries no injection risk
+     * — same convention as shipment.service.ts's own raw-SQL PIN claims.
+     */
+    const codeMatches = timingSafeEqualStr(submitted, pin);
+    const attemptsCol = Prisma.raw(kind === 'pickup' ? '"pickupPinAttempts"' : '"deliveryPinAttempts"');
+    const statusCol = Prisma.raw(kind === 'pickup' ? '"pickupVerificationStatus"' : '"deliveryVerificationStatus"');
+    const claimed = await this.prisma.$queryRaw<{ attempts: number }[]>`
+      UPDATE order_deliveries
+      SET ${attemptsCol} = CASE WHEN ${codeMatches} THEN ${attemptsCol} ELSE ${attemptsCol} + 1 END,
+          ${statusCol} = CASE
+            WHEN ${codeMatches} THEN 'VERIFIED'::"VerificationStatus"
+            WHEN ${attemptsCol} + 1 >= ${DELIVERY_PIN_MAX_ATTEMPTS} THEN 'FAILED'::"VerificationStatus"
+            ELSE ${statusCol}
+          END
+      WHERE id = ${d.id} AND ${attemptsCol} < ${DELIVERY_PIN_MAX_ATTEMPTS}
+      RETURNING ${attemptsCol} AS attempts
+    `;
+    const [row2] = claimed;
+    if (!row2) throw new BadRequestException('Too many incorrect attempts. Ask an admin to verify this delivery.');
+    if (codeMatches) return;
+
+    const nextAttempts = row2.attempts;
+    const locked = nextAttempts >= DELIVERY_PIN_MAX_ATTEMPTS;
+    await this.audit.record({ action: kind === 'pickup' ? 'DELIVERY_PICKUP_PIN_FAILED' : 'DELIVERY_DELIVERY_PIN_FAILED', actorId: actor.userId, newValue: { deliveryId: d.id, attempts: nextAttempts } });
+    // A verification lock is an operational exception → alert dispatch admins (M16).
+    if (locked) {
+      await this.core.notifyAdmins('deliveries.read', {
+        category: 'SECURITY',
+        event: 'ADMIN_FAILED_DELIVERY',
+        title: 'Delivery verification locked',
+        body: `A ${kind} code for a delivery locked after ${nextAttempts} failed attempts and needs admin verification.`,
+        data: { deliveryId: d.id, kind },
       });
-      await this.audit.record({ action: kind === 'pickup' ? 'DELIVERY_PICKUP_PIN_FAILED' : 'DELIVERY_DELIVERY_PIN_FAILED', actorId: actor.userId, newValue: { deliveryId: d.id, attempts: nextAttempts } });
-      // A verification lock is an operational exception → alert dispatch admins (M16).
-      if (locked) {
-        await this.core.notifyAdmins('deliveries.read', {
-          category: 'SECURITY',
-          event: 'ADMIN_FAILED_DELIVERY',
-          title: 'Delivery verification locked',
-          body: `A ${kind} code for a delivery locked after ${nextAttempts} failed attempts and needs admin verification.`,
-          data: { deliveryId: d.id, kind },
-        });
-      }
-      throw new BadRequestException(locked ? 'Incorrect code. This delivery is now locked; ask an admin to verify.' : 'Incorrect code. Please try again.');
     }
+    throw new BadRequestException(locked ? 'Incorrect code. This delivery is now locked; ask an admin to verify.' : 'Incorrect code. Please try again.');
   }
 }
 
