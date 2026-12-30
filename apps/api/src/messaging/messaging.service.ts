@@ -788,6 +788,30 @@ export class MessagingService {
     };
   }
 
+  /**
+   * MDF-1837: the support console's view of a case, plus what it was raised
+   * about. That link is recorded only on the case's CONVERSATION_CREATED audit
+   * row (one per case: `openSupport` mints a fresh contextId every time). It is
+   * whatever the requester's client sent; ownership was never checked, so it is
+   * a pointer for staff to look up, not proof the record is theirs.
+   */
+  async supportGet(actor: Actor, conversationId: string, opts: { cursor?: string; limit?: number } = {}) {
+    const conversation = await this.getConversation(actor, conversationId, opts);
+    const created = await this.prisma.auditLog.findFirst({
+      where: { action: 'CONVERSATION_CREATED', newValue: { path: ['conversationId'], equals: conversationId } },
+      select: { newValue: true },
+    });
+    const value = (created?.newValue ?? null) as { relatedType?: string | null; relatedId?: string | null } | null;
+    const relatedType = value?.relatedType ?? null;
+    const relatedId = value?.relatedId ?? null;
+    // Admin shipment screens are keyed on the tracking reference, not the id.
+    const shipment =
+      relatedType === 'SHIPMENT' && relatedId
+        ? await this.prisma.shipment.findUnique({ where: { id: relatedId }, select: { reference: true } })
+        : null;
+    return { ...conversation, relatedType, relatedId, relatedReference: shipment?.reference ?? null };
+  }
+
   private computeCanSend(actor: Actor, ctx: { conv: ConversationRow; role: ConversationParticipantRole | 'SUPPORT' | null; parties: ContextParties }): boolean {
     try {
       this.assertCanSend(actor, ctx);

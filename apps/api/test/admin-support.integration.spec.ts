@@ -240,3 +240,47 @@ describe('the support workflow, end to end, as the customer experiences it', () 
     expect(await bodiesSeenBy(customer.cookies, id, 'customer')).toContain('Where is my order?');
   });
 });
+
+describe('the order a case was raised about (MDF-1837)', () => {
+  it('returns relatedType and relatedId to support, and only on the support route', async () => {
+    const customer = await registerCustomer();
+    const reader = await limitedAdmin(['support.read']);
+    const relatedId = 'cmabcdefghijklmnopqrstuvw';
+    const linked = (
+      await post(customer.cookies, 'conversations/support', {
+        subject: `Linked ${uniq()}`,
+        message: 'About my order.',
+        relatedType: 'ORDER',
+        relatedId,
+      }).expect(201)
+    ).body.id as string;
+    const unlinked = await openCase(customer, `Unlinked ${uniq()}`, 'General question.');
+
+    const a = await get(reader.cookies, `admin/support/${linked}`).expect(200);
+    expect(a.body).toMatchObject({ id: linked, relatedType: 'ORDER', relatedId });
+
+    // A second case exists, so a lookup not scoped to this conversation would show here.
+    const b = await get(reader.cookies, `admin/support/${unlinked}`).expect(200);
+    expect(b.body.relatedType).toBeNull();
+    expect(b.body.relatedId).toBeNull();
+
+    const own = await get(customer.cookies, `conversations/${linked}`).expect(200);
+    expect(own.body).not.toHaveProperty('relatedId');
+  });
+});
+
+describe('a case raised about a shipment (MDF-1843)', () => {
+  it('accepts SHIPMENT and returns the tracking reference the admin screen is keyed on', async () => {
+    const customer = await registerCustomer();
+    const reader = await limitedAdmin(['support.read']);
+    const shipment = await ctx.prisma.shipment.create({ data: { reference: `SUPSHIP-${uniq()}`, service: 'DOOR_TO_DOOR' } });
+    const id = (
+      await post(customer.cookies, 'conversations/support', {
+        subject: 'My parcel', message: 'Where is it?', relatedType: 'SHIPMENT', relatedId: shipment.id,
+      }).expect(201)
+    ).body.id as string;
+
+    const res = await get(reader.cookies, `admin/support/${id}`).expect(200);
+    expect(res.body).toMatchObject({ relatedType: 'SHIPMENT', relatedId: shipment.id, relatedReference: shipment.reference });
+  });
+});
