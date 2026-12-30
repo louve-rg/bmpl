@@ -146,10 +146,17 @@ export function actionBody(action: LegAction, code: string, receivedBy: string):
 /**
  * The handover code has a limited number of tries (the server counts and locks). Only the handover has this
  * counter in the job; the pickup code's count is not sent, so nothing is said about it. Null: nothing to say.
+ *
+ * Fifth wrong code: the API moves the leg to EXCEPTION (the action then disappears), so "locked" is read from the
+ * leg being at its handover step (the action it would offer if no issue were open) with the counter at 0 -- on an
+ * open issue as well as on a leg that is still live. INFERENCE, not a reason the API gave: nothing in the job says
+ * why the issue was opened; the counter only reaches 0 through wrong codes today. A pickup lock is not covered.
  */
-export function handoverTries(action: LegAction | null, remaining: number): { locked: boolean; text: string | null } | null {
-  if (action?.path !== 'handoff') return null;
+export function handoverTries(job: LegJob): { locked: boolean; text: string | null } | null {
+  const remaining = job.pinAttemptsRemaining;
+  if (legAction({ ...job, legStatus: null })?.path !== 'handoff') return null;
   if (remaining <= 0) return { locked: true, text: null };
+  if (isExceptionBlocked(job)) return null;
   if (remaining >= DELIVERY_PIN_MAX_ATTEMPTS) return { locked: false, text: null };
   return { locked: false, text: `${remaining} ${remaining === 1 ? 'try' : 'tries'} left before this handover locks.` };
 }

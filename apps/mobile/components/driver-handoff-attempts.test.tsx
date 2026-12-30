@@ -7,6 +7,8 @@ let postFailure: Error | null = null;
 /** What the next read returns once a POST has failed (the server counted the try). */
 let afterFailure: Record<string, unknown> | null = null;
 const posted: Array<{ path: string; body: unknown }> = [];
+/** Server replies to wrong codes, in order: the refusal sentence and the job as the next read returns it. */
+let script: Array<{ message: string; next: Record<string, unknown> }> = [];
 
 vi.mock('expo-document-picker', () => ({}));
 vi.mock('expo-image-picker', () => ({}));
@@ -17,6 +19,11 @@ vi.mock('../lib/api', () => ({
     get: async (path: string) => (path.endsWith('/code') ? { code: '123456' } : job),
     post: async (path: string, body: unknown) => {
       posted.push({ path, body });
+      const step = script.shift();
+      if (step) {
+        job = step.next;
+        throw new ApiError('server', step.message, 400);
+      }
       if (postFailure) {
         if (afterFailure) job = afterFailure;
         throw postFailure;
@@ -46,6 +53,7 @@ beforeEach(() => {
   job = leg();
   postFailure = null;
   afterFailure = null;
+  script = [];
   posted.length = 0;
 });
 
@@ -65,12 +73,39 @@ describe('handover code: tries left and the lock', () => {
     expect(screen.getByText(words)).toBeTruthy();
   });
 
-  it('at zero the handover is locked: no code box, no button, and it says who to contact', async () => {
-    job = leg({ pinAttemptsRemaining: 0 });
+  it('the real sequence: five wrong codes, the API moves the leg to EXCEPTION, then the lock is said plainly', async () => {
     await open();
-    expect(screen.getByText(/This handover is locked after too many wrong codes/)).toBeTruthy();
+    const exception = (n: number) => leg({ pinAttemptsRemaining: n, legStatus: n === 0 ? 'EXCEPTION' : 'IN_PROGRESS' });
+    script = [4, 3, 2, 1, 0].map((n) => ({
+      message: n > 0 ? `That code is not right. ${n} ${n === 1 ? 'try' : 'tries'} left.` : 'That code is not right, and that was the last try.',
+      next: exception(n),
+    }));
+    fireEvent.change(screen.getByPlaceholderText('Who took it'), { target: { value: 'Pat' } });
+    for (let i = 0; i < 5; i += 1) {
+      fireEvent.change(screen.getByPlaceholderText('Code'), { target: { value: '000000' } });
+      fireEvent.click(screen.getByText('Complete handover'));
+      await waitFor(() => expect(posted.length).toBe(i + 1));
+      if (i < 4) await screen.findByText(`${4 - i} ${4 - i === 1 ? 'try' : 'tries'} left before this handover locks.`);
+    }
+    expect(await screen.findByText(/This handover is locked after too many wrong codes/)).toBeTruthy();
+    // The leg is in EXCEPTION now: the one banner is the lock, not the generic open-issue one, and nothing can be typed.
+    expect(screen.queryByText(/An issue is open on this job/)).toBeNull();
     expect(screen.queryByText('Complete handover')).toBeNull();
     expect(screen.queryByPlaceholderText('Code')).toBeNull();
+  });
+
+  it('an EXCEPTION leg with tries still left is the generic open issue, not a lock', async () => {
+    job = leg({ legStatus: 'EXCEPTION', pinAttemptsRemaining: 5 });
+    await open();
+    expect(screen.getByText(/An issue is open on this job/)).toBeTruthy();
+    expect(screen.queryByText(/locked after too many wrong codes/)).toBeNull();
+  });
+
+  it('a collection (pickup) lock cannot be told apart: the generic banner only, whatever the handover counter says', async () => {
+    job = leg({ jobKind: 'FIRST_MILE', status: 'DRIVER_ACCEPTED', legStatus: 'EXCEPTION', requiresPickupPin: true, pinAttemptsRemaining: 0 });
+    await open();
+    expect(screen.getByText(/An issue is open on this job/)).toBeTruthy();
+    expect(screen.queryByText(/locked after too many wrong codes/)).toBeNull();
   });
 
   it('a wrong code shows the server’s words and then the new count', async () => {

@@ -199,7 +199,7 @@ export default function LegDetail() {
 
   const action = job ? legAction(job) : null;
   const blocked = job ? isExceptionBlocked(job) : false;
-  const tries = job ? handoverTries(action, job.pinAttemptsRemaining) : null;
+  const tries = job ? handoverTries(job) : null;
   const locked = tries?.locked ?? false;
 
   /** Run a write. A network failure on a write is "unknown", never "failed" and never "done". */
@@ -300,7 +300,7 @@ export default function LegDetail() {
             <Text style={{ fontWeight: '700', color: colors.text }}>{formatFee(job.feeMinor)}</Text>
           </View>
 
-          {blocked ? (
+          {blocked && !locked ? (
             <Banner tone="warn">
               An issue is open on this job. It cannot move forward until staff resolve it.
             </Banner>
