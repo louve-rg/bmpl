@@ -9,7 +9,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
-import { bootApp, cookiesOf, findPinLeak, putToPresigned, raceWithRequiredOverlap, resetDb, seedLimitedAdmin, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
+import { bootApp, cookiesOf, findPinLeak, putToPresigned, raceOverSeparateConnections, raceTrialWithOverlapRetry, raceWithRequiredOverlap, resetDb, seedLimitedAdmin, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
 import { StorageService } from '../src/storage/storage.service';
 import { STORAGE_PREFIX } from '@bmpl/shared';
 
@@ -1037,15 +1037,6 @@ describe('cap/CAS guards under a real race (MDF-1827)', () => {
    * callers alone passed by accident against the unfixed code too often to prove anything.
    */
   it('twenty concurrent résumé confirms only let one claim the last slot', async () => {
-    const seeker = await makeSeekerWithResume();
-    const profile = await ctx.prisma.jobSeekerProfile.findUniqueOrThrow({ where: { userId: seeker.userId } });
-    await ctx.prisma.jobSeekerResume.createMany({
-      data: Array.from({ length: 3 }, (_, i) => ({
-        profileId: profile.id, label: `Filler ${i}`, storageKey: `filler/${profile.id}/${i}`, mimeType: 'application/pdf', fileSizeBytes: 100,
-      })),
-    });
-    // 4 résumés exist now (1 from makeSeekerWithResume + 3 filler); MAX_RESUMES_PER_SEEKER is 5.
-
     // MDF-1827 (round 2): this test used to generate its 20 racing keys with a REAL
     // presigned PUT per racer (chunked 4-at-a-time), and confirmResume() itself then
     // calls storage.headObject() — ALSO real — between its count and its create,
@@ -1057,7 +1048,7 @@ describe('cap/CAS guards under a real race (MDF-1827)', () => {
     // half of a half-dozen runs, so the setup upload is a second, independent real
     // dependency on MinIO surviving concurrency, not only the race's own HEAD calls.
     //
-    // The race's SUBJECT is the Postgres count-then-create guard; nothing in it reads
+    // The race's SUBJECT is the Postgres CAS guard; nothing in it reads
     // the uploaded bytes, so neither real call is load-bearing for what this test
     // asserts — both are incidental plumbing confirmResume happens to pass through.
     // Removed both: `storage.buildKey()` is the exact, no-network key-generation call
@@ -1067,14 +1058,43 @@ describe('cap/CAS guards under a real race (MDF-1827)', () => {
     // already proven — serially, with no stub, on the SAME storage namespace — by
     // `makeSeekerWithResume()` (line 66) and the duplicate-résumé test (line ~574).
     const storage = ctx.app.get(StorageService);
-    const prefix = STORAGE_PREFIX.jobSeekerResume(seeker.userId);
-    const keys = Array.from({ length: 20 }, (_, i) => storage.buildKey(prefix, `race-${i}.pdf`));
     const headSpy = vi.spyOn(storage, 'headObject').mockResolvedValue({ contentType: 'application/pdf', sizeBytes: PDF.length });
+    let profileId = '';
     try {
-      const probe = await raceWithRequiredOverlap(
-        ctx.prisma,
-        keys.map((key, i) => () => post(seeker.cookies, 'job-seeker/resumes', { storageKey: key, label: `Race ${i}` })),
-      );
+      // MDF-1827 (round 4): confirmResume's claim is now one bare `UPDATE
+      // ... RETURNING`, not a FOR UPDATE transaction — fast enough that a
+      // single-shot 20-way race frequently finishes before
+      // raceOverSeparateConnections' pg_stat_activity poll ever samples 2+
+      // backends active at once (observed directly: a real run here threw
+      // "peakConcurrentActive=1 observed=false" at 387ms total). That is an
+      // inconclusive run, per raceWithRequiredOverlap's own doc, not a
+      // failing assertion about the guard — so this follows that doc's
+      // documented answer (`raceTrialWithOverlapRetry`, MDF-1828) rather
+      // than a one-shot `raceWithRequiredOverlap`: retry the whole trial,
+      // fresh fixture included, until the database proves genuine overlap.
+      const probe = await raceTrialWithOverlapRetry(async () => {
+        const seeker = await makeSeekerWithResume();
+        const profile = await ctx.prisma.jobSeekerProfile.findUniqueOrThrow({ where: { userId: seeker.userId } });
+        profileId = profile.id;
+        await ctx.prisma.jobSeekerResume.createMany({
+          data: Array.from({ length: 3 }, (_, i) => ({
+            profileId: profile.id, label: `Filler ${i}`, storageKey: `filler/${profile.id}/${i}`, mimeType: 'application/pdf', fileSizeBytes: 100,
+          })),
+        });
+        // resumeCount is now the cap's own source of truth (confirmResume
+        // reads IT, not a live jobSeekerResume count) — this fixture writes
+        // résumé rows directly via Prisma, bypassing the service entirely,
+        // so it must also keep the shadow counter honest or the race below
+        // would be racing against a stale cap.
+        await ctx.prisma.jobSeekerProfile.update({ where: { id: profile.id }, data: { resumeCount: { increment: 3 } } });
+        // 4 résumés now exist (1 from makeSeekerWithResume + 3 filler); MAX_RESUMES_PER_SEEKER is 5.
+        const prefix = STORAGE_PREFIX.jobSeekerResume(seeker.userId);
+        const keys = Array.from({ length: 20 }, (_, i) => storage.buildKey(prefix, `race-${i}.pdf`));
+        return raceOverSeparateConnections(
+          ctx.prisma,
+          keys.map((key, i) => () => post(seeker.cookies, 'job-seeker/resumes', { storageKey: key, label: `Race ${i}` })),
+        );
+      });
       const oks = probe.responses.filter((r) => r.status === 201);
       for (const r of probe.responses) if (r.status !== 201) expect(r.status).toBe(400);
       expect(oks).toHaveLength(1);
@@ -1082,7 +1102,57 @@ describe('cap/CAS guards under a real race (MDF-1827)', () => {
       headSpy.mockRestore();
     }
 
-    const count = await ctx.prisma.jobSeekerResume.count({ where: { profile: { userId: seeker.userId } } });
+    const count = await ctx.prisma.jobSeekerResume.count({ where: { profileId } });
     expect(count).toBe(5);
+    // MDF-1827 (round 4): resumeCount is the cap's own source of truth now —
+    // after a genuine 20-way burst it must still equal the real row count,
+    // not just happen to cap the row count at 5. This is the invariant the
+    // whole CAS rewrite depends on; a counter that drifted from reality here
+    // would still "pass" the row-count assertion above by coincidence.
+    const refreshedProfile = await ctx.prisma.jobSeekerProfile.findUniqueOrThrow({ where: { id: profileId } });
+    expect(refreshedProfile.resumeCount).toBe(5);
+  });
+
+  /**
+   * MDF-1827 (round 4): confirmResume()'s claim (an atomic UPDATE ... RETURNING
+   * against resumeCount) and its create are two separate statements, not one
+   * transaction — a deliberate trade, made explicit in the service's own
+   * comment, to remove the FOR UPDATE convoy. That trade needs its own proof:
+   * a create that fails AFTER a successful claim must not leave resumeCount
+   * permanently inflated. Forced here with a REAL failure (a duplicate
+   * storageKey, which jobSeekerResume's own unique constraint refuses) rather
+   * than a mock, so this proves the actual compensating code path, not a
+   * stand-in for it.
+   */
+  it('a résumé create that fails after a successful claim gives its slot back (MDF-1827 round 4)', async () => {
+    const seeker = await makeSeekerWithResume();
+    const profile = await ctx.prisma.jobSeekerProfile.findUniqueOrThrow({ where: { userId: seeker.userId } });
+    const before = profile.resumeCount;
+
+    const storage = ctx.app.get(StorageService);
+    const prefix = STORAGE_PREFIX.jobSeekerResume(seeker.userId);
+    const dupeKey = storage.buildKey(prefix, 'dupe.pdf');
+    const headSpy = vi.spyOn(storage, 'headObject').mockResolvedValue({ contentType: 'application/pdf', sizeBytes: PDF.length });
+    try {
+      // First confirm with this key succeeds and claims a slot for real.
+      const first = await post(seeker.cookies, 'job-seeker/resumes', { storageKey: dupeKey, label: 'First' });
+      expect(first.status).toBe(201);
+
+      // Second confirm reuses the SAME storageKey — the claim succeeds (the
+      // counter has no idea the key is a duplicate), but the create then hits
+      // jobSeekerResume's own `storageKey @unique` and fails for real.
+      const second = await post(seeker.cookies, 'job-seeker/resumes', { storageKey: dupeKey, label: 'Duplicate' });
+      expect(second.status).toBe(500);
+    } finally {
+      headSpy.mockRestore();
+    }
+
+    const afterRowCount = await ctx.prisma.jobSeekerResume.count({ where: { profileId: profile.id } });
+    const afterProfile = await ctx.prisma.jobSeekerProfile.findUniqueOrThrow({ where: { id: profile.id } });
+    // Exactly one résumé was actually created (the first call) on top of
+    // whatever existed before (makeSeekerWithResume's own one résumé) — the
+    // second call's claim was given back, not left inflated.
+    expect(afterRowCount).toBe(before + 1);
+    expect(afterProfile.resumeCount).toBe(before + 1);
   });
 });

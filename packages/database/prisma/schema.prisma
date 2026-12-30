@@ -3456,6 +3456,20 @@ model JobSeekerProfile {
   createdAt          DateTime               @default(now())
   updatedAt          DateTime               @updatedAt
 
+  // MDF-1827 (round 4): the résumé cap (MAX_RESUMES_PER_SEEKER) used to be
+  // enforced by a FOR UPDATE row lock + count inside an interactive
+  // transaction -- a genuine 20-way concurrent burst produced "Transaction
+  // not found" errors in well under 100ms, not after any timeout expired
+  // (measured on CI, not inferred: the failing test's own reported duration
+  // was 86ms against a 15000ms transaction budget), so the failure was never
+  // a deadline being too short. This counter replaces the lock+count with
+  // the same lock-free CAS shape jobs.service.ts#submit() already uses: an
+  // updateMany CAS claims a slot (`resumeCount: { lt: MAX }` -> increment),
+  // and only a successful claim is allowed to create a résumé row. See
+  // JobSeekerService.confirmResume/deleteResume for the claim and the
+  // compensating decrement on a failed create.
+  resumeCount    Int                      @default(0)
+
   skills         JobSeekerSkill[]
   education      JobSeekerEducation[]
   experience     JobSeekerExperience[]
