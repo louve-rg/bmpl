@@ -652,6 +652,47 @@ describe('TerminalWorkspacePage (TERM-11)', () => {
     expect(container!.textContent).not.toContain('ThrottlerException');
   });
 
+  it('SHIP-D14: the wrong code that locks a hand-in says an administrator is needed, without a page reload', async () => {
+    stubFetch({
+      queueRows: [HANDOFF_ROW],
+      queueRowsAfter: [{ ...HANDOFF_ROW, locked: true }],
+      actionStatus: 400,
+      actionBody: { message: 'That code is not right, and that was the last try.' },
+    });
+    await mount();
+    setValue(container!.querySelector('#handoff-pin-leg_h') as HTMLInputElement, '4821');
+    setValue(container!.querySelector('#handoff-who-leg_h') as HTMLInputElement, 'Maria Lopez');
+    await clickButton('Record handoff');
+    await clickButton('Confirm receipt of BML-3?');
+
+    expect(container!.textContent).toContain('that was the last try');
+    expect(container!.textContent).toContain('an administrator must resume this leg');
+    expect(container!.querySelector('#handoff-pin-leg_h')).toBeNull();
+  });
+
+  it('SHIP-D14: a release is confirmed, naming the reference, after its row has gone', async () => {
+    stubFetch({ queueRows: [RELEASE_ROW], queueRowsAfter: [] });
+    await mount();
+    setValue(container!.querySelector('#release-pin-leg_r') as HTMLInputElement, '7733');
+    await clickButton('Release to courier');
+
+    expect(container!.textContent).toContain('Released BML-4 to the courier.');
+  });
+
+  it('SHIP-D14: a short release code shows the field message, not the validation envelope', async () => {
+    stubFetch({
+      queueRows: [RELEASE_ROW],
+      actionStatus: 400,
+      actionBody: { message: 'Validation failed', errors: [{ path: 'pin', message: 'Enter the collection code.' }] },
+    });
+    await mount();
+    setValue(container!.querySelector('#release-pin-leg_r') as HTMLInputElement, '77');
+    await clickButton('Release to courier');
+
+    expect(container!.textContent).toContain('Enter the collection code.');
+    expect(container!.textContent).not.toContain('Validation failed');
+  });
+
   it('submits a release-to-courier with only the pin', async () => {
     const calls = stubFetch({ queueRows: [RELEASE_ROW] });
     await mount();
