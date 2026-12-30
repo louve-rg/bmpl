@@ -148,9 +148,26 @@ export class PickupService {
     if (codeMatches) return;
 
     await this.audit.record({ action: 'VENDOR_ORDER_PICKUP_PIN_FAILED', actorId, newValue: { vendorOrderId, attempts: row.pickupPinAttempts } });
-    throw new BadRequestException(
-      row.pickupPinAttempts >= DELIVERY_PIN_MAX_ATTEMPTS ? 'Incorrect code. This order is now locked; ask an admin to confirm.' : 'Incorrect pickup code. Please try again.',
-    );
+
+    // MDF-1880: unlike OrderDelivery's own PIN lock (driver-jobs.service.ts),
+    // a locked VendorOrder pickup had no admin-facing signal at all — not a
+    // persisted status (VendorOrder has none to set — a separate, carded
+    // decision, not this one), not an alert. "Nobody is told this order is
+    // stuck" is a real operational blind spot on a custody control, closed
+    // here the cheap way: an admin alert, same shape as every other
+    // notifyAdmins lockout notice in this codebase.
+    const locked = row.pickupPinAttempts >= DELIVERY_PIN_MAX_ATTEMPTS;
+    if (locked) {
+      await this.notifications.notifyAdmins('orders.manage', {
+        type: 'SECURITY',
+        category: 'SECURITY',
+        event: 'ADMIN_VENDOR_PICKUP_PIN_LOCKED',
+        title: 'Vendor-order pickup locked',
+        body: `A pickup code locked after ${row.pickupPinAttempts} failed attempts and needs an admin override.`,
+        data: { vendorOrderId },
+      });
+    }
+    throw new BadRequestException(locked ? 'Incorrect code. This order is now locked; ask an admin to confirm.' : 'Incorrect pickup code. Please try again.');
   }
 
   /**

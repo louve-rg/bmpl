@@ -133,6 +133,12 @@ export const NOTIFICATION_EVENTS = [
   'ADMIN_ROLE_APPLICATION',
   'ADMIN_ORDER_EXCEPTION',
   'ADMIN_FAILED_DELIVERY',
+  // MDF-1880: ADMIN_FAILED_DELIVERY is OrderDelivery-specific (its own
+  // pickup/delivery PIN lock) — reusing it for a VendorOrder pickup-PIN
+  // lock would be the BMPL-214 disease again. VendorOrder has no analogue
+  // of OrderDelivery's pickupVerificationStatus/deliveryVerificationStatus
+  // at all, so a lockout here was previously silent: nobody was told.
+  'ADMIN_VENDOR_PICKUP_PIN_LOCKED',
   'ADMIN_SECURITY_ALERT',
   // MDF-1763: the global wallet ledger failed to net to zero for a currency.
   // Deliberately its own event, not a reuse of ADMIN_ORDER_EXCEPTION — that
