@@ -1909,3 +1909,63 @@ describe('ShipmentOpsPage — admin shipment cancel wiring (MDF-SHIP-CANCEL)', (
     expect(buttonTexts()).not.toContain('Cancel shipment');
   });
 });
+
+/**
+ * MDF-1844 D8: the confirmation lived inside the recovery panel, and the panel
+ * is only drawn while the leg is in EXCEPTION. The reload after a successful
+ * resume or release took the leg out of EXCEPTION and the message with it.
+ */
+describe('ShipmentOpsPage — a recovery stays confirmed after the shipment reloads (MDF-1844)', () => {
+  const leg = (status: string) => ({ ...SHIPMENT.legs[0], kind: 'LAST_MILE' as const, status, exceptionReason: status === 'EXCEPTION' ? 'Nobody home.' : null });
+
+  function stubRecovery() {
+    let status = 'EXCEPTION';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/api/me')) return jsonResponse(200, { adminPermissions: ['logistics.operate'] });
+        if (init?.method === 'POST' && url.includes('/resolve-exception')) {
+          status = 'IN_PROGRESS';
+          return jsonResponse(200, {});
+        }
+        if (url.includes('/api/admin/logistics/shipments/SHP-1001')) return jsonResponse(200, { ...SHIPMENT, legs: [leg(status)] });
+        return jsonResponse(404, { message: 'not mocked: ' + url });
+      }),
+    );
+  }
+
+  const click = async (label: string) => {
+    const b = Array.from(document.body.querySelectorAll('button')).find((x) => x.textContent?.trim() === label)!;
+    await act(async () => {
+      b.click();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+  };
+
+  it.each([
+    ['Resume', 'Resume leg', 'Leg resumed'],
+    ['Release driver', 'Release driver', 'Driver released'],
+  ])('%s: the confirmation is still there once the leg has left EXCEPTION', async (open, submit, message) => {
+    stubRecovery();
+    await mount();
+    await click(open);
+    const note = document.body.querySelector('textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(note, 'Spoke to the recipient, going back.');
+      note.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    // The panel's own submit is the last button carrying this label.
+    const all = Array.from(document.body.querySelectorAll('button')).filter((x) => x.textContent?.trim() === submit);
+    await act(async () => {
+      all.at(-1)!.click();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(buttonTexts()).not.toContain('Resume');
+    expect(document.body.textContent).toContain(message);
+  });
+});
