@@ -7,6 +7,9 @@ import { RecipientCourierMessage } from './RecipientCourierMessage';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const incomingCourierConversation = vi.fn();
+const openIncomingCourierConversation = vi.fn();
+const push = vi.fn();
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
 vi.mock('../../lib/shipping', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../lib/shipping')>();
   return {
@@ -14,6 +17,7 @@ vi.mock('../../lib/shipping', async (importOriginal) => {
     shippingApi: {
       ...actual.shippingApi,
       incomingCourierConversation: (...args: unknown[]) => incomingCourierConversation(...args),
+      openIncomingCourierConversation: (...args: unknown[]) => openIncomingCourierConversation(...args),
     },
   };
 });
@@ -27,6 +31,8 @@ afterEach(() => {
   root = null;
   container = null;
   incomingCourierConversation.mockReset();
+  openIncomingCourierConversation.mockReset();
+  push.mockReset();
 });
 
 async function render(reference: string) {
@@ -39,13 +45,36 @@ async function render(reference: string) {
 }
 
 describe('RecipientCourierMessage', () => {
-  it('links to the open courier conversation when one exists', async () => {
+  async function press() {
+    const button = container!.querySelector('button')!;
+    await act(async () => {
+      button.click();
+    });
+  }
+
+  it('offers the open courier conversation without joining it on view', async () => {
     incomingCourierConversation.mockResolvedValue({ conversationId: 'conv-123' });
     await render('BML-1');
-    const link = container!.querySelector('a');
-    expect(link?.getAttribute('href')).toBe('/dashboard/messages?c=conv-123');
-    expect(link?.textContent).toBe('Message your courier');
+    expect(container!.querySelector('button')?.textContent).toBe('Message your courier');
     expect(incomingCourierConversation).toHaveBeenCalledWith('BML-1');
+    expect(openIncomingCourierConversation).not.toHaveBeenCalled();
+  });
+
+  it('joins the conversation when pressed, then opens it', async () => {
+    incomingCourierConversation.mockResolvedValue({ conversationId: 'conv-123' });
+    openIncomingCourierConversation.mockResolvedValue({ id: 'conv-123' });
+    await render('BML-1');
+    await press();
+    expect(openIncomingCourierConversation).toHaveBeenCalledWith('BML-1');
+    expect(push).toHaveBeenCalledWith('/dashboard/messages?c=conv-123');
+  });
+
+  it('still opens the conversation when joining fails', async () => {
+    incomingCourierConversation.mockResolvedValue({ conversationId: 'conv-123' });
+    openIncomingCourierConversation.mockRejectedValue(new Error('nope'));
+    await render('BML-1');
+    await press();
+    expect(push).toHaveBeenCalledWith('/dashboard/messages?c=conv-123');
   });
 
   it('renders nothing when no conversation is open yet', async () => {

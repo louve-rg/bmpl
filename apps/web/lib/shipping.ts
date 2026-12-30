@@ -563,6 +563,9 @@ export const shippingApi = {
    */
   incomingCourierConversation: (reference: string) =>
     api.get<{ conversationId: string | null }>(`/shipping/incoming/${encodeURIComponent(reference)}/courier-conversation`),
+  /** Joins this recipient to the open courier conversation, so the driver's messages reach them. */
+  openIncomingCourierConversation: (reference: string) =>
+    api.post<{ id: string }>(`/shipping/incoming/${encodeURIComponent(reference)}/courier-conversation`),
   /**
    * Edward requirement 11: a linked recipient's own delivery availability
    * window — never the sender's. Read-only; the recipient's own currently-
