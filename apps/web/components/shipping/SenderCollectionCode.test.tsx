@@ -1,10 +1,20 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SenderCollectionCode } from './SenderCollectionCode';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+// CopyCodeButton calls navigator.clipboard.writeText (MDF-1840) — stub it so
+// every test in this file gets a harmless implementation, not just the ones
+// that click it.
+beforeEach(() => {
+  Object.defineProperty(navigator, 'clipboard', {
+    value: { writeText: vi.fn().mockResolvedValue(undefined) },
+    configurable: true,
+  });
+});
 
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
@@ -32,6 +42,18 @@ describe('SenderCollectionCode', () => {
     expect(el.textContent).toContain('7K3P');
     expect(el.textContent).toContain('Collection code');
     expect(el.textContent).toMatch(/pass it on/i);
+  });
+
+  // MDF-1840: the sender could see the code but had no way to copy it
+  // instead of retyping it when handing it on.
+  it('offers a copy button alongside the code', () => {
+    const el = mount('7K3P');
+    expect(el.querySelector('button')?.textContent).toBe('Copy code');
+  });
+
+  it('never offers a copy button once locked out — there is no code to copy', () => {
+    const el = mount(null, 'Too many incorrect codes were entered — contact support.');
+    expect(el.querySelector('button')).toBeNull();
   });
 
   it('renders nothing when there is no code and no hold message', () => {

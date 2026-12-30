@@ -10,6 +10,16 @@ import type { HubHoursStatus, ShipmentLegHub, ShipmentLegView, ShipmentView } fr
 // dependency in this repo).
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+// CopyCodeButton calls navigator.clipboard.writeText — jsdom has no real
+// implementation, so every test in this file gets a harmless stub rather
+// than only the ones that click it (MDF-1840).
+beforeEach(() => {
+  Object.defineProperty(navigator, 'clipboard', {
+    value: { writeText: vi.fn().mockResolvedValue(undefined) },
+    configurable: true,
+  });
+});
+
 function leg(over: Partial<ShipmentLegView> = {}): ShipmentLegView {
   return {
     id: 'l1',
@@ -126,6 +136,14 @@ describe('ShipmentJourney — pickup code (SHIPPING-E2E)', () => {
     expect(el.textContent).toContain('Your pickup code');
     expect(el.textContent).toContain('4821');
     expect(el.textContent).toContain('Read this to the driver when they collect the parcel from you.');
+  });
+
+  // MDF-1840 (workstream D-web): the sender could see and retrieve the
+  // code, but had no way to copy it instead of retyping it by hand.
+  it('offers a copy button for the pickup code', () => {
+    const el = mount(shipment({ legs: [leg({ pickupPin: '4821' })] }));
+    const button = el.querySelector('button');
+    expect(button?.textContent).toBe('Copy code');
   });
 
   it('shows nothing once pickup is confirmed (API nulls pickupPin — no card, no stale code)', () => {

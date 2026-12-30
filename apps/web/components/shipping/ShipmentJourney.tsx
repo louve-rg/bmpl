@@ -16,6 +16,7 @@ import {
 } from '../../lib/shipping';
 import { useLiveHubHours } from '../../lib/use-live-hub-hours';
 import { DriverCard } from '../DeliveryTracker';
+import { CopyCodeButton } from './CopyCodeButton';
 
 /**
  * One journey, told once.
@@ -226,6 +227,7 @@ export function ShipmentJourney({ shipment, onRefreshHours }: { shipment: Shipme
           <p className="mt-2 text-xs text-slate-600">
             Read this to the driver when they collect the parcel from you.
           </p>
+          <CopyCodeButton code={pickupCode} />
         </div>
       )}
 
