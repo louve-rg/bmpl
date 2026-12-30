@@ -3,9 +3,11 @@ import type { Request } from 'express';
 import {
   assignDeliverySchema,
   cancelDeliverySchema,
+  overrideDeliveryPinSchema,
   reassignDeliverySchema,
   type AssignDeliveryInput,
   type CancelDeliveryInput,
+  type OverrideDeliveryPinInput,
   type ReassignDeliveryInput,
 } from '@bmpl/validation';
 import { ZodBody } from '../common/zod-validation.pipe';
@@ -104,6 +106,20 @@ export class AdminDispatchController {
     // WHERE FROM, the one thing that makes a compromised admin session
     // traceable afterward.
     return this.dispatch.revealPins(id, this.actor(u, req));
+  }
+
+  /** MDF-1839: clears a locked (FAILED) pickup/delivery PIN to OVERRIDDEN —
+   *  the recovery `verifyPinOrThrow`'s own error message has promised since
+   *  the lockout was built ("ask an admin to verify"), finally backed. */
+  @Post(':id/pins/override')
+  @RequirePermission('deliveries.manage')
+  overridePin(
+    @CurrentUser() u: AuthContext,
+    @Req() req: Request,
+    @Param('id') id: string,
+    @Body(ZodBody(overrideDeliveryPinSchema)) b: OverrideDeliveryPinInput,
+  ) {
+    return this.dispatch.overridePin(this.actor(u, req), id, b);
   }
 
   @Post(':id/assign')

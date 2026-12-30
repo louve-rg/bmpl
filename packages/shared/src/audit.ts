@@ -86,6 +86,10 @@ export const AUDIT_ACTIONS = [
   'DELIVERY_POD_UPLOADED',
   'DELIVERY_PICKUP_PIN_FAILED',
   'DELIVERY_DELIVERY_PIN_FAILED',
+  // MDF-1839: the admin write that finally backs the lockout message's own
+  // "ask an admin to verify" promise — see DispatchService.overridePin.
+  'DELIVERY_PICKUP_PIN_OVERRIDDEN',
+  'DELIVERY_DELIVERY_PIN_OVERRIDDEN',
   'INVENTORY_FULFILLED',
   // ---- Messaging & Order Communication (Phase 4 · M17) ----
   'CONVERSATION_CREATED',

@@ -1,0 +1,43 @@
+-- MDF-1839 (SHIP/DEL workstream C — delivery lifecycle & driver operations).
+--
+-- `VerificationStatus.OVERRIDDEN` has existed since the pickup/delivery PIN
+-- lockout was built, and `driver-jobs.service.ts`'s own error message tells
+-- a locked-out driver to "ask an admin to verify this delivery" — but no
+-- admin write path to OVERRIDDEN has ever existed on OrderDelivery. A
+-- pickup or delivery PIN that reaches DELIVERY_PIN_MAX_ATTEMPTS wrong
+-- attempts (packages/shared/src/dispatch.ts) sets the relevant
+-- *VerificationStatus to FAILED and has had no recorded recovery since:
+-- `verifyPinOrThrow` already short-circuits on OVERRIDDEN (treats it as
+-- "already satisfied", same as VERIFIED) but nothing in apps/api/src ever
+-- writes that value to OrderDelivery.pickupVerificationStatus /
+-- deliveryVerificationStatus. Confirmed by grep across the whole of
+-- apps/api/src before writing this migration, not assumed.
+--
+-- DispatchService.overridePin (new, this same commit) is the write path:
+-- admin-only (deliveries.manage), reason mandatory, legal only from FAILED,
+-- same shape as every other admin dispatch write in dispatch.service.ts
+-- (conditional updateMany re-asserting the status just read, audit row,
+-- timeline event, best-effort notify). It does not re-attempt the PIN and
+-- does not itself advance the delivery's lifecycle status — it only clears
+-- the lock, exactly as VERIFICATION_STATUSES's own comment describes; the
+-- driver's own next confirm-pickup/confirm-delivery call (any value in the
+-- PIN field — verifyPinOrThrow never reads it once already OVERRIDDEN)
+-- completes the step as normal.
+--
+-- Scoped to OrderDelivery only, and ShipmentLeg needs no equivalent. A leg
+-- never gets a FAILED verification status: its pickup/handoff lock is the
+-- attempt counter reaching DELIVERY_PIN_MAX_ATTEMPTS, and admin
+-- resolve-exception with RESUME zeroes that counter
+-- (ShipmentService.resolveException, MDF-2).
+--
+-- ADD ONLY: nothing in this migration references either new value — the
+-- code that writes them (DispatchService.overridePin) ships in this same
+-- commit but runs only after this migration has committed, never in the
+-- same transaction (packages/database/CLAUDE.md §2).
+--
+-- ROLLBACK: cannot remove an enum value Postgres has ever stored a row
+-- against — not reversible by a migration, same as every other AuditAction
+-- addition in this schema.
+
+ALTER TYPE "AuditAction" ADD VALUE IF NOT EXISTS 'DELIVERY_PICKUP_PIN_OVERRIDDEN';
+ALTER TYPE "AuditAction" ADD VALUE IF NOT EXISTS 'DELIVERY_DELIVERY_PIN_OVERRIDDEN';

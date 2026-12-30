@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { canPerform, DELIVERY_STATUS_LABELS, deliveryStage, type DeliveryStatus } from '@bmpl/shared';
-import type { AssignDeliveryInput, CancelDeliveryInput, ReassignDeliveryInput } from '@bmpl/validation';
+import type { AssignDeliveryInput, CancelDeliveryInput, OverrideDeliveryPinInput, ReassignDeliveryInput } from '@bmpl/validation';
 import type { Prisma } from '@bmpl/database';
 import { PrismaService } from '../prisma/prisma.service';
 import { DriverService, type ExclusionReasonCode } from '../driver/driver.service';
@@ -621,4 +621,73 @@ export class DispatchService {
     return { pickupPin: d.pickupPin, deliveryPin: d.deliveryPin, pickupVerificationStatus: d.pickupVerificationStatus, deliveryVerificationStatus: d.deliveryVerificationStatus };
   }
 
+  /**
+   * MDF-1839: `verifyPinOrThrow` (driver-jobs.service.ts) has told a
+   * locked-out driver "ask an admin to verify this delivery" since the PIN
+   * lockout was built — VerificationStatus.OVERRIDDEN exists and is already
+   * read as "already satisfied" there, but nothing ever wrote it. This is
+   * that write. It does NOT re-attempt the PIN and does NOT itself advance
+   * `status` (CONFIRM_PICKUP/DELIVER are unaffected state-machine actions,
+   * not performed here) — it only clears the lock the driver's own next
+   * confirm-pickup/confirm-delivery call is waiting on; that call accepts
+   * any value in the PIN field once the relevant *VerificationStatus is
+   * OVERRIDDEN, because verifyPinOrThrow returns before ever comparing it.
+   *
+   * Legal ONLY from FAILED (the lockout state), same shape as `cancelInTx`'s
+   * conditional updateMany re-asserting the exact status it read: an admin
+   * overriding a pickup an entirely different concurrent call has just
+   * verified correctly must not silently stamp it OVERRIDDEN over VERIFIED.
+   */
+  async overridePin(actor: Actor, deliveryId: string, dto: OverrideDeliveryPinInput) {
+    const d = await this.prisma.orderDelivery.findUnique({
+      where: { id: deliveryId },
+      select: {
+        pickupVerificationStatus: true,
+        deliveryVerificationStatus: true,
+        assignedDriverProfileId: true,
+        assignedDriver: { select: { userId: true } },
+        vendorOrder: { select: { orderNumber: true, order: { select: { userId: true } }, vendorProfile: { select: { userId: true } } } },
+      },
+    });
+    if (!d) throw new NotFoundException('Delivery not found.');
+    const isPickup = dto.kind === 'pickup';
+    const current = isPickup ? d.pickupVerificationStatus : d.deliveryVerificationStatus;
+    if (current !== 'FAILED') {
+      throw new ConflictException(`This delivery's ${dto.kind} code is not locked (currently ${current}) — nothing to override.`);
+    }
+    const auditAction = isPickup ? 'DELIVERY_PICKUP_PIN_OVERRIDDEN' : 'DELIVERY_DELIVERY_PIN_OVERRIDDEN';
+    const won = await this.prisma.$transaction(async (tx) => {
+      // Conditional write re-asserting the exact status just read, same
+      // shape as cancelInTx/assignInternal above: a concurrent call that has
+      // already verified this PIN correctly (FAILED -> VERIFIED cannot
+      // happen, but a second, racing override call reading the same FAILED
+      // row can) must not win twice or double-notify.
+      const claimed = isPickup
+        ? await tx.orderDelivery.updateMany({ where: { id: deliveryId, pickupVerificationStatus: 'FAILED' }, data: { pickupVerificationStatus: 'OVERRIDDEN' } })
+        : await tx.orderDelivery.updateMany({ where: { id: deliveryId, deliveryVerificationStatus: 'FAILED' }, data: { deliveryVerificationStatus: 'OVERRIDDEN' } });
+      if (claimed.count === 0) return false;
+      await this.core.appendTimeline(tx, deliveryId, {
+        event: dto.kind === 'pickup' ? 'PICKUP_PIN_OVERRIDDEN' : 'DELIVERY_PIN_OVERRIDDEN',
+        actorRole: 'ADMIN',
+        actorUserId: actor.userId,
+        note: dto.reason,
+      });
+      await this.audit.record({ action: auditAction, actorId: actor.userId, ipAddress: actor.ipAddress, sessionId: actor.sessionId, reason: dto.reason, newValue: { deliveryId, kind: dto.kind } }, tx);
+      // Best-effort: the driver who was stuck is the only party actually
+      // blocked by a lock — customer/vendor see nothing different yet,
+      // since this changes no lifecycle status.
+      if (d.assignedDriver?.userId) {
+        await this.core.notify(
+          [d.assignedDriver.userId],
+          { event: auditAction, title: 'Verification cleared', body: `An admin cleared the ${dto.kind} code lock for order ${d.vendorOrder.orderNumber} — you can continue.`, data: { deliveryId } },
+          tx,
+        );
+      }
+      return true;
+    });
+    if (!won) {
+      throw new ConflictException("This delivery's verification state changed before the override could be applied — reload and try again.");
+    }
+    return this.get(deliveryId);
+  }
 }

@@ -228,6 +228,16 @@ enum AuditAction {
   DELIVERY_POD_UPLOADED
   DELIVERY_PICKUP_PIN_FAILED
   DELIVERY_DELIVERY_PIN_FAILED
+  // MDF-1839: the lockout path above (DELIVERY_PICKUP_PIN_FAILED /
+  // DELIVERY_DELIVERY_PIN_FAILED after DELIVERY_PIN_MAX_ATTEMPTS) tells the
+  // driver "ask an admin to verify" — but no admin action ever existed to
+  // do that. These record the admin write that finally backs that message:
+  // DispatchService.overridePin sets pickup/deliveryVerificationStatus to
+  // the existing VerificationStatus.OVERRIDDEN value (already read by
+  // driver-jobs.service.ts's verifyPinOrThrow, never previously written
+  // anywhere in apps/api/src).
+  DELIVERY_PICKUP_PIN_OVERRIDDEN
+  DELIVERY_DELIVERY_PIN_OVERRIDDEN
   INVENTORY_FULFILLED
   // ---- Messaging & Order Communication (Phase 4 · M17) ----
   CONVERSATION_CREATED
