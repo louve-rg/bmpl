@@ -364,3 +364,27 @@ describe('DispatchDetailPage - automatic-matcher preview in the assign modal (de
     expect(document.body.textContent).not.toContain('Automatic dispatch preview');
   });
 });
+
+/**
+ * MDF-1844: cancelling a delivery does not release the customer's payment
+ * hold. The screen says what the API says about it, on every visit.
+ */
+describe('DispatchDetailPage - money still held after a cancelled delivery (MDF-1844)', () => {
+  const cancelled = { ...DELIVERY, status: 'CANCELLED', statusLabel: 'Cancelled', orderId: 'order_9' };
+
+  async function visit(fields: Record<string, unknown>) {
+    stubFetch(['deliveries.read'], { '/api/admin/deliveries/delivery_1': { ...cancelled, ...fields } });
+    await mount();
+    return document.body.textContent ?? '';
+  }
+
+  it('warns that the money is held and links to the order that releases it', async () => {
+    const text = await visit({ fundsStillHeld: true });
+    expect(text).toContain('money is still held');
+    expect(document.querySelector('a[href="/dashboard/orders/order_9"]')).not.toBeNull();
+  });
+
+  it.each([{ fundsStillHeld: false }, {}])('says nothing about held money when the API does not (%o)', async (fields) => {
+    expect(await visit(fields)).not.toContain('money is still held');
+  });
+});
