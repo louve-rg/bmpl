@@ -403,6 +403,7 @@ enum AuditAction {
   /// sends in-app to a LINKED recipient. The email never carries the code;
   /// it points at the tracking page, same shape as the reveal flow.
   SHIPMENT_COLLECTION_READY_EMAIL_SENT
+  SHIPMENT_RECIPIENT_INSTRUCTIONS_SENT
   SHIPMENT_LEG_OFFERED
   SHIPMENT_LEG_OFFER_EXPIRED
   SHIPMENT_LEG_DISPATCH_EXHAUSTED
@@ -5409,6 +5410,9 @@ model Shipment {
   /// email-bomb the recipient's own inbox by repeating the request, the same
   /// reasoning recipientClaimAttempts already applies to a different probe.
   deliveryCodeRevealRequestedAt DateTime?
+
+  /// MDF-1837: sender-initiated instructions resend cooldown.
+  recipientInstructionsSentAt DateTime?
 
   /// Set when the shipment fulfils a marketplace order. Null for a standalone
   /// courier booking, which is why it is optional rather than the parent.
