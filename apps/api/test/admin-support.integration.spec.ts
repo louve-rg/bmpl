@@ -241,11 +241,69 @@ describe('the support workflow, end to end, as the customer experiences it', () 
   });
 });
 
+/** An order for `customerUserId`, sold by a fresh vendor and carried by a fresh driver. */
+async function makeOrder(customerUserId: string) {
+  const vendor = await registerCustomer();
+  const driver = await registerCustomer();
+  const tag = uniq();
+  const store = await ctx.prisma.vendorProfile.create({
+    data: { userId: vendor.userId, businessName: `Store ${tag}`, slug: `store-${tag}`, contactEmail: `s${tag}@example.bz` },
+  });
+  const profile = await ctx.prisma.driverProfile.create({
+    data: {
+      userId: driver.userId, legalName: 'D', displayName: `D${tag}`, phone: '6650000', homeDistrict: 'BELIZE',
+      licenceNumber: `L-${tag}`, licenceExpiry: new Date(Date.now() + 365 * 24 * 3600 * 1000),
+    },
+  });
+  const order = await ctx.prisma.order.create({
+    data: { orderNumber: `O-${tag}`, userId: customerUserId, itemCount: 1, subtotalMinor: 1000n, totalMinor: 1000n },
+  });
+  const vendorOrder = await ctx.prisma.vendorOrder.create({
+    data: { orderNumber: `O-${tag}-V1`, orderId: order.id, vendorProfileId: store.id, deliveryMethod: 'DELIVERY', itemCount: 1, subtotalMinor: 1000n },
+  });
+  const delivery = await ctx.prisma.orderDelivery.create({ data: { vendorOrderId: vendorOrder.id, assignedDriverProfileId: profile.id } });
+  return { orderId: order.id, vendorOrderId: vendorOrder.id, deliveryId: delivery.id, vendor, driver };
+}
+
+describe('a case can only be raised about your own record (MDF-1852)', () => {
+  const raise = (cookies: string[], relatedType: string | undefined, relatedId: string | undefined) =>
+    post(cookies, 'conversations/support', { subject: 'Help', message: 'About this.', relatedType, relatedId });
+  const casesBy = (userId: string) => ctx.prisma.conversation.count({ where: { createdById: userId, contextType: 'SUPPORT_CASE' } });
+
+  it('refuses a stranger for every type, with the same answer as a record that does not exist', async () => {
+    const owner = await registerCustomer();
+    const stranger = await registerCustomer();
+    const o = await makeOrder(owner.userId);
+    for (const [type, id] of [['ORDER', o.orderId], ['VENDOR_ORDER', o.vendorOrderId], ['DELIVERY', o.deliveryId]] as const) {
+      const theirs = await raise(stranger.cookies, type, id).expect(404);
+      const none = await raise(stranger.cookies, type, 'cmzzzzzzzzzzzzzzzzzzzzzzz').expect(404);
+      expect(theirs.body.message).toBe(none.body.message);
+    }
+    expect(await casesBy(stranger.userId)).toBe(0);
+  });
+
+  it('accepts everyone who is a party to it', async () => {
+    const owner = await registerCustomer();
+    const o = await makeOrder(owner.userId);
+    await raise(owner.cookies, 'ORDER', o.orderId).expect(201);
+    for (const party of [owner, o.vendor]) await raise(party.cookies, 'VENDOR_ORDER', o.vendorOrderId).expect(201);
+    for (const party of [owner, o.vendor, o.driver]) await raise(party.cookies, 'DELIVERY', o.deliveryId).expect(201);
+    await raise(o.vendor.cookies, 'ORDER', o.orderId).expect(201);
+  });
+
+  it('refuses half a link', async () => {
+    const owner = await registerCustomer();
+    const o = await makeOrder(owner.userId);
+    await raise(owner.cookies, 'ORDER', undefined).expect(400);
+    await raise(owner.cookies, undefined, o.orderId).expect(400);
+  });
+});
+
 describe('the order a case was raised about (MDF-1837)', () => {
   it('returns relatedType and relatedId to support, and only on the support route', async () => {
     const customer = await registerCustomer();
     const reader = await limitedAdmin(['support.read']);
-    const relatedId = 'cmabcdefghijklmnopqrstuvw';
+    const relatedId = (await makeOrder(customer.userId)).orderId;
     const linked = (
       await post(customer.cookies, 'conversations/support', {
         subject: `Linked ${uniq()}`,
