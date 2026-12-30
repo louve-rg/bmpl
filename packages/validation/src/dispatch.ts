@@ -43,6 +43,21 @@ export const declineJobSchema = z.object({ reason });
 export type DeclineJobInput = z.infer<typeof declineJobSchema>;
 
 /**
+ * Admin clears a locked pickup or delivery verification PIN (reached
+ * DELIVERY_PIN_MAX_ATTEMPTS wrong attempts — packages/shared/src/dispatch.ts)
+ * by setting it to VerificationStatus.OVERRIDDEN. Does not re-attempt the
+ * PIN and does not itself move the delivery's lifecycle status; it only
+ * clears the lock the driver's own next confirm step is waiting on. Reason
+ * mandatory — this is a security-relevant override, same standing as
+ * cancelDeliverySchema/reassignDeliverySchema above.
+ */
+export const overrideDeliveryPinSchema = z.object({
+  kind: z.enum(['pickup', 'delivery']),
+  reason,
+});
+export type OverrideDeliveryPinInput = z.infer<typeof overrideDeliveryPinSchema>;
+
+/**
  * Driver reports that a job they already hold (PICKUP_CONFIRMED, IN_TRANSIT
  * or ARRIVING) could not be completed — recipient unreachable, wrong
  * address, unsafe handoff, or similar (MDF-927). Reason mandatory; this is
