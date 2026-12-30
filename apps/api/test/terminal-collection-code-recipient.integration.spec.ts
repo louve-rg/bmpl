@@ -536,3 +536,35 @@ describe('MDF-941: the lockout branch alone spares the reveal token, so it survi
   });
 });
 
+describe('SHIP-D9: a parcel the race left at the cap without FAILED reads as locked everywhere', () => {
+  it('hides the code from the recipient, the reveal link and the sender, and shows staff the lock', async () => {
+    const net = await makeNetwork();
+    const senderCookies = await fundedSender();
+    const destEmail = `stranded_${uniq()}@example.com`;
+    const booked = await bookDoorToHub(senderCookies, net, destEmail);
+    const recipient = await claimedRecipient(booked, `recipstranded_${uniq()}@example.com`);
+    await driveToAwaitingCollection(booked.id);
+    // A linked recipient is not emailed a token by the request route, so seed one.
+    const revealToken = 'STRANDED01';
+    await ctx.prisma.shipment.update({
+      where: { id: booked.id },
+      data: {
+        collectionPinAttempts: 5,
+        collectionVerificationStatus: 'PENDING',
+        collectionCodeRevealToken: revealToken,
+        collectionCodeRevealTokenExpiresAt: new Date(Date.now() + 60_000),
+      },
+    });
+    const held = { collectionCode: null, collectionHoldMessage: expect.stringMatching(/staff|administrator|support/i) };
+
+    expect((await get(recipient.cookies, `shipping/incoming/${booked.reference}/collection-code`)).body).toMatchObject(held);
+    expect((await postPublic(`shipping/track/${booked.recipientTrackingToken}/collection-code/reveal`, { revealToken })).body).toMatchObject(held);
+    // MDF-941: a held reveal must not burn the token.
+    expect((await ctx.prisma.shipment.findUniqueOrThrow({ where: { id: booked.id } })).collectionCodeRevealToken).toBe(revealToken);
+    expect((await get(senderCookies, `shipping/${booked.reference}`)).body).toMatchObject(held);
+    expect((await get(admin, `admin/logistics/shipments/${booked.reference}`)).body).toMatchObject({
+      collectionVerificationStatus: 'FAILED',
+      collectionPinAttemptsRemaining: 0,
+    });
+  });
+});

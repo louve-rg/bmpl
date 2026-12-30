@@ -433,6 +433,12 @@ const RECIPIENT_CONTACT_EDITABLE_STATUSES: ShipmentStatus[] = [
   'EXCEPTION',
 ];
 
+/** SHIP-D9: the try counter decides. Racing wrong codes could reach the cap
+ *  without FAILED ever being written, and such a row is locked all the same. */
+function isCollectionLocked(s: { collectionPinAttempts: number; collectionVerificationStatus: string | null }) {
+  return s.collectionVerificationStatus === 'FAILED' || s.collectionPinAttempts >= DELIVERY_PIN_MAX_ATTEMPTS;
+}
+
 @Injectable()
 export class ShipmentService {
   constructor(
@@ -5205,6 +5211,7 @@ export class ShipmentService {
         collectionPin: true,
         collectionPinGrandfathered: true,
         collectionVerificationStatus: true,
+        collectionPinAttempts: true,
       },
     });
     if (!s || s.recipientUserId !== userId) throw new NotFoundException('No shipment with that reference.');
@@ -5215,7 +5222,7 @@ export class ShipmentService {
     // handed the real, no-longer-valid code. Same gate, same coarse
     // sentence, same reasoning as COLLECTION_LOCKED_CUSTOMER_MESSAGE's own
     // doc comment: never the attempt count or the raw status.
-    const locked = s.collectionVerificationStatus === 'FAILED';
+    const locked = isCollectionLocked(s);
     const collectionCode =
       s.status !== 'AWAITING_COLLECTION' || s.collectedAt || s.collectionPinGrandfathered || locked ? null : s.collectionPin;
     const collectionHoldMessage =
@@ -5502,6 +5509,7 @@ export class ShipmentService {
         collectionPin: true,
         collectionPinGrandfathered: true,
         collectionVerificationStatus: true,
+        collectionPinAttempts: true,
         collectionCodeRevealToken: true,
         collectionCodeRevealTokenExpiresAt: true,
       },
@@ -5514,7 +5522,7 @@ export class ShipmentService {
       s.collectionCodeRevealTokenExpiresAt > new Date();
     if (!valid) throw new BadRequestException('That code is invalid or has expired. Request a new one.');
 
-    const locked = s.collectionVerificationStatus === 'FAILED';
+    const locked = isCollectionLocked(s);
     const isLockedOut = s.status === 'AWAITING_COLLECTION' && !s.collectedAt && !s.collectionPinGrandfathered && locked;
 
     // MDF-941: the lockout branch must NOT consume the token. Without this,
@@ -5914,7 +5922,7 @@ export class ShipmentService {
         // MDF-926: a locked code is no longer a valid one to hand anyone —
         // see COLLECTION_LOCKED_CUSTOMER_MESSAGE just below for what the
         // customer is told instead.
-        s.collectionVerificationStatus === 'FAILED'
+        isCollectionLocked(s)
           ? null
           : s.collectionPin,
       // MDF-926: the plain-language counterpart to the null above — present
@@ -5924,7 +5932,7 @@ export class ShipmentService {
       // the real fields two lines below). Never the attempt count or the raw
       // status — this must not become a second door back to either.
       collectionHoldMessage:
-        s.status === 'AWAITING_COLLECTION' && !s.collectedAt && !s.collectionPinGrandfathered && s.collectionVerificationStatus === 'FAILED'
+        s.status === 'AWAITING_COLLECTION' && !s.collectedAt && !s.collectionPinGrandfathered && isCollectionLocked(s)
           ? ShipmentService.COLLECTION_LOCKED_CUSTOMER_MESSAGE
           : null,
       // TERM-12 follow-up: the lockout itself, STAFF-only — the whole reason
@@ -5939,7 +5947,7 @@ export class ShipmentService {
       // themselves. Never the code: collectionCode above is computed
       // independently and already excludes STAFF unconditionally, so adding
       // these two fields cannot widen that gate.
-      collectionVerificationStatus: opts.audience === 'STAFF' ? s.collectionVerificationStatus : null,
+      collectionVerificationStatus: opts.audience === 'STAFF' ? (isCollectionLocked(s) ? 'FAILED' : s.collectionVerificationStatus) : null,
       collectionPinAttemptsRemaining:
         opts.audience === 'STAFF' ? Math.max(0, DELIVERY_PIN_MAX_ATTEMPTS - s.collectionPinAttempts) : null,
       // MDF-243 follow-up: fails closed — raw only when authorship is
