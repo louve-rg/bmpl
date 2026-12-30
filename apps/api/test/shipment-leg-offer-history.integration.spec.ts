@@ -181,6 +181,11 @@ describe('GET admin/logistics/legs/:id/offer-history', () => {
   });
 
   it('is empty for a leg nobody has ever been offered', async () => {
+    // A driver must exist with coverage in the origin district, or booking
+    // itself is refused as UNSUPPORTED before dispatch ever runs (shipment
+    // .service.ts's own district-coverage check) — this test is about an
+    // offer never being made, not about booking failing outright.
+    await makeDriver();
     await enableDispatch(false);
     const shipment = await book();
     const first = (await legs(shipment.id)).find((l) => l.kind === 'FIRST_MILE')!;
@@ -214,7 +219,9 @@ describe('GET admin/logistics/legs/:id/offer-history', () => {
     expect(r.status).toBe(200);
     expect(r.body).toHaveLength(2);
 
-    const [declined, active] = r.body as Array<Record<string, unknown>>;
+    const body = r.body as Array<Record<string, unknown>>;
+    const declined = body[0]!;
+    const active = body[1]!;
     expect(declined.driverProfileId).toBe(winner.driverProfileId);
     expect(declined.status).toBe('DECLINED');
     expect(declined.resolution).toBe('DECLINED_BY_DRIVER');
