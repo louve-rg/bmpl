@@ -403,4 +403,113 @@ describe('EDW-P1/P2: a chained FIRST_MILE -> LINE_HAUL pair shares one handoff c
     expect(lineHaul.sequence).toBe(1);
     expect(lineHaul.handoffPin).not.toBeNull();
   });
+
+  /**
+   * MDF-1859 (SHIP-D9): resolveException's RESUME now rotates a PIN-locked
+   * leg's own code away, not only its attempt counter (same reasoning as
+   * unlockCollection: five wrong guesses is the signal a secret may be
+   * compromised, and a replacement code must invalidate the previous one).
+   * Rotating ONLY the FIRST_MILE leg's own `handoffPin` column would
+   * silently desync this exact pairing — the courier told a new code, the
+   * receiving terminal's LINE_HAUL leg still holding the old one. This
+   * proves the propagation: after a FIRST_MILE hand-in lockout and RESUME,
+   * both legs carry the SAME new value, and the normal end-to-end flow
+   * still completes on it.
+   */
+  it('MDF-1859: a FIRST_MILE hand-in lockout rotates the handoffPin on BOTH legs of the shared pair, not just the one that locked', async () => {
+    const net = await makeNetwork();
+    const originStaff = await makeTerminalStaff([net.originHubId]);
+    const destStaff = await makeTerminalStaff([net.destinationHubId]);
+    const s = await bookDoorToDoor(await fundedSender(), net);
+    const rows = await legsOf(s.id);
+    const firstMile = rows.find((l) => l.kind === 'FIRST_MILE')!;
+    const lineHaul = rows.find((l) => l.kind === 'LINE_HAUL')!;
+
+    const original = (await legRow(firstMile.id)).handoffPin!;
+    expect((await legRow(lineHaul.id)).handoffPin).toBe(original);
+    const wrongCode = original === '0000' ? '1111' : '0000';
+
+    await startFirstMile(firstMile.id);
+    for (let i = 0; i < 5; i += 1) {
+      await post(originStaff.cookies, `terminal/legs/${firstMile.id}/handoff`, { pin: wrongCode, receivedByName: 'SP Counter' });
+    }
+    const locked = await legRow(firstMile.id);
+    expect(locked.status).toBe('EXCEPTION');
+    expect(locked.handoffPinAttempts).toBe(5);
+    // Not yet touched — the pairing is still intact at the OLD value until
+    // an admin actually resumes the lockout.
+    expect((await legRow(lineHaul.id)).handoffPin).toBe(original);
+
+    const resumed = await post(admin, `admin/logistics/legs/${firstMile.id}/resolve-exception`, {
+      resolution: 'RESUME',
+      note: 'Confirmed with the courier by phone; code is correct, lockout cleared.',
+    });
+    expect(resumed.status).toBe(201);
+
+    const rotatedFirstMile = await legRow(firstMile.id);
+    const rotatedLineHaul = await legRow(lineHaul.id);
+    expect(rotatedFirstMile.handoffPin).not.toBe(original);
+    // THE propagation: both legs of the pair carry the SAME new value, not
+    // just the one that was actually locked.
+    expect(rotatedLineHaul.handoffPin).toBe(rotatedFirstMile.handoffPin);
+
+    // And the pairing still functions end to end on the rotated code — the
+    // old one is refused at both ends, the new one completes both.
+    const stillOld = await post(originStaff.cookies, `terminal/legs/${firstMile.id}/handoff`, { pin: original, receivedByName: 'SP Counter' });
+    expect(stillOld.status).toBe(400);
+
+    const theNewCode = rotatedFirstMile.handoffPin!;
+    expect((await post(originStaff.cookies, `terminal/legs/${firstMile.id}/handoff`, { pin: theNewCode, receivedByName: 'SP Counter' })).status).toBe(
+      201,
+    );
+    expect((await post(originStaff.cookies, `terminal/legs/${lineHaul.id}/depart`, { carrierName: 'UAT Water Taxi' })).status).toBe(201);
+    expect((await post(destStaff.cookies, `terminal/legs/${lineHaul.id}/arrive`)).status).toBe(201);
+    const handoff = await post(destStaff.cookies, `terminal/legs/${lineHaul.id}/handoff`, { pin: theNewCode, receivedByName: 'BZ Counter' });
+    expect(handoff.status).toBe(201);
+  });
+
+  /**
+   * MDF-1859: the reverse direction never propagates — a LINE_HAUL leg's
+   * own receipt-side lockout (its OWN handoffPinAttempts, independent of
+   * FIRST_MILE's) rotates only its own column. By the time a LINE_HAUL leg
+   * can even be attempted, its FIRST_MILE predecessor is already COMPLETED
+   * (handoff is the completing action), so there is nothing shared left to
+   * keep in sync going backward.
+   */
+  it("MDF-1859: a LINE_HAUL receipt-side lockout rotates only its own handoffPin — the completed FIRST_MILE leg's column is untouched", async () => {
+    const net = await makeNetwork();
+    const originStaff = await makeTerminalStaff([net.originHubId]);
+    const destStaff = await makeTerminalStaff([net.destinationHubId]);
+    const s = await bookDoorToDoor(await fundedSender(), net);
+    const rows = await legsOf(s.id);
+    const firstMile = rows.find((l) => l.kind === 'FIRST_MILE')!;
+    const lineHaul = rows.find((l) => l.kind === 'LINE_HAUL')!;
+    const theCode = (await legRow(firstMile.id)).handoffPin!;
+    const wrongCode = theCode === '0000' ? '1111' : '0000';
+
+    await startFirstMile(firstMile.id);
+    expect((await post(originStaff.cookies, `terminal/legs/${firstMile.id}/handoff`, { pin: theCode, receivedByName: 'SP Counter' })).status).toBe(
+      201,
+    );
+    const completedFirstMile = await legRow(firstMile.id);
+    expect(completedFirstMile.status).toBe('COMPLETED');
+
+    expect((await post(originStaff.cookies, `terminal/legs/${lineHaul.id}/depart`, { carrierName: 'UAT Water Taxi' })).status).toBe(201);
+    expect((await post(destStaff.cookies, `terminal/legs/${lineHaul.id}/arrive`)).status).toBe(201);
+    for (let i = 0; i < 5; i += 1) {
+      await post(destStaff.cookies, `terminal/legs/${lineHaul.id}/handoff`, { pin: wrongCode, receivedByName: 'BZ Counter' });
+    }
+    expect((await legRow(lineHaul.id)).status).toBe('EXCEPTION');
+
+    const resumed = await post(admin, `admin/logistics/legs/${lineHaul.id}/resolve-exception`, {
+      resolution: 'RESUME',
+      note: 'Confirmed with the destination terminal by phone; code is correct, lockout cleared.',
+    });
+    expect(resumed.status).toBe(201);
+
+    expect((await legRow(lineHaul.id)).handoffPin).not.toBe(theCode);
+    // The already-COMPLETED FIRST_MILE leg's own column is left exactly as
+    // it finished — nothing propagates backward into a finished leg.
+    expect((await legRow(firstMile.id)).handoffPin).toBe(completedFirstMile.handoffPin);
+  });
 });

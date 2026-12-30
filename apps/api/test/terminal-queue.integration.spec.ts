@@ -499,7 +499,14 @@ describe('TERM-HANDOFF-LOCK-STRANDS-THE-PARCEL-WITH-NO-UNLOCK: a locked leg stay
     expect(resumedRow).toBeDefined();
     expect(resumedRow.locked).toBe(false);
 
-    const handed = await post(destStaff.cookies, `terminal/legs/${lineHaul.id}/handoff`, { pin: correctPin, receivedByName: 'Desk' });
+    // MDF-1859 (SHIP-D9): RESUME now rotates the code away along with the
+    // counter, so the pre-lockout `correctPin` is exactly what should NOT
+    // work any more — read the freshly rotated one back off the leg.
+    const stillOldCode = await post(destStaff.cookies, `terminal/legs/${lineHaul.id}/handoff`, { pin: correctPin, receivedByName: 'Desk' });
+    expect(stillOldCode.status).toBe(400);
+
+    const rotatedPin = await pinOf(lineHaul.id);
+    const handed = await post(destStaff.cookies, `terminal/legs/${lineHaul.id}/handoff`, { pin: rotatedPin, receivedByName: 'Desk' });
     expect(handed.status).toBe(201);
   });
 });

@@ -301,8 +301,15 @@ describe('a leg that enforces a pickup code fails closed; one that does not keep
     expect(after.status).not.toBe('EXCEPTION');
     expect(after.pickupPinAttempts).toBe(0);
 
-    // The real code works again after the reset.
-    const ok = await post(courier.cookies, `driver/shipping-jobs/${firstMile.id}/pickup`, { pin: real });
+    // MDF-1859 (SHIP-D9): the pre-lockout code is rotated away by RESUME,
+    // not merely re-armed — five wrong guesses is the same signal a secret
+    // may be compromised, so the old code must stop working and a fresh one
+    // takes over.
+    expect(after.pickupPin).not.toBe(real);
+    const stillOldCode = await post(courier.cookies, `driver/shipping-jobs/${firstMile.id}/pickup`, { pin: real });
+    expect(stillOldCode.status).toBe(400);
+
+    const ok = await post(courier.cookies, `driver/shipping-jobs/${firstMile.id}/pickup`, { pin: after.pickupPin! });
     expect(ok.status).toBe(201);
   });
 

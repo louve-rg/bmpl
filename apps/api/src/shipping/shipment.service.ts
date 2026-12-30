@@ -3009,14 +3009,27 @@ export class ShipmentService {
       // status, and would refuse the very next try with the same "too many
       // incorrect codes" error forever. Clearing the counter here, only when
       // it is actually maxed, restores exactly the budget a never-flagged leg
-      // has. The PIN itself is untouched (no reason to believe it is wrong —
-      // it is the thing the other party was told; the attempts were the
-      // problem), and every other exception cause (a flat tyre, a diverted
-      // flight, a self-reported failed delivery) leaves both counters exactly
-      // as RESUME always has. Handoff and pickup are independent — clearing
-      // one never touches the other.
+      // has, and every other exception cause (a flat tyre, a diverted flight,
+      // a self-reported failed delivery) leaves both counters exactly as
+      // RESUME always has. Handoff and pickup are independent — clearing one
+      // never touches the other.
+      //
+      // MDF-1859 (SHIP-D9), reversing this method's own prior reasoning:
+      // this used to also leave the PIN value itself untouched ("no reason
+      // to believe it is wrong — it is the thing the other party was told;
+      // the attempts were the problem"). That is true of the legitimate
+      // holder, but five wrong guesses is also exactly the signal a 4-digit
+      // code may be compromised or under active attack — continuing to
+      // honor it after the lock clears is the opposite of the rule this
+      // reopens: a replacement code must invalidate the previous one.
+      // `unlockCollection` above now does the same for the shipment-level
+      // collection code.
       const handoffPinWasLocked = leg.handoffPinAttempts >= DELIVERY_PIN_MAX_ATTEMPTS;
       const pickupPinWasLocked = leg.pickupPinAttempts >= DELIVERY_PIN_MAX_ATTEMPTS;
+      // Generated outside the write below (pure, no DB) — only actually used
+      // when its own `WasLocked` flag is true.
+      const newHandoffPin = handoffPinWasLocked ? this.genPin() : null;
+      const newPickupPin = pickupPinWasLocked ? this.genPin() : null;
 
       if (input.resolution === 'RESUME') {
         restored = leg.startedAt ? 'IN_PROGRESS' : 'READY';
@@ -3042,11 +3055,37 @@ export class ShipmentService {
             ...(leg.courierStatusBeforeException != null
               ? { courierStatus: leg.courierStatusBeforeException, courierStatusBeforeException: null }
               : {}),
-            ...(handoffPinWasLocked ? { handoffPinAttempts: 0 } : {}),
-            ...(pickupPinWasLocked ? { pickupPinAttempts: 0 } : {}),
+            ...(handoffPinWasLocked ? { handoffPinAttempts: 0, handoffPin: newHandoffPin } : {}),
+            ...(pickupPinWasLocked ? { pickupPinAttempts: 0, pickupPin: newPickupPin } : {}),
           },
         });
         if (claimed.count === 0) throw new BadRequestException('This exception was already resolved by someone else.');
+
+        // EDW-P1/P2: a FIRST_MILE leg and the LINE_HAUL leg immediately
+        // following it from the same hub are seeded with the SAME
+        // handoffPin at creation (legRows' own comment) — one value that
+        // physically travels with the parcel from the courier's hand-in to
+        // the receiving terminal's line-haul receipt. Rotating only the
+        // FIRST_MILE leg's own column above would silently desync that
+        // pairing: the courier would be told a new code, but the receiving
+        // terminal's LINE_HAUL leg would still check the old one. Propagate
+        // forward only (a FIRST_MILE leg never inherits FROM a LINE_HAUL
+        // one), and only when that LINE_HAUL leg still holds the exact
+        // value just replaced — if it already diverged (its own independent
+        // lockout already rotated it) or it already completed, there is
+        // nothing shared left to fix.
+        if (handoffPinWasLocked && leg.kind === 'FIRST_MILE' && leg.destinationHubId) {
+          await tx.shipmentLeg.updateMany({
+            where: {
+              shipmentId: leg.shipmentId,
+              kind: 'LINE_HAUL',
+              originHubId: leg.destinationHubId,
+              handoffPin: leg.handoffPin,
+              status: { notIn: ['COMPLETED', 'CANCELLED'] },
+            },
+            data: { handoffPin: newHandoffPin },
+          });
+        }
       } else {
         // RELEASE_DRIVER
         if (leg.kind === 'LINE_HAUL') {
@@ -3137,6 +3176,8 @@ export class ShipmentService {
             releasedDriverProfileId,
             handoffPinAttemptsReset: input.resolution === 'RESUME' && handoffPinWasLocked,
             pickupPinAttemptsReset: input.resolution === 'RESUME' && pickupPinWasLocked,
+            handoffPinRotated: input.resolution === 'RESUME' && handoffPinWasLocked,
+            pickupPinRotated: input.resolution === 'RESUME' && pickupPinWasLocked,
           },
         },
         tx,
@@ -4469,16 +4510,32 @@ export class ShipmentService {
    * locked. Extracted once both calls needed the identical four checks
    * (apps/api `CLAUDE.md` §3: a second caller means extract, not copy) —
    * MDF-718 added the second caller.
+   *
+   * MDF-1859 (SHIP-D9): "locked" used to mean only
+   * `collectionVerificationStatus === 'FAILED'` — but before #1379, the
+   * counter's own cap check (`verifyCollectionPinOrThrow`) read a stale
+   * `attempts` value, so two concurrent wrong guesses could both compute
+   * "not yet at cap" and both write, landing the real count AT or OVER the
+   * cap while neither ever wrote FAILED (Holly's D9: right code 403 — the
+   * fast-path cap check reads the live column and correctly refuses —
+   * admin unlock 400 "not locked", admin collect 403, admin cancel 400;
+   * truly nothing could move it). #1379 closes the race that produces this
+   * going forward, but cannot retroactively fix a row already stuck in it,
+   * and a defensive check costs nothing. Recognizing `collectionPinAttempts
+   * >= cap` as locked too, not only the derived status column, means a
+   * shipment in that exact discrepancy is unlockable either way — the same
+   * resilience the leg path already had for free, because `flagException`
+   * there is reachable independently of which counter triggered it.
    */
   private async loadLockedShipmentOrThrow(id: string) {
     const s = await this.prisma.shipment.findUnique({
       where: { id },
-      select: { id: true, reference: true, collectedAt: true, cancelledAt: true, collectionVerificationStatus: true },
+      select: { id: true, reference: true, collectedAt: true, cancelledAt: true, collectionVerificationStatus: true, collectionPinAttempts: true },
     });
     if (!s) throw new NotFoundException('Shipment not found.');
     if (s.collectedAt) throw new BadRequestException('That shipment has already been collected.');
     if (s.cancelledAt) throw new BadRequestException('That shipment was cancelled.');
-    if (s.collectionVerificationStatus !== 'FAILED') {
+    if (s.collectionVerificationStatus !== 'FAILED' && s.collectionPinAttempts < DELIVERY_PIN_MAX_ATTEMPTS) {
       throw new BadRequestException('This collection code is not locked, so there is nothing to unlock.');
     }
     return s;
@@ -4489,15 +4546,28 @@ export class ShipmentService {
    * code. Without this, five wrong guesses bricked a parcel at the counter
    * permanently — `verifyCollectionPinOrThrow`'s own error message promises
    * "an administrator has to confirm this collection," but nothing let one.
-   * Same precedent `resolveException`'s RESUME branch already set for a
-   * PIN-locked LEG (`handoffPinAttempts`/`pickupPinAttempts` reset only when
-   * actually maxed, comment at :2557 above): clear the counter, not the
-   * code — there is no reason to believe the code itself was wrong, only
-   * that too many guesses were spent finding that out.
+   *
+   * MDF-1859 (SHIP-D9), reversing this method's own prior reasoning: this
+   * used to clear the counter only, deliberately leaving the code itself
+   * untouched ("no reason to believe the code itself was wrong, only that
+   * too many guesses were spent finding that out"). That is true of the
+   * legitimate holder, but not of whoever just spent five guesses on a
+   * 4-digit code — five wrong guesses is exactly the signal a secret may
+   * be compromised or under active attack, and continuing to honor it
+   * after a lockout is the opposite of the rule this reopens: a
+   * replacement code must invalidate the previous one once a lock clears.
+   * Same precedent `resolveException`'s RESUME branch now also follows for
+   * a PIN-locked LEG (`handoffPin`/`pickupPin` regenerated, not only their
+   * attempt counters, comment at :3031 above) — rotate the secret, not
+   * just the budget to guess it again.
    *
    * Conditional update, not an update by id: two operators looking at the
    * same locked shipment, exactly one unlock may land — same shape
-   * `resolveException`'s own claim does.
+   * `resolveException`'s own claim does. The condition matches
+   * `loadLockedShipmentOrThrow`'s own widened "locked" check above, so an
+   * already-stuck shipment (attempts at cap, status never flipped to
+   * FAILED by the pre-#1379 race) is claimable by this update too, not
+   * just by a freshly-FAILED one.
    *
    * Still admin-only (`ShippingController.unlockCollection`,
    * `logistics.operate`) — MDF-718 adds a terminal-facing REQUEST for this,
@@ -4507,9 +4577,13 @@ export class ShipmentService {
    */
   async unlockCollection(id: string, note: string, actor: { userId: string }) {
     const s = await this.loadLockedShipmentOrThrow(id);
+    const newPin = this.genPin();
     const claimed = await this.prisma.shipment.updateMany({
-      where: { id: s.id, collectionVerificationStatus: 'FAILED' },
-      data: { collectionPinAttempts: 0, collectionVerificationStatus: 'PENDING' },
+      where: {
+        id: s.id,
+        OR: [{ collectionVerificationStatus: 'FAILED' }, { collectionPinAttempts: { gte: DELIVERY_PIN_MAX_ATTEMPTS } }],
+      },
+      data: { collectionPin: newPin, collectionPinAttempts: 0, collectionVerificationStatus: 'PENDING' },
     });
     if (claimed.count === 0) throw new BadRequestException('This collection code was already unlocked.');
     // Reuses the leg-exception-resolved action rather than adding a new
@@ -4520,7 +4594,7 @@ export class ShipmentService {
       action: 'SHIPMENT_LEG_EXCEPTION_RESOLVED',
       actorId: actor.userId,
       reason: note,
-      newValue: { shipmentId: s.id, reference: s.reference, kind: 'collection', collectionPinAttemptsReset: true },
+      newValue: { shipmentId: s.id, reference: s.reference, kind: 'collection', collectionPinAttemptsReset: true, collectionPinRotated: true },
     });
     return { shipmentId: s.id, reference: s.reference, collectionVerificationStatus: 'PENDING' as const };
   }

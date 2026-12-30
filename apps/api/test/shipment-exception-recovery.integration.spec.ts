@@ -373,6 +373,7 @@ describe('resume — handoff PIN locked out (MDF-2)', () => {
   it('resets the PIN attempt counter on resume, and the driver can hand off afterward', async () => {
     const driver = await makeDriver();
     const { shipment, legId } = await bookedWithAssignedFirstMile(driver);
+    const real = await pinOf(legId);
     await driveToPinLockout(driver, legId);
 
     let leg = await ctx.prisma.shipmentLeg.findUniqueOrThrow({ where: { id: legId } });
@@ -391,9 +392,18 @@ describe('resume — handoff PIN locked out (MDF-2)', () => {
     leg = await ctx.prisma.shipmentLeg.findUniqueOrThrow({ where: { id: legId } });
     expect(leg.status).toBe('IN_PROGRESS');
     expect(leg.handoffPinAttempts).toBe(0);
-    expect(leg.handoffPin).not.toBeNull(); // unchanged — only the counter resets, not the code itself
+    // MDF-1859 (SHIP-D9): rotated, not merely re-armed — the counter resets
+    // AND the code itself changes, because five wrong guesses is the same
+    // signal a secret may be compromised. The old code is refused...
+    expect(leg.handoffPin).not.toBeNull();
+    expect(leg.handoffPin).not.toBe(real);
+    const withOldCode = await post(admin, `admin/logistics/legs/${legId}/handoff`, {
+      pin: real, receivedByName: 'Counter staff', presentedCourierUserId: driver.userId,
+    });
+    expect(withOldCode.status).toBe(400);
 
-    // The actual proof: the shipment was stuck, and now it is not.
+    // ...and the actual proof: the shipment was stuck, and now it is not,
+    // with the freshly rotated code.
     const done = await post(admin, `admin/logistics/legs/${legId}/handoff`, {
       pin: await pinOf(legId), receivedByName: 'Counter staff', presentedCourierUserId: driver.userId,
     });
@@ -409,6 +419,7 @@ describe('resume — handoff PIN locked out (MDF-2)', () => {
     expect(resolveAudit!.actorId).not.toBeNull();
     expect(resolveAudit!.reason).toBe('Confirmed with the recipient by phone; PIN is correct, let the driver try again.');
     expect((resolveAudit!.newValue as { handoffPinAttemptsReset?: boolean }).handoffPinAttemptsReset).toBe(true);
+    expect((resolveAudit!.newValue as { handoffPinRotated?: boolean }).handoffPinRotated).toBe(true);
   });
 
   it('leaves the counter alone when the exception was not a PIN lockout', async () => {

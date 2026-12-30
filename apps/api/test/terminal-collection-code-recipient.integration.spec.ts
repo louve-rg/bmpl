@@ -500,10 +500,18 @@ describe('MDF-941: the lockout branch alone spares the reveal token, so it survi
     });
     expect(unlock.status).toBe(201);
 
+    // MDF-1859 (SHIP-D9): unlock now rotates the code away, not just the
+    // counter — `real` (the pre-lockout value) is exactly what should NOT
+    // work any more. This test's own point is the TOKEN surviving, not the
+    // code value staying fixed, so it reads the freshly rotated code back
+    // off the row rather than asserting against the stale `real`.
+    const freshCode = await ctx.prisma.shipment.findUniqueOrThrow({ where: { id: booked.id }, select: { collectionPin: true } }).then((s) => s.collectionPin!);
+    expect(freshCode).not.toBe(real);
+
     // Same token, no new request — this is the whole point.
     const afterUnlock = await postPublic(`shipping/track/${booked.recipientTrackingToken}/collection-code/reveal`, { revealToken });
     expect(afterUnlock.status).toBe(201);
-    expect(afterUnlock.body.collectionCode).toBe(real);
+    expect(afterUnlock.body.collectionCode).toBe(freshCode);
 
     // And now it IS spent — the lockout exemption is one free pass through
     // the locked window, not a second single-use grant.
