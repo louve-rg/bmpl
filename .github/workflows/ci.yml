@@ -226,14 +226,36 @@ jobs:
       # `steps.e2e.outcome` alone cannot distinguish a clean run from a
       # flaky one (this is also why the FIN-BROWSER-STEP upload step below
       # checks `always()`, not `outcome == 'failure'`, for its evidence).
-      # The gate's actual instrument is `passed + skipped + flaky == 151`
-      # (this suite's exact shape) together with zero failed AND zero
-      # flaky — a bare "0 failed" would let a flaky run through undetected,
-      # exactly the failure shape this floor spent 2026-09-26 finding five
-      # separate instances of.
+      # CI-FLAKY-GATE: this comment used to say the gate’s instrument is
+      # `passed + skipped + flaky == 151` (this suite’s exact shape) together
+      # with zero failed AND zero flaky. Nothing implemented it — `steps.e2e`
+      # appeared in this file exactly twice, both times inside a comment, and
+      # `151` appeared exactly once in the whole repository: in this comment.
+      # The real gate was the step’s exit code, which `retries: 1` makes blind
+      # to a flake, so the run the comment describes as caught is the run that
+      # passed. Measured, not assumed: a probe carrying one fail-once-then-pass
+      # test printed "1 flaky" and exited 0 on this repo’s Playwright 1.63.0.
+      #
+      # It is implemented now, in the step after this one, and NOT as the total
+      # this comment proposed — a hardcoded 151 reddens on every pull request
+      # that legitimately adds a web test (the first one in flight already takes
+      # the suite to 153), which teaches the floor to bump the number instead of
+      # reading it. The counts come from Playwright’s own `json` reporter
+      # (apps/web/playwright.config.ts) and no expected total is recorded
+      # anywhere. MDF-906’s "zero failed AND zero flaky" requirement is kept
+      # exactly as stated — a bare "0 failed" would let a flaky run through
+      # undetected, exactly the failure shape this floor spent 2026-09-26
+      # finding five separate instances of.
       - name: Browser tests (BMPL-217, required as of MDF-906)
         id: e2e
         run: pnpm --filter @bmpl/web test:e2e
+
+      # Deliberately unconditional (the default `success()`): if the step above
+      # fails outright the job is already red for the right reason and this adds
+      # nothing. The gap it closes is that step exiting 0 — a recovered flake,
+      # or a suite that executed nothing at all, both of which report success.
+      - name: Browser suite was clean (CI-FLAKY-GATE)
+        run: node scripts/assert-clean-browser-run.mjs apps/web/test-results/e2e-results.json
 
       # FIN-BROWSER-STEP: `steps.e2e.outcome == 'failure'` alone never fires
       # for a FLAKY result — `retries: process.env.CI ? 1 : 0` means a test
@@ -245,15 +267,18 @@ jobs:
       # it mattered (d5c863c2's flaky run, diagnosed from log text alone,
       # with no artifact to confirm it). `always()` + `if-no-files-found:
       # ignore` uploads whenever there is something to upload (a failure OR
-      # a recovered flake) and costs nothing on a fully clean run, where
-      # test-results/playwright-report stay empty.
+      # a recovered flake). CI-FLAKY-GATE changed what "nothing" means here:
+      # test-results/ now always holds e2e-results.json, the JSON report the
+      # gate step reads, so a clean run uploads that one small file rather
+      # than nothing at all — which is the point, since it is the evidence
+      # for the gate’s verdict either way.
       # continue-on-error here is scoped to this upload step alone, not the
       # browser-test step above: `always()` now runs this on every GREEN run
       # too, where it never ran before, so an upload-side fault (network,
       # artifact quota) would newly be able to fail a clean build. An
       # artifact upload must never be able to fail the gate it's meant to
       # give evidence for.
-      - name: Upload Playwright report (web, always -- empty on a fully clean run)
+      - name: Upload Playwright report (web, always -- carries the gate’s own JSON)
         if: always()
         continue-on-error: true
         uses: actions/upload-artifact@v4

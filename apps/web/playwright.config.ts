@@ -40,7 +40,23 @@ export default defineConfig({
   // report" step actually uploads now (it already names apps/web/playwright-
   // report as a path). `open: 'never'` keeps CI from trying to launch a
   // browser to show it.
-  reporter: [['list'], ['html', { open: 'never', outputFolder: 'playwright-report' }]],
+  // CI-FLAKY-GATE: the 'json' reporter is the browser step's actual gate.
+  // `retries` above means a test that fails and then passes on retry is
+  // reported FLAKY and `playwright test` still exits 0, so the step's exit
+  // code cannot see the one result MDF-906's gate was written to catch --
+  // measured on this exact Playwright version, not assumed. The JSON report's
+  // stats block carries the flaky and failed counts directly, and
+  // scripts/assert-clean-browser-run.mjs reads them in a step of its own. It
+  // lands under test-results/ so ci.yml's existing "Upload Playwright report"
+  // step already collects it as evidence, and so it stays out of git
+  // (test-results/ is gitignored). No expected total is recorded anywhere:
+  // a hardcoded count reddens on every pull request that legitimately adds a
+  // web test, which teaches the floor to bump the number instead of reading it.
+  reporter: [
+    ['list'],
+    ['html', { open: 'never', outputFolder: 'playwright-report' }],
+    ['json', { outputFile: 'test-results/e2e-results.json' }],
+  ],
   use: {
     baseURL: BASE_URL,
     trace: 'retain-on-failure',
