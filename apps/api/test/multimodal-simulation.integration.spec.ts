@@ -422,6 +422,27 @@ describe('a multimodal parcel, paid once and carried by two drivers', () => {
     expect(releases).toBe(1);
     const earnings = await ctx.prisma.driverEarning.findMany({ where: { shipmentLeg: { shipmentId } } });
     expect(earnings).toHaveLength(2); // never doubled
+
+    // Staff can see each shipment earning and the driver is told, exactly once
+    // per earning, the same as a marketplace delivery.
+    const driverUser = await ctx.prisma.driverProfile.findUniqueOrThrow({
+      where: { id: driver.driverProfileId },
+      select: { userId: true },
+    });
+    for (const earning of earnings) {
+      const audited = await ctx.prisma.auditLog.findMany({
+        where: { action: 'DRIVER_EARNING_POSTED', newValue: { path: ['earningId'], equals: earning.id } },
+      });
+      expect(audited).toHaveLength(1);
+      expect(audited[0]!.targetUserId).toBe(driverUser.userId);
+      expect(audited[0]!.newValue).toMatchObject({ netMinor: Number(earning.netMinor) });
+
+      const told = await ctx.prisma.notification.findMany({
+        where: { recipients: { some: { userId: driverUser.userId } }, data: { path: ['earningId'], equals: earning.id } },
+      });
+      expect(told).toHaveLength(1);
+      expect(told[0]!.title).toBe('Earning credited');
+    }
     const all = await ctx.prisma.walletLedgerEntry.findMany();
     const net = all.reduce((s, e) => s + (e.direction === 'CREDIT' ? e.amountMinor : -e.amountMinor), 0n);
     expect(net).toBe(0n);

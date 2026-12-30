@@ -132,7 +132,7 @@ export class SettlementService {
       // nobody drove — a line-haul the carrier flew, or a cancelled leg — earns
       // nobody anything.
       let driverTotal = 0n;
-      const earnings: Array<{ id: string }> = [];
+      const earnings: Array<{ id: string; userId: string; netMinor: bigint }> = [];
       for (const leg of shipment.legs) {
         if (leg.kind === 'LINE_HAUL' || leg.status !== 'COMPLETED' || !leg.assignedDriverProfileId) continue;
 
@@ -165,7 +165,7 @@ export class SettlementService {
           },
           select: { id: true },
         });
-        earnings.push(earning);
+        earnings.push({ id: earning.id, userId: profile.userId, netMinor: share });
         lines.push({ accountId: driverAcct.id, direction: 'CREDIT', amountMinor: share });
         driverTotal += share;
       }
@@ -208,6 +208,12 @@ export class SettlementService {
       await this.audit.record({ action: 'PLATFORM_FEE_POSTED', actorId: actorId ?? null, newValue: { shipmentId: shipment.id, amountMinor: money(platformRevenue) } }, tx);
       await this.audit.record({ action: 'PAYMENT_SETTLED', actorId: actorId ?? null, newValue: { paymentId: payment.id, shipmentId: shipment.id } }, tx);
       await this.audit.record({ action: 'WALLET_TRANSACTION_POSTED', actorId: actorId ?? null, newValue: { walletTransactionId: txn.id, type: 'ESCROW_RELEASE' } }, tx);
+
+      // The same audit row and driver notice a marketplace delivery earning gets.
+      for (const e of earnings) {
+        await this.audit.record({ action: 'DRIVER_EARNING_POSTED', actorId: actorId ?? null, targetUserId: e.userId, newValue: { earningId: e.id, netMinor: money(e.netMinor) } }, tx);
+        await this.notifications.notifyUsers([e.userId], { type: 'MARKETPLACE', category: 'DELIVERY', event: 'DELIVERY_DELIVERED', title: 'Earning credited', body: `Your delivery earning for ${shipment.reference} was credited to your wallet.`, data: { earningId: e.id } }, tx);
+      }
 
       return { settled: true };
       });
