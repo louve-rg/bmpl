@@ -35,6 +35,7 @@ vi.mock('../lib/api', () => ({
 
 import Leg from '../app/jobs/[id]';
 import { ApiError } from '../lib/http';
+import { actionBody, legAction, type LegJob } from '../lib/driver-legs';
 
 const door = { kind: 'ADDRESS', name: 'Pat', phone: null, address: '1 Street', area: 'Town', instructions: null, navigationUrl: null };
 const leg = (over: Record<string, unknown> = {}) => ({
@@ -125,5 +126,16 @@ describe('proof-of-delivery photo on the handover', () => {
     fireEvent.click(screen.getByText('Confirm pickup'));
     await waitFor(() => expect(posted.length).toBe(1));
     expect(posted[0]?.body).toEqual({ pin: '123456' });
+  });
+});
+
+describe('actionBody', () => {
+  it('puts photo keys on a handover only, never on a collection, even if some are held', () => {
+    const handover = legAction(leg() as unknown as LegJob);
+    const collection = legAction(leg({ jobKind: 'FIRST_MILE', status: 'DRIVER_ACCEPTED', requiresPickupPin: true }) as unknown as LegJob);
+    expect(handover?.path).toBe('handoff');
+    expect(collection?.path).toBe('pickup');
+    expect(actionBody(handover!, '1', 'Pat', ['k'])).toEqual({ pin: '1', receivedByName: 'Pat', podPhotoKeys: ['k'] });
+    expect(actionBody(collection!, '1', '', ['k'])).toEqual({ pin: '1' });
   });
 });
