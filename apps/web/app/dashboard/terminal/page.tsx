@@ -299,7 +299,7 @@ interface HistoryRow {
  * typo'd field name on a looser shared type the way it does on these.
  */
 type QueueRow =
-  | { action: 'DEPART'; legId: string; hubId: string; reference: string; parcel: string; to: string; isTest: boolean }
+  | { action: 'DEPART'; awaitingCarrierAcceptance?: boolean; legId: string; hubId: string; reference: string; parcel: string; to: string; isTest: boolean }
   | { action: 'ARRIVE'; legId: string; hubId: string; reference: string; parcel: string; from: string; isTest: boolean }
   | {
       action: 'HANDOFF';
@@ -1399,7 +1399,11 @@ function QueueRowCard({
       </div>
 
       <div className="mt-3 border-t border-[color:var(--bmpl-border-soft)] pt-3">
-        {row.action === 'DEPART' && (
+        {row.action === 'DEPART' && row.awaitingCarrierAcceptance && (
+          <Alert tone="neutral">Waiting for the carrier to accept.</Alert>
+        )}
+
+        {row.action === 'DEPART' && !row.awaitingCarrierAcceptance && (
           <Button onClick={() => onDepart(row.legId)} disabled={isBusy} className="w-full sm:w-auto">
             {isBusy ? 'Marking departed…' : 'Mark departed'}
           </Button>
