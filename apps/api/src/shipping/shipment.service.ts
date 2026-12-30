@@ -2134,7 +2134,37 @@ export class ShipmentService {
    * yet accepted — this is a scoped exemption for an existing commitment,
    * not a repeal of BMPL-196.
    */
-  async departLeg(legId: string, input: LegDepartInput, actor: { userId: string; label?: string }) {
+  /**
+   * MDF-1177: true when a leg is assigned to a carrier who has not yet
+   * accepted it, or who REJECTED it — departing through the terminal door
+   * would move custody HUB -> CARRIER to a party that never acknowledged the
+   * handover. `operatedByProviderId != null` alone misses the post-reject
+   * case: `rejectLeg` CLEARS `operatedByProviderId` when it sets
+   * `operatorRejectedAt`, so a leg can read "no current operator" and still
+   * be a rejected assignment the carrier's own name is still attached to via
+   * the route — checking `operatorRejectedAt` as well closes that hole. A leg
+   * with NO operator ever assigned (both fields null) reads false — nobody
+   * could have accepted it, so there is nothing to wait for.
+   * `operatorAcceptedAt` set always wins, whatever `operatorRejectedAt`
+   * says, since a later re-accept is the leg's most recent truth. Shared by
+   * `departLeg`'s own guard and the terminal queue/outbound listings below,
+   * so the UI's "waiting for the carrier" flag can never drift from the
+   * write-side refusal it describes.
+   */
+  private awaitingCarrierAcceptance(leg: { operatorAcceptedAt: Date | null; operatedByProviderId: string | null; operatorRejectedAt: Date | null }): boolean {
+    return !leg.operatorAcceptedAt && (leg.operatedByProviderId != null || leg.operatorRejectedAt != null);
+  }
+
+  async departLeg(
+    legId: string,
+    input: LegDepartInput,
+    actor: { userId: string; label?: string },
+    // MDF-1177: only the admin door may pass this. The terminal door and the
+    // carrier's own portal never do, so the guard below refuses for them
+    // unconditionally — there is no request-body field that can turn this on,
+    // only an explicit argument from an authorized caller.
+    override?: { reason: string },
+  ) {
     return this.transition(legId, actor, async (tx, leg, shipment) => {
       if (leg.kind !== 'LINE_HAUL') throw new BadRequestException('Only a transport leg departs from a terminal.');
       if (leg.status !== 'READY' && leg.status !== 'IN_PROGRESS') {
@@ -2195,6 +2225,20 @@ export class ShipmentService {
           );
         }
       }
+      // MDF-1177: a leg assigned to a carrier who has not yet accepted it —
+      // or who REJECTED it — must not depart through the terminal door; see
+      // `awaitingCarrierAcceptance` below for why both fields are checked.
+      const awaitingCarrierAcceptance = this.awaitingCarrierAcceptance(leg);
+      if (awaitingCarrierAcceptance) {
+        if (!override) {
+          throw new BadRequestException(
+            'This leg is assigned to a carrier who has not yet accepted it. Wait for acceptance, or use the admin override.',
+          );
+        }
+        if (!override.reason) {
+          throw new BadRequestException('A reason is required to depart a leg the carrier has not yet accepted.');
+        }
+      }
       // MDF-560 (owner-escalated): a formal operator assignment is correctly
       // NOT required here — an admin recording a departure arranged with a
       // carrier by phone is ordinary operational work, and the carrier's own
@@ -2249,7 +2293,9 @@ export class ShipmentService {
         actorLabel: input.carrierName ?? actor.label,
         note: input.note ?? 'Departed.',
       });
-      return { action: 'SHIPMENT_LEG_DEPARTED' as const, note: input.note ?? null };
+      return awaitingCarrierAcceptance
+        ? { action: 'SHIPMENT_LEG_DEPARTED_WITHOUT_CARRIER_ACCEPTANCE' as const, note: override!.reason }
+        : { action: 'SHIPMENT_LEG_DEPARTED' as const, note: input.note ?? null };
     });
   }
 
@@ -4051,7 +4097,16 @@ export class ShipmentService {
       tx: Prisma.TransactionClient,
       leg: Prisma.ShipmentLegGetPayload<Record<string, never>>,
       shipment: { id: string; reference: string; service: string; customerUserId: string | null },
-    ) => Promise<{ action: 'SHIPMENT_LEG_STARTED' | 'SHIPMENT_LEG_DEPARTED' | 'SHIPMENT_LEG_ARRIVED' | 'SHIPMENT_LEG_HANDOFF' | 'SHIPMENT_LEG_EXCEPTION'; note: string | null }>,
+    ) => Promise<{
+      action:
+        | 'SHIPMENT_LEG_STARTED'
+        | 'SHIPMENT_LEG_DEPARTED'
+        | 'SHIPMENT_LEG_DEPARTED_WITHOUT_CARRIER_ACCEPTANCE'
+        | 'SHIPMENT_LEG_ARRIVED'
+        | 'SHIPMENT_LEG_HANDOFF'
+        | 'SHIPMENT_LEG_EXCEPTION';
+      note: string | null;
+    }>,
   ) {
     const result = await this.prisma.$transaction(async (tx) => {
       const leg = await tx.shipmentLeg.findUnique({ where: { id: legId } });
@@ -5810,6 +5865,10 @@ export class ShipmentService {
         operatedByProviderId: opts.audience === 'STAFF' ? l.operatedByProviderId : null,
         operatorName:
           opts.audience === 'STAFF' && l.operatedByProviderId ? operatorNames.get(l.operatedByProviderId) ?? null : null,
+        // MDF-1177: lets the admin console show the reason box only when
+        // departLeg's own guard would actually require one — same helper the
+        // guard and the terminal queue/outbound listings all share.
+        awaitingCarrierAcceptance: opts.audience === 'STAFF' ? this.awaitingCarrierAcceptance(l) : false,
         // Who is actually showing up, once someone is (BMPL-180). Same shape and
         // same privacy line as the marketplace delivery card in
         // delivery-core.service.ts: face + first name + rating, never legal
@@ -6537,6 +6596,11 @@ export class ShipmentService {
         parcel: this.parcelLabel(l.shipment),
         to: l.destinationHub?.name ?? 'Unknown',
         isTest: l.shipment.isTest,
+        // MDF-1177: true if the terminal door's own depart call would refuse
+        // this leg (carrier assigned but not yet accepted, or rejected) —
+        // lets the UI say "waiting for the carrier to accept" instead of
+        // hiding or silently failing the depart button.
+        awaitingCarrierAcceptance: this.awaitingCarrierAcceptance(l),
       })),
       ...arriving.map((l) => ({
         action: 'ARRIVE' as const,
@@ -6704,6 +6768,9 @@ export class ShipmentService {
         parcel: this.parcelLabel(l.shipment),
         to: l.destinationHub?.name ?? 'Unknown',
         scheduledDepartureAt: l.scheduledDepartureAt,
+        // MDF-1177: see terminalQueue's identical field — same meaning,
+        // same `awaitingCarrierAcceptance` helper.
+        awaitingCarrierAcceptance: this.awaitingCarrierAcceptance(l),
         isTest: l.shipment.isTest,
       })),
       ...releasing.slice(0, limit).map((l) => ({

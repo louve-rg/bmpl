@@ -419,6 +419,19 @@ export const legDepartSchema = z.object({
 export type LegDepartInput = z.infer<typeof legDepartSchema>;
 
 /**
+ * MDF-1177: the admin door's own shape for the SAME departure — it adds an
+ * optional `reason`, used only when departLeg's own carrier-acceptance guard
+ * is actually overridden (an unaccepted or rejected carrier assignment).
+ * Kept separate from `legDepartSchema` rather than adding `reason` there so
+ * the terminal and carrier doors never advertise a field they must not
+ * honour — the authorization decision still lives in the service, not here.
+ */
+export const adminLegDepartSchema = legDepartSchema.extend({
+  reason: z.string().trim().min(1, 'A reason is required.').max(500).optional(),
+});
+export type AdminLegDepartInput = z.infer<typeof adminLegDepartSchema>;
+
+/**
  * Recording a real carrier commitment for a transport leg's departure and/or
  * arrival (BMPL-346) — the only writer for `ShipmentLeg.scheduledDepartureAt`
  * / `scheduledArrivalAt`. At least one of the two; when both are given,

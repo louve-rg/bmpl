@@ -105,6 +105,23 @@ async function bookHubToHub() {
 const legsOf = (shipmentId: string) => ctx.prisma.shipmentLeg.findMany({ where: { shipmentId }, orderBy: { sequence: 'asc' } });
 const setOperator = (legId: string, providerProfileId: string | null) => post(admin, `admin/logistics/legs/${legId}/operator`, { providerProfileId });
 
+/** MDF-1177: terminal staff scoped to specific hubs, same shape as terminal-queue.integration.spec.ts's own helper. */
+async function makeTerminalStaff(hubIds: string[]) {
+  const s = uniq();
+  const { cookies, userId } = await registerUser(`staff_${s}@example.com`);
+  const company = await ctx.prisma.terminalCompanyProfile.create({
+    data: { businessName: `Lifecycle Terminals ${s}`, contactEmail: `lterm_${s}@example.com`, isActive: true, isTest: false },
+  });
+  const member = await ctx.prisma.terminalCompanyMember.create({
+    data: { terminalCompanyId: company.id, userId, memberRole: 'OPERATOR', status: 'ACTIVE' },
+  });
+  for (const hubId of hubIds) {
+    const location = await ctx.prisma.terminalCompanyLocation.create({ data: { terminalCompanyId: company.id, hubId, isActive: true } });
+    await ctx.prisma.terminalCompanyMemberLocation.create({ data: { memberId: member.id, locationId: location.id } });
+  }
+  return { cookies, userId };
+}
+
 /** A fresh booking with its single LINE_HAUL leg proposed to `profileId` (not yet accepted). */
 async function proposedLeg(profileId: string) {
   const s = await bookHubToHub();
@@ -126,6 +143,12 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
+  // MDF-1177: makeTerminalStaff's own rows reference logisticsHub below —
+  // deleted first, children before parent, or that hub delete fails FK.
+  await ctx.prisma.terminalCompanyMemberLocation.deleteMany();
+  await ctx.prisma.terminalCompanyLocation.deleteMany();
+  await ctx.prisma.terminalCompanyMember.deleteMany();
+  await ctx.prisma.terminalCompanyProfile.deleteMany();
   await ctx.prisma.shipmentLegOffer.deleteMany();
   await ctx.prisma.custodyEvent.deleteMany();
   await ctx.prisma.shipmentLeg.deleteMany();
@@ -465,7 +488,9 @@ describe('SHIP-CARRIER-PORTAL-ACCEPT-ON-MOVING-LEG — a departed leg is no long
 
     // The staff door departs it with no operator consent at all — exactly
     // the shape MDF-560 ruled legal for an admin arranging this by phone.
-    expect((await post(admin, `admin/logistics/legs/${leg.id}/depart`, {})).status).toBe(201);
+    // MDF-1177: this door still allows it, but now costs a reason — the
+    // carrier never having answered is exactly the guarded case.
+    expect((await post(admin, `admin/logistics/legs/${leg.id}/depart`, { reason: 'Arranged by phone; carrier has not answered the portal proposal.' })).status).toBe(201);
 
     const read = await get(carrier.cookies, `shipping/provider/legs/${leg.id}`);
     expect(read.status).toBe(200);
@@ -515,13 +540,101 @@ describe('SHIP-CARRIER-PORTAL-ACCEPT-ON-MOVING-LEG — a departed leg is no long
     const carrier = await makeCarrier('Reef Runner Ltd');
     const { leg } = await proposedLeg(carrier.profileId);
 
-    expect((await post(admin, `admin/logistics/legs/${leg.id}/depart`, {})).status).toBe(201);
+    // MDF-1177: same override, same required reason as the test above.
+    expect((await post(admin, `admin/logistics/legs/${leg.id}/depart`, { reason: 'Arranged by phone; carrier has not answered the portal proposal.' })).status).toBe(201);
     expect((await post(admin, `admin/logistics/legs/${leg.id}/arrive`, {})).status).toBe(201);
 
     const after = await ctx.prisma.shipmentLeg.findUniqueOrThrow({ where: { id: leg.id } });
     expect(after.departedAt).not.toBeNull();
     expect(after.arrivedAt).not.toBeNull();
     expect(after.operatorAcceptedAt).toBeNull();
+  });
+
+  /**
+   * MDF-1177: the guard this whole file's other two tests above now trigger
+   * — proving the TERMINAL door refuses the exact leg shape the admin door
+   * is still allowed to override. Not previously tested anywhere: Darryl's
+   * scoping found the terminal door had no such refusal at all.
+   */
+  it("MDF-1177: the terminal door refuses to depart a leg its operator has not yet accepted — the admin door's override does not extend there", async () => {
+    const carrier = await makeCarrier('Reef Runner Ltd');
+    const { leg } = await proposedLeg(carrier.profileId);
+    const staff = await makeTerminalStaff([leg.originHubId!]);
+
+    const depart = await post(staff.cookies, `terminal/legs/${leg.id}/depart`, {});
+    expect(depart.status).toBe(400);
+    expect(depart.body.message).toMatch(/has not yet accepted/);
+
+    const after = await ctx.prisma.shipmentLeg.findUniqueOrThrow({ where: { id: leg.id } });
+    expect(after.departedAt).toBeNull();
+  });
+
+  /**
+   * MDF-1177, the hole Darryl found himself: a carrier REJECTION clears
+   * `operatedByProviderId`, so a guard keyed only on that column would miss
+   * this leg entirely and let the terminal door depart it. `operatorRejectedAt`
+   * is what the guard must also check.
+   */
+  it('MDF-1177: the terminal door also refuses after the carrier REJECTED the leg — operatedByProviderId being cleared by the rejection does not open the door', async () => {
+    const carrier = await makeCarrier('Reef Runner Ltd');
+    const { leg } = await proposedLeg(carrier.profileId);
+    const staff = await makeTerminalStaff([leg.originHubId!]);
+    expect((await post(carrier.cookies, `shipping/provider/legs/${leg.id}/reject`, { reason: 'Vessel unavailable.' })).status).toBe(201);
+
+    const rejected = await ctx.prisma.shipmentLeg.findUniqueOrThrow({ where: { id: leg.id } });
+    expect(rejected.operatedByProviderId).toBeNull(); // cleared by the rejection — the hole this test proves is closed
+    expect(rejected.operatorRejectedAt).not.toBeNull();
+
+    const depart = await post(staff.cookies, `terminal/legs/${leg.id}/depart`, {});
+    expect(depart.status).toBe(400);
+    expect(depart.body.message).toMatch(/has not yet accepted/);
+  });
+
+  /** MDF-1177: a leg with no operator ever assigned is unaffected — nobody could have accepted it, so there's nothing to wait for. */
+  it('MDF-1177: the terminal door is unaffected when no operator was ever assigned to the leg', async () => {
+    const s = await bookHubToHub();
+    const [leg] = await legsOf(s.id);
+    const staff = await makeTerminalStaff([leg!.originHubId!]);
+    expect((await post(staff.cookies, `terminal/legs/${leg!.id}/depart`, { carrierName: 'Walk-in carrier' })).status).toBe(201);
+  });
+
+  /** MDF-1177: the admin door's own reason requirement — only when the override actually applies. */
+  it('MDF-1177: the admin door refuses to depart an unaccepted leg without a reason, and requires a non-blank one', async () => {
+    const carrier = await makeCarrier('Reef Runner Ltd');
+    const { leg } = await proposedLeg(carrier.profileId);
+
+    const noReason = await post(admin, `admin/logistics/legs/${leg.id}/depart`, {});
+    expect(noReason.status).toBe(400);
+    expect(noReason.body.message).toMatch(/reason is required/i);
+
+    const blankReason = await post(admin, `admin/logistics/legs/${leg.id}/depart`, { reason: '   ' });
+    expect(blankReason.status).toBe(400);
+
+    const after = await ctx.prisma.shipmentLeg.findUniqueOrThrow({ where: { id: leg.id } });
+    expect(after.departedAt).toBeNull();
+  });
+
+  /** MDF-1177: an ordinary admin depart (leg already accepted) needs no reason — unaffected, same as before this change. */
+  it('MDF-1177: an ordinary admin depart of an already-accepted leg still needs no reason', async () => {
+    const carrier = await makeCarrier('Reef Runner Ltd');
+    const { leg } = await proposedLeg(carrier.profileId);
+    expect((await post(carrier.cookies, `shipping/provider/legs/${leg.id}/accept`, {})).status).toBe(201);
+    expect((await post(admin, `admin/logistics/legs/${leg.id}/depart`, {})).status).toBe(201);
+  });
+
+  /** MDF-1177: the override is audited atomically with the departure, with the reason recorded. */
+  it('MDF-1177: departing an unaccepted leg through the admin override writes its own audit action, with the reason', async () => {
+    const carrier = await makeCarrier('Reef Runner Ltd');
+    const { leg } = await proposedLeg(carrier.profileId);
+
+    expect((await post(admin, `admin/logistics/legs/${leg.id}/depart`, { reason: 'Phone-arranged; MDF-1177 test.' })).status).toBe(201);
+
+    const entry = await ctx.prisma.auditLog.findFirst({
+      where: { action: 'SHIPMENT_LEG_DEPARTED_WITHOUT_CARRIER_ACCEPTANCE' },
+      orderBy: { createdAt: 'desc' },
+    });
+    expect(entry).not.toBeNull();
+    expect(entry!.reason).toBe('Phone-arranged; MDF-1177 test.');
   });
 });
 

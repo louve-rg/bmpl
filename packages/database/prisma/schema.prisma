@@ -360,6 +360,11 @@ enum AuditAction {
   SHIPMENT_AVAILABILITY_WINDOWS_SET
   SHIPMENT_LEG_STARTED
   SHIPMENT_LEG_DEPARTED
+  /// MDF-1177: an admin departed a LINE_HAUL leg whose assigned carrier has
+  /// not accepted it (or has rejected it) — the terminal door refuses this
+  /// outright; the admin door keeps the capability but only with a reason,
+  /// recorded here atomically with the departure itself.
+  SHIPMENT_LEG_DEPARTED_WITHOUT_CARRIER_ACCEPTANCE
   SHIPMENT_LEG_ARRIVED
   SHIPMENT_LEG_HANDOFF
   SHIPMENT_LEG_HANDOFF_PIN_FAILED
