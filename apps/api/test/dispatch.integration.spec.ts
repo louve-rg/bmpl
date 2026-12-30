@@ -654,6 +654,71 @@ describe('driver job workflow + verification', () => {
     const row = await ctx.prisma.orderDelivery.findUniqueOrThrow({ where: { id: order.deliveryId } });
     expect(row.pickupVerificationStatus).toBe('FAILED');
   });
+
+  it('delivery PIN locks after too many attempts; admin can confirm delivery without it (MDF-1837)', async () => {
+    const { vendor, order, driver } = await assignedDelivery();
+    await post(driver.cookies, `driver/jobs/${order.deliveryId}/accept`);
+    const ppin = (await get(vendor.vendorCookies, `vendor/deliveries/${order.deliveryId}/pickup-pin`)).body.pickupPin;
+    await post(driver.cookies, `driver/jobs/${order.deliveryId}/confirm-pickup`, { pin: ppin });
+    await post(driver.cookies, `driver/jobs/${order.deliveryId}/in-transit`);
+    await post(driver.cookies, `driver/jobs/${order.deliveryId}/arriving`);
+
+    for (let i = 0; i < 5; i += 1) {
+      await post(driver.cookies, `driver/jobs/${order.deliveryId}/confirm-delivery`, { pin: '0001', recipientName: 'X' });
+    }
+    const locked = await post(driver.cookies, `driver/jobs/${order.deliveryId}/confirm-delivery`, { pin: '0001', recipientName: 'X' });
+    expect(locked.status).toBe(400);
+    expect(locked.body.message).toMatch(/locked|too many/i);
+    let row = await ctx.prisma.orderDelivery.findUniqueOrThrow({ where: { id: order.deliveryId } });
+    expect(row.deliveryVerificationStatus).toBe('FAILED');
+    expect(row.status).toBe('ARRIVING'); // never auto-escalated to EXCEPTION by a lockout alone
+
+    // Before MDF-1837's fix, this was the dead end: the lockout check reads the
+    // attempt count BEFORE the pin match, so even the genuinely correct code
+    // is refused once locked, and nothing else in this module could ever clear
+    // the counter or complete the delivery another way - the only admin action
+    // reachable from here was /cancel.
+    const correctPin = (await get(order.customerCookies, `deliveries/${order.deliveryId}/pin`)).body.deliveryPin;
+    const stillLocked = await post(driver.cookies, `driver/jobs/${order.deliveryId}/confirm-delivery`, { pin: correctPin, recipientName: 'X' });
+    expect(stillLocked.status).toBe(400);
+
+    // deliveries.verify (the pin-reveal tier) is not enough on its own - the
+    // override needs deliveries.manage, same tier as /cancel.
+    const verifyOnlyCookies = await limitedDispatchAdmin(['deliveries.read', 'deliveries.verify']);
+    const forbidden = await post(verifyOnlyCookies, `admin/deliveries/${order.deliveryId}/confirm-delivery`, { reason: 'phoned the driver; parcel was handed over' });
+    expect(forbidden.status).toBe(403);
+
+    const override = await post(adminCookies, `admin/deliveries/${order.deliveryId}/confirm-delivery`, {
+      reason: 'phoned the driver; parcel was handed over',
+      recipientName: 'Jane Recipient',
+    });
+    expect(override.status).toBe(201);
+    expect(override.body.status).toBe('DELIVERED');
+    expect(override.body.recipientName).toBe('Jane Recipient');
+
+    row = await ctx.prisma.orderDelivery.findUniqueOrThrow({ where: { id: order.deliveryId } });
+    expect(row.deliveryVerificationStatus).toBe('OVERRIDDEN');
+    expect(row.status).toBe('DELIVERED');
+
+    const auditRow = await ctx.prisma.auditLog.findFirst({
+      where: { action: 'DELIVERY_COMPLETED', newValue: { path: ['deliveryId'], equals: order.deliveryId } },
+      orderBy: { createdAt: 'desc' },
+    });
+    expect(auditRow?.reason).toBe('phoned the driver; parcel was handed over');
+    expect((auditRow?.newValue as { override?: boolean } | null)?.override).toBe(true);
+
+    // Idempotent: calling it again on an already-delivered row is a no-op, not an error.
+    const again = await post(adminCookies, `admin/deliveries/${order.deliveryId}/confirm-delivery`, { reason: 'retry' });
+    expect(again.status).toBe(201);
+    expect(again.body.status).toBe('DELIVERED');
+  });
+
+  it('admin confirm-delivery override is refused before the driver ever reached the recipient (MDF-1837)', async () => {
+    const { order, driver } = await assignedDelivery();
+    await post(driver.cookies, `driver/jobs/${order.deliveryId}/accept`); // still DRIVER_ACCEPTED - never reached ARRIVING
+    const res = await post(adminCookies, `admin/deliveries/${order.deliveryId}/confirm-delivery`, { reason: 'too early' });
+    expect(res.status).toBe(400);
+  });
 });
 
 /**

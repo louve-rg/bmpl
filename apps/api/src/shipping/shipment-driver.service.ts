@@ -444,6 +444,25 @@ export class ShipmentDriverService {
     return keys;
   }
 
+  /* ------------------------------------------------------- handoff (proof-of-delivery) photo */
+
+  /**
+   * MDF-1837/MDF-1841: server-side proof-of-delivery photo upload (browser ->
+   * API -> private storage) — the handoff-side sibling of uploadPickupPhoto
+   * above. Returns a storage key; the courier includes it in `podPhotoKeys`
+   * on the SAME `/handoff` call that submits the pin, which validates it
+   * against this same namespace (ShipmentService.resolveHandoffPodKeys) and
+   * writes it to ShipmentLeg.podPhotoKeys — there is no separate "confirm"
+   * step the way pickup photos have, because the handoff call is already the
+   * one atomic completion this evidence belongs to.
+   */
+  async uploadHandoffPhoto(userId: string, buffer: Buffer | undefined, fileName?: string) {
+    return this.ingest.image(buffer, STORAGE_PREFIX.shipmentHandoffProof(userId), 'private', {
+      fileName,
+      fallbackName: 'handoff',
+    });
+  }
+
   async markInTransit(actor: Actor, legId: string) {
     return this.simpleTransition(actor, legId, 'IN_TRANSIT', 'IN_TRANSIT', 'inTransitAt', 'SHIPMENT_LEG_IN_TRANSIT');
   }
@@ -767,6 +786,7 @@ export class ShipmentDriverService {
     routeStops.push(addressPlace(recipientEnd, recipientIsMine, committed));
 
     const pickupPhotoUrls = await this.photoUrls(leg.handoffPhotoKeys);
+    const podPhotoUrls = await this.photoUrls(leg.podPhotoKeys);
 
     return {
       id: leg.id,
@@ -833,6 +853,9 @@ export class ShipmentDriverService {
         leg.pickupVerificationStatus === 'PENDING' &&
         !leg.pickupPinGrandfathered,
       pickupPhotoUrls,
+      // MDF-1837/MDF-1841: proof-of-delivery photo(s) for this leg's own
+      // handoff — separate from pickupPhotoUrls above (pickup evidence).
+      podPhotoUrls,
       // SHIP-B: only the role(s) THIS leg's own task is governed by — a
       // FIRST_MILE/DIRECT leg collects, so only SENDER matters to it; a
       // LAST_MILE/DIRECT leg delivers, so only RECIPIENT does. Same rule

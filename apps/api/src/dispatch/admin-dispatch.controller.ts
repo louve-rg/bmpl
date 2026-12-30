@@ -3,9 +3,11 @@ import type { Request } from 'express';
 import {
   assignDeliverySchema,
   cancelDeliverySchema,
+  deliveryOverrideSchema,
   reassignDeliverySchema,
   type AssignDeliveryInput,
   type CancelDeliveryInput,
+  type DeliveryOverrideInput,
   type ReassignDeliveryInput,
 } from '@bmpl/validation';
 import { ZodBody } from '../common/zod-validation.pipe';
@@ -13,17 +15,20 @@ import { CurrentUser, RequirePermission } from '../common/decorators';
 import type { AuthContext } from '../common/auth-context';
 import { DispatchService } from './dispatch.service';
 import { DispatchEngineService } from './dispatch-engine.service';
+import { DriverJobService } from './driver-jobs.service';
 
 /**
  * Admin dispatch console. Read (deliveries.read), assign/reassign
- * (deliveries.assign), cancel (deliveries.manage), PIN reveal (deliveries.verify),
- * proof (proof_of_delivery.read). NO automatic matching (preview never assigns).
+ * (deliveries.assign), cancel/confirm-delivery override (deliveries.manage),
+ * PIN reveal (deliveries.verify), proof (proof_of_delivery.read). NO automatic
+ * matching (preview never assigns).
  */
 @Controller('admin/deliveries')
 export class AdminDispatchController {
   constructor(
     private readonly dispatch: DispatchService,
     private readonly engine: DispatchEngineService,
+    private readonly driverJobs: DriverJobService,
   ) {}
 
   private actor(user: AuthContext, req: Request) {
@@ -122,5 +127,19 @@ export class AdminDispatchController {
   @RequirePermission('deliveries.manage')
   cancel(@CurrentUser() u: AuthContext, @Req() req: Request, @Param('id') id: string, @Body(ZodBody(cancelDeliverySchema)) b: CancelDeliveryInput) {
     return this.dispatch.cancel(this.actor(u, req), id, b);
+  }
+
+  /**
+   * MDF-1837: admin override to confirm delivery without the recipient's code
+   * (reason required). The one escape from a locked delivery PIN that does
+   * not require cancelling a delivery the driver already completed in person
+   * — see DriverJobService.adminConfirmDelivery for the full reasoning and
+   * its scope (ARRIVING, or EXCEPTION only once the driver actually reached
+   * the door).
+   */
+  @Post(':id/confirm-delivery')
+  @RequirePermission('deliveries.manage')
+  confirmDelivery(@CurrentUser() u: AuthContext, @Req() req: Request, @Param('id') id: string, @Body(ZodBody(deliveryOverrideSchema)) b: DeliveryOverrideInput) {
+    return this.driverJobs.adminConfirmDelivery(this.actor(u, req), id, b);
   }
 }

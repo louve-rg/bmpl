@@ -43,10 +43,11 @@ export const declineJobSchema = z.object({ reason });
 export type DeclineJobInput = z.infer<typeof declineJobSchema>;
 
 /**
- * Driver reports that a job they already hold (PICKUP_CONFIRMED, IN_TRANSIT
- * or ARRIVING) could not be completed — recipient unreachable, wrong
- * address, unsafe handoff, or similar (MDF-927). Reason mandatory; this is
- * the driver's own account, not a staff-entered one.
+ * Driver reports that a job they already hold (DRIVER_ACCEPTED, PICKUP_CONFIRMED,
+ * IN_TRANSIT or ARRIVING) could not be completed — a failed collection
+ * (vendor closed, wrong address, pickup PIN exhausted), recipient unreachable,
+ * unsafe handoff, or similar (MDF-927; DRIVER_ACCEPTED added MDF-1837/MDF-1841).
+ * Reason mandatory; this is the driver's own account, not a staff-entered one.
  */
 export const reportDeliveryExceptionSchema = z.object({ reason });
 export type ReportDeliveryExceptionInput = z.infer<typeof reportDeliveryExceptionSchema>;
@@ -68,6 +69,19 @@ export const confirmDeliverySchema = z.object({
   podPhotoKeys: z.array(storageKey).max(6).optional(),
 });
 export type ConfirmDeliveryInput = z.infer<typeof confirmDeliverySchema>;
+
+/**
+ * Admin override for delivery confirmation (MDF-1837) — requires a reason,
+ * no PIN. Same shape as `pickupOverrideSchema` above (reason only); unlike
+ * the driver's own `confirmDeliverySchema`, `recipientName` is optional —
+ * an administrator resolving this by phone does not always have it
+ * confirmed, and the existing value on the row (if any) is kept when omitted.
+ */
+export const deliveryOverrideSchema = z.object({
+  reason,
+  recipientName: z.string().trim().min(1, 'Recipient name is required.').max(160).optional(),
+});
+export type DeliveryOverrideInput = z.infer<typeof deliveryOverrideSchema>;
 
 /** Attach proof-of-delivery photo keys (uploaded via presign) before completion. */
 export const podConfirmSchema = z.object({

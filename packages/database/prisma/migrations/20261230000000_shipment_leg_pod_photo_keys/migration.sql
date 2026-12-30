@@ -1,0 +1,18 @@
+-- MDF-1837/MDF-1841: a shipment leg's handoff (the end of the leg — the
+-- recipient, or the next stage, taking custody) had no proof-of-delivery
+-- photo field at all. ShipmentLeg.handoffPhotoKeys already exists, but it is
+-- PICKUP evidence despite its name (written only by
+-- ShipmentDriverService.confirmPickupPhoto, at the START of a leg) — reusing
+-- it for delivery proof would make one leg's pickup and delivery evidence
+-- indistinguishable in a dispute. Marketplace deliveries (OrderDelivery) have
+-- carried the equivalent (podPhotoKeys) since M15; this gives shipment legs
+-- the same capability under the same name, for the same reason.
+--
+-- Purely additive: a new nullable-at-the-SQL-level array column (Prisma's
+-- client coerces a NULL list to [] on read, the same shape every other
+-- `String[]` column on this table already uses — see handoffPhotoKeys two
+-- lines above it in schema.prisma, added with no DEFAULT either). No
+-- existing column, index or constraint changes. A pre-existing leg simply
+-- has no photos until one is attached, same as a pre-existing leg's
+-- handoffPhotoKeys did the day that column shipped.
+ALTER TABLE "shipment_legs" ADD COLUMN "podPhotoKeys" TEXT[];

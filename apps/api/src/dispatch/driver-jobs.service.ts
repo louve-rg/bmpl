@@ -19,7 +19,7 @@ import {
   type DriverDeliveryView,
   type LocationInput,
 } from '@bmpl/shared';
-import type { ConfirmDeliveryInput, ConfirmPickupInput, DeclineJobInput, PodConfirmInput, ReorderDriverQueueInput, ReportDeliveryExceptionInput } from '@bmpl/validation';
+import type { ConfirmDeliveryInput, ConfirmPickupInput, DeclineJobInput, DeliveryOverrideInput, PodConfirmInput, ReorderDriverQueueInput, ReportDeliveryExceptionInput } from '@bmpl/validation';
 import { Prisma } from '@bmpl/database';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../storage/storage.service';
@@ -749,12 +749,13 @@ export class DriverJobService {
 
   /**
    * MDF-927: the driver reports that a job they already hold could not be
-   * completed. The one edge off the forward track once PICKUP_CONFIRMED is
-   * reached — see RAISE_EXCEPTION's own comment in packages/shared/dispatch.ts
-   * for why this is terminal-by-design (no retry edge) rather than a
-   * reassignment. Admin is told immediately: EXCEPTION has no automatic
-   * next step, so a silent one would be the exact "stuck with no next
-   * action" defect this exists to close.
+   * completed — including a failed COLLECTION, not only a failed delivery
+   * (MDF-1837/MDF-1841 widened `from` to DRIVER_ACCEPTED). See
+   * RAISE_EXCEPTION's own comment in packages/shared/dispatch.ts for why this
+   * is terminal-by-design (no retry edge) rather than a reassignment. Admin is
+   * told immediately: EXCEPTION has no automatic next step, so a silent one
+   * would be the exact "stuck with no next action" defect this exists to
+   * close.
    */
   async reportException(actor: Actor, deliveryId: string, dto: ReportDeliveryExceptionInput) {
     const { d } = await this.ownedDelivery(actor.userId, deliveryId);
@@ -842,6 +843,77 @@ export class DriverJobService {
     // a settlement exception + alerts admins and preserves escrow.
     await this.settlement.settleVendorOrder(d.vendorOrder.id, actor.userId);
     return this.getJob(actor.userId, deliveryId);
+  }
+
+  /**
+   * Admin override (requires deliveries.manage + a reason) — confirm delivery
+   * without the recipient's code. MDF-1837: once the delivery PIN locks after
+   * DELIVERY_PIN_MAX_ATTEMPTS wrong attempts, `verifyPinOrThrow` refuses every
+   * further submission regardless of correctness (the lockout is on the
+   * attempt count, not the PIN value), and nothing else in this module ever
+   * clears that counter or completes the delivery another way — the only
+   * previously-reachable resolution was admin CANCEL, which does not match
+   * reality once the driver is already standing at the door holding the
+   * parcel. This mirrors PickupService.adminConfirmPickup (orders.manage),
+   * the identical shape already established for the in-store pickup PIN: same
+   * completion path the normal confirmation uses (status, settlement,
+   * notifications), only the PIN check skipped, and an audited reason in its
+   * place.
+   *
+   * Scoped to ARRIVING, or EXCEPTION with `arrivingAt` already set — never a
+   * bare EXCEPTION. An exception raised earlier in the journey (PICKUP_CONFIRMED
+   * or IN_TRANSIT, e.g. a bad address or a flat tyre) never reached the
+   * recipient at all; completing THAT to DELIVERED would assert a handoff that
+   * never happened. `arrivingAt` is an append-only lifecycle timestamp (never
+   * cleared by RAISE_EXCEPTION) — its presence is what actually tells us the
+   * driver reached the door, not the bare status.
+   */
+  async adminConfirmDelivery(actor: Actor, deliveryId: string, dto: DeliveryOverrideInput) {
+    const d = await this.core.loadOrThrow(deliveryId);
+    if (d.status === 'DELIVERED') return this.core.serialize(d, 'ADMIN'); // idempotent
+    const fromStatus = d.status;
+    if (fromStatus !== 'ARRIVING' && !(fromStatus === 'EXCEPTION' && d.arrivingAt != null)) {
+      throw new BadRequestException(`Cannot confirm delivery for a ${fromStatus} delivery.`);
+    }
+
+    const won = await this.prisma.$transaction(async (tx) => {
+      const claimed = await tx.orderDelivery.updateMany({
+        where: { id: deliveryId, status: fromStatus },
+        data: {
+          status: 'DELIVERED',
+          deliveredAt: new Date(),
+          deliveryVerifiedAt: new Date(),
+          deliveryVerificationStatus: 'OVERRIDDEN',
+          recipientName: dto.recipientName ?? d.recipientName,
+          exceptionAt: null,
+          exceptionReason: null,
+        },
+      });
+      if (claimed.count === 0) return false;
+      await tx.deliveryAssignment.updateMany({ where: { orderDeliveryId: deliveryId, status: { in: ['ACTIVE', 'ACCEPTED'] } }, data: { status: 'COMPLETED', endedAt: new Date() } });
+      // Increment the driver's completed-deliveries counter (placeholder metric; NO money) — same as the driver's own confirmDelivery.
+      if (d.assignedDriverProfileId) await tx.driverProfile.update({ where: { id: d.assignedDriverProfileId }, data: { completedDeliveries: { increment: 1 } } });
+      await this.core.appendTimeline(tx, deliveryId, { fromStatus, toStatus: 'DELIVERED', event: 'DELIVER', actorRole: 'ADMIN', actorUserId: actor.userId, note: dto.reason });
+      // Reuses DELIVER's own audit action (DELIVERY_COMPLETED) rather than a new
+      // AuditAction enum value — `override: true` + `reason` disambiguate it from
+      // the driver's own confirmation, same convention PickupService.finalize()
+      // already uses for its own PIN override.
+      await this.audit.record({ action: 'DELIVERY_COMPLETED', actorId: actor.userId, reason: dto.reason, newValue: { deliveryId, override: true, fromStatus } }, tx);
+      await this.core.notify(
+        [d.vendorOrder.order.userId, d.vendorOrder.vendorProfile.userId],
+        { event: 'DELIVERY_DELIVERED', title: 'Delivered', body: `Order ${d.vendorOrder.order.orderNumber} was confirmed delivered by an administrator.`, data: { deliveryId } },
+        tx,
+      );
+      return true;
+    });
+    if (!won) {
+      throw new ConflictException('This delivery changed state before it could be confirmed — reload and try again.');
+    }
+    await this.messaging.onDeliveryEvent(deliveryId, 'Order delivered.');
+    // Delivery completion triggers internal settlement (M18) — identical call the
+    // driver's own confirmDelivery makes; never skipped by this override.
+    await this.settlement.settleVendorOrder(d.vendorOrder.id, actor.userId);
+    return this.core.serialize(await this.core.loadOrThrow(deliveryId), 'ADMIN');
   }
 
   // ---- proof of delivery -------------------------------------------------

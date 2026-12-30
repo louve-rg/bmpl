@@ -262,4 +262,11 @@ export const STORAGE_PREFIX = {
   // every later handoff on that leg's history — private, signed URLs only, the
   // same shape as `deliveryProof` above.
   shipmentPickupProof: (userId: string) => `shipments/pickup-proof/${userId}`,
+  // MDF-1837/MDF-1841: a photo of the parcel taken at the END of a leg (the
+  // recipient/next-stage handoff), stored on ShipmentLeg.podPhotoKeys — a
+  // SEPARATE column and namespace from handoffPhotoKeys above, which is
+  // pickup evidence despite its name. Marketplace's own OrderDelivery has
+  // carried the equivalent (deliveryProof -> podPhotoKeys) since M15; legs
+  // never had one at all until now.
+  shipmentHandoffProof: (userId: string) => `shipments/handoff-proof/${userId}`,
 } as const;

@@ -22,10 +22,11 @@ export const DELIVERY_STATUSES = [
   'IN_TRANSIT',
   'ARRIVING',
   'DELIVERED',
-  // MDF-927: the driver's own report that a job reached PICKUP_CONFIRMED,
-  // IN_TRANSIT or ARRIVING and could not be completed (see RAISE_EXCEPTION
-  // below). Deliberately NOT in TERMINAL_DELIVERY_STATUSES — it still has a
-  // pending fate, it just has no further DRIVER action, only admin CANCEL.
+  // MDF-927: the driver's own report that a job reached DRIVER_ACCEPTED,
+  // PICKUP_CONFIRMED, IN_TRANSIT or ARRIVING and could not be completed (see
+  // RAISE_EXCEPTION below). Deliberately NOT in TERMINAL_DELIVERY_STATUSES —
+  // it still has a pending fate, it just has no further DRIVER action, only
+  // admin CANCEL.
   'EXCEPTION',
   'CANCELLED',
 ] as const;
@@ -129,7 +130,19 @@ export const DELIVERY_ACTIONS = {
   // entity, including every existing one in apps/api/src/shipping today,
   // is refused automatically. Not a caller-side check; nobody has to
   // remember to add one.
-  RAISE_EXCEPTION: { actor: 'DRIVER', from: ['PICKUP_CONFIRMED', 'IN_TRANSIT', 'ARRIVING'], to: 'EXCEPTION', appliesTo: ['DELIVERY'] },
+  //
+  // MDF-1837/MDF-1841: `from` gained DRIVER_ACCEPTED — a failed COLLECTION
+  // (vendor closed, wrong address, pickup PIN exhausted) happens before
+  // CONFIRM_PICKUP ever succeeds, so the original PICKUP_CONFIRMED-only
+  // floor left a driver who could not collect with no self-serve way to say
+  // so, same gap the shipping side's own REPORTABLE_COURIER_STATUSES closed
+  // for the identical reason on 2026-11-02 ("a driver stuck at a locked
+  // door had no way to say so" — owner's section 4). The job is still in
+  // the driver's hands in every sense that matters here: they have accepted
+  // it and cannot hand it back via DECLINE (that edge is ASSIGNED-only), so
+  // RAISE_EXCEPTION is the only self-serve way out regardless of whether
+  // the parcel itself was ever physically collected.
+  RAISE_EXCEPTION: { actor: 'DRIVER', from: ['DRIVER_ACCEPTED', 'PICKUP_CONFIRMED', 'IN_TRANSIT', 'ARRIVING'], to: 'EXCEPTION', appliesTo: ['DELIVERY'] },
   CANCEL: { actor: 'ADMIN', from: ['PENDING_ASSIGNMENT', 'ASSIGNED', 'DRIVER_ACCEPTED', 'DRIVER_DECLINED', 'EXCEPTION'], to: 'CANCELLED' },
 } as const satisfies Record<
   string,

@@ -5765,6 +5765,16 @@ model ShipmentLeg {
   handoffVerificationStatus VerificationStatus @default(PENDING)
   handoffReceivedByName     String?
   handoffPhotoKeys          String[]
+  // MDF-1837/MDF-1841: proof-of-delivery photo(s) at this handoff, submitted
+  // alongside the pin/receivedByName in the same completeLeg() call — the
+  // leg-level equivalent of OrderDelivery.podPhotoKeys, which marketplace
+  // deliveries have carried since M15. Deliberately its OWN column, not a
+  // reuse of handoffPhotoKeys above: that field is pickup evidence (despite
+  // its name — see ShipmentDriverService.confirmPickupPhoto), captured at
+  // the START of a leg, by a different party, at a different moment: mixing
+  // the two would make one leg's pickup and delivery evidence
+  // indistinguishable in a dispute.
+  podPhotoKeys              String[]
 
   // ---- Pickup verification at the start of this leg (SHIPPING-E2E step 9) ----
   // Exact mirror of the handoff columns above: the SENDER holds the code, the
