@@ -240,3 +240,31 @@ describe('the support workflow, end to end, as the customer experiences it', () 
     expect(await bodiesSeenBy(customer.cookies, id, 'customer')).toContain('Where is my order?');
   });
 });
+
+describe('the order a case was raised about (MDF-1837)', () => {
+  it('returns relatedType and relatedId to support, and only on the support route', async () => {
+    const customer = await registerCustomer();
+    const reader = await limitedAdmin(['support.read']);
+    const relatedId = 'cmabcdefghijklmnopqrstuvw';
+    const linked = (
+      await post(customer.cookies, 'conversations/support', {
+        subject: `Linked ${uniq()}`,
+        message: 'About my order.',
+        relatedType: 'ORDER',
+        relatedId,
+      }).expect(201)
+    ).body.id as string;
+    const unlinked = await openCase(customer, `Unlinked ${uniq()}`, 'General question.');
+
+    const a = await get(reader.cookies, `admin/support/${linked}`).expect(200);
+    expect(a.body).toMatchObject({ id: linked, relatedType: 'ORDER', relatedId });
+
+    // A second case exists, so a lookup not scoped to this conversation would show here.
+    const b = await get(reader.cookies, `admin/support/${unlinked}`).expect(200);
+    expect(b.body.relatedType).toBeNull();
+    expect(b.body.relatedId).toBeNull();
+
+    const own = await get(customer.cookies, `conversations/${linked}`).expect(200);
+    expect(own.body).not.toHaveProperty('relatedId');
+  });
+});

@@ -34,7 +34,7 @@ export class AdminMessagingController {
     @Query('cursor') cursor?: string,
     @Query('limit') limit?: string,
   ) {
-    return this.messaging.getConversation(this.actor(u, req), id, { cursor, limit: limit ? Number(limit) : undefined });
+    return this.messaging.supportGet(this.actor(u, req), id, { cursor, limit: limit ? Number(limit) : undefined });
   }
 
   @Post(':id/join')
