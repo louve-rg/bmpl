@@ -635,7 +635,38 @@ async function main(): Promise<void> {
   // script's business). Two grants cover the shipment comfortably.
   const CREDIT = { amountMinor: 100_000, reason: 'UAT logistics walkthrough funding' };
   await superAdmin.post('/admin/wallet/test-credit', { userId: customerId, ...CREDIT });
-  console.info(`  ✓ BZ$${(CREDIT.amountMinor / 100).toFixed(2)} test credit granted via POST admin/wallet/test-credit`);
+  console.info(`  ✓ BZ${(CREDIT.amountMinor / 100).toFixed(2)} test credit granted via POST admin/wallet/test-credit`);
+  // ---- one saved address (MDF-1894) ---------------------------------------
+  // Without this the account has NO saved address on a clean database, and two
+  // of apps/web's local-only specs cannot run at all -- the last person to run
+  // them added one by hand through this same endpoint in a private copy, which
+  // means the next person hits the identical wall and rediscovers the identical
+  // fix. That is how a check stops being a check.
+  //
+  // Nothing invented: these are the SAME sender details this script's own
+  // walkthrough booking below already uses ('12 UAT Walkthrough Street',
+  // Belize City, BELIZE, +501-600-0001). Idempotent BY LABEL rather than by
+  // "create if the list is empty" -- a seed that adds a second "Home" on every
+  // run is its own defect, and this script is run repeatedly by design.
+  type SavedAddressRow = { id: string; label: string };
+  const SAVED_ADDRESS_LABEL = 'Home';
+  const savedAddresses = await customer.get<SavedAddressRow[]>('/addresses');
+  const existingAddress = savedAddresses.find((a) => a.label === SAVED_ADDRESS_LABEL);
+  if (existingAddress) {
+    console.info(`  • saved address already present: "${SAVED_ADDRESS_LABEL}" (${existingAddress.id})`);
+  } else {
+    const created = await customer.post<SavedAddressRow>('/addresses', {
+      label: SAVED_ADDRESS_LABEL,
+      fullName: 'Uat Sender',
+      phone: '+501-600-0001',
+      addressLine1: '12 UAT Walkthrough Street',
+      city: 'Belize City',
+      district: 'BELIZE',
+      isDefault: true,
+    });
+    console.info(`  ✓ saved address created via POST /addresses (${created.id})`);
+  }
+
 
   // Two DISTINCT fixtures live on this account, told apart by `description`
   // rather than by status alone — a lesson from MDF-410: the walkthrough
