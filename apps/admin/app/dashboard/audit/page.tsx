@@ -1,5 +1,5 @@
 import { serverGet } from '../../../lib/server-api';
-import { EmptyState, PageHeader } from '../../../components/ui';
+import { ButtonLink, EmptyState, PageHeader } from '../../../components/ui';
 import { AccessNotice } from '../../../components/AccessNotice';
 import { adminCrumbs } from '../../../lib/admin-nav';
 
@@ -17,16 +17,24 @@ interface AuditRow {
 }
 interface AuditResult {
   total: number;
+  page: number;
+  pageSize: number;
   items: AuditRow[];
 }
 
 export default async function AuditPage({
   searchParams,
 }: {
-  searchParams: { targetUserId?: string };
+  searchParams: { targetUserId?: string; page?: string };
 }) {
-  const q = searchParams.targetUserId ? `?targetUserId=${searchParams.targetUserId}` : '';
-  const res = await serverGet<AuditResult>(`/admin/audit${q}`);
+  const requested = Number(searchParams.page);
+  const page = Number.isInteger(requested) && requested > 0 ? requested : 1;
+  const query = (p: number) => {
+    const q = new URLSearchParams({ page: String(p) });
+    if (searchParams.targetUserId) q.set('targetUserId', searchParams.targetUserId);
+    return q.toString();
+  };
+  const res = await serverGet<AuditResult>(`/admin/audit?${query(page)}`);
   // Refused is not the same as empty (BMPL-144) — and for the AUDIT log in
   // particular, "no entries yet" to a refused reader would be exactly wrong.
   if (!res.ok) {
@@ -37,13 +45,20 @@ export default async function AuditPage({
       </div>
     );
   }
-  const items = res.data.items;
+  const { items, total, pageSize } = res.data;
+  const lastPage = Math.max(1, Math.ceil(total / pageSize));
 
   return (
     <div>
       <PageHeader breadcrumbs={adminCrumbs('Audit Log')} eyebrow="Governance" title="Audit Log" />
-      {items.length === 0 ? (
+      {total === 0 ? (
         <EmptyState title="No audit entries yet" description="Administrative actions across the platform will be recorded here." />
+      ) : items.length === 0 ? (
+        <EmptyState
+          title="No entries on this page"
+          description="The log ends before this page."
+          action={<ButtonLink href={`/dashboard/audit?${query(lastPage)}`} variant="outline" size="sm">Go to the oldest entries</ButtonLink>}
+        />
       ) : (
         // data-theme="light" resets the adaptive-token scope for this card.
         // It's a literal bg-white surface inside AdminShell's data-theme="glass"
@@ -85,6 +100,25 @@ export default async function AuditPage({
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+      {items.length > 0 && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm text-[color:var(--bmpl-text-muted-strong)]">
+          <span>
+            Showing {(page - 1) * pageSize + 1}–{(page - 1) * pageSize + items.length} of {total}
+          </span>
+          <div className="flex gap-2">
+            {page > 1 && (
+              <ButtonLink href={`/dashboard/audit?${query(page - 1)}`} variant="outline" size="sm">
+                Newer
+              </ButtonLink>
+            )}
+            {page < lastPage && (
+              <ButtonLink href={`/dashboard/audit?${query(page + 1)}`} variant="outline" size="sm">
+                Older
+              </ButtonLink>
+            )}
+          </div>
         </div>
       )}
     </div>
