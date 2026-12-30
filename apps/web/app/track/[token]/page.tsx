@@ -23,6 +23,10 @@ import { shippingApi, type RecipientTrackingView } from '../../../lib/shipping';
  * "can't find this" message. The API answers one fixed 404 for every miss so a
  * guessed link cannot confirm a real shipment; this page must not undo that by
  * saying anything more specific.
+ *
+ * The one exception is 429. The rate limit is per network address and is applied
+ * before the token is looked up, so it answers the same for a real link and a
+ * made-up one, and calling it "not found" tells a real recipient their link is dead.
  */
 export default function RecipientTrackingPage() {
   const params = useParams<{ token: string }>();
@@ -32,6 +36,7 @@ export default function RecipientTrackingPage() {
   const [view, setView] = useState<RecipientTrackingView | null>(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [claimState, setClaimState] = useState<'idle' | 'claiming' | 'claimed' | 'error'>('idle');
   const [claimError, setClaimError] = useState<string | null>(null);
 
@@ -39,8 +44,14 @@ export default function RecipientTrackingPage() {
     try {
       setView(await shippingApi.trackPublic(token));
       setNotFound(false);
-    } catch {
-      // Every failure — a wrong token, an expired one, a network hiccup — shows
+      setBusy(false);
+    } catch (e) {
+      // Rate limited: keep whatever is already on screen.
+      if ((e as ApiError).status === 429) {
+        setBusy(true);
+        return;
+      }
+      // Every other failure — a wrong token, an expired one, a network hiccup — shows
       // the same thing. We never distinguish "no such shipment" from "not for
       // you", because the API deliberately does not either.
       setNotFound(true);
@@ -98,6 +109,15 @@ export default function RecipientTrackingPage() {
           <div className="mt-6 flex items-center gap-2 text-sm text-slate-500">
             <Spinner className="h-4 w-4" /> Loading…
           </div>
+        )}
+
+        {!loading && busy && !view && !notFound && (
+          <Alert tone="warning" className="mt-6">
+            <p>Too many requests from your network just now. Please wait a minute, then try again.</p>
+            <Button variant="outline" onClick={() => void load()} className="mt-3 min-h-[44px]">
+              Try again
+            </Button>
+          </Alert>
         )}
 
         {!loading && notFound && (
