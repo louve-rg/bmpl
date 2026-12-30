@@ -70,7 +70,10 @@ function replacedCodes(legKind: LegKind | undefined, rotated: CodeRotated | unde
             : '';
     lines.push(`The ${legKind === 'LAST_MILE' || legKind === 'DIRECT' ? 'delivery' : 'handoff'} code ${replaced}${who}`);
   }
-  if (rotated.lineHaulPropagated) lines.push(`The next line-haul code ${replaced} ${DESK}`);
+  // Right after a resume that leg is still PENDING and the desk does not list it yet.
+  if (rotated.lineHaulPropagated) {
+    lines.push(`The next line-haul code ${replaced} Once the courier has handed in, someone with the logistics.verify permission can reveal it at the handoff desk.`);
+  }
   return lines;
 }
 

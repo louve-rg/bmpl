@@ -433,6 +433,8 @@ export default function ShipmentOpsPage() {
     if (!collectedByName || collectedByName.length < 2) return;
     setBusy('collect');
     setErr(null);
+    // Wrong codes can lock the parcel again; the unlock notice would then be untrue (MDF-1886).
+    setCollectionCodeReplaced(false);
     try {
       await api.post(`/admin/logistics/shipments/${s.id}/collect`, { code, collectedByName });
       await load();

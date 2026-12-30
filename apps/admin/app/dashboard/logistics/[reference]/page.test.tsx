@@ -1184,6 +1184,16 @@ describe('ShipmentOpsPage — collection-code lockout visibility and unlock (TER
     });
 
     expect(document.body.textContent?.includes('The collection code was replaced')).toBe(shown);
+    if (!shown) return;
+
+    // A collection attempt afterwards retires the notice.
+    vi.stubGlobal('prompt', () => '12345');
+    await act(async () => {
+      Array.from(document.body.querySelectorAll('button'))
+        .find((b) => b.textContent?.trim() === 'Record collection')!
+        .click();
+    });
+    expect(document.body.textContent).not.toContain('The collection code was replaced');
   });
 
   it('shows Locked plus attempts remaining, and an operator sees the unlock control', async () => {
