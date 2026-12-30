@@ -96,6 +96,9 @@ interface DeliveryDetail {
   assignmentHistory: AssignmentHistoryEntry[];
   podPhotoUrls: string[] | null;
   createdAt: string;
+  /** The API's own judgement; never worked out here. Older API builds omit both. */
+  fundsStillHeld?: boolean;
+  orderId?: string;
 }
 
 interface EligibleDriver {
@@ -241,6 +244,17 @@ function DetailView({
         <span className="font-semibold">{d.statusLabel}</span>
         {d.vendorOrderNumber ? ` · Vendor order ${d.vendorOrderNumber}` : ''}
       </Alert>
+
+      {d.fundsStillHeld && (
+        <Alert tone="warning" title="The customer’s money is still held" className="mb-6">
+          Cancelling the delivery did not release the payment hold. Cancelling the order releases it.{' '}
+          {d.orderId && (
+            <Link href={`/dashboard/orders/${d.orderId}`} className="font-semibold underline">
+              Open the order
+            </Link>
+          )}
+        </Alert>
+      )}
 
       <div className="grid gap-4 md:grid-cols-2">
         <InfoCard title="Order & vendor">
