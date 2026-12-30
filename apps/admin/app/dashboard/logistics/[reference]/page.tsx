@@ -80,6 +80,8 @@ interface Leg {
    * no carrier organization assigned yet, not "the API doesn't know".
    */
   operatedByProviderId?: string | null;
+  /** WHO stopped the leg, not why. Staff reads only; absent from older API builds. */
+  issueSource?: string | null;
   operatorName?: string | null;
   /**
    * MDF-624/DISPATCH-2: the SAME field the ops board reads, one computation
@@ -149,6 +151,12 @@ interface Leg {
  * disclosure) is done client-side from this single response, never a second
  * fetch invented to match that shape.
  */
+const ISSUE_SOURCE_LABELS: Record<string, string> = {
+  CODE_LOCK: 'code lock',
+  DRIVER_REPORT: 'driver report',
+  STAFF_HOLD: 'staff hold',
+};
+
 interface EligibleOperator {
   providerProfileId: string;
   businessName: string;
@@ -666,6 +674,11 @@ export default function ShipmentOpsPage() {
                           {when(leg.completedAt) && <span>Handed over {when(leg.completedAt)}</span>}
                           {leg.handoffReceivedByName && <span>Taken by {leg.handoffReceivedByName}</span>}
                         </div>
+                        {leg.issueSource && ISSUE_SOURCE_LABELS[leg.issueSource] && (
+                          <p className="mt-1">
+                            <Badge tone="warning">Stopped by: {ISSUE_SOURCE_LABELS[leg.issueSource]}</Badge>
+                          </p>
+                        )}
                         {leg.exceptionReason && (
                           <p className="mt-1 break-words text-xs font-medium text-[color:var(--bmpl-warning)]">{leg.exceptionReason}</p>
                         )}

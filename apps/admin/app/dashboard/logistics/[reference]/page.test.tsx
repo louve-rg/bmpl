@@ -1909,3 +1909,31 @@ describe('ShipmentOpsPage — admin shipment cancel wiring (MDF-SHIP-CANCEL)', (
     expect(buttonTexts()).not.toContain('Cancel shipment');
   });
 });
+
+/** MDF-1874: the API says who stopped a leg. Who, not why. */
+describe('ShipmentOpsPage — who stopped a leg (MDF-1874)', () => {
+  async function show(issueSource: string | null | undefined) {
+    stubFetch(['logistics.operate']);
+    const inner = globalThis.fetch;
+    const shipment = { ...SHIPMENT, legs: SHIPMENT.legs.map((l) => ({ ...l, issueSource })) };
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith('/shipments/SHP-1001')
+        ? new Response(JSON.stringify(shipment), { status: 200, headers: { 'Content-Type': 'application/json' } })
+        : inner(input, init),
+    ));
+    await mount();
+    return document.body.textContent ?? '';
+  }
+
+  it.each([
+    ['CODE_LOCK', 'Stopped by: code lock'],
+    ['DRIVER_REPORT', 'Stopped by: driver report'],
+    ['STAFF_HOLD', 'Stopped by: staff hold'],
+  ])('labels %s', async (source, label) => {
+    expect(await show(source)).toContain(label);
+  });
+
+  it.each([null, undefined, 'SOMETHING_NEW'])('says nothing for %s', async (source) => {
+    expect(await show(source)).not.toContain('Stopped by');
+  });
+});
