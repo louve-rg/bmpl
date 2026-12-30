@@ -8,7 +8,7 @@ import { adminCrumbs } from '../../../../lib/admin-nav';
 import { relativeTime } from '../../../../lib/notifications';
 import { Alert, Badge, Button, Card, Field, Input, PageHeader, Select, Spinner } from '../../../../components/ui';
 import { ExceptionResolution } from '../../../../components/logistics/ExceptionResolution';
-import { ExceptionRecovery } from '../../../../components/logistics/ExceptionRecovery';
+import { ExceptionRecovery, RecoveryNotice, type Action as RecoveryAction } from '../../../../components/logistics/ExceptionRecovery';
 import { LegAssignModal } from '../../../../components/logistics/LegAssignModal';
 import { ShipmentCancelPanel } from '../../../../components/logistics/ShipmentCancelPanel';
 import { AddressMapPreview } from '../../../../components/maps/AddressMapPreview';
@@ -267,6 +267,9 @@ export default function ShipmentOpsPage() {
 
   const [s, setS] = useState<Shipment | null>(null);
   const [loading, setLoading] = useState(true);
+  // What was last done to each leg's exception, so it stays on screen after the
+  // reload that takes the leg out of EXCEPTION (MDF-1844).
+  const [recovered, setRecovered] = useState<Record<string, RecoveryAction>>({});
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [handoff, setHandoff] = useState<Record<string, { pin: string; who: string }>>({});
@@ -1048,12 +1051,21 @@ export default function ShipmentOpsPage() {
                      * `s.status !== 'RETURNED'` hid BOTH panels for it and
                      * left nothing in their place.
                      */}
+                    {leg.status !== 'EXCEPTION' && recovered[leg.id] && <RecoveryNotice done={recovered[leg.id]!} />}
                     {canOperate && leg.status === 'EXCEPTION' && (() => {
                       const stranded = s.status === 'RETURNED' || s.status === 'REROUTED';
                       return (
                         <>
                           {!stranded && <ExceptionResolution legId={leg.id} canManage={canManage} onResolved={load} />}
-                          <ExceptionRecovery legId={leg.id} legKind={leg.kind} stranded={stranded} onResolved={load} />
+                          <ExceptionRecovery
+                            legId={leg.id}
+                            legKind={leg.kind}
+                            stranded={stranded}
+                            onResolved={async (done) => {
+                              setRecovered((prev) => ({ ...prev, [leg.id]: done }));
+                              await load();
+                            }}
+                          />
                         </>
                       );
                     })()}

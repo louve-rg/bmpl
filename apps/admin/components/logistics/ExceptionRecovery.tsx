@@ -35,7 +35,27 @@ import { Alert, Button, Textarea } from '../ui';
  */
 
 type Resolution = ResolveLegExceptionInput['resolution'];
-type Action = Resolution | 'RECOVER_STRANDED';
+export type Action = Resolution | 'RECOVER_STRANDED';
+
+/**
+ * The confirmation for a recovery. Exported because the leg usually leaves
+ * EXCEPTION on the reload that follows, which unmounts the panel below — the
+ * page has to keep saying what happened (MDF-1844).
+ */
+export function RecoveryNotice({ done }: { done: Action }) {
+  return (
+    <Alert
+      tone="success"
+      title={done === 'RESUME' ? 'Leg resumed' : done === 'RELEASE_DRIVER' ? 'Driver released' : 'Leg recovered'}
+    >
+      {done === 'RESUME'
+        ? 'The leg continues where it stood.'
+        : done === 'RELEASE_DRIVER'
+          ? 'The driver was released and the leg is back in the dispatch pool.'
+          : 'This leg is no longer stranded. Any driver assignment on it was released, and it is now closed out administratively — nothing was charged.'}
+    </Alert>
+  );
+}
 
 export function ExceptionRecovery({
   legId,
@@ -55,7 +75,7 @@ export function ExceptionRecovery({
    * the shipment this panel cannot see on its own.
    */
   stranded: boolean;
-  onResolved: () => Promise<void>;
+  onResolved: (done: Action) => Promise<void>;
 }) {
   const [action, setAction] = useState<Action | null>(null);
   const [note, setNote] = useState('');
@@ -87,7 +107,7 @@ export function ExceptionRecovery({
       const path = action === 'RECOVER_STRANDED' ? 'recover-stranded' : 'resolve-exception';
       await api.post(`/admin/logistics/legs/${legId}/${path}`, check.data);
       setDone(action);
-      await onResolved();
+      await onResolved(action);
     } catch (e) {
       setErr((e as ApiError).message ?? 'That action was refused.');
     } finally {
@@ -95,20 +115,7 @@ export function ExceptionRecovery({
     }
   }
 
-  if (done) {
-    return (
-      <Alert
-        tone="success"
-        title={done === 'RESUME' ? 'Leg resumed' : done === 'RELEASE_DRIVER' ? 'Driver released' : 'Leg recovered'}
-      >
-        {done === 'RESUME'
-          ? 'The leg continues where it stood.'
-          : done === 'RELEASE_DRIVER'
-            ? 'The driver was released and the leg is back in the dispatch pool.'
-            : 'This leg is no longer stranded. Any driver assignment on it was released, and it is now closed out administratively — nothing was charged.'}
-      </Alert>
-    );
-  }
+  if (done) return <RecoveryNotice done={done} />;
 
   if (action === null) {
     if (stranded) {
