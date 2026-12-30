@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { PERMISSIONS } from '@bmpl/shared';
+import { AUDIT_ACTIONS, PERMISSIONS } from '@bmpl/shared';
 import { cuidSchema } from './common';
 
 export const userSearchSchema = z.object({
@@ -8,6 +8,16 @@ export const userSearchSchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
 });
+
+/** GET /admin/audit. `shipment` is a shipment id or its tracking reference. */
+export const auditQuerySchema = z.object({
+  targetUserId: z.string().trim().min(1).optional(),
+  shipment: z.string().trim().min(1).max(64).optional(),
+  action: z.enum(AUDIT_ACTIONS).optional(),
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(25),
+});
+export type AuditQueryInput = z.infer<typeof auditQuerySchema>;
 
 export const permissionSchema = z.enum(PERMISSIONS);
 

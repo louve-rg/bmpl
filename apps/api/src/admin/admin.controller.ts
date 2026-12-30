@@ -1,6 +1,8 @@
 import { Body, Controller, Get, Param, Post, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import {
+  auditQuerySchema,
+  type AuditQueryInput,
   avatarReviewSchema,
   type AvatarReviewInput,
   restoreRoleSchema,
@@ -186,16 +188,8 @@ export class AdminController {
 
   @Get('audit')
   @RequirePermission('audit.read')
-  audit(
-    @Query('targetUserId') targetUserId?: string,
-    @Query('page') page = '1',
-    @Query('pageSize') pageSize = '25',
-  ) {
-    return this.admin.listAudit({
-      targetUserId,
-      page: Number(page),
-      pageSize: Number(pageSize),
-    });
+  audit(@Query(ZodBody(auditQuerySchema)) query: AuditQueryInput) {
+    return this.admin.listAudit(query);
   }
 
   @Get('users/:id/permissions')
