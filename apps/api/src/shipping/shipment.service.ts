@@ -4434,14 +4434,33 @@ export class ShipmentService {
 
     const codeMatches = !!s.collectionPin && timingSafeEqualStr(code, s.collectionPin);
     if (!codeMatches) {
-      const nextAttempts = s.collectionPinAttempts + 1;
-      await this.prisma.shipment.update({
-        where: { id: s.id },
-        data: {
-          collectionPinAttempts: { increment: 1 },
-          ...(nextAttempts >= DELIVERY_PIN_MAX_ATTEMPTS ? { collectionVerificationStatus: 'FAILED' } : {}),
-        },
-      });
+      // SHIP-D9: the FAILED transition must be decided from the row's own
+      // post-increment value, inside the same atomic statement that does the
+      // increment — never from `s.collectionPinAttempts` read above, which
+      // two concurrent wrong-code submissions can both read as "not yet at
+      // the cap," increment separately, and both conclude (wrongly) that
+      // the cap wasn't crossed. A CASE inside one UPDATE ... RETURNING
+      // closes that window; the counter and the status it mirrors can never
+      // observe different versions of the row.
+      const updated = await this.prisma.$queryRaw<{ collectionPinAttempts: number }[]>`
+        UPDATE shipments
+        SET "collectionPinAttempts" = "collectionPinAttempts" + 1,
+            "collectionVerificationStatus" = CASE
+              WHEN "collectionPinAttempts" + 1 >= ${DELIVERY_PIN_MAX_ATTEMPTS}
+              THEN 'FAILED'::"VerificationStatus"
+              ELSE "collectionVerificationStatus"
+            END
+        WHERE id = ${s.id}
+        RETURNING "collectionPinAttempts"
+      `;
+      // The WHERE clause matches by the id this same call just read via
+      // findUnique a moment ago — a shipment row does not disappear between
+      // the two — so RETURNING always yields exactly one row; this is a
+      // type-level guard against the raw query's own array shape, not a
+      // real runtime possibility.
+      const [row] = updated;
+      if (!row) throw new NotFoundException('Shipment not found.');
+      const nextAttempts = row.collectionPinAttempts;
       // Reuses the existing leg-handoff-pin-failure action rather than
       // adding a new AuditAction value for a shipment-level failure — same
       // reasoning the leg-level SHIPPING-E2E migration gave for reusing
@@ -4473,12 +4492,27 @@ export class ShipmentService {
   private async loadLockedShipmentOrThrow(id: string) {
     const s = await this.prisma.shipment.findUnique({
       where: { id },
-      select: { id: true, reference: true, collectedAt: true, cancelledAt: true, collectionVerificationStatus: true },
+      select: {
+        id: true,
+        reference: true,
+        collectedAt: true,
+        cancelledAt: true,
+        collectionVerificationStatus: true,
+        collectionPinAttempts: true,
+      },
     });
     if (!s) throw new NotFoundException('Shipment not found.');
     if (s.collectedAt) throw new BadRequestException('That shipment has already been collected.');
     if (s.cancelledAt) throw new BadRequestException('That shipment was cancelled.');
-    if (s.collectionVerificationStatus !== 'FAILED') {
+    // SHIP-D9: a shipment whose attempts already reached the cap is locked
+    // in substance even on a row where the FAILED write never landed (the
+    // race this card fixes going forward, still sitting in any row raced
+    // before the fix above existed). Treating the count itself as
+    // authoritative — not only the status meant to mirror it — lets an
+    // already-stuck legacy row recover through this same guard, with no
+    // data rewrite.
+    const isLocked = s.collectionVerificationStatus === 'FAILED' || s.collectionPinAttempts >= DELIVERY_PIN_MAX_ATTEMPTS;
+    if (!isLocked) {
       throw new BadRequestException('This collection code is not locked, so there is nothing to unlock.');
     }
     return s;
@@ -4507,8 +4541,14 @@ export class ShipmentService {
    */
   async unlockCollection(id: string, note: string, actor: { userId: string }) {
     const s = await this.loadLockedShipmentOrThrow(id);
+    // Widened the same way as the read guard above: a legacy row can be
+    // locked in substance (attempts at the cap) without ever having a
+    // FAILED status to claim against, so the claim must match on either.
     const claimed = await this.prisma.shipment.updateMany({
-      where: { id: s.id, collectionVerificationStatus: 'FAILED' },
+      where: {
+        id: s.id,
+        OR: [{ collectionVerificationStatus: 'FAILED' }, { collectionPinAttempts: { gte: DELIVERY_PIN_MAX_ATTEMPTS } }],
+      },
       data: { collectionPinAttempts: 0, collectionVerificationStatus: 'PENDING' },
     });
     if (claimed.count === 0) throw new BadRequestException('This collection code was already unlocked.');
