@@ -601,6 +601,119 @@ export async function mapWithConcurrency<T, R>(
 }
 
 /**
+ * CI-BLOCKER-1827 DIAGNOSTIC — TEMPORARY. Remove with the card.
+ *
+ * WHY THIS EXISTS AND WHY IT IS NOT A FIX. One test
+ * (`jobs.integration.spec.ts` > the MDF-1827 résumé cap race) has been
+ * failing on EVERY branch with a bare `Error: read ECONNRESET` and no stack
+ * frames, and four rounds of fixes have now been written against hypotheses
+ * that fit the symptom and then failed when they were actually tested. These
+ * two helpers add no assertion, change no concurrency and weaken nothing:
+ * they only make the NEXT red say which operation died, at which index, and
+ * how long each phase of the fixture took before it did. Nothing here is a
+ * claim about the cause.
+ *
+ * WHAT THE TIMING IS FOR. The failing runs end at 86ms, 93ms, 105ms and
+ * 173ms. The test's own fixture performs 20 presigned-URL requests through
+ * the full guard chain plus 20 real HTTP PUTs to MinIO before the race under
+ * test makes its first call, and the whole test takes 830-1461ms locally. A
+ * run that ENDED at 86ms therefore ended inside the fixture — but WHICH part
+ * of the fixture is something nobody has measured, so these marks measure it
+ * rather than inferring it.
+ *
+ * Logged with `console.log` deliberately, line by line as the test
+ * progresses, rather than collected and printed at the end: a socket error
+ * that arrives out-of-band never reaches the end of the test, so a buffered
+ * report would be lost in exactly the case it exists for.
+ */
+export function diagMark(testLabel: string): (phase: string, detail?: string) => void {
+  const start = Date.now();
+  let last = start;
+  return function mark(phase: string, detail?: string): void {
+    const now = Date.now();
+    // eslint-disable-next-line no-console
+    console.log(`[1827] ${testLabel} | ${phase} | +${now - last}ms | t=${now - start}ms${detail ? ` | ${detail}` : ''}`);
+    last = now;
+  };
+}
+
+/**
+ * CI-BLOCKER-1827 DIAGNOSTIC — TEMPORARY. Remove with the card. See
+ * `diagMark` above for why it is here.
+ *
+ * Names the operation and its index on the way out of a failure, then
+ * rethrows. The raw error is preserved as `cause`, and `code`/`syscall` are
+ * read off it because that is what distinguishes the two transports this
+ * fixture uses. `putToPresigned` goes through Node's `fetch`, which always
+ * wraps a transport failure as `TypeError: fetch failed` carrying a `cause`
+ * — checked directly against this repo's own Node and undici 6.27.0
+ * (`lib/web/fetch/index.js:230`), not assumed. supertest's superagent
+ * instead passes the raw socket error straight through its `req.on('error')`
+ * handler, unwrapped (`superagent@10.3.0/lib/node/index.js:769-781`), which
+ * is what produces a bare `Error: read ECONNRESET` with no useful frames.
+ * The failing CI runs show the bare form, so the SHAPE of the error is
+ * itself evidence about which half of the fixture died — this helper records
+ * that shape rather than leaving it to be re-derived from a stackless
+ * message. Recording it is not the same as concluding from it: the point of
+ * the push is to read a real red that says so.
+ *
+ * `stateAt`, when given, is read INSIDE the catch, so it samples at the
+ * instant THIS operation failed rather than after the whole batch settles.
+ * That distinction is the diagnostic, and it was measured before pushing: a
+ * sample taken before or after the race reads `listening=false port=none`
+ * every time, because supertest has already closed that batch's listener by
+ * then — so the before/after samples establish a baseline and cannot
+ * discriminate anything on their own. Only a reading taken in the failing
+ * operation's own catch can say what the listener was when that socket died.
+ */
+export async function diagOp<T>(op: string, index: number, fn: () => Promise<T>, stateAt?: () => string): Promise<T> {
+  try {
+    return await fn();
+  } catch (error) {
+    const e = error as { name?: string; message?: string; code?: string; syscall?: string; cause?: unknown };
+    const causeErr = e?.cause instanceof Error ? e.cause : undefined;
+    const causeCode = causeErr as unknown as { code?: string; syscall?: string } | undefined;
+    const line =
+      `[1827] FAILED op=${op} index=${index} ${e?.name ?? 'Error'}: ${e?.message ?? String(error)} ` +
+      `code=${e?.code ?? causeCode?.code ?? 'none'} syscall=${e?.syscall ?? causeCode?.syscall ?? 'none'}` +
+      (stateAt ? ` ${stateAt()}` : '') +
+      (causeErr ? ` cause=${causeErr.name}: ${causeErr.message}` : '');
+    // eslint-disable-next-line no-console
+    console.log(line);
+    throw new Error(line, { cause: error });
+  }
+}
+
+
+/**
+ * CI-BLOCKER-1827 DIAGNOSTIC — TEMPORARY. Remove with the card.
+ *
+ * Reports the shared test server's listener state as one string. THE PORT IS
+ * THE POINT, not the boolean: `listening` tells you the state at an instant,
+ * but a CHANGED PORT between two samples is direct positive evidence that a
+ * NEW ephemeral listener was created in between — supertest's per-request
+ * `listen(0)`/`close()` — rather than an inference from a boolean that has
+ * two different explanations ("never listened" and "listened, then closed").
+ *
+ * WHAT THIS IS TESTING, with a prediction made BEFORE the run, so a result
+ * either way is informative. Measured on a Windows host against a plain
+ * `http.Server` with a listening/close event counter: TWENTY CONCURRENT
+ * supertest requests produce exactly ONE `listening` event and ONE `close`
+ * event — they SHARE a listener, the first creating it and the rest finding
+ * `address()` already set — while SEQUENTIAL requests each produce their own
+ * pair. So "a listener per request" is false for a concurrent race and true
+ * for a sequential fixture. If CI behaves the same way, the port is non-null
+ * and unchanged across the race and the churn family of hypotheses dies in
+ * the place the failure actually happens. If instead the port is null or
+ * moves during the race, churn is live in CI and a Windows probe simply
+ * cannot show it.
+ */
+export function serverState(server: { listening: boolean; address: () => unknown }): string {
+  const addr = server.address();
+  const port = addr !== null && typeof addr === 'object' && 'port' in addr ? (addr as { port: number }).port : null;
+  return `listening=${server.listening} port=${port ?? 'none'}`;
+}
+/**
  * BMPL-348 / SEC-1: `JSON.stringify(body)` then `.not.toContain(pin)` flattens
  * the whole document into one string first — and a flattened document has
  * substrings that exist in no actual value, manufactured across field

@@ -9,7 +9,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
-import { bootApp, cookiesOf, findPinLeak, mapWithConcurrency, putToPresigned, raceWithRequiredOverlap, resetDb, seedLimitedAdmin, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
+import { bootApp, cookiesOf, diagMark, diagOp, findPinLeak, mapWithConcurrency, probeSummary, putToPresigned, raceWithRequiredOverlap, resetDb, seedLimitedAdmin, seedRoles, seedSuperAdmin, serverState, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let adminCookies: string[];
@@ -1034,34 +1034,66 @@ describe('cap/CAS guards under a real race (MDF-1827)', () => {
    * same reason as the submit()/scheduleInterview() races above: measured empirically, two
    * callers alone passed by accident against the unfixed code too often to prove anything.
    */
-  it('twenty concurrent résumé confirms only let one claim the last slot', async () => {
-    const seeker = await makeSeekerWithResume();
+  // CI-BLOCKER-1827 DIAGNOSTIC — TEMPORARY, remove with the card. `repeats` runs
+  // the SAME test five times in one job: each run builds its own fixture, so five
+  // chances to die with the marks attached, and — the actual reason — several
+  // marked deaths DISCRIMINATE between the two readings of "the last four". If the
+  // dying set is the last four DISPATCHED it is 16-19 every time; if it is the last
+  // four UPLOADED it wanders with the upload completion order, which the upload-N
+  // marks below print. Racer count stays at twenty: raising it would change the
+  // subject, and a death at forty racers is not evidence about a twenty-racer test.
+  it('twenty concurrent résumé confirms only let one claim the last slot', { repeats: 4 }, async () => {
+    const mark = diagMark('resume-cap-race');
+    mark('start', serverState(ctx.server));
+    const seeker = await diagOp('makeSeekerWithResume', 0, () => makeSeekerWithResume(), () => serverState(ctx.server));
+    mark('seeker+first-resume');
     const profile = await ctx.prisma.jobSeekerProfile.findUniqueOrThrow({ where: { userId: seeker.userId } });
     await ctx.prisma.jobSeekerResume.createMany({
       data: Array.from({ length: 3 }, (_, i) => ({
         profileId: profile.id, label: `Filler ${i}`, storageKey: `filler/${profile.id}/${i}`, mimeType: 'application/pdf', fileSizeBytes: 100,
       })),
     });
+    mark('filler-rows');
     // 4 résumés exist now (1 from makeSeekerWithResume + 3 filler); MAX_RESUMES_PER_SEEKER is 5.
-    const upload = async (fileName: string) => {
-      const pre = await post(seeker.cookies, 'job-seeker/resumes/presign', { fileName, contentType: 'application/pdf', sizeBytes: PDF.length });
+    const upload = async (fileName: string, i: number) => {
+      const t0 = Date.now();
+      const pre = await diagOp('presign', i, () =>
+        post(seeker.cookies, 'job-seeker/resumes/presign', { fileName, contentType: 'application/pdf', sizeBytes: PDF.length }),
+        () => serverState(ctx.server),
+      );
+      const tPre = Date.now();
       expect(pre.status).toBe(201);
-      expect(await putToPresigned(pre.body.uploadUrl, PDF, 'application/pdf')).toBe(200);
+      const status = await diagOp('minio-put', i, () => putToPresigned(pre.body.uploadUrl, PDF, 'application/pdf'), () => serverState(ctx.server));
+      expect(status).toBe(200);
+      mark(`upload-${i}`, `presign=${tPre - t0}ms put=${Date.now() - tPre}ms`);
       return pre.body.key as string;
     };
+    mark('before-uploads', serverState(ctx.server));
     // MDF-1827: twenty concurrent real PUTs to MinIO here (fixture setup, not the
     // race under test) reset sockets in CI — chunk setup uploads, not the race.
-    const keys = await mapWithConcurrency(Array.from({ length: 20 }, (_, i) => i), 4, (i) => upload(`race-${i}.pdf`));
+    const keys = await mapWithConcurrency(Array.from({ length: 20 }, (_, i) => i), 4, (i) => upload(`race-${i}.pdf`, i));
+    mark('all-uploads-done', `${keys.length} keys`);
+    mark('before-race', serverState(ctx.server));
 
-    const probe = await raceWithRequiredOverlap(
-      ctx.prisma,
-      keys.map((key, i) => () => post(seeker.cookies, 'job-seeker/resumes', { storageKey: key, label: `Race ${i}` })),
-    );
+    let probe;
+    try {
+      probe = await raceWithRequiredOverlap(
+        ctx.prisma,
+        keys.map((key, i) => () => diagOp('confirm', i, () => post(seeker.cookies, 'job-seeker/resumes', { storageKey: key, label: `Race ${i}` }), () => serverState(ctx.server))),
+      );
+    } catch (error) {
+      // Sample the listener at the moment of failure, then RETHROW unchanged —
+      // this catch exists to read state, never to soften the failure.
+      mark('AT-FAILURE', serverState(ctx.server));
+      throw error;
+    }
+    mark('race-done', `${probeSummary(probe)} ${serverState(ctx.server)}`);
     const oks = probe.responses.filter((r) => r.status === 201);
     for (const r of probe.responses) if (r.status !== 201) expect(r.status).toBe(400);
     expect(oks).toHaveLength(1);
 
     const count = await ctx.prisma.jobSeekerResume.count({ where: { profile: { userId: seeker.userId } } });
     expect(count).toBe(5);
+    mark('assertions-done');
   });
 });
