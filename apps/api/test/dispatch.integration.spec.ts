@@ -8,7 +8,8 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
-import { bootApp, cookiesOf, findPinLeak, resetDb, seedRoles, seedSuperAdmin, seedLimitedAdmin, putToPresigned, type TestContext } from './helpers';
+import { bootApp, cookiesOf, findPinLeak, raceOverSeparateConnections, raceTrialWithOverlapRetry, resetDb, seedRoles, seedSuperAdmin, seedLimitedAdmin, putToPresigned, type TestContext } from './helpers';
+import { DELIVERY_PIN_MAX_ATTEMPTS } from '@bmpl/shared';
 
 let ctx: TestContext;
 let adminCookies: string[];
@@ -1178,5 +1179,115 @@ describe('MDF-1757: a delivery fee reports its own currency, one hop from vendor
     const row = (claimable.body as Array<{ id: string; currency: string | null }>).find((j) => j.id === order.deliveryId);
     expect(row).toBeDefined();
     expect(row!.currency).toBe('USD');
+  });
+});
+
+describe('delivery PIN attempt cap under a real race (MDF-1880)', () => {
+  /**
+   * `DriverJobsService.verifyPinOrThrow` (apps/api/src/dispatch/driver-jobs.service.ts:889)
+   * carries ALL THREE failure modes of this class in one block, and this test
+   * is shaped to separate them:
+   *   - UNDER-COUNTING (:904-912): `const nextAttempts = attempts + 1` is
+   *     computed in JavaScript from a read taken at :891 and written back as an
+   *     ABSOLUTE value, so N concurrent wrong guesses all write the same number
+   *     and N guesses cost ONE attempt.
+   *   - BURST ADMISSION (:900): the cap gate decides from that same stale read,
+   *     so every racer passes it however the write is done. An atomic
+   *     `{ increment: 1 }` fixes the counting and leaves this untouched.
+   *   - MISSED LOCK TRANSITION (:906): `locked` is derived from the stale
+   *     `nextAttempts`, so in a burst every racer computes 1, nobody sets
+   *     `pickupVerificationStatus: 'FAILED'`, and the durable lock signal never
+   *     flips even once the real counter has passed the cap. The gate
+   *     self-corrects on a later request; the status does not. (MDF-1880's card
+   *     records this mode only at shipment.service.ts:4436-4442 — it is here
+   *     too, and the FAILED assertion below is what catches it.)
+   *
+   * WHY ONE NUMBER SETTLES THE FIRST TWO. Racing MORE than the cap from a
+   * counter of zero makes the final count a two-sided test: under-counting
+   * lands BELOW the cap, burst admission lands ABOVE it, and only an atomic
+   * claim re-checking the live column — the `UPDATE ... WHERE attempts < cap
+   * RETURNING` shape #1379 (MDF-1876) establishes for the shipping sites —
+   * lands ON it. Seeding at `cap - 1` and racing the last slot (#1379's own
+   * shape, correct for its sites) would NOT redden this one: an absolute write
+   * from `cap - 1` also produces exactly `cap`.
+   *
+   * The status assertion is independent of the counter and catches the third
+   * mode on its own: a counter parked on the cap with the row still PENDING is
+   * precisely the state an admin never gets told about.
+   *
+   * MEASURED, AND IT DECIDES WHICH ASSERTIONS MAY BE REMOVED. At THIS site the
+   * counter assertion and the status assertion both PASS on the unfixed code,
+   * in 5 of 5 runs: with twenty racers all reading a value below the cap, the
+   * last absolute write lands on exactly the cap often enough to look correct,
+   * and whichever racer read cap-1 computes `locked` and does flip FAILED. All
+   * five runs reddened ONLY on the audit count (20, 19, 20, 13, 14 guesses
+   * admitted against a cap of 5). A ceiling check on the counter
+   * (`toBeLessThanOrEqual(cap)`) would likewise have passed all five.
+   * Conversely, an atomic increment that reads the post-update value but leaves
+   * the gate stale — the shape that fixes counting and not admission — reddens
+   * on the COUNTER assertion (measured: 8) and not on the trail.
+   * So the two assertions catch different wrong states and NEITHER is
+   * redundant. Burst admission is only measurable by counting the guesses the
+   * cap actually admitted, because the counter is the very thing the defect
+   * corrupts. Do not simplify this pair down to one.
+   */
+  it('MDF-1880: more concurrent wrong pickup codes than the cap allows leave the counter on exactly the cap, flip the row to FAILED, and keep the cap held', async () => {
+    const racers = 20;
+    expect(racers).toBeGreaterThan(DELIVERY_PIN_MAX_ATTEMPTS); // the two-sided test above depends on this
+
+    let deliveryId = '';
+    let driverCookies: string[] = [];
+    let wrong = '';
+
+    // A fresh delivery per attempt: a retried trial must not reuse a counter an
+    // earlier attempt already moved (raceWithRequiredOverlap's own doc).
+    const probe = await raceTrialWithOverlapRetry(async () => {
+      const { vendor, order, driver } = await assignedDelivery();
+      expect((await post(driver.cookies, `driver/jobs/${order.deliveryId}/accept`)).body.status).toBe('DRIVER_ACCEPTED');
+
+      // Derive a certainly-wrong code rather than hardcoding one: a fixed
+      // four-digit guess is the real code once in every 10,000 runs.
+      const real = (await get(vendor.vendorCookies, `vendor/deliveries/${order.deliveryId}/pickup-pin`)).body.pickupPin as string;
+      wrong = String((Number(real) + 1) % 10_000).padStart(4, '0');
+      expect(wrong).not.toBe(real);
+
+      deliveryId = order.deliveryId;
+      driverCookies = driver.cookies;
+
+      return raceOverSeparateConnections(
+        ctx.prisma,
+        Array.from({ length: racers }, () => () => post(driver.cookies, `driver/jobs/${order.deliveryId}/confirm-pickup`, { pin: wrong })),
+      );
+    });
+
+    // Positive control: every racer really ran and really was refused. Without
+    // it, a counter sitting at 1 is equally consistent with nineteen requests
+    // never arriving at all.
+    expect(probe.responses).toHaveLength(racers);
+    for (const r of probe.responses) expect(r.status).toBe(400);
+
+    const after = await ctx.prisma.orderDelivery.findUniqueOrThrow({ where: { id: deliveryId } });
+    expect(after.pickupPinAttempts).toBe(DELIVERY_PIN_MAX_ATTEMPTS);
+    // The durable lock signal actually flipped — not merely a counter that
+    // looks right while the row still reads PENDING to every admin screen.
+    expect(after.pickupVerificationStatus).toBe('FAILED');
+    expect(after.status).toBe('DRIVER_ACCEPTED'); // no wrong code ever confirmed the pickup
+
+    // The cap HELD: a further guess is refused as locked, not merely counted.
+    const next = await post(driverCookies, `driver/jobs/${deliveryId}/confirm-pickup`, { pin: wrong });
+    expect(next.status).toBe(400);
+    expect(next.body.message).toMatch(/locked|too many/i);
+
+    // The audit trail is written independently of the stale read, so it is a
+    // second witness to how many guesses the cap actually admitted — and it is
+    // LOAD-BEARING, not belt-and-braces. With an absolute write the final count
+    // is whatever the last writer happened to read plus one, so it can land on
+    // the cap by luck; that happened in 1 of 5 measured runs at the sibling
+    // vendor-order site, where only this assertion reddened. Do not delete it as
+    // redundant with the counter check: the two fail in different runs.
+    const failures = await ctx.prisma.auditLog.count({
+      where: { action: 'DELIVERY_PICKUP_PIN_FAILED', newValue: { path: ['deliveryId'], equals: deliveryId } },
+    });
+    expect(failures).toBe(DELIVERY_PIN_MAX_ATTEMPTS);
   });
 });
