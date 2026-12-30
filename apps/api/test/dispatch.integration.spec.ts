@@ -1290,4 +1290,53 @@ describe('delivery PIN attempt cap under a real race (MDF-1880)', () => {
     });
     expect(failures).toBe(DELIVERY_PIN_MAX_ATTEMPTS);
   });
+
+  // Every assertion above submits only wrong codes, so none of them can
+  // observe a regression in the match branch of verifyPinOrThrow's atomic
+  // claim (the `CASE WHEN ${codeMatches} THEN ... ELSE ... + 1` that routes a
+  // correct guess through the same statement, per #1379's own precedent).
+  // Below-cap is the case that matters: the WHERE clause is `attempts < cap`,
+  // not `attempts = 0`, so a correct guess must still succeed after some
+  // prior wrong ones, not only on a clean first try (already covered by the
+  // accept→pickup→deliver happy-path test above, with exactly one prior
+  // wrong guess each). This pins the counter too: a match must not itself
+  // consume an attempt, or a driver who mistypes once then gets it right
+  // would be charged for a guess that actually worked.
+  it('MDF-1880: a correct pickup/delivery code still succeeds after some wrong guesses, below the cap', async () => {
+    const { vendor, order, driver } = await assignedDelivery();
+    await post(driver.cookies, `driver/jobs/${order.deliveryId}/accept`).expect(201);
+
+    const realPickup = (await get(vendor.vendorCookies, `vendor/deliveries/${order.deliveryId}/pickup-pin`)).body.pickupPin as string;
+    const wrongPickup = String((Number(realPickup) + 1) % 10_000).padStart(4, '0');
+    const priorWrongGuesses = 3;
+    expect(priorWrongGuesses).toBeLessThan(DELIVERY_PIN_MAX_ATTEMPTS);
+    for (let i = 0; i < priorWrongGuesses; i += 1) {
+      expect((await post(driver.cookies, `driver/jobs/${order.deliveryId}/confirm-pickup`, { pin: wrongPickup })).status).toBe(400);
+    }
+    const okPickup = await post(driver.cookies, `driver/jobs/${order.deliveryId}/confirm-pickup`, { pin: realPickup });
+    expect(okPickup.status).toBe(201);
+    expect(okPickup.body.status).toBe('PICKUP_CONFIRMED');
+
+    const afterPickup = await ctx.prisma.orderDelivery.findUniqueOrThrow({ where: { id: order.deliveryId } });
+    expect(afterPickup.pickupVerificationStatus).toBe('VERIFIED');
+    // The match itself must not consume an attempt on top of the real wrong
+    // guesses -- an off-by-one here would still pass every assertion above.
+    expect(afterPickup.pickupPinAttempts).toBe(priorWrongGuesses);
+
+    await post(driver.cookies, `driver/jobs/${order.deliveryId}/in-transit`).expect(201);
+    await post(driver.cookies, `driver/jobs/${order.deliveryId}/arriving`).expect(201);
+
+    const realDelivery = (await get(order.customerCookies, `deliveries/${order.deliveryId}/pin`)).body.deliveryPin as string;
+    const wrongDelivery = String((Number(realDelivery) + 1) % 10_000).padStart(4, '0');
+    for (let i = 0; i < priorWrongGuesses; i += 1) {
+      expect((await post(driver.cookies, `driver/jobs/${order.deliveryId}/confirm-delivery`, { pin: wrongDelivery, recipientName: 'X' })).status).toBe(400);
+    }
+    const okDelivery = await post(driver.cookies, `driver/jobs/${order.deliveryId}/confirm-delivery`, { pin: realDelivery, recipientName: 'Jane Recipient' });
+    expect(okDelivery.status).toBe(201);
+    expect(okDelivery.body.status).toBe('DELIVERED');
+
+    const afterDelivery = await ctx.prisma.orderDelivery.findUniqueOrThrow({ where: { id: order.deliveryId } });
+    expect(afterDelivery.deliveryVerificationStatus).toBe('VERIFIED');
+    expect(afterDelivery.deliveryPinAttempts).toBe(priorWrongGuesses);
+  });
 });

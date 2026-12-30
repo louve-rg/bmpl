@@ -397,7 +397,8 @@ describe('pickup PIN attempt cap under a real race (MDF-1880)', () => {
 
       // Derive a certainly-wrong code instead of hardcoding one: a fixed guess
       // is the real code once in every 10,000 runs. (The sequential cap test
-      // above does hardcode one — reported, not fixed here.)
+      // above derives its own wrong guess the same way, fixed in this same
+      // commit.)
       const real = (await get(o.customerCookies, `orders/vendor-orders/${o.vendorOrderId}/pickup-pin`)).body.pickupPin as string;
       wrong = String((Number(real) + 1) % 10_000).padStart(4, '0');
       expect(wrong).not.toBe(real);
