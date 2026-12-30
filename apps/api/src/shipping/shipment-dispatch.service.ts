@@ -863,6 +863,8 @@ export class ShipmentDispatchService {
       throw new BadRequestException('This leg changed while assigning (someone else got there first). Reload and try again.');
     }
     await this.notifyDriver(driverProfileId, leg.id, leg.kind, leg.shipment.reference);
+    const removed = leg.shipment.legs.find((l) => l.id === leg.id)?.assignedDriverProfileId;
+    if (removed && removed !== driverProfileId) await this.notifyRemovedDriver(removed, leg.shipment.reference);
     return {
       legId: leg.id,
       shipmentReference: leg.shipment.reference,
@@ -1448,6 +1450,20 @@ export class ShipmentDispatchService {
     // automatic path rather than its own near-copy of it. This method stays
     // as the call site every existing caller already uses.
     return isShipmentPaidForDispatch(shipment);
+  }
+
+  /** MDF-1844: no job id in the data, because that job is no longer theirs to open. */
+  private async notifyRemovedDriver(driverProfileId: string, reference: string) {
+    const profile = await this.prisma.driverProfile.findUnique({ where: { id: driverProfileId }, select: { userId: true } });
+    if (!profile) return;
+    await this.notifications.notifyUsers([profile.userId], {
+      type: 'MARKETPLACE',
+      category: 'DELIVERY',
+      event: 'SHIPMENT_LEG_REASSIGNED',
+      title: 'Shipping job reassigned',
+      body: `Your job on shipment ${reference} has been given to another driver. You no longer need to act on it.`,
+      data: { reference },
+    });
   }
 
   private async notifyDriver(driverProfileId: string, legId: string, kind: string, reference: string) {

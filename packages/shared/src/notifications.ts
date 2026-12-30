@@ -184,6 +184,8 @@ export const NOTIFICATION_EVENTS = [
   'PROMOTION_MODERATED',
   // Shipping (BMPL-219) — same gap, a whole vertical missing from the catalog.
   'SHIPMENT_LEG_OFFERED',
+  // MDF-1844: an admin moved the leg to someone else; told to the driver who lost it.
+  'SHIPMENT_LEG_REASSIGNED',
   'SHIPMENT_LEG_DISPATCH_EXHAUSTED',
   'SHIPMENT_COURIER',
   'SHIPMENT_LEG_CANCELLED',

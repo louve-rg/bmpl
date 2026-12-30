@@ -463,3 +463,35 @@ describe('MDF-926 item 3: a release-to-courier refused for the wrong courier lea
     expect(released.startedAt).not.toBeNull();
   });
 });
+
+describe('MDF-1844 D7: a driver taken off a leg is told', () => {
+  const reassignedNoticesFor = (userId: string) =>
+    ctx.prisma.notification.findMany({ where: { event: 'SHIPMENT_LEG_REASSIGNED', recipients: { some: { userId } } } });
+
+  it('notifies the removed driver once, and not the new one or a driver who keeps the job', async () => {
+    await enableDispatch(false);
+    const sender = await fundedSender();
+    const first = await makeCourier('STANN_CREEK');
+    const second = await makeCourier('STANN_CREEK');
+    const shipment = await book(sender.cookies);
+    const { firstMile } = await journey(shipment.id);
+    const vehicleOf = async (driverProfileId: string) =>
+      (await ctx.prisma.driverVehicle.findFirstOrThrow({ where: { driverProfileId } })).id;
+    const move = async (path: 'assign' | 'reassign', driverProfileId: string) =>
+      expect((await post(admin, `admin/logistics/legs/${firstMile.id}/${path}`, {
+        driverProfileId, vehicleId: await vehicleOf(driverProfileId), ...(path === 'reassign' ? { reason: 'Cover.' } : {}),
+      })).status).toBe(201);
+
+    await move('assign', first.driverProfileId);
+    await move('reassign', first.driverProfileId);
+    expect(await reassignedNoticesFor(first.userId)).toHaveLength(0);
+
+    await move('reassign', second.driverProfileId);
+    const notices = await reassignedNoticesFor(first.userId);
+    expect(notices).toHaveLength(1);
+    expect(notices[0]!.body).toContain(shipment.reference);
+    // No link to a job they can no longer open.
+    expect(notices[0]!.data).not.toHaveProperty('driverJobId');
+    expect(await reassignedNoticesFor(second.userId)).toHaveLength(0);
+  });
+});
