@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { shippingApi, type ShipmentView } from '../../../../lib/shipping';
 import { ShipmentJourney } from '../../../../components/shipping/ShipmentJourney';
+import { PickupVerification } from '../../../../components/shipping/PickupVerification';
 import { ShareTrackingLink } from '../../../../components/shipping/ShareTrackingLink';
 import { SenderCollectionCode } from '../../../../components/shipping/SenderCollectionCode';
 import { AvailabilityWindows } from '../../../../components/shipping/AvailabilityWindows';
@@ -104,6 +105,8 @@ export default function TrackShipmentPage() {
       {shipment && (
         <div className="mt-4 space-y-4">
           <ShipmentJourney shipment={shipment} onRefreshHours={refreshHours} />
+
+          <PickupVerification shipment={shipment} />
 
           {/* A proposal (staff-prepared return/reroute) can only exist while
               the leg it's against reads EXCEPTION — gating the fetch on that

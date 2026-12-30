@@ -126,6 +126,8 @@ export interface ShipmentLegView {
    * yet", same as `pickupPhotoUrls` below, never a crash.
    */
   pickupPin?: string | null;
+  /** MDF-1837. Absent from an API that predates it; null when the sender hands nothing over on this leg. */
+  pickupVerification?: { status: 'PENDING' | 'VERIFIED' | 'OVERRIDDEN' | 'FAILED'; verifiedAt: string | null } | null;
   /** Null until a courier is actually assigned to this leg. */
   courier: ShipmentCourier | null;
   courierVehicle: ShipmentCourierVehicle | null;
