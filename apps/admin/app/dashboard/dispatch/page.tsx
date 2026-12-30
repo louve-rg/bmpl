@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { api, type ApiError } from '../../../lib/api';
 import { StatusBadge } from '../../../components/StatusBadge';
 import { Alert, Badge, Card, EmptyState, Field, LoadingRow, PageHeader, Select } from '../../../components/ui';
+import { CappedListNotice } from '../../../components/CappedListNotice';
 import { adminCrumbs } from '../../../lib/admin-nav';
 import { manualDispatchNotice, parseDispatchList, rowAction } from '../../../lib/dispatch';
 import { bzdOrDash as money } from '../../../lib/money';
@@ -192,6 +193,8 @@ export default function DispatchPage() {
           </label>
         </Field>
       </div>
+
+      {!loading && !error && <CappedListNotice count={rows.length} cap={300} order="newest first" advice="Filter by status or district to find older deliveries." />}
 
       {loading ? (
         <LoadingRow />

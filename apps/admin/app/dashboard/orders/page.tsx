@@ -6,6 +6,7 @@ import { api } from '../../../lib/api';
 import { loadErrorMessage } from '../../../lib/load-error';
 import { StatusBadge } from '../../../components/StatusBadge';
 import { Alert, EmptyState, PageHeader, Spinner } from '../../../components/ui';
+import { CappedListNotice } from '../../../components/CappedListNotice';
 import { adminCrumbs } from '../../../lib/admin-nav';
 import { money } from '../../../lib/money';
 
@@ -42,6 +43,8 @@ export default function AdminOrdersPage() {
       <PageHeader breadcrumbs={adminCrumbs('Orders')} eyebrow="Fulfilment" title="Orders" description="Read-only view. Fulfilment and payment controls are later milestones." />
 
       {err && <Alert tone="warning" className="mb-4">{err}</Alert>}
+
+      {!loading && <CappedListNotice count={rows.length} cap={200} order="newest first" advice="Older orders cannot be opened from this list." />}
 
       {loading ? (
         <div className="flex items-center gap-2 text-sm text-slate-500">
