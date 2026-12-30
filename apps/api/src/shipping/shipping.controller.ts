@@ -1,6 +1,7 @@
 import { BadRequestException, Body, Controller, Delete, Get, Headers, Param, Patch, Post, Put, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import {
+  adminLegDepartSchema,
   assignShipmentLegSchema,
   cancelShipmentSchema,
   collectShipmentSchema,
@@ -50,6 +51,7 @@ import {
   type CreateHubInput,
   type CreateRouteInput,
   type CreateShipmentInput,
+  type AdminLegDepartInput,
   type LegDepartInput,
   type LegExceptionInput,
   type LegHandoffInput,
@@ -854,10 +856,18 @@ export class AdminLogisticsController {
     return this.shipments.startLeg(id, { userId: u.userId, label: this.label(req) });
   }
 
+  /**
+   * MDF-1177: this door KEEPS the capability to depart a leg its carrier has
+   * not yet accepted (MDF-560's phone-arranged departure is ordinary
+   * operational work) — but it now costs a reason, checked and audited by
+   * `departLeg` itself, only in that exact case. An ordinary depart (leg
+   * already accepted, or no operator ever assigned) is unaffected and needs
+   * no reason, same as before this change.
+   */
   @RequirePermission('logistics.operate')
   @Post('legs/:id/depart')
-  depart(@CurrentUser() u: AuthContext, @Param('id') id: string, @Body(ZodBody(legDepartSchema)) dto: LegDepartInput) {
-    return this.shipments.departLeg(id, dto, { userId: u.userId });
+  depart(@CurrentUser() u: AuthContext, @Param('id') id: string, @Body(ZodBody(adminLegDepartSchema)) dto: AdminLegDepartInput) {
+    return this.shipments.departLeg(id, dto, { userId: u.userId }, { reason: dto.reason ?? '' });
   }
 
   @RequirePermission('logistics.operate')

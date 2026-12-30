@@ -297,7 +297,18 @@ describe('a transport leg must name a carrier somewhere before it can depart (MD
     const provider = await ctx.prisma.shippingProviderProfile.create({
       data: { userId: op.userId, businessName: 'Synthetic Test Carrier Org', contactEmail: `tro_operator_${uniq()}@example.com` },
     });
-    await ctx.prisma.shipmentLeg.update({ where: { id: lineHaul.id }, data: { operatedByProviderId: provider.id } });
+    // MDF-1177: this fixture's subject (MDF-560) is that a formal operator
+    // assignment alone names a carrier, independent of carrierName — it was
+    // never an assertion about acceptance, which did not exist as a concept
+    // when MDF-560 was written (d9fd2dd9: "require at least one of
+    // operatedByProviderId, carrierName..., or the route's own carrierName").
+    // operatorAcceptedAt is set here so this still represents "a carrier is
+    // formally on record" under MDF-1177's own, now-stricter reading of
+    // that phrase, without weakening either guard's assertion.
+    await ctx.prisma.shipmentLeg.update({
+      where: { id: lineHaul.id },
+      data: { operatedByProviderId: provider.id, operatorAcceptedAt: new Date() },
+    });
     const r = await post(admin, `admin/logistics/legs/${lineHaul.id}/depart`, {});
     expect(r.status).toBe(201);
     // MDF-500/TERM-DEPARTED-LEG-FORGETS-THE-CARRIER-THAT-CLEARED-IT: a formal
