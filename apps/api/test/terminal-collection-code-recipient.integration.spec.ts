@@ -544,3 +544,96 @@ describe('MDF-941: the lockout branch alone spares the reveal token, so it survi
   });
 });
 
+
+/**
+ * MDF-1886: clearing a lockout replaces the code. A recipient who is not told
+ * submits the old one, is refused, and loses one of their five tries.
+ */
+describe('MDF-1886: the recipient is told when their code is replaced', () => {
+  const TITLE = /code.*replaced/i;
+  const replacedNotices = (userId: string) =>
+    ctx.prisma.notification.findMany({ where: { recipients: { some: { userId } }, title: { contains: 'code was replaced' } } });
+  const emailAudits = () => ctx.prisma.auditLog.count({ where: { action: 'SHIPMENT_CODE_REPLACED_EMAIL_SENT' } });
+  const codeOf = async (id: string) =>
+    (await ctx.prisma.shipment.findUniqueOrThrow({ where: { id }, select: { collectionPin: true } })).collectionPin!;
+
+  async function lockAndUnlock(shipmentId: string) {
+    await ctx.prisma.shipment.update({ where: { id: shipmentId }, data: { collectionPinAttempts: 5, collectionVerificationStatus: 'FAILED' } });
+    const unlock = await post(admin, `admin/logistics/shipments/${shipmentId}/unlock-collection`, { note: 'Confirmed by phone.' });
+    expect(unlock.status).toBe(201);
+  }
+
+  it('tells a linked recipient in the app, without either code', async () => {
+    const net = await makeNetwork();
+    const booked = await bookDoorToHub(await fundedSender(), net);
+    const recipient = await claimedRecipient(booked, `replaced_${uniq()}@example.com`);
+    await driveToAwaitingCollection(booked.id);
+    const oldCode = await codeOf(booked.id);
+
+    await lockAndUnlock(booked.id);
+
+    const told = await replacedNotices(recipient.userId);
+    expect(told).toHaveLength(1);
+    expect(told[0]!.title).toMatch(TITLE);
+    expect(findPinLeak(told[0], oldCode)).toBeNull();
+    expect(findPinLeak(told[0], await codeOf(booked.id))).toBeNull();
+  });
+
+  it('emails an unlinked recipient the tracking link, without either code, and audits the outcome', async () => {
+    const net = await makeNetwork();
+    const destEmail = `replaced_unlinked_${uniq()}@example.com`;
+    const booked = await bookDoorToHub(await fundedSender(), net, destEmail);
+    await driveToAwaitingCollection(booked.id);
+    const oldCode = await codeOf(booked.id);
+    const before = await emailAudits();
+
+    await lockAndUnlock(booked.id);
+
+    const inbox = await request(ctx.server).get('/api/dev/emails/latest').query({ email: destEmail });
+    expect(inbox.body.subject).toMatch(TITLE);
+    const body = inbox.body.body as string;
+    expect(body).toContain(`/track/${booked.recipientTrackingToken}`);
+    expect(body).not.toContain(oldCode);
+    expect(body).not.toContain(await codeOf(booked.id));
+    expect(await emailAudits()).toBe(before + 1);
+  });
+
+  it('records nothing as sent when there is no linked account and no email', async () => {
+    const net = await makeNetwork();
+    const booked = await bookedAwaitingCollection(await fundedSender(), net);
+    const before = await emailAudits();
+
+    await lockAndUnlock(booked.id);
+
+    expect(await emailAudits()).toBe(before);
+  });
+
+  it('tells the recipient when resuming replaces the door-delivery code, and not when nothing was replaced', async () => {
+    const net = await makeNetwork();
+    const sender = await fundedSender();
+    const r = await post(sender, 'shipping', {
+      service: 'HUB_TO_DOOR',
+      origin: { hubId: net.originHubId, name: 'Sender', phone: '501-2223333' },
+      destination: { district: 'BELIZE', city: net.destinationCity, address: '3 Front Street', name: 'Recipient', phone: '501-4445555' },
+      preferredMode: 'SEA',
+      description: 'One box',
+      payWithWallet: true,
+    });
+    expect(r.status).toBe(201);
+    const recipient = await claimedRecipient(r.body, `replaced_door_${uniq()}@example.com`);
+    const lastMile = (await legsOf(r.body.id)).find((l) => l.kind === 'LAST_MILE')!;
+    const resume = async (handoffPinAttempts: number) => {
+      await ctx.prisma.shipmentLeg.update({ where: { id: lastMile.id }, data: { status: 'EXCEPTION', handoffPinAttempts } });
+      const res = await post(admin, `admin/logistics/legs/${lastMile.id}/resolve-exception`, { resolution: 'RESUME', note: 'Checked.' });
+      expect(res.status).toBe(201);
+    };
+
+    await resume(0);
+    expect(await replacedNotices(recipient.userId)).toHaveLength(0);
+
+    await resume(5);
+    const told = await replacedNotices(recipient.userId);
+    expect(told).toHaveLength(1);
+    expect(findPinLeak(told[0], await pinOf(lastMile.id))).toBeNull();
+  });
+});

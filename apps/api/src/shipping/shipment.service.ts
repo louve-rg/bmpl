@@ -3241,6 +3241,12 @@ export class ShipmentService {
       if (fresh && fresh.assignedDriverProfileId === null) await this.dispatch.dispatchLeg(legId);
     }
 
+    // Only the door-delivery code is the recipient's; FIRST_MILE and LINE_HAUL
+    // codes are held by the courier and the terminal.
+    if (outcome.handoffPinRotated && (outcome.legKind === 'LAST_MILE' || outcome.legKind === 'DIRECT')) {
+      await this.notifyRecipientCodeReplaced(outcome.shipmentId);
+    }
+
     const shipment = await this.prisma.shipment.findUniqueOrThrow({ where: { id: outcome.shipmentId }, include: SHIPMENT_INCLUDE });
     return {
       ...this.serialize(shipment, { audience: 'STAFF' }),
@@ -4362,6 +4368,39 @@ export class ShipmentService {
   }
 
   /**
+   * MDF-1886: a recipient holding the old code would be refused and lose one of
+   * their tries. Says that the code changed, never what it is. Same channels as
+   * the collection-ready nudge above; with neither, nothing is sent.
+   */
+  private async notifyRecipientCodeReplaced(shipmentId: string) {
+    const s = await this.prisma.shipment.findUniqueOrThrow({
+      where: { id: shipmentId },
+      select: { reference: true, recipientUserId: true, destinationEmail: true, recipientToken: true },
+    });
+    const subject = `Your code was replaced for shipment ${s.reference}`;
+    const warning = `The code for shipment ${s.reference} was replaced. The old one no longer works, so please do not use it.`;
+    if (s.recipientUserId) {
+      await this.notifications.notifyUsers([s.recipientUserId], {
+        type: 'MARKETPLACE',
+        category: 'DELIVERY',
+        event: 'SHIPMENT_STATUS',
+        title: subject,
+        body: `${warning} Open the app to get the new code.`,
+        data: { shipmentId, reference: s.reference },
+      });
+      return;
+    }
+    if (!s.destinationEmail || !s.recipientToken) return;
+    const link = `${this.env.NEXT_PUBLIC_SITE_URL}/track/${s.recipientToken}`;
+    const body = `${warning} Get the new code from your tracking page: ${link}\n\nThis email does not contain the code.`;
+    const sendResult = await this.email.sendDetailed({ to: s.destinationEmail, subject, body });
+    await this.audit.record({
+      action: 'SHIPMENT_CODE_REPLACED_EMAIL_SENT',
+      newValue: { shipmentId, reference: s.reference, delivered: sendResult.delivered, outcome: sendResult.outcome },
+    });
+  }
+
+  /**
    * BMPL-345, owner ruling 11: tell the customer when the shipment's OWN eta
    * has moved by at least `env.SHIPMENT_ETA_CHANGE_THRESHOLD_MINUTES` from the
    * last instant they were told about — `shipment.etaBaselineAt`, loaded by
@@ -4606,6 +4645,7 @@ export class ShipmentService {
       reason: note,
       newValue: { shipmentId: s.id, reference: s.reference, kind: 'collection', collectionPinAttemptsReset: true, collectionPinRotated: true },
     });
+    await this.notifyRecipientCodeReplaced(s.id);
     // Always true on this success path -- unlockCollection always rotates the
     // code as part of the same claim (MDF-1886: say a new code was issued,
     // never the value).

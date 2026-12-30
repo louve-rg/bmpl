@@ -403,6 +403,9 @@ enum AuditAction {
   /// sends in-app to a LINKED recipient. The email never carries the code;
   /// it points at the tracking page, same shape as the reveal flow.
   SHIPMENT_COLLECTION_READY_EMAIL_SENT
+  /// The "your code was replaced" email to an unlinked recipient. Carries no
+  /// code; records the provider's outcome, which is not proof of delivery.
+  SHIPMENT_CODE_REPLACED_EMAIL_SENT
   SHIPMENT_LEG_OFFERED
   SHIPMENT_LEG_OFFER_EXPIRED
   SHIPMENT_LEG_DISPATCH_EXHAUSTED
