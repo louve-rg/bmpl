@@ -2709,3 +2709,21 @@ describe('TerminalWorkspacePage (TERM-11)', () => {
     });
   });
 });
+
+/** MDF-1177: the counter cannot record a departure the carrier has not agreed to. */
+describe('TerminalWorkspacePage — a leg the carrier has not accepted (MDF-1177)', () => {
+  const markDeparted = () => Array.from(container!.querySelectorAll('button')).find((b) => b.textContent === 'Mark departed');
+
+  it('says it is waiting, and offers no departure button', async () => {
+    stubFetch({ queueRows: [{ ...DEPART_ROW, awaitingCarrierAcceptance: true }] });
+    await mount();
+    expect(container!.textContent).toContain('Waiting for the carrier to accept');
+    expect(markDeparted()).toBeUndefined();
+  });
+
+  it.each([{}, { awaitingCarrierAcceptance: false }])('keeps the button otherwise (%o)', async (flag) => {
+    stubFetch({ queueRows: [{ ...DEPART_ROW, ...flag }] });
+    await mount();
+    expect(markDeparted()).toBeDefined();
+  });
+});
