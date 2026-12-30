@@ -25,6 +25,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { MessagingService } from '../messaging/messaging.service';
 import { StorageService } from '../storage/storage.service';
 import { UploadIngestService } from '../storage/upload-ingest.service';
+import { legIssueSource, legLockedCode, requiresPickupPin } from './leg-issue-source';
 import { ShipmentService } from './shipment.service';
 import { ShipmentDispatchService, legOriginCity, legOriginDistrict } from './shipment-dispatch.service';
 import { DriverService } from '../driver/driver.service';
@@ -767,16 +768,11 @@ export class ShipmentDriverService {
     routeStops.push(addressPlace(recipientEnd, recipientIsMine, committed));
 
     const pickupPhotoUrls = await this.photoUrls(leg.handoffPhotoKeys);
-    const requiresPickupPin =
-      (kind === 'FIRST_MILE' || kind === 'DIRECT') &&
-      needsFirstMile(s.service) &&
-      leg.pickupVerificationStatus === 'PENDING' &&
-      !leg.pickupPinGrandfathered;
-    const pickupTries = requiresPickupPin ? Math.max(0, DELIVERY_PIN_MAX_ATTEMPTS - leg.pickupPinAttempts) : null;
+    const needsPickupPin = requiresPickupPin(leg, s.service);
+    const pickupTries = needsPickupPin ? Math.max(0, DELIVERY_PIN_MAX_ATTEMPTS - leg.pickupPinAttempts) : null;
     const handoffTries = Math.max(0, DELIVERY_PIN_MAX_ATTEMPTS - leg.handoffPinAttempts);
-    const open = leg.status !== 'COMPLETED' && leg.status !== 'CANCELLED';
-    const lockedCode = !open ? null : pickupTries === 0 ? 'PICKUP' : handoffTries === 0 ? 'HANDOFF' : null;
-    const issueSource = lockedCode ? 'CODE_LOCK' : leg.status === 'EXCEPTION' ? await this.whoFlagged(leg) : null;
+    const lockedCode = legLockedCode(leg, s.service);
+    const issueSource = await legIssueSource(this.prisma, leg, s.service);
 
     return {
       id: leg.id,
@@ -843,7 +839,7 @@ export class ShipmentDriverService {
       // — mirrors requiresPickupPin on the marketplace delivery view
       // (delivery-core.service.ts). The PIN value itself is never in this
       // payload, same rule as handoffPin.
-      requiresPickupPin,
+      requiresPickupPin: needsPickupPin,
       pickupPhotoUrls,
       // SHIP-B: only the role(s) THIS leg's own task is governed by — a
       // FIRST_MILE/DIRECT leg collects, so only SENDER matters to it; a
@@ -861,17 +857,6 @@ export class ShipmentDriverService {
 
   /** Short-lived signed URLs for stored pickup-photo keys. A dangling/deleted
    *  key is dropped rather than surfaced as an error — same as delivery POD. */
-  /** Reads who raised the leg's latest exception from the audit trail. */
-  private async whoFlagged(leg: { id: string; assignedDriverProfileId: string | null }) {
-    const flag = await this.prisma.auditLog.findFirst({
-      where: { action: 'SHIPMENT_LEG_EXCEPTION', newValue: { path: ['legId'], equals: leg.id } },
-      orderBy: { createdAt: 'desc' },
-      select: { actor: { select: { driverProfile: { select: { id: true } } } } },
-    });
-    const byThisDriver = !!leg.assignedDriverProfileId && flag?.actor?.driverProfile?.id === leg.assignedDriverProfileId;
-    return byThisDriver ? ('DRIVER_REPORT' as const) : ('STAFF_HOLD' as const);
-  }
-
   private async photoUrls(keys: string[]): Promise<string[]> {
     const urls = await Promise.all(
       keys.map(async (k) => {

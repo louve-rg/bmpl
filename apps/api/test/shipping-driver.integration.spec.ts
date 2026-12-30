@@ -1729,4 +1729,16 @@ describe('the driver payload says which code is locked (SHIP-D13-API)', () => {
     expect(body).toMatchObject({ legStatus: 'EXCEPTION', issueSource: 'STAFF_HOLD' });
     expect(JSON.stringify(body)).not.toContain('Operator hold');
   });
+
+  it('gives staff the same answer per leg on the admin shipment read, and the sender nothing', async () => {
+    const own = await accepted();
+    await post(own.driver.cookies, `driver/shipping-jobs/${own.id}/report-issue`, { reason: 'Sender not answering the door.' });
+    const { shipment } = await ctx.prisma.shipmentLeg.findUniqueOrThrow({ where: { id: own.id }, include: { shipment: true } });
+    const staff = await get(admin, `admin/logistics/shipments/${shipment.reference}`);
+    const sources = Object.fromEntries(staff.body.legs.map((l: { id: string; issueSource: string | null }) => [l.id, l.issueSource]));
+    expect(sources[own.id]).toBe('DRIVER_REPORT');
+    expect(Object.values(sources).filter((v) => v !== null)).toHaveLength(1);
+    const sender = await get(customer, `shipping/${shipment.reference}`);
+    expect(sender.body.legs.every((l: { issueSource: string | null }) => l.issueSource === null)).toBe(true);
+  });
 });

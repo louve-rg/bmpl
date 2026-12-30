@@ -4048,6 +4048,10 @@ components:
       type: object
       properties:
         id: { type: string }
+        issueSource:
+          type: [string, "null"]
+          enum: [CODE_LOCK, DRIVER_REPORT, STAFF_HOLD, null]
+          description: "Staff reads only (null otherwise). WHO stopped the leg, never why."
         sequence: { type: integer }
         kind: { $ref: "#/components/schemas/LegKind" }
         mode: { $ref: "#/components/schemas/TransportMode" }
