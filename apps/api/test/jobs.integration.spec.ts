@@ -9,7 +9,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
-import { bootApp, cookiesOf, diagMark, diagOp, findPinLeak, mapWithConcurrency, probeSummary, putToPresigned, raceWithRequiredOverlap, resetDb, seedLimitedAdmin, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
+import { bootApp, cookiesOf, diagMark, diagOp, findPinLeak, mapWithConcurrency, probeSummary, putToPresigned, raceWithRequiredOverlap, resetDb, seedLimitedAdmin, seedRoles, seedSuperAdmin, serverState, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let adminCookies: string[];
@@ -1034,13 +1034,17 @@ describe('cap/CAS guards under a real race (MDF-1827)', () => {
    * same reason as the submit()/scheduleInterview() races above: measured empirically, two
    * callers alone passed by accident against the unfixed code too often to prove anything.
    */
-  it('twenty concurrent résumé confirms only let one claim the last slot', async () => {
-    // CI-BLOCKER-1827 DIAGNOSTIC — TEMPORARY, remove with the card. The marks
-    // and the diagOp wrappers add no assertion and change no concurrency; see
-    // diagMark in test/helpers.ts for why they are here. Nothing below has
-    // been loosened: still 20 racers, still oks === 1, still count === 5.
+  // CI-BLOCKER-1827 DIAGNOSTIC — TEMPORARY, remove with the card. `repeats` runs
+  // the SAME test five times in one job: each run builds its own fixture, so five
+  // chances to die with the marks attached, and — the actual reason — several
+  // marked deaths DISCRIMINATE between the two readings of "the last four". If the
+  // dying set is the last four DISPATCHED it is 16-19 every time; if it is the last
+  // four UPLOADED it wanders with the upload completion order, which the upload-N
+  // marks below print. Racer count stays at twenty: raising it would change the
+  // subject, and a death at forty racers is not evidence about a twenty-racer test.
+  it('twenty concurrent résumé confirms only let one claim the last slot', { repeats: 4 }, async () => {
     const mark = diagMark('resume-cap-race');
-    mark('start');
+    mark('start', serverState(ctx.server));
     const seeker = await diagOp('makeSeekerWithResume', 0, () => makeSeekerWithResume());
     mark('seeker+first-resume');
     const profile = await ctx.prisma.jobSeekerProfile.findUniqueOrThrow({ where: { userId: seeker.userId } });
@@ -1063,16 +1067,26 @@ describe('cap/CAS guards under a real race (MDF-1827)', () => {
       mark(`upload-${i}`, `presign=${tPre - t0}ms put=${Date.now() - tPre}ms`);
       return pre.body.key as string;
     };
+    mark('before-uploads', serverState(ctx.server));
     // MDF-1827: twenty concurrent real PUTs to MinIO here (fixture setup, not the
     // race under test) reset sockets in CI — chunk setup uploads, not the race.
     const keys = await mapWithConcurrency(Array.from({ length: 20 }, (_, i) => i), 4, (i) => upload(`race-${i}.pdf`, i));
     mark('all-uploads-done', `${keys.length} keys`);
+    mark('before-race', serverState(ctx.server));
 
-    const probe = await raceWithRequiredOverlap(
-      ctx.prisma,
-      keys.map((key, i) => () => diagOp('confirm', i, () => post(seeker.cookies, 'job-seeker/resumes', { storageKey: key, label: `Race ${i}` }))),
-    );
-    mark('race-done', probeSummary(probe));
+    let probe;
+    try {
+      probe = await raceWithRequiredOverlap(
+        ctx.prisma,
+        keys.map((key, i) => () => diagOp('confirm', i, () => post(seeker.cookies, 'job-seeker/resumes', { storageKey: key, label: `Race ${i}` }), () => serverState(ctx.server))),
+      );
+    } catch (error) {
+      // Sample the listener at the moment of failure, then RETHROW unchanged —
+      // this catch exists to read state, never to soften the failure.
+      mark('AT-FAILURE', serverState(ctx.server));
+      throw error;
+    }
+    mark('race-done', `${probeSummary(probe)} ${serverState(ctx.server)}`);
     const oks = probe.responses.filter((r) => r.status === 201);
     for (const r of probe.responses) if (r.status !== 201) expect(r.status).toBe(400);
     expect(oks).toHaveLength(1);

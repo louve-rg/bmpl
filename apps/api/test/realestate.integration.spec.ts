@@ -6,7 +6,7 @@
  * viewing-status machine, cross-owner/agent isolation, admin gating, and guest denial.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { bootApp, cookiesOf, mapWithConcurrency, putToPresigned, raceWithRequiredOverlap, resetDb, seedLimitedAdmin, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
+import { bootApp, cookiesOf, diagMark, diagOp, mapWithConcurrency, probeSummary, putToPresigned, raceWithRequiredOverlap, resetDb, seedLimitedAdmin, seedRoles, seedSuperAdmin, serverState, type TestContext } from './helpers';
 import request from 'supertest';
 import { belizeCalendarDateKey, MAX_PROPERTY_IMAGES } from '@bmpl/shared';
 
@@ -1459,7 +1459,17 @@ describe('confirmImage() image-count cap under a real race (MDF-1827)', () => {
    * measured empirically on the sibling cap/CAS races in jobs.integration.spec.ts: two
    * callers alone passed by accident against the unfixed code too often to prove anything.
    */
-  it('twenty concurrent image confirms only let one claim the last slot', async () => {
+  // CI-BLOCKER-1827 DIAGNOSTIC — TEMPORARY, remove with the card. Instrumented
+  // identically to the jobs résumé-cap race, and for a reason worth stating: this
+  // is a SECOND, INDEPENDENT sample of the same signature, from a different
+  // service, a different table and a different fixture. The two tests fail
+  // together in CI, so if this one also dies on ITS last four indices, the
+  // signature is a property of the SHAPE (many presigned uploads, then a
+  // twenty-caller race) and not of anything in jobs, résumés or confirmResume.
+  // Nothing is loosened: still twenty racers, still oks === 1, still the cap.
+  it('twenty concurrent image confirms only let one claim the last slot', { repeats: 4 }, async () => {
+    const mark = diagMark('image-cap-race');
+    mark('start', serverState(ctx.server));
     const owner = await makeOwner();
     const c = await post(owner.cookies, 'property-owner/listings', {
       purpose: 'FOR_SALE', propertyType: 'HOUSE', title: `Image Cap Race ${uniq()}`,
@@ -1471,21 +1481,39 @@ describe('confirmImage() image-count cap under a real race (MDF-1827)', () => {
     await ctx.prisma.propertyImage.createMany({
       data: Array.from({ length: MAX_PROPERTY_IMAGES - 1 }, (_, i) => ({ listingId: id, storageKey: `filler/${id}/${i}`, position: i, isPrimary: i === 0 })),
     });
+    mark('filler-rows');
 
-    const upload = async (fileName: string) => {
-      const pre = await post(owner.cookies, `property-owner/listings/${id}/images/presign`, { fileName, contentType: 'image/png', sizeBytes: PNG.length });
+    const upload = async (fileName: string, i: number) => {
+      const t0 = Date.now();
+      const pre = await diagOp('presign', i, () =>
+        post(owner.cookies, `property-owner/listings/${id}/images/presign`, { fileName, contentType: 'image/png', sizeBytes: PNG.length }),
+      );
+      const tPre = Date.now();
       expect(pre.status).toBe(201);
-      expect(await putToPresigned(pre.body.uploadUrl, PNG, 'image/png')).toBe(200);
+      const status = await diagOp('minio-put', i, () => putToPresigned(pre.body.uploadUrl, PNG, 'image/png'));
+      expect(status).toBe(200);
+      mark(`upload-${i}`, `presign=${tPre - t0}ms put=${Date.now() - tPre}ms`);
       return pre.body.key as string;
     };
+    mark('before-uploads', serverState(ctx.server));
     // MDF-1827: twenty concurrent real PUTs to MinIO here (fixture setup, not the
     // race under test) reset sockets in CI — chunk setup uploads, not the race.
-    const keys = await mapWithConcurrency(Array.from({ length: 20 }, (_, i) => i), 4, (i) => upload(`race-${i}.png`));
+    const keys = await mapWithConcurrency(Array.from({ length: 20 }, (_, i) => i), 4, (i) => upload(`race-${i}.png`, i));
+    mark('all-uploads-done', `${keys.length} keys`);
+    mark('before-race', serverState(ctx.server));
 
-    const probe = await raceWithRequiredOverlap(
-      ctx.prisma,
-      keys.map((key) => () => post(owner.cookies, `property-owner/listings/${id}/images`, { storageKey: key })),
-    );
+    let probe;
+    try {
+      probe = await raceWithRequiredOverlap(
+        ctx.prisma,
+        keys.map((key, i) => () => diagOp('confirm', i, () => post(owner.cookies, `property-owner/listings/${id}/images`, { storageKey: key }), () => serverState(ctx.server))),
+      );
+    } catch (error) {
+      // Read the listener state at the moment of failure, then RETHROW unchanged.
+      mark('AT-FAILURE', serverState(ctx.server));
+      throw error;
+    }
+    mark('race-done', `${probeSummary(probe)} ${serverState(ctx.server)}`);
     const oks = probe.responses.filter((r) => r.status === 201);
     for (const r of probe.responses) if (r.status !== 201) expect(r.status).toBe(400);
     expect(oks).toHaveLength(1);

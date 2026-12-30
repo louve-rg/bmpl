@@ -656,8 +656,17 @@ export function diagMark(testLabel: string): (phase: string, detail?: string) =>
  * that shape rather than leaving it to be re-derived from a stackless
  * message. Recording it is not the same as concluding from it: the point of
  * the push is to read a real red that says so.
+ *
+ * `stateAt`, when given, is read INSIDE the catch, so it samples at the
+ * instant THIS operation failed rather than after the whole batch settles.
+ * That distinction is the diagnostic, and it was measured before pushing: a
+ * sample taken before or after the race reads `listening=false port=none`
+ * every time, because supertest has already closed that batch's listener by
+ * then — so the before/after samples establish a baseline and cannot
+ * discriminate anything on their own. Only a reading taken in the failing
+ * operation's own catch can say what the listener was when that socket died.
  */
-export async function diagOp<T>(op: string, index: number, fn: () => Promise<T>): Promise<T> {
+export async function diagOp<T>(op: string, index: number, fn: () => Promise<T>, stateAt?: () => string): Promise<T> {
   try {
     return await fn();
   } catch (error) {
@@ -667,6 +676,7 @@ export async function diagOp<T>(op: string, index: number, fn: () => Promise<T>)
     const line =
       `[1827] FAILED op=${op} index=${index} ${e?.name ?? 'Error'}: ${e?.message ?? String(error)} ` +
       `code=${e?.code ?? causeCode?.code ?? 'none'} syscall=${e?.syscall ?? causeCode?.syscall ?? 'none'}` +
+      (stateAt ? ` ${stateAt()}` : '') +
       (causeErr ? ` cause=${causeErr.name}: ${causeErr.message}` : '');
     // eslint-disable-next-line no-console
     console.log(line);
@@ -674,6 +684,35 @@ export async function diagOp<T>(op: string, index: number, fn: () => Promise<T>)
   }
 }
 
+
+/**
+ * CI-BLOCKER-1827 DIAGNOSTIC — TEMPORARY. Remove with the card.
+ *
+ * Reports the shared test server's listener state as one string. THE PORT IS
+ * THE POINT, not the boolean: `listening` tells you the state at an instant,
+ * but a CHANGED PORT between two samples is direct positive evidence that a
+ * NEW ephemeral listener was created in between — supertest's per-request
+ * `listen(0)`/`close()` — rather than an inference from a boolean that has
+ * two different explanations ("never listened" and "listened, then closed").
+ *
+ * WHAT THIS IS TESTING, with a prediction made BEFORE the run, so a result
+ * either way is informative. Measured on a Windows host against a plain
+ * `http.Server` with a listening/close event counter: TWENTY CONCURRENT
+ * supertest requests produce exactly ONE `listening` event and ONE `close`
+ * event — they SHARE a listener, the first creating it and the rest finding
+ * `address()` already set — while SEQUENTIAL requests each produce their own
+ * pair. So "a listener per request" is false for a concurrent race and true
+ * for a sequential fixture. If CI behaves the same way, the port is non-null
+ * and unchanged across the race and the churn family of hypotheses dies in
+ * the place the failure actually happens. If instead the port is null or
+ * moves during the race, churn is live in CI and a Windows probe simply
+ * cannot show it.
+ */
+export function serverState(server: { listening: boolean; address: () => unknown }): string {
+  const addr = server.address();
+  const port = addr !== null && typeof addr === 'object' && 'port' in addr ? (addr as { port: number }).port : null;
+  return `listening=${server.listening} port=${port ?? 'none'}`;
+}
 /**
  * BMPL-348 / SEC-1: `JSON.stringify(body)` then `.not.toContain(pin)` flattens
  * the whole document into one string first — and a flattened document has
