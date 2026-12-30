@@ -195,3 +195,41 @@ describe('anonymous /track/[token] page', () => {
     expect(container!.textContent).toContain('Get your delivery code');
   });
 });
+
+/** The public lookup is rate limited per network address, so a real link can be refused for a minute. */
+describe('anonymous /track/[token] page — rate limited (429)', () => {
+  async function mountPage() {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(<RecipientTrackingPage />);
+    });
+  }
+
+  it('asks them to wait and offers a retry, instead of saying the link does not exist', async () => {
+    trackPublic.mockRejectedValueOnce({ status: 429, message: 'Too Many Requests' }).mockResolvedValue(view);
+    await mountPage();
+
+    expect(container!.textContent).toContain('Please wait a minute');
+    expect(container!.textContent).not.toContain('find anything for this link');
+
+    await act(async () => {
+      [...container!.querySelectorAll('button')].find((b) => b.textContent === 'Try again')!.click();
+    });
+    expect(container!.textContent).toContain('In transit');
+    expect(container!.textContent).not.toContain('Please wait a minute');
+  });
+
+  it('keeps the parcel on screen when a refresh on focus is rate limited', async () => {
+    trackPublic.mockResolvedValueOnce(view).mockRejectedValue({ status: 429, message: 'Too Many Requests' });
+    await mountPage();
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+
+    expect(container!.textContent).toContain('In transit');
+    expect(container!.textContent).not.toContain('find anything for this link');
+    expect(container!.textContent).not.toContain('Please wait a minute');
+  });
+});
