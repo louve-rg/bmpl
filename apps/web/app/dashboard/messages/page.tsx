@@ -11,6 +11,7 @@ import {
   type FormEvent,
 } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { createSupportConversationSchema, type CreateSupportConversationInput } from '@bmpl/validation';
 import { api, type ApiError } from '../../../lib/api';
 import { relativeTime } from '../../../lib/notifications';
 import { badgeCount, unreadLabel } from '../../../lib/badge';
@@ -120,7 +121,9 @@ function MessagesCenter() {
   const [listError, setListError] = useState<string | null>(null);
 
   const [selectedId, setSelectedId] = useState<string | null>(preselect);
-  const [supportOpen, setSupportOpen] = useState(false);
+  // An order or delivery page can send the customer here to raise a case about it.
+  const [related, setRelated] = useState<RelatedRecord | null>(() => readRelated(search));
+  const [supportOpen, setSupportOpen] = useState(related !== null);
 
   const loadList = useCallback(async () => {
     try {
@@ -192,6 +195,7 @@ function MessagesCenter() {
             variant="outline"
             onClick={() => {
               setSelectedId(null);
+              setRelated(null);
               setSupportOpen(true);
               router.replace('/dashboard/messages', { scroll: false });
             }}
@@ -233,7 +237,7 @@ function MessagesCenter() {
             className={`min-w-0 flex-col ${selectedId || supportOpen ? 'flex' : 'hidden lg:flex'}`}
           >
             {supportOpen ? (
-              <SupportForm onCancel={() => setSupportOpen(false)} onCreated={onSupportCreated} onBack={backToList} />
+              <SupportForm key={related?.relatedId ?? 'general'} related={related} onCancel={() => setSupportOpen(false)} onCreated={onSupportCreated} onBack={backToList} />
             ) : selectedId ? (
               <ThreadPane
                 key={selectedId}
@@ -977,16 +981,32 @@ function Composer({
 
 /* ============================================================ support form */
 
+interface RelatedRecord {
+  relatedType: NonNullable<CreateSupportConversationInput['relatedType']>;
+  relatedId: string;
+  reference: string;
+}
+
+/** The record named in the URL, or null if the API would refuse it. */
+function readRelated(search: { get(name: string): string | null }): RelatedRecord | null {
+  const type = createSupportConversationSchema.shape.relatedType.safeParse(search.get('support') ?? undefined);
+  const id = createSupportConversationSchema.shape.relatedId.safeParse(search.get('id') ?? undefined);
+  if (!type.success || !id.success || !type.data || !id.data) return null;
+  return { relatedType: type.data, relatedId: id.data, reference: search.get('ref') || 'your record' };
+}
+
 function SupportForm({
+  related,
   onCancel,
   onCreated,
   onBack,
 }: {
+  related: RelatedRecord | null;
   onCancel: () => void;
   onCreated: (d: ConversationDetail) => void;
   onBack: () => void;
 }) {
-  const [subject, setSubject] = useState('');
+  const [subject, setSubject] = useState(related ? `Help with ${related.reference}` : '');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -996,7 +1016,11 @@ function SupportForm({
     setBusy(true);
     setError(null);
     try {
-      const d = await messagingApi.support({ subject: subject.trim(), message: message.trim() });
+      const d = await messagingApi.support({
+        subject: subject.trim(),
+        message: message.trim(),
+        ...(related ? { relatedType: related.relatedType, relatedId: related.relatedId } : {}),
+      });
       onCreated(d);
     } catch (err) {
       setError(errMessage(err));
@@ -1025,6 +1049,7 @@ function SupportForm({
         <p className="text-sm text-slate-500">
           Tell us what you need help with and our support team will reply here.
         </p>
+        {related && <p className="text-sm font-medium text-[color:var(--bmpl-text)]">This request is linked to {related.reference}.</p>}
         {error && <Alert tone="error">{error}</Alert>}
         <Field label="Subject" htmlFor="support-subject">
           <Input
