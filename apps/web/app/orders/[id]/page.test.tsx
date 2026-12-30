@@ -37,6 +37,8 @@ vi.mock('next/link', () => ({
 vi.mock('../../../components/landing/Header', () => ({ Header: () => null }));
 vi.mock('../../../components/landing/Footer', () => ({ Footer: () => null }));
 
+// Their own components with their own requests; only the links are under test here.
+vi.mock('../../../components/DeliveryTracker', () => ({ DeliveryTracker: () => null }));
 const getOwn = vi.fn();
 const cancel = vi.fn();
 const pickupPin = vi.fn();
@@ -407,5 +409,46 @@ describe('OrderDetailPage — the idempotent-replay confirmation (WS1-CHECKOUT-I
 
     expect(el.textContent).not.toContain('Order placed');
     expect(el.textContent).not.toContain('This is your existing order');
+  });
+});
+
+describe('OrderDetailPage — raising a support case from the order', () => {
+  async function mountOrder(o: unknown) {
+    pickupPin.mockResolvedValue({ status: 'PENDING', pickupPin: null });
+    getOwn.mockResolvedValue(o);
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(<OrderDetailPage />);
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+  const hrefs = () => [...container!.querySelectorAll('a')].map((a) => a.getAttribute('href'));
+
+  it('links to support with the order attached', async () => {
+    await mountOrder(order());
+    expect(hrefs()).toContain('/dashboard/messages?support=ORDER&id=order1&ref=BML-ORD-0001');
+  });
+
+  it('offers no delivery link for a pickup order', async () => {
+    await mountOrder(order());
+    expect(hrefs().some((h) => h?.includes('support=DELIVERY'))).toBe(false);
+  });
+
+  it('links to support with the delivery attached when a store is delivering', async () => {
+    await mountOrder(
+      order({
+        vendorOrders: [
+          vendorOrder({
+            deliveryMethod: 'DELIVERY',
+            delivery: { id: 'del1', status: 'ASSIGNED', freeApplied: true, feeMinor: 0, estimate: null, instructions: null },
+          }),
+        ],
+      }),
+    );
+    expect(hrefs()).toContain('/dashboard/messages?support=DELIVERY&id=del1&ref=BML-VO-0001');
   });
 });

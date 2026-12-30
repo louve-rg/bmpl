@@ -14,6 +14,7 @@ import { Alert, Card, PageHeader, Spinner } from '../../../components/ui';
 import { DeliveryTracker } from '../../../components/DeliveryTracker';
 import { CustomerPickupCode } from '../../../components/CustomerPickupCode';
 import { MessageButton } from '../../../components/messaging/MessageButton';
+import { SupportLink } from '../../../components/messaging/SupportLink';
 import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { addressLines } from '@bmpl/shared';
 
@@ -256,6 +257,11 @@ export default function OrderDetailPage() {
                   {vo.deliveryMethod === 'DELIVERY' && vo.delivery?.id && (
                     <DeliveryTracker deliveryId={vo.delivery.id} />
                   )}
+                  {vo.deliveryMethod === 'DELIVERY' && vo.delivery?.id && (
+                    <div className="border-t border-slate-100 px-4">
+                      <SupportLink type="DELIVERY" id={vo.delivery.id} reference={vo.orderNumber} label="Get help with this delivery" />
+                    </div>
+                  )}
                   {vo.deliveryMethod === 'PICKUP' && <CustomerPickupCode vendorOrderId={vo.id} />}
                   {vo.customerNotes && <p className="border-t border-slate-100 px-4 py-2 text-xs text-[color:var(--bmpl-text-muted)]">Notes: {vo.customerNotes}</p>}
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-4 py-2">
@@ -267,6 +273,10 @@ export default function OrderDetailPage() {
                   </div>
                 </Card>
               ))}
+            </div>
+
+            <div className="mt-4">
+              <SupportLink type="ORDER" id={order.id} reference={order.orderNumber} label="Get help with this order" />
             </div>
 
             <div className="mt-6 flex justify-end">
