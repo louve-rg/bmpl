@@ -329,12 +329,33 @@ export class MessagingService {
   /** Open a support case for the caller, optionally linked to an order/delivery. */
   async openSupport(actor: Actor, dto: CreateSupportConversationInput) {
     if (actor.status && actor.status !== 'ACTIVE') throw new ForbiddenException('Your account cannot start conversations.');
+    await this.assertPartyToRelated(actor.userId, dto);
     const contextId = randomUUID(); // each support case is distinct (multiple allowed)
     const conv = await this.ensureConversation('SUPPORT_CASE', contextId, 'USER_SUPPORT', actor.userId, dto.subject, [{ userId: actor.userId, role: 'CUSTOMER' }], dto.subject);
     // The opening message is the case body.
     await this.persistMessage(actor, conv.id, { body: dto.message }, 'USER');
     await this.audit.record({ action: 'CONVERSATION_CREATED', actorId: actor.userId, newValue: { conversationId: conv.id, contextType: 'SUPPORT_CASE', subject: dto.subject, relatedType: dto.relatedType ?? null, relatedId: dto.relatedId ?? null } });
     return this.getConversation(actor, conv.id);
+  }
+
+  /**
+   * MDF-1852: a case may only name a record the caller is a party to, because
+   * staff read the link as true. A record that is not theirs answers exactly
+   * like one that does not exist.
+   */
+  private async assertPartyToRelated(userId: string, dto: CreateSupportConversationInput) {
+    const { relatedType, relatedId } = dto;
+    if (!relatedType && !relatedId) return;
+    if (!relatedType || !relatedId) throw new BadRequestException('Give both what the case is about and which one, or neither.');
+    const vendorOrderParty = { OR: [{ order: { userId } }, { vendorProfile: { userId } }] };
+    const finders = {
+      // A vendor on the order is a party to it too.
+      ORDER: () => this.prisma.order.count({ where: { id: relatedId, OR: [{ userId }, { vendorOrders: { some: { vendorProfile: { userId } } } }] } }),
+      VENDOR_ORDER: () => this.prisma.vendorOrder.count({ where: { id: relatedId, ...vendorOrderParty } }),
+      DELIVERY: () =>
+        this.prisma.orderDelivery.count({ where: { id: relatedId, OR: [{ vendorOrder: vendorOrderParty }, { assignedDriver: { userId } }] } }),
+    } satisfies Record<NonNullable<CreateSupportConversationInput['relatedType']>, () => Promise<number>>;
+    if (!(await finders[relatedType]())) throw new NotFoundException('No record with that id.');
   }
 
   /**
@@ -786,6 +807,23 @@ export class MessagingService {
       messages: serialized,
       ...(hasMore && oldest ? { nextCursor: encodeMessageCursor(oldest) } : {}),
     };
+  }
+
+  /**
+   * MDF-1837: the support console's view of a case, plus what it was raised
+   * about. That link is recorded only on the case's CONVERSATION_CREATED audit
+   * row (one per case: `openSupport` mints a fresh contextId every time).
+   * `openSupport` refuses a record the requester is not a party to (MDF-1852);
+   * cases opened before that check carry whatever the client sent.
+   */
+  async supportGet(actor: Actor, conversationId: string, opts: { cursor?: string; limit?: number } = {}) {
+    const conversation = await this.getConversation(actor, conversationId, opts);
+    const created = await this.prisma.auditLog.findFirst({
+      where: { action: 'CONVERSATION_CREATED', newValue: { path: ['conversationId'], equals: conversationId } },
+      select: { newValue: true },
+    });
+    const value = (created?.newValue ?? null) as { relatedType?: string | null; relatedId?: string | null } | null;
+    return { ...conversation, relatedType: value?.relatedType ?? null, relatedId: value?.relatedId ?? null };
   }
 
   private computeCanSend(actor: Actor, ctx: { conv: ConversationRow; role: ConversationParticipantRole | 'SUPPORT' | null; parties: ContextParties }): boolean {
