@@ -449,25 +449,60 @@ export class PropertiesService {
     // clear a suspension by uploading a picture. ARCHIVED is not public, so nothing to re-review.
     const backToReview = LIVE.includes(from);
     if (backToReview) this.assertPublishable(ctx);
+    // MDF-1827 (round 4): the FOR UPDATE + COUNT cap this replaced serialized
+    // every concurrent confirm through one interactive transaction and
+    // failed almost instantly under a genuine 20-way burst, not at any
+    // timeout — see JobSeekerProfile.resumeCount's migration for the
+    // measured CI evidence this mirrors exactly. Claimed here the same
+    // lock-free way: one autocommit `UPDATE ... RETURNING`, no transaction,
+    // no row lock. `position`/`isPrimary` come only from THIS statement's own
+    // returned value, never a later read, for the same reason resumeCount's
+    // isPrimary does — a later read could observe another caller's
+    // already-committed claim before that caller's own create has run.
+    const claimed = await this.prisma.$queryRaw<Array<{ imageCount: number }>>`
+      UPDATE property_listings
+      SET "imageCount" = "imageCount" + 1
+      WHERE id = ${listingId} AND "imageCount" < ${MAX_PROPERTY_IMAGES}
+      RETURNING "imageCount"
+    `;
+    if (claimed.length !== 1) throw new BadRequestException(`At most ${MAX_PROPERTY_IMAGES} images per listing.`);
+    const position = claimed[0]!.imageCount - 1;
+    const isPrimary = claimed[0]!.imageCount === 1;
+    const releaseImageSlot = () =>
+      this.prisma.propertyListing.updateMany({ where: { id: listingId, imageCount: { gt: 0 } }, data: { imageCount: { decrement: 1 } } });
+
+    let transitioned = false;
     try {
-      await this.prisma.$transaction(async (tx) => {
-        // MDF-1827: lock the listing row before the image-count cap, the same way the
-        // status transition below is already a claim (updateMany + count check) on this
-        // row — a cap has no marker to claim, so without this two concurrent uploads both
-        // read the same pre-lock count and both create past MAX_PROPERTY_IMAGES.
-        await tx.$queryRaw`SELECT id FROM property_listings WHERE id = ${listingId} FOR UPDATE`;
-        const count = await tx.propertyImage.count({ where: { listingId } });
-        if (count >= MAX_PROPERTY_IMAGES) throw new BadRequestException(`At most ${MAX_PROPERTY_IMAGES} images per listing.`);
-        if (backToReview) {
-          const claimed = await tx.propertyListing.updateMany({ where: { id: listingId, status: from }, data: { status: 'SUBMITTED' } });
-          if (!claimed.count) throw new ConflictException('This listing changed while you were editing it. Reload and try again.');
-          await tx.propertyStatusHistory.create({ data: { listingId, fromStatus: from, toStatus: 'SUBMITTED', actorId: actor.userId, note: 'Photo added by the lister.' } });
-        }
-        await tx.propertyImage.create({
-          data: { listingId, storageKey: dto.storageKey, altText: dto.altText ?? null, caption: dto.caption ?? null, areaLabel: dto.areaLabel ?? null, position: count, isPrimary: count === 0 },
-        });
+      if (backToReview) {
+        // Unchanged CAS, now standalone rather than inside the removed
+        // transaction — it was always self-guarding (a conditional write
+        // comparing against the `from` this method read before any lock),
+        // never dependent on the FOR UPDATE lock that only ever existed for
+        // the image cap above.
+        const statusClaimed = await this.prisma.propertyListing.updateMany({ where: { id: listingId, status: from }, data: { status: 'SUBMITTED' } });
+        // Thrown here, not released here: the catch block below is the ONE
+        // place that releases the image slot, for every failure path alike
+        // (this one included) — releasing here too would double-decrement
+        // the counter, exactly the "worse than the leak it repairs" bug
+        // resumeCount's own compensator was built to avoid.
+        if (!statusClaimed.count) throw new ConflictException('This listing changed while you were editing it. Reload and try again.');
+        transitioned = true;
+        await this.prisma.propertyStatusHistory.create({ data: { listingId, fromStatus: from, toStatus: 'SUBMITTED', actorId: actor.userId, note: 'Photo added by the lister.' } });
+      }
+      await this.prisma.propertyImage.create({
+        data: { listingId, storageKey: dto.storageKey, altText: dto.altText ?? null, caption: dto.caption ?? null, areaLabel: dto.areaLabel ?? null, position, isPrimary },
       });
     } catch (e) {
+      // Three independent statements, not one transaction — a failure after
+      // the image-slot claim (always) or after the status transition (only
+      // when this call made one) must give both back, same reasoning as
+      // resumeCount's own compensating decrement: scoped to this call's own
+      // prior writes, never a recompute from the real state, which would
+      // race a different concurrent caller's own in-flight claim.
+      await releaseImageSlot();
+      if (transitioned) {
+        await this.prisma.propertyListing.updateMany({ where: { id: listingId, status: 'SUBMITTED' }, data: { status: from } });
+      }
       if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') throw new BadRequestException('That image was already added.');
       throw e;
     }
@@ -503,6 +538,12 @@ export class PropertiesService {
     const img = await this.prisma.propertyImage.findFirst({ where: { id: imageId, listingId } });
     if (!img) throw new NotFoundException('Image not found.');
     await this.prisma.propertyImage.delete({ where: { id: imageId } });
+    // MDF-1827 (round 4): imageCount is the cap's own source of truth now —
+    // same symmetry as JobSeekerService.deleteResume's own decrement. The
+    // `findFirst` above already confirmed this row existed and belonged to
+    // this listing, so the delete above is this call's own real decrement to
+    // give back, never a guess.
+    await this.prisma.propertyListing.updateMany({ where: { id: listingId, imageCount: { gt: 0 } }, data: { imageCount: { decrement: 1 } } });
     await this.storage.deleteObject(img.storageKey, 'public');
     if (img.isPrimary) {
       const next = await this.prisma.propertyImage.findFirst({ where: { listingId }, orderBy: { position: 'asc' } });

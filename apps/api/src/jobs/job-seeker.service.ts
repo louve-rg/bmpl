@@ -265,17 +265,85 @@ export class JobSeekerService {
     if (!meta) throw new BadRequestException('The uploaded file could not be found in storage.');
     if (!isAllowedResumeMime(meta.contentType)) throw new BadRequestException('Upload a PDF or DOCX file.');
     if (meta.sizeBytes <= 0 || meta.sizeBytes > MAX_RESUME_BYTES) throw new BadRequestException('The file exceeds the maximum allowed size.');
-    await this.prisma.$transaction(async (tx) => {
-      // MDF-1827: lock the parent profile row before the count cap — a cap has no marker
-      // to claim and no unique constraint behind it, so without this two concurrent
-      // uploads both read the same pre-lock count and both create past the cap.
-      await tx.$queryRaw`SELECT id FROM job_seeker_profiles WHERE id = ${p.id} FOR UPDATE`;
-      const count = await tx.jobSeekerResume.count({ where: { profileId: p.id } });
-      if (count >= MAX_RESUMES_PER_SEEKER) throw new BadRequestException(`At most ${MAX_RESUMES_PER_SEEKER} résumés.`);
-      await tx.jobSeekerResume.create({
-        data: { profileId: p.id, label: dto.label, storageKey: dto.storageKey, mimeType: meta.contentType, fileSizeBytes: meta.sizeBytes, isPrimary: count === 0 },
+    /*
+     * MDF-1827 (round 4): this cap used to be a `SELECT ... FOR UPDATE` row lock
+     * plus a COUNT inside an interactive transaction — atomic, but it serialized
+     * every concurrent confirm of the SAME seeker's résumés through one row.
+     * Rounds 2–3 chased that convoy by widening its transaction timeout
+     * (5000ms -> 15000ms); neither could have worked, because measurement (not
+     * theory) showed the failing 20-way race test's own reported duration was
+     * 86ms against a 15000ms budget — these errors were never a deadline
+     * expiring late, they were something breaking almost immediately once ~20
+     * interactive transactions opened concurrently against one row.
+     *
+     * Replaced with the same lock-free CAS shape jobs.service.ts#submit() uses
+     * elsewhere in this module: a single UPDATE, conditioned on the counter
+     * still being under the cap, is Postgres's own per-row atomicity — no FOR
+     * UPDATE, no interactive transaction, no convoy to have a timeout at all.
+     *
+     * RETURNING the post-increment value in the SAME statement (rather than
+     * `updateMany` plus a separate read) is deliberate, not cosmetic: a
+     * separate read of resumeCount, or of jobSeekerResume.count(), taken AFTER
+     * a successful claim but before THIS caller's own create, can observe
+     * another caller's own already-committed claim before that caller's create
+     * has run — stale by the time it is used to decide isPrimary. That is
+     * exactly the class of race this rewrite exists to remove, so isPrimary is
+     * derived only from this statement's own atomic result, never a later read.
+     */
+    const claimed = await this.prisma.$queryRaw<Array<{ resumeCount: number }>>`
+      UPDATE job_seeker_profiles
+      SET "resumeCount" = "resumeCount" + 1
+      WHERE id = ${p.id} AND "resumeCount" < ${MAX_RESUMES_PER_SEEKER}
+      RETURNING "resumeCount"
+    `;
+    if (claimed.length !== 1) throw new BadRequestException(`At most ${MAX_RESUMES_PER_SEEKER} résumés.`);
+    const isPrimary = claimed[0]!.resumeCount === 1;
+
+    try {
+      await this.prisma.jobSeekerResume.create({
+        data: { profileId: p.id, label: dto.label, storageKey: dto.storageKey, mimeType: meta.contentType, fileSizeBytes: meta.sizeBytes, isPrimary },
       });
-    });
+    } catch (e) {
+      /*
+       * Compensating decrement, symmetric with the claim above and scoped to
+       * THIS call's own increment only — it runs exactly once, in this catch,
+       * exactly when this call's own create did not happen, so it can only
+       * ever undo this call's own +1. It deliberately does NOT recompute
+       * resumeCount from jobSeekerResume's real row count: that would race
+       * against any OTHER caller's own in-flight claim+create for the same
+       * profile (a concurrent claim's increment, already committed, could be
+       * observed as "not yet reflected in a real row" and wrongly erased by a
+       * recompute). A plain, guarded decrement has no such cross-caller
+       * exposure. `resumeCount: { gt: 0 }` is defence-in-depth, not the
+       * correctness argument — it should never actually bind, since this
+       * decrement only ever follows this call's own successful claim moments
+       * earlier.
+       *
+       * RESIDUAL RISK, stated rather than papered over: if this Node process
+       * is killed — not merely a thrown error, an actual process crash —
+       * between the claim above committing and either the create succeeding
+       * or this catch running, resumeCount is left inflated by 1 with nothing
+       * to automatically correct it. That window is a few milliseconds of real
+       * work (one INSERT) and does not compound: it cannot grow across
+       * repeated crashes, since each attempt either completes its own
+       * decrement or leaves at most one more unit of drift, never more. It is
+       * the same class of risk jobs.service.ts#submit()'s own CAS already
+       * accepts for whatever runs after its updateMany (an audit write, a
+       * notification) — this codebase's established CAS pattern has never
+       * guaranteed anything past the claimed write without a transaction, and
+       * this does not introduce a new category of exposure, only the same one
+       * in a new place. Closing it completely would need either a real
+       * interactive transaction around claim+create (reintroducing exactly the
+       * convoy this rewrite removes) or a two-phase/outbox-style commit — a
+       * larger architectural change than this fix, flagged here rather than
+       * built silently.
+       */
+      await this.prisma.jobSeekerProfile.updateMany({
+        where: { id: p.id, resumeCount: { gt: 0 } },
+        data: { resumeCount: { decrement: 1 } },
+      });
+      throw e;
+    }
     return this.getOwn(userId);
   }
 
@@ -292,7 +360,21 @@ export class JobSeekerService {
 
   async deleteResume(userId: string, resumeId: string) {
     const p = await this.requireProfile(userId);
-    await this.prisma.jobSeekerResume.deleteMany({ where: { id: resumeId, profileId: p.id } });
+    const deleted = await this.prisma.jobSeekerResume.deleteMany({ where: { id: resumeId, profileId: p.id } });
+    if (deleted.count > 0) {
+      // MDF-1827 (round 4): resumeCount is the cap's own source of truth now
+      // (confirmResume reads it, not a live count of jobSeekerResume rows) —
+      // a delete that doesn't decrement it permanently loses one slot of cap
+      // headroom for this profile. Guarded by deleted.count > 0 so a no-op
+      // delete (wrong id, or someone else's résumé) never decrements. Same
+      // residual-risk shape as confirmResume's own compensating decrement: a
+      // process crash between the delete committing and this decrement
+      // running leaves resumeCount inflated by 1, bounded, non-compounding.
+      await this.prisma.jobSeekerProfile.updateMany({
+        where: { id: p.id, resumeCount: { gt: 0 } },
+        data: { resumeCount: { decrement: 1 } },
+      });
+    }
     return this.getOwn(userId);
   }
 

@@ -5,10 +5,11 @@
  * isolation), image round-trip, agent assignment/accept, seeker save/enquiry/viewing,
  * viewing-status machine, cross-owner/agent isolation, admin gating, and guest denial.
  */
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { bootApp, cookiesOf, mapWithConcurrency, putToPresigned, raceWithRequiredOverlap, resetDb, seedLimitedAdmin, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { bootApp, cookiesOf, putToPresigned, raceOverSeparateConnections, raceTrialWithOverlapRetry, raceWithRequiredOverlap, resetDb, seedLimitedAdmin, seedRoles, seedSuperAdmin, type TestContext } from './helpers';
 import request from 'supertest';
-import { belizeCalendarDateKey, MAX_PROPERTY_IMAGES } from '@bmpl/shared';
+import { belizeCalendarDateKey, MAX_PROPERTY_IMAGES, STORAGE_PREFIX } from '@bmpl/shared';
+import { StorageService } from '../src/storage/storage.service';
 
 let ctx: TestContext;
 let admin: string[];
@@ -1460,37 +1461,133 @@ describe('confirmImage() image-count cap under a real race (MDF-1827)', () => {
    * callers alone passed by accident against the unfixed code too often to prove anything.
    */
   it('twenty concurrent image confirms only let one claim the last slot', async () => {
+    // MDF-1827 (round 2): this test used to generate its 20 racing keys with a REAL
+    // presigned PUT per racer (chunked 4-at-a-time), and confirmImage() itself then
+    // calls storage.headObject() — ALSO real — between its count and its create,
+    // fired 20-way concurrently by the race below. CI's MinIO is a bare, unlimited
+    // `docker run`, and god's report on MDF-1827 is that it drops connections
+    // (ECONNRESET) under the race's 20-way concurrent HEAD specifically. Measured
+    // directly on the sibling résumé race in jobs.integration.spec.ts (not inferred):
+    // the chunked real-PUT SETUP phase alone — before the race ever starts —
+    // reproduced the identical ECONNRESET locally in roughly half of a half-dozen
+    // runs, so the setup upload is a second, independent real dependency on MinIO
+    // surviving concurrency, not only the race's own HEAD calls.
+    //
+    // The race's SUBJECT is the Postgres count-then-create guard; nothing in it reads
+    // the uploaded bytes, so neither real call is load-bearing for what this test
+    // asserts — both are incidental plumbing confirmImage happens to pass through.
+    // Removed both: `storage.buildKey()` is the exact, no-network key-generation call
+    // `presignUpload` itself makes, so these 20 keys are real-shaped without a real
+    // upload; `headObject` is stubbed to return metadata consistent with the PNG this
+    // test would otherwise have PUT for real. Their real behaviour against MinIO is
+    // already proven — serially, with no stub, on the SAME storage namespace — by
+    // the non-racing image upload/confirm round-trips earlier in this file (line 237).
+    const storage = ctx.app.get(StorageService);
+    const headSpy = vi.spyOn(storage, 'headObject').mockResolvedValue({ contentType: 'image/png', sizeBytes: PNG.length });
+    let listingId = '';
+    try {
+      // MDF-1827 (round 4): confirmImage's claim is now one bare `UPDATE ...
+      // RETURNING`, not a FOR UPDATE transaction — fast enough that a
+      // single-shot 20-way race can finish before
+      // raceOverSeparateConnections' pg_stat_activity poll ever samples 2+
+      // backends active at once (measured directly on the sibling résumé
+      // race in jobs.integration.spec.ts: a real run threw
+      // "peakConcurrentActive=1 observed=false" at 387ms). That is an
+      // inconclusive run per raceWithRequiredOverlap's own doc, not a
+      // failing assertion — so this follows that doc's documented answer
+      // (`raceTrialWithOverlapRetry`, MDF-1828) rather than a one-shot
+      // `raceWithRequiredOverlap`: retry the whole trial, fresh listing
+      // included, until the database proves genuine overlap.
+      const probe = await raceTrialWithOverlapRetry(async () => {
+        const owner = await makeOwner();
+        const c = await post(owner.cookies, 'property-owner/listings', {
+          purpose: 'FOR_SALE', propertyType: 'HOUSE', title: `Image Cap Race ${uniq()}`,
+          description: 'A listing used only to exercise the image-count cap under a race.', priceMinor: 20000000, district: 'BELIZE',
+        });
+        expect(c.status).toBe(201);
+        const id = c.body.id;
+        listingId = id;
+
+        await ctx.prisma.propertyImage.createMany({
+          data: Array.from({ length: MAX_PROPERTY_IMAGES - 1 }, (_, i) => ({ listingId: id, storageKey: `filler/${id}/${i}`, position: i, isPrimary: i === 0 })),
+        });
+        // imageCount is now the cap's own source of truth (confirmImage reads
+        // IT, not a live propertyImage count) — this fixture writes image rows
+        // directly via Prisma, bypassing the service entirely, so it must also
+        // keep the shadow counter honest or the race below would be racing
+        // against a stale cap.
+        await ctx.prisma.propertyListing.update({ where: { id }, data: { imageCount: { increment: MAX_PROPERTY_IMAGES - 1 } } });
+
+        const prefix = STORAGE_PREFIX.propertyImage(id);
+        const keys = Array.from({ length: 20 }, (_, i) => storage.buildKey(prefix, `race-${i}.png`));
+        return raceOverSeparateConnections(
+          ctx.prisma,
+          keys.map((key) => () => post(owner.cookies, `property-owner/listings/${id}/images`, { storageKey: key })),
+        );
+      });
+      const oks = probe.responses.filter((r) => r.status === 201);
+      for (const r of probe.responses) if (r.status !== 201) expect(r.status).toBe(400);
+      expect(oks).toHaveLength(1);
+    } finally {
+      headSpy.mockRestore();
+    }
+
+    const count = await ctx.prisma.propertyImage.count({ where: { listingId } });
+    expect(count).toBe(MAX_PROPERTY_IMAGES);
+    // MDF-1827 (round 4): imageCount is the cap's own source of truth now —
+    // after a genuine 20-way burst it must still equal the real row count,
+    // not just happen to cap the row count at MAX_PROPERTY_IMAGES.
+    const refreshedListing = await ctx.prisma.propertyListing.findUniqueOrThrow({ where: { id: listingId } });
+    expect(refreshedListing.imageCount).toBe(MAX_PROPERTY_IMAGES);
+  });
+
+  /**
+   * MDF-1827 (round 4): confirmImage()'s claim (an atomic UPDATE ... RETURNING
+   * against imageCount) and its create are two separate statements, not one
+   * transaction — the same deliberate trade confirmResume() makes, and it
+   * needs the same proof: a create that fails AFTER a successful claim must
+   * not leave imageCount permanently inflated. Forced here with a REAL
+   * failure (a duplicate storageKey, which propertyImage's own unique
+   * constraint refuses) rather than a mock, so this proves the actual
+   * compensating code path, not a stand-in for it. Unlike confirmResume(),
+   * confirmImage() catches P2002 and returns 400 rather than letting it
+   * surface as a raw 500 — the compensation runs either way, in the same
+   * catch block, before that translation happens.
+   */
+  it('an image create that fails after a successful claim gives its slot back (MDF-1827 round 4)', async () => {
     const owner = await makeOwner();
     const c = await post(owner.cookies, 'property-owner/listings', {
-      purpose: 'FOR_SALE', propertyType: 'HOUSE', title: `Image Cap Race ${uniq()}`,
-      description: 'A listing used only to exercise the image-count cap under a race.', priceMinor: 20000000, district: 'BELIZE',
+      purpose: 'FOR_SALE', propertyType: 'HOUSE', title: `Image Cap Compensation ${uniq()}`,
+      description: 'A listing used only to exercise the image-count compensating decrement.', priceMinor: 20000000, district: 'BELIZE',
     });
     expect(c.status).toBe(201);
-    const id = c.body.id;
+    const listingId = c.body.id;
+    const before = (await ctx.prisma.propertyListing.findUniqueOrThrow({ where: { id: listingId } })).imageCount;
 
-    await ctx.prisma.propertyImage.createMany({
-      data: Array.from({ length: MAX_PROPERTY_IMAGES - 1 }, (_, i) => ({ listingId: id, storageKey: `filler/${id}/${i}`, position: i, isPrimary: i === 0 })),
-    });
+    const storage = ctx.app.get(StorageService);
+    const prefix = STORAGE_PREFIX.propertyImage(listingId);
+    const dupeKey = storage.buildKey(prefix, 'dupe.png');
+    const headSpy = vi.spyOn(storage, 'headObject').mockResolvedValue({ contentType: 'image/png', sizeBytes: PNG.length });
+    try {
+      // First confirm with this key succeeds and claims a slot for real.
+      const first = await post(owner.cookies, `property-owner/listings/${listingId}/images`, { storageKey: dupeKey });
+      expect(first.status).toBe(201);
 
-    const upload = async (fileName: string) => {
-      const pre = await post(owner.cookies, `property-owner/listings/${id}/images/presign`, { fileName, contentType: 'image/png', sizeBytes: PNG.length });
-      expect(pre.status).toBe(201);
-      expect(await putToPresigned(pre.body.uploadUrl, PNG, 'image/png')).toBe(200);
-      return pre.body.key as string;
-    };
-    // MDF-1827: twenty concurrent real PUTs to MinIO here (fixture setup, not the
-    // race under test) reset sockets in CI — chunk setup uploads, not the race.
-    const keys = await mapWithConcurrency(Array.from({ length: 20 }, (_, i) => i), 4, (i) => upload(`race-${i}.png`));
+      // Second confirm reuses the SAME storageKey — the claim succeeds (the
+      // counter has no idea the key is a duplicate), but the create then hits
+      // propertyImage's own `storageKey @unique` and fails for real.
+      const second = await post(owner.cookies, `property-owner/listings/${listingId}/images`, { storageKey: dupeKey });
+      expect(second.status).toBe(400);
+    } finally {
+      headSpy.mockRestore();
+    }
 
-    const probe = await raceWithRequiredOverlap(
-      ctx.prisma,
-      keys.map((key) => () => post(owner.cookies, `property-owner/listings/${id}/images`, { storageKey: key })),
-    );
-    const oks = probe.responses.filter((r) => r.status === 201);
-    for (const r of probe.responses) if (r.status !== 201) expect(r.status).toBe(400);
-    expect(oks).toHaveLength(1);
-
-    const count = await ctx.prisma.propertyImage.count({ where: { listingId: id } });
-    expect(count).toBe(MAX_PROPERTY_IMAGES);
+    const afterRowCount = await ctx.prisma.propertyImage.count({ where: { listingId } });
+    const afterListing = await ctx.prisma.propertyListing.findUniqueOrThrow({ where: { id: listingId } });
+    // Exactly one image was actually created (the first call) on top of
+    // whatever existed before — the second call's claim was given back, not
+    // left inflated.
+    expect(afterRowCount).toBe(before + 1);
+    expect(afterListing.imageCount).toBe(before + 1);
   });
 });
