@@ -1,4 +1,4 @@
-import { test, expect, type Page } from '@playwright/test';
+import { test, expect, type Browser, type Page } from '@playwright/test';
 import {
   tryLogin,
   UAT_CUSTOMER_EMAIL,
@@ -6,6 +6,14 @@ import {
   UAT_DRIVER_EMAIL,
   UAT_DRIVER_PASSWORD,
 } from './support/auth';
+import {
+  bookDoorToDoorOnScreen,
+  claimAsNewRecipient,
+  expectDelivered,
+  openOfferedLeg,
+  readRecipientDeliveryCode,
+  signedInPage,
+} from './support/mdf587-shipping';
 
 /**
  * [LOCAL ONLY, MDF-587 follow-up] The owner's §7 names five handoff
@@ -44,9 +52,9 @@ const stamp = Date.now();
 test.describe.configure({ mode: 'serial' });
 
 /* ------------------------------------------------------------- helpers ---
- * Duplicated from mdf587-shipping-journey.local-only.spec.ts on purpose --
- * this is a sibling spec, not a shared module, so each file stays runnable
- * and readable on its own. */
+ * Booking, getting the leg to the driver and reading the recipient's delivery
+ * code are shared with the journey spec, in support/mdf587-shipping.ts. The
+ * small readers below are still duplicated from it. */
 
 async function readCodeBlock(page: Page, label: string): Promise<string | null> {
   const block = page.getByText(label, { exact: true }).locator('..');
@@ -130,58 +138,6 @@ async function getJson<T>(page: Page, path: string): Promise<{ status: number; b
   }, path) as Promise<{ status: number; body: T }>;
 }
 
-/** Books a DOOR_TO_DOOR shipment through the real UI, exactly as the merged
- * journey spec does -- same saved address, same debounce waits. */
-async function bookDoorToDoor(page: Page, recipientLabel: string, destinationPhone: string): Promise<string> {
-  await page.goto(`${WEB}/dashboard/shipments/new`);
-  await page.waitForTimeout(1500);
-
-  const collectGroup = page.getByRole('group', { name: 'Collect from' });
-  await collectGroup.getByLabel('How would you like to give us the address?').selectOption('SAVED');
-  await page.waitForTimeout(500);
-  await collectGroup.getByLabel('Saved address', { exact: true }).selectOption({ index: 1 });
-
-  const deliverGroup = page.getByRole('group', { name: 'Deliver to' });
-  await deliverGroup.getByLabel('Full name').fill(recipientLabel);
-  await deliverGroup.getByLabel('Phone').fill(destinationPhone);
-  await deliverGroup.getByLabel('Street').fill('77 Freetown Road');
-  await deliverGroup.getByLabel('City, town or village').fill('Belize City');
-  await deliverGroup.getByLabel('District or island').selectOption('BELIZE');
-  await page.waitForTimeout(1200);
-
-  const bookButton = page.getByRole('button', { name: /pay.*book shipment|book shipment/i }).first();
-  await expect(bookButton, 'book button never became enabled').toBeEnabled({ timeout: 10_000 });
-  await bookButton.click();
-  await page.waitForURL((u) => u.pathname.startsWith('/dashboard/shipments/') && u.pathname !== '/dashboard/shipments/new', {
-    timeout: 15_000,
-  });
-  const reference = decodeURIComponent(new URL(page.url()).pathname.split('/').pop() ?? '');
-  expect(reference, 'no shipment reference in the post-booking URL').toBeTruthy();
-  return reference;
-}
-
-/** Polls the UAT driver's job list until the given reference is offered,
- * then opens it and returns its legId/legUrl. Same ~90-100s window the
- * merged journey spec observed empirically for the sweeper's first offer. */
-async function waitForDispatchOffer(driverPage: Page, reference: string): Promise<{ legId: string; legUrl: string }> {
-  let offered = false;
-  for (let attempt = 0; attempt < 40; attempt++) {
-    await driverPage.goto(`${WEB}/dashboard/driver/jobs`);
-    const bodyText = await driverPage.locator('body').innerText();
-    if (bodyText.includes(reference)) {
-      offered = true;
-      break;
-    }
-    await driverPage.waitForTimeout(4000);
-  }
-  expect(offered, `automatic dispatch never offered ${reference} to the UAT driver`).toBeTruthy();
-  await driverPage.getByText(reference, { exact: false }).first().click();
-  await driverPage.waitForURL(/\/dashboard\/driver\/shipping\//, { timeout: 20_000 });
-  const legUrl = driverPage.url();
-  const legId = legUrl.split('/').pop() ?? '';
-  return { legId, legUrl };
-}
-
 /** Drives a leg (any kind -- FIRST_MILE/LAST_MILE/DIRECT share one state
  * machine) from ASSIGNED through to ARRIVING via the real driver UI, exactly
  * the merged journey spec's own click sequence. Stops short of the handoff
@@ -226,10 +182,9 @@ async function driveToArriving(driverPage: Page, customerPage: Page, reference: 
   expect(job.status, 'arriving click did not advance the job').toBe('ARRIVING');
 }
 
-async function adminLogin(page: Page): Promise<void> {
+async function adminLogin(browser: Browser): Promise<Page> {
   expect(ADMIN_PASSWORD, 'SEED_SUPER_ADMIN_PASSWORD not set in this environment -- hard stop, not a skip').toBeTruthy();
-  const loggedIn = await tryLogin(page, ADMIN_EMAIL, ADMIN_PASSWORD!);
-  expect(loggedIn, 'admin login failed -- hard stop, not a skip').toBeTruthy();
+  return signedInPage(browser, ADMIN_EMAIL, ADMIN_PASSWORD!);
 }
 
 async function findUserIdByEmail(adminPage: Page, email: string): Promise<string> {
@@ -256,20 +211,23 @@ async function custodyChainOf(adminPage: Page, reference: string): Promise<unkno
 
 test('negative case: INVALID handoff code is refused and leaves custody unchanged', async ({ browser }) => {
   test.setTimeout(180_000);
-  const page = await (await browser.newContext()).newPage();
-  const driverPage = await (await browser.newContext()).newPage();
+  const page = await signedInPage(browser, UAT_CUSTOMER_EMAIL, UAT_FIXTURE_PASSWORD);
+  const driverPage = await signedInPage(browser, UAT_DRIVER_EMAIL, UAT_DRIVER_PASSWORD);
+  const adminPage = await adminLogin(browser);
 
-  expect(await tryLogin(page, UAT_CUSTOMER_EMAIL, UAT_FIXTURE_PASSWORD)).toBeTruthy();
-  expect(await tryLogin(driverPage, UAT_DRIVER_EMAIL, UAT_DRIVER_PASSWORD)).toBeTruthy();
-
-  const reference = await bookDoorToDoor(page, `Mdf587 Invalid ${stamp}`, '501-222-5556');
+  const reference = await bookDoorToDoorOnScreen(page, `Mdf587 Invalid ${stamp}`, '501-222-5556');
   console.log('[INVALID] booked', reference);
-  const { legId, legUrl } = await waitForDispatchOffer(driverPage, reference);
+  const { legId, legUrl } = await openOfferedLeg(driverPage, adminPage, reference);
   await driveToArriving(driverPage, page, reference, legId, legUrl);
 
-  await page.goto(`${WEB}/dashboard/shipments/${encodeURIComponent(reference)}`);
-  const realCode = await readCodeBlock(page, 'Your delivery code');
-  expect(realCode, 'no delivery code shown on the customer page at ARRIVING').toBeTruthy();
+  const recipientPage = await claimAsNewRecipient(browser, {
+    senderPage: page,
+    adminPage,
+    reference,
+    phone: '501-222-5556',
+    email: `mdf587-invalid-${stamp}@example.test`,
+  });
+  const realCode = await readRecipientDeliveryCode(recipientPage, page, reference);
   const wrongCode = realCode === '0000' ? '0001' : '0000';
 
   const before = await getDriverJob(driverPage, legId);
@@ -288,30 +246,33 @@ test('negative case: INVALID handoff code is refused and leaves custody unchange
   // Clean completion with the REAL code, proving the bad attempt only cost a
   // counted try and did not corrupt anything else.
   await driverPage.goto(legUrl);
-  await driverPage.locator('#code').fill(realCode!);
+  await driverPage.locator('#code').fill(realCode);
   await driverPage.locator('#who').fill(`Mdf587 Invalid ${stamp}`);
   const job = await getDriverJob(driverPage, legId);
   await clickLabeledAction(driverPage, job.nextActionLabel!);
-  await driverPage.waitForTimeout(1200);
+  await expectDelivered(page, reference);
   console.log('[INVALID] completed normally after the rejected attempt -- OK');
 });
 
 test('negative case: DUPLICATE handoff is refused once the leg is already delivered', async ({ browser }) => {
   test.setTimeout(180_000);
-  const page = await (await browser.newContext()).newPage();
-  const driverPage = await (await browser.newContext()).newPage();
+  const page = await signedInPage(browser, UAT_CUSTOMER_EMAIL, UAT_FIXTURE_PASSWORD);
+  const driverPage = await signedInPage(browser, UAT_DRIVER_EMAIL, UAT_DRIVER_PASSWORD);
+  const adminPage = await adminLogin(browser);
 
-  expect(await tryLogin(page, UAT_CUSTOMER_EMAIL, UAT_FIXTURE_PASSWORD)).toBeTruthy();
-  expect(await tryLogin(driverPage, UAT_DRIVER_EMAIL, UAT_DRIVER_PASSWORD)).toBeTruthy();
-
-  const reference = await bookDoorToDoor(page, `Mdf587 Dup ${stamp}`, '501-222-5557');
+  const reference = await bookDoorToDoorOnScreen(page, `Mdf587 Dup ${stamp}`, '501-222-5557');
   console.log('[DUPLICATE] booked', reference);
-  const { legId, legUrl } = await waitForDispatchOffer(driverPage, reference);
+  const { legId, legUrl } = await openOfferedLeg(driverPage, adminPage, reference);
   await driveToArriving(driverPage, page, reference, legId, legUrl);
 
-  await page.goto(`${WEB}/dashboard/shipments/${encodeURIComponent(reference)}`);
-  const realCode = await readCodeBlock(page, 'Your delivery code');
-  expect(realCode).toBeTruthy();
+  const recipientPage = await claimAsNewRecipient(browser, {
+    senderPage: page,
+    adminPage,
+    reference,
+    phone: '501-222-5557',
+    email: `mdf587-duplicate-${stamp}@example.test`,
+  });
+  const realCode = await readRecipientDeliveryCode(recipientPage, page, reference);
 
   const first = await postWithCsrf<{ message?: string }>(driverPage, `/driver/shipping-jobs/${legId}/handoff`, {
     pin: realCode,
@@ -319,9 +280,8 @@ test('negative case: DUPLICATE handoff is refused once the leg is already delive
   });
   console.log('[DUPLICATE] first (real) handoff ->', first.status);
   expect(first.status, 'the real handoff must succeed').toBe(201);
+  await expectDelivered(page, reference);
 
-  const adminPage = await (await browser.newContext()).newPage();
-  await adminLogin(adminPage);
   const chainAfterFirst = await custodyChainOf(adminPage, reference);
   console.log('[DUPLICATE] custody entries after first handoff:', chainAfterFirst.length);
 
@@ -339,11 +299,9 @@ test('negative case: DUPLICATE handoff is refused once the leg is already delive
 
 test('negative case: UNASSIGNED courier -- staff cannot present a code before any driver is assigned', async ({ browser }) => {
   test.setTimeout(60_000);
-  const page = await (await browser.newContext()).newPage();
-  expect(await tryLogin(page, UAT_CUSTOMER_EMAIL, UAT_FIXTURE_PASSWORD)).toBeTruthy();
+  const page = await signedInPage(browser, UAT_CUSTOMER_EMAIL, UAT_FIXTURE_PASSWORD);
 
-  const adminPage = await (await browser.newContext()).newPage();
-  await adminLogin(adminPage);
+  const adminPage = await adminLogin(browser);
 
   // FINDING, discovered live: booking through the UI/API with payWithWallet
   // offers the first leg to a driver SYNCHRONOUSLY, inside the same request
@@ -406,23 +364,24 @@ test('negative case: UNASSIGNED courier -- staff cannot present a code before an
 
 test('negative case: UNAUTHORIZED courier -- staff presenting the right code under the wrong identity is refused the same as a wrong code', async ({ browser }) => {
   test.setTimeout(180_000);
-  const page = await (await browser.newContext()).newPage();
-  const driverPage = await (await browser.newContext()).newPage();
+  const page = await signedInPage(browser, UAT_CUSTOMER_EMAIL, UAT_FIXTURE_PASSWORD);
+  const driverPage = await signedInPage(browser, UAT_DRIVER_EMAIL, UAT_DRIVER_PASSWORD);
+  const adminPage = await adminLogin(browser);
 
-  expect(await tryLogin(page, UAT_CUSTOMER_EMAIL, UAT_FIXTURE_PASSWORD)).toBeTruthy();
-  expect(await tryLogin(driverPage, UAT_DRIVER_EMAIL, UAT_DRIVER_PASSWORD)).toBeTruthy();
-
-  const reference = await bookDoorToDoor(page, `Mdf587 Unauthorized ${stamp}`, '501-222-5559');
+  const reference = await bookDoorToDoorOnScreen(page, `Mdf587 Unauthorized ${stamp}`, '501-222-5559');
   console.log('[UNAUTHORIZED] booked', reference);
-  const { legId, legUrl } = await waitForDispatchOffer(driverPage, reference);
+  const { legId, legUrl } = await openOfferedLeg(driverPage, adminPage, reference);
   await driveToArriving(driverPage, page, reference, legId, legUrl);
 
-  await page.goto(`${WEB}/dashboard/shipments/${encodeURIComponent(reference)}`);
-  const realCode = await readCodeBlock(page, 'Your delivery code');
-  expect(realCode).toBeTruthy();
+  const recipientPage = await claimAsNewRecipient(browser, {
+    senderPage: page,
+    adminPage,
+    reference,
+    phone: '501-222-5559',
+    email: `mdf587-unauthorized-${stamp}@example.test`,
+  });
+  const realCode = await readRecipientDeliveryCode(recipientPage, page, reference);
 
-  const adminPage = await (await browser.newContext()).newPage();
-  await adminLogin(adminPage);
   const customerUserId = await findUserIdByEmail(adminPage, UAT_CUSTOMER_EMAIL);
 
   const chainBefore = await custodyChainOf(adminPage, reference);
@@ -446,24 +405,20 @@ test('negative case: UNAUTHORIZED courier -- staff presenting the right code und
   // Clean completion via the real driver, proving the probe did not corrupt
   // the leg -- it only spent one of the five shared attempts.
   await driverPage.goto(legUrl);
-  await driverPage.locator('#code').fill(realCode!);
+  await driverPage.locator('#code').fill(realCode);
   await driverPage.locator('#who').fill(`Mdf587 Unauthorized ${stamp}`);
   const job = await getDriverJob(driverPage, legId);
   await clickLabeledAction(driverPage, job.nextActionLabel!);
-  await driverPage.waitForTimeout(1200);
+  await expectDelivered(page, reference);
   console.log('[UNAUTHORIZED] completed normally by the real assigned driver after the probe -- OK');
 });
 
 test('negative case: WRONG-TERMINAL -- terminal staff scoped to a different hub cannot hand off this leg, and a DIRECT leg has no terminal to mis-scope at all', async ({ browser }) => {
   test.setTimeout(240_000);
-  const page = await (await browser.newContext()).newPage();
-  const driverPage = await (await browser.newContext()).newPage();
+  const page = await signedInPage(browser, UAT_CUSTOMER_EMAIL, UAT_FIXTURE_PASSWORD);
+  const driverPage = await signedInPage(browser, UAT_DRIVER_EMAIL, UAT_DRIVER_PASSWORD);
 
-  expect(await tryLogin(page, UAT_CUSTOMER_EMAIL, UAT_FIXTURE_PASSWORD)).toBeTruthy();
-  expect(await tryLogin(driverPage, UAT_DRIVER_EMAIL, UAT_DRIVER_PASSWORD)).toBeTruthy();
-
-  const adminPage = await (await browser.newContext()).newPage();
-  await adminLogin(adminPage);
+  const adminPage = await adminLogin(browser);
 
   const { status: hubsStatus, body: hubs } = await getJson<Array<{ id: string; code: string }>>(
     adminPage,
@@ -527,7 +482,7 @@ test('negative case: WRONG-TERMINAL -- terminal staff scoped to a different hub 
   const reference = created.body.reference;
   console.log('[WRONG-TERMINAL] booked DOOR_TO_HUB', reference);
 
-  const { legId, legUrl } = await waitForDispatchOffer(driverPage, reference);
+  const { legId, legUrl } = await openOfferedLeg(driverPage, adminPage, reference);
   await driveToArriving(driverPage, page, reference, legId, legUrl);
 
   // A FIRST_MILE leg's code is the COURIER's own code to present at a hub
@@ -607,7 +562,7 @@ test('negative case: WRONG-TERMINAL -- terminal staff scoped to a different hub 
   // the STRUCTURAL "no terminal location" refusal, never a false allow and
   // never confused with the location-mismatch case above. Reuses the
   // DOOR_TO_DOOR leg this very staff account has no business near.
-  const directReference = await bookDoorToDoor(page, `Mdf587 DirectCheck ${stamp}`, '501-222-5560');
+  const directReference = await bookDoorToDoorOnScreen(page, `Mdf587 DirectCheck ${stamp}`, '501-222-5560');
   console.log('[WRONG-TERMINAL/direct-preserved] booked DOOR_TO_DOOR control', directReference);
   const { status: mineStatus, body: mine } = await getJson<Array<{ reference: string; legs: Array<{ id: string }> }>>(
     page,
@@ -766,10 +721,8 @@ async function unlockCollection(adminPage: Page, shipmentId: string, note: strin
 
 test('negative case: WRONG collection code is refused and the attempt is counted', async ({ browser }) => {
   test.setTimeout(60_000);
-  const customerPage = await (await browser.newContext()).newPage();
-  expect(await tryLogin(customerPage, UAT_CUSTOMER_EMAIL, UAT_FIXTURE_PASSWORD)).toBeTruthy();
-  const adminPage = await (await browser.newContext()).newPage();
-  await adminLogin(adminPage);
+  const customerPage = await signedInPage(browser, UAT_CUSTOMER_EMAIL, UAT_FIXTURE_PASSWORD);
+  const adminPage = await adminLogin(browser);
 
   const { status: hubsStatus, body: hubs } = await getJson<Array<{ id: string; code: string }>>(adminPage, '/admin/logistics/hubs');
   expect(hubsStatus).toBe(200);
@@ -802,10 +755,8 @@ test('negative case: WRONG collection code is refused and the attempt is counted
 
 test('negative case: the fifth wrong collection code LOCKS the shipment, visible to STAFF only', async ({ browser }) => {
   test.setTimeout(60_000);
-  const customerPage = await (await browser.newContext()).newPage();
-  expect(await tryLogin(customerPage, UAT_CUSTOMER_EMAIL, UAT_FIXTURE_PASSWORD)).toBeTruthy();
-  const adminPage = await (await browser.newContext()).newPage();
-  await adminLogin(adminPage);
+  const customerPage = await signedInPage(browser, UAT_CUSTOMER_EMAIL, UAT_FIXTURE_PASSWORD);
+  const adminPage = await adminLogin(browser);
 
   const { status: hubsStatus, body: hubs } = await getJson<Array<{ id: string; code: string }>>(adminPage, '/admin/logistics/hubs');
   expect(hubsStatus).toBe(200);
@@ -855,10 +806,8 @@ test('negative case: the fifth wrong collection code LOCKS the shipment, visible
 
 test('negative case: unlocking a collection lockout requires a real reason, and only clears the counter', async ({ browser }) => {
   test.setTimeout(60_000);
-  const customerPage = await (await browser.newContext()).newPage();
-  expect(await tryLogin(customerPage, UAT_CUSTOMER_EMAIL, UAT_FIXTURE_PASSWORD)).toBeTruthy();
-  const adminPage = await (await browser.newContext()).newPage();
-  await adminLogin(adminPage);
+  const customerPage = await signedInPage(browser, UAT_CUSTOMER_EMAIL, UAT_FIXTURE_PASSWORD);
+  const adminPage = await adminLogin(browser);
 
   const { status: hubsStatus, body: hubs } = await getJson<Array<{ id: string; code: string }>>(adminPage, '/admin/logistics/hubs');
   expect(hubsStatus).toBe(200);
@@ -903,10 +852,8 @@ test('negative case: unlocking a collection lockout requires a real reason, and 
 
 test('negative case: after unlock, the CORRECT collection code completes the collection', async ({ browser }) => {
   test.setTimeout(60_000);
-  const customerPage = await (await browser.newContext()).newPage();
-  expect(await tryLogin(customerPage, UAT_CUSTOMER_EMAIL, UAT_FIXTURE_PASSWORD)).toBeTruthy();
-  const adminPage = await (await browser.newContext()).newPage();
-  await adminLogin(adminPage);
+  const customerPage = await signedInPage(browser, UAT_CUSTOMER_EMAIL, UAT_FIXTURE_PASSWORD);
+  const adminPage = await adminLogin(browser);
 
   const { status: hubsStatus, body: hubs } = await getJson<Array<{ id: string; code: string }>>(adminPage, '/admin/logistics/hubs');
   expect(hubsStatus).toBe(200);
