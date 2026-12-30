@@ -620,6 +620,19 @@ export class AdminLogisticsController {
     return this.network.listHubs();
   }
 
+  /** MDF-1837: visibility only. Custody is changed by terminal staff and the existing overrides, never here. */
+  @RequirePermission('logistics.read')
+  @Get('hubs/:id/custody')
+  hubCustody(@Param('id') id: string) {
+    return this.shipments.adminHubCustody(id);
+  }
+
+  @RequirePermission('logistics.read')
+  @Get('hubs/:id/custody/history')
+  hubCustodyHistory(@Param('id') id: string, @Query('cursor') cursor?: string, @Query('limit') limit?: string) {
+    return this.shipments.adminHubCustodyHistory(id, { cursor, limit: limit ? Number(limit) : undefined });
+  }
+
   @RequirePermission('logistics.manage')
   @Post('hubs')
   createHub(@CurrentUser() u: AuthContext, @Body(ZodBody(createHubSchema)) dto: CreateHubInput) {

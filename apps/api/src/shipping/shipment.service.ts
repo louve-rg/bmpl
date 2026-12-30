@@ -6608,6 +6608,54 @@ export class ShipmentService {
   }
 
   /** Shared with terminalInbound/terminalOutbound/terminalCustody below. */
+  /** MDF-1837: the admin's view of `terminalCustody` for one hub. Read only. */
+  async adminHubCustody(hubId: string) {
+    await this.hubExistsOrThrow(hubId);
+    return this.terminalCustody([hubId]);
+  }
+
+  /**
+   * MDF-1837: every custody transfer recorded at one hub, in either direction,
+   * newest first. Carries no code, contact detail or location.
+   */
+  async adminHubCustodyHistory(hubId: string, opts: { cursor?: string; limit?: number } = {}) {
+    await this.hubExistsOrThrow(hubId);
+    const limit = Math.min(Math.max(opts.limit || 20, 1), 100);
+    if (opts.cursor && !(await this.prisma.custodyEvent.findFirst({ where: { id: opts.cursor, hubId }, select: { id: true } }))) {
+      throw new BadRequestException('Invalid cursor.');
+    }
+    const rows = await this.prisma.custodyEvent.findMany({
+      where: { hubId },
+      orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }],
+      take: limit + 1,
+      ...(opts.cursor ? { cursor: { id: opts.cursor }, skip: 1 } : {}),
+      include: {
+        shipment: { select: { reference: true, description: true, pieces: true, isTest: true } },
+        actor: { select: { firstName: true, lastName: true } },
+      },
+    });
+    const items = rows.slice(0, limit).map((e) => ({
+      id: e.id,
+      shipmentId: e.shipmentId,
+      reference: e.shipment.reference,
+      parcel: this.parcelLabel(e.shipment),
+      isTest: e.shipment.isTest,
+      legId: e.shipmentLegId,
+      fromHolder: e.fromHolder,
+      toHolder: e.toHolder,
+      verification: e.verification,
+      actorName: e.actorLabel ?? (e.actor ? `${e.actor.firstName} ${e.actor.lastName}` : null),
+      note: e.note,
+      occurredAt: e.occurredAt,
+    }));
+    return { items, nextCursor: rows.length > limit ? items[items.length - 1]!.id : null };
+  }
+
+  private async hubExistsOrThrow(hubId: string): Promise<void> {
+    const hub = await this.prisma.logisticsHub.findUnique({ where: { id: hubId }, select: { id: true } });
+    if (!hub) throw new NotFoundException('Hub not found.');
+  }
+
   private parcelLabel(s: { description: string | null; pieces: number }): string {
     return s.description || `${s.pieces} ${s.pieces === 1 ? 'parcel' : 'parcels'}`;
   }
