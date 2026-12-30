@@ -28,7 +28,7 @@ const answer = (page: number, total: number, count: number) =>
     data: { total, page, pageSize: 25, items: Array.from({ length: count }, (_, i) => row(i)) },
   });
 
-const render = async (searchParams: { targetUserId?: string; page?: string } = {}) =>
+const render = async (searchParams: { targetUserId?: string; page?: string; shipment?: string; action?: string } = {}) =>
   renderToStaticMarkup(await AuditPage({ searchParams }));
 
 describe('admin audit log paging', () => {
@@ -77,5 +77,37 @@ describe('admin audit log paging', () => {
     const html = await render({ page: '9' });
     expect(html).not.toContain('No audit entries yet');
     expect(html).toContain('href="/dashboard/audit?page=3"');
+  });
+});
+
+describe('admin audit log filtering', () => {
+  beforeEach(() => serverGet.mockReset());
+
+  it('sends the shipment and action to the API and keeps them while paging', async () => {
+    answer(1, 60, 25);
+    const html = await render({ shipment: '  BML-ABC123 ', action: 'SHIPMENT_CANCELLED' });
+    expect(serverGet).toHaveBeenCalledWith('/admin/audit?page=1&shipment=BML-ABC123&action=SHIPMENT_CANCELLED');
+    expect(html).toContain('href="/dashboard/audit?page=2&amp;shipment=BML-ABC123&amp;action=SHIPMENT_CANCELLED"');
+  });
+
+  it('shows what is being filtered on, and a way to clear it', async () => {
+    answer(1, 2, 2);
+    const html = await render({ shipment: 'BML-ABC123', action: 'SHIPMENT_CANCELLED' });
+    expect(html).toContain('value="BML-ABC123"');
+    expect(html).toMatch(/<option value="SHIPMENT_CANCELLED" selected="">/);
+    expect(html).toContain('href="/dashboard/audit"');
+  });
+
+  it('drops an action the API would refuse', async () => {
+    answer(1, 2, 2);
+    await render({ action: 'NOT_AN_ACTION' });
+    expect(serverGet).toHaveBeenCalledWith('/admin/audit?page=1');
+  });
+
+  it('says nothing matched, not that the log is empty, when a filter finds nothing', async () => {
+    answer(1, 0, 0);
+    const html = await render({ shipment: 'BML-NONE' });
+    expect(html).toContain('No matching entries');
+    expect(html).not.toContain('No audit entries yet');
   });
 });
