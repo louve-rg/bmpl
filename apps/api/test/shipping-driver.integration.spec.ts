@@ -1674,3 +1674,41 @@ describe('a courier reports a failed delivery or collection attempt (MDF-96)', (
     expect(after.inTransitAt).toBeNull();
   });
 });
+
+/** SHIP-D13-API: the phone can tell a code lockout from any other open issue. */
+describe('the driver payload says which code is locked (SHIP-D13-API)', () => {
+  async function accepted() {
+    const driver = await makeDriver();
+    const s = await book();
+    const id = (await legs(s.id)).find((l) => l.kind === 'FIRST_MILE')!.id;
+    await post(driver.cookies, `driver/shipping-jobs/${id}/accept`);
+    const read = async () => (await get(driver.cookies, `driver/shipping-jobs/${id}`)).body;
+    return { driver, id, read };
+  }
+  const wrong = (pin: string) => (pin === '0000' ? '1111' : '0000');
+
+  it('counts pickup tries down and names the pickup lock after the fifth miss', async () => {
+    const { driver, id, read } = await accepted();
+    expect(await read()).toMatchObject({ pickupPinAttemptsRemaining: 5, lockedCode: null });
+    const miss = wrong(await pickupPinFor(id));
+    await post(driver.cookies, `driver/shipping-jobs/${id}/pickup`, { pin: miss });
+    expect(await read()).toMatchObject({ pickupPinAttemptsRemaining: 4, lockedCode: null });
+    for (let i = 0; i < 4; i++) await post(driver.cookies, `driver/shipping-jobs/${id}/pickup`, { pin: miss });
+    expect(await read()).toMatchObject({ legStatus: 'EXCEPTION', pickupPinAttemptsRemaining: 0, lockedCode: 'PICKUP' });
+  });
+
+  it('shows no lock for an ordinary reported issue, and no pickup counter once collected', async () => {
+    const { driver, id, read } = await accepted();
+    await post(driver.cookies, `driver/shipping-jobs/${id}/pickup`, { pin: await pickupPinFor(id) });
+    expect(await read()).toMatchObject({ pickupPinAttemptsRemaining: null, lockedCode: null });
+    await post(driver.cookies, `driver/shipping-jobs/${id}/report-issue`, { reason: 'Flat tyre on the way to the terminal.' });
+    expect(await read()).toMatchObject({ legStatus: 'EXCEPTION', lockedCode: null });
+  });
+
+  it('names a handoff lock', async () => {
+    const { driver, id, read } = await accepted();
+    await post(driver.cookies, `driver/shipping-jobs/${id}/pickup`, { pin: await pickupPinFor(id) });
+    await ctx.prisma.shipmentLeg.update({ where: { id }, data: { handoffPinAttempts: 5 } });
+    expect(await read()).toMatchObject({ pinAttemptsRemaining: 0, lockedCode: 'HANDOFF' });
+  });
+});

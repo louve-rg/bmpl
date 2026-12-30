@@ -767,6 +767,14 @@ export class ShipmentDriverService {
     routeStops.push(addressPlace(recipientEnd, recipientIsMine, committed));
 
     const pickupPhotoUrls = await this.photoUrls(leg.handoffPhotoKeys);
+    const requiresPickupPin =
+      (kind === 'FIRST_MILE' || kind === 'DIRECT') &&
+      needsFirstMile(s.service) &&
+      leg.pickupVerificationStatus === 'PENDING' &&
+      !leg.pickupPinGrandfathered;
+    const pickupTries = requiresPickupPin ? Math.max(0, DELIVERY_PIN_MAX_ATTEMPTS - leg.pickupPinAttempts) : null;
+    const handoffTries = Math.max(0, DELIVERY_PIN_MAX_ATTEMPTS - leg.handoffPinAttempts);
+    const open = leg.status !== 'COMPLETED' && leg.status !== 'CANCELLED';
 
     return {
       id: leg.id,
@@ -820,18 +828,18 @@ export class ShipmentDriverService {
       pickedUpAt: leg.pickedUpAt,
       completedAt: leg.completedAt,
       queuePosition: leg.driverQueuePosition,
-      pinAttemptsRemaining: Math.max(0, DELIVERY_PIN_MAX_ATTEMPTS - leg.handoffPinAttempts),
+      pinAttemptsRemaining: handoffTries,
+      pickupPinAttemptsRemaining: pickupTries,
+      // SHIP-D13-API: derived from the counters, never the free-text exception
+      // reason — staff, drivers and recipients can write anything into that.
+      lockedCode: !open ? null : pickupTries === 0 ? 'PICKUP' : handoffTries === 0 ? 'HANDOFF' : null,
       // SHIPPING-E2E: true only on a leg that genuinely enforces a pickup
       // code (kind FIRST_MILE/DIRECT, service needsFirstMile), has not
       // already satisfied it, and was not grandfathered in on migration day
       // — mirrors requiresPickupPin on the marketplace delivery view
       // (delivery-core.service.ts). The PIN value itself is never in this
       // payload, same rule as handoffPin.
-      requiresPickupPin:
-        (kind === 'FIRST_MILE' || kind === 'DIRECT') &&
-        needsFirstMile(s.service) &&
-        leg.pickupVerificationStatus === 'PENDING' &&
-        !leg.pickupPinGrandfathered,
+      requiresPickupPin,
       pickupPhotoUrls,
       // SHIP-B: only the role(s) THIS leg's own task is governed by — a
       // FIRST_MILE/DIRECT leg collects, so only SENDER matters to it; a
