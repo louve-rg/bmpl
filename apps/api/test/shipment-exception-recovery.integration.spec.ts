@@ -176,6 +176,21 @@ async function driveToPinLockout(driver: { cookies: string[]; userId: string }, 
   }
 }
 
+/**
+ * Drives a leg to ACCEPTED, then burns through five wrong PICKUP codes — the
+ * fifth locks it out (MDF-96's auto-flag), leaving it EXCEPTION with
+ * pickupPinAttempts at MAX_PIN_ATTEMPTS. Unlike driveToPinLockout's handoff
+ * version, this never sets pickedUpAt/startedAt — pickup is what's being
+ * gated — which is exactly why RELEASE_DRIVER's guard lets it through (MDF-1895).
+ */
+async function driveToPickupPinLockout(driver: { cookies: string[]; userId: string }, legId: string) {
+  expect((await post(driver.cookies, `driver/shipping-jobs/${legId}/accept`)).status).toBe(201);
+  for (let i = 0; i < 5; i++) {
+    const r = await post(driver.cookies, `driver/shipping-jobs/${legId}/pickup`, { pin: '000000' });
+    expect(r.status).toBe(400);
+  }
+}
+
 /** Book, manually assign the first mile, and return shipment + that leg. */
 async function bookedWithAssignedFirstMile(driver: { driverProfileId: string; vehicleId: string }) {
   const s = await book();
@@ -510,6 +525,45 @@ describe('release', () => {
     const r = await resolve(first.id, { resolution: 'RELEASE_DRIVER', note: 'Nothing to release.' });
     expect(r.status).toBe(400);
     expect(r.body.message).toMatch(/No driver holds/i);
+  });
+
+  /**
+   * MDF-1895: before this, a leg locked by five wrong PICKUP codes read
+   * READY with no driver after release — no EXCEPTION status for an admin
+   * to Resume, so the stranded attempt counter had no visible owner — and
+   * the replacement driver's first, CORRECT code was refused with the same
+   * "too many incorrect codes" error the original driver was stuck behind.
+   */
+  it('a leg locked by five wrong PICKUP codes does not strand the replacement driver with the correct code', async () => {
+    const d1 = await makeDriver();
+    const d2 = await makeDriver();
+    const { legId } = await bookedWithAssignedFirstMile(d1);
+    await driveToPickupPinLockout(d1, legId);
+
+    let leg = await ctx.prisma.shipmentLeg.findUniqueOrThrow({ where: { id: legId } });
+    expect(leg.status).toBe('EXCEPTION');
+    expect(leg.pickupPinAttempts).toBe(5);
+    expect(leg.pickedUpAt).toBeNull(); // confirms the lockout never required collection — this is what lets RELEASE_DRIVER's guard through
+
+    const r = await resolve(legId, { resolution: 'RELEASE_DRIVER', note: 'Driver stuck entering the pickup code; re-queue it.' });
+    expect(r.status).toBe(201);
+
+    leg = await ctx.prisma.shipmentLeg.findUniqueOrThrow({ where: { id: legId } });
+    expect(leg.status).toBe('READY');
+    expect(leg.pickupPinAttempts).toBe(0); // the fix: cleared along with the assignment
+    expect(leg.pickupPin).not.toBeNull(); // unchanged — only the counter resets, not the code itself
+
+    const resolveAudit = (await ctx.prisma.auditLog.findMany({ where: { action: 'SHIPMENT_LEG_EXCEPTION_RESOLVED' } })).find(
+      (a) => (a.newValue as { legId?: string }).legId === legId,
+    );
+    expect((resolveAudit!.newValue as { pickupPinAttemptsReset?: boolean }).pickupPinAttemptsReset).toBe(true);
+
+    // The actual proof: the replacement driver's first, correct code works —
+    // not refused by the first driver's five failed attempts.
+    expect((await assign(legId, d2)).status).toBe(201);
+    expect((await post(d2.cookies, `driver/shipping-jobs/${legId}/accept`)).status).toBe(201);
+    const done = await post(d2.cookies, `driver/shipping-jobs/${legId}/pickup`, { pin: await pickupPinFor(legId) });
+    expect(done.status).toBe(201);
   });
 
   it('REFUSED on a transport leg — a carrier is not a driver', async () => {

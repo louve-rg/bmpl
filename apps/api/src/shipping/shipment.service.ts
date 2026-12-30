@@ -3060,15 +3060,24 @@ export class ShipmentService {
         // happen to a parcel stranded mid-carry is an owner decision that does
         // not exist yet; until it does, this fails closed.
         //
-        // MDF-2: this guard is also the only reason RESUME alone is a
-        // sufficient fix for a PIN-locked leg — pickedUpAt is set before
-        // handoffPinAttempts can ever increment (see verifyLegPinOrThrow's own
-        // call chain), so a PIN-locked leg can never reach RELEASE_DRIVER's
-        // counter-clearing code below today. If this guard is ever relaxed to
-        // allow releasing a mid-carry parcel, the RELEASE_DRIVER branch must
-        // also reset handoffPinAttempts when it is maxed, exactly as RESUME
-        // does above — otherwise the next driver inherits a dead PIN and the
-        // trap this fix closed reopens through this branch instead.
+        // MDF-2: this guard IS the reason RESUME alone is sufficient for a
+        // HANDOFF PIN lockout — pickedUpAt is set before handoffPinAttempts
+        // can ever increment (see verifyLegPinOrThrow's own call chain), so a
+        // handoff-locked leg can never reach RELEASE_DRIVER's branch at all.
+        //
+        // MDF-1895: that reasoning does NOT hold for the PICKUP PIN. Pickup
+        // is verified (and can lock out, auto-flagging EXCEPTION) BEFORE
+        // pickedUpAt/startedAt are ever set — the whole point of the pickup
+        // code is gating the collection this guard is checking for. So a leg
+        // CAN reach here with pickupPinAttempts maxed, and used to leave the
+        // five failed attempts in place: the leg went back to the dispatch
+        // pool reading READY with no lock-shaped status, but the replacement
+        // driver's first, correct code was still refused by the same
+        // "too many incorrect codes" guard — stranding them with no Resume
+        // button to clear it, since nothing here is EXCEPTION anymore. The
+        // attempts belong to the custody attempt that failed, not to the
+        // parcel, so releasing that attempt clears them below, same as RESUME
+        // does for a handoff lockout above.
         if (leg.startedAt != null || leg.pickedUpAt != null) {
           throw new BadRequestException(
             'This driver has already collected the parcel, so they cannot be released here. Resume the leg, or cancel the shipment through support.',
@@ -3098,6 +3107,9 @@ export class ShipmentService {
             acceptedAt: null,
             declinedAt: null,
             declineReason: null,
+            // MDF-1895: the attempts belong to the released custody attempt,
+            // not to the parcel — see the comment on the guard above.
+            ...(pickupPinWasLocked ? { pickupPinAttempts: 0 } : {}),
           },
         });
         if (claimed.count === 0) throw new BadRequestException('This exception was already resolved by someone else.');
@@ -3136,7 +3148,9 @@ export class ShipmentService {
             restoredStatus: restored,
             releasedDriverProfileId,
             handoffPinAttemptsReset: input.resolution === 'RESUME' && handoffPinWasLocked,
-            pickupPinAttemptsReset: input.resolution === 'RESUME' && pickupPinWasLocked,
+            // MDF-1895: unlike handoff, RELEASE_DRIVER can also reset this one
+            // (see the guard comment above) — so this is not resolution-gated.
+            pickupPinAttemptsReset: pickupPinWasLocked,
           },
         },
         tx,
