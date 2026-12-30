@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, type ApiError } from '../../../lib/api';
+import { api, errorMessage, type ApiError } from '../../../lib/api';
 import { Alert, Badge, Button, Card, EmptyState, Field, Input, LoadingRow, PageHeader, Select, StatusBadge } from '../../../components/ui';
 import type { MeView } from '../../../lib/types';
 import { legStatusLabel } from '../../../lib/shipping';
@@ -383,7 +383,7 @@ const GENERIC_SERVER_FAILURE_MESSAGES = new Set(['Internal server error', 'Reque
 function errMessage(e: unknown, fallback: string): string {
   const err = e as ApiError | undefined;
   if (err?.status === 500 && err.message !== undefined && GENERIC_SERVER_FAILURE_MESSAGES.has(err.message)) return fallback;
-  return err?.message ?? fallback;
+  return errorMessage(e, fallback);
 }
 
 const when = (iso: string | null | undefined) =>
@@ -831,12 +831,14 @@ export default function TerminalWorkspacePage() {
         return rest;
       });
       setRowErr((prev) => ({ ...prev, [legId]: errMessage(e, 'Could not record this handoff.') }));
+      // The refusal that used the last try also locks the leg; re-read the queue so the row says so now.
+      await loadQueue();
     } finally {
       setBusy(null);
     }
   }
 
-  async function release(legId: string) {
+  async function release(legId: string, reference: string) {
     const pin = (releaseForms[legId] ?? '').trim();
     if (!pin) {
       setRowErr((prev) => ({ ...prev, [legId]: 'Enter the code the courier presented.' }));
@@ -850,6 +852,7 @@ export default function TerminalWorkspacePage() {
         const { [legId]: _drop, ...rest } = prev;
         return rest;
       });
+      showHandoffNotice(`Released ${reference} to the courier.`);
       await refreshAfterAction();
     } catch (e) {
       setRowErr((prev) => ({ ...prev, [legId]: errMessage(e, 'Could not release this parcel.') }));
@@ -1001,7 +1004,7 @@ export default function TerminalWorkspacePage() {
               onHandoff={requestHandoffConfirm}
               onHandoffConfirm={row.action === 'HANDOFF' ? () => handoff(row.legId, row.reference) : () => {}}
               onHandoffCancel={cancelHandoffConfirm}
-              onRelease={release}
+              onRelease={(legId) => release(legId, row.reference)}
               onCollect={collect}
             />
           ))}
