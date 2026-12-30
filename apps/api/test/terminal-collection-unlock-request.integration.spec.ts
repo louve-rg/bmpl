@@ -277,3 +277,115 @@ describe('MDF-718: terminal-initiated collection unlock REQUEST', () => {
     });
   });
 });
+
+describe('SHIP-D10/D11: the counter can SEE that a code is locked', () => {
+  /** The same parcel on all three reads a clerk uses. */
+  async function reads(cookies: string[], s: { id: string; reference: string }) {
+    const queue = await get(cookies, 'terminal/queue');
+    const lookup = await get(cookies, `terminal/shipments/${s.reference}`);
+    const custody = await get(cookies, 'terminal/custody');
+    for (const r of [queue, lookup, custody]) expect(r.status).toBe(200);
+    const mine = (i: { shipmentId?: string }) => i.shipmentId === s.id;
+    return { queue: queue.body.find(mine), lookup: lookup.body, custody: custody.body.items.find(mine), all: [queue.body, lookup.body, custody.body] };
+  }
+
+  async function held(hubId: string, data: { collectionPinAttempts: number; collectionVerificationStatus?: 'PENDING' | 'FAILED' }) {
+    const made = await makeLockedShipmentAt(hubId);
+    // Lookup upper-cases what the clerk types; real references are upper-case.
+    const s = await ctx.prisma.shipment.update({ where: { id: made.id }, data: { reference: made.reference.toUpperCase(), collectionPin: '736251', collectionVerificationStatus: 'PENDING', ...data } });
+    await ctx.prisma.custodyEvent.create({ data: { shipmentId: s.id, toHolder: 'HUB', hubId } });
+    return s;
+  }
+
+  it('reports the tries left, from the attempt count and not the status, and whether an unlock was asked for', async () => {
+    const { hub, company, loc } = await makeCompanyWithLocation();
+    const manager = await inviteAndAccept(company.id, [loc.id], 'MANAGER');
+    const fresh = await held(hub.id, { collectionPinAttempts: 2 });
+    // Five tries used but never marked FAILED: the counter still refuses it.
+    const stuck = await held(hub.id, { collectionPinAttempts: 5 });
+
+    const open = await reads(manager.cookies, fresh);
+    for (const view of [open.queue, open.lookup, open.custody]) {
+      expect(view).toMatchObject({ collectionPinAttemptsRemaining: 3, collectionUnlockRequested: false, locked: false });
+    }
+    const shut = await reads(manager.cookies, stuck);
+    for (const view of [shut.queue, shut.lookup, shut.custody]) {
+      expect(view).toMatchObject({ collectionPinAttemptsRemaining: 0, locked: true });
+    }
+    expect(JSON.stringify(shut.all)).not.toContain('736251');
+  });
+
+  it('remembers a request until the lock is cleared', async () => {
+    const { hub, company, loc } = await makeCompanyWithLocation();
+    const manager = await inviteAndAccept(company.id, [loc.id], 'MANAGER');
+    const s = await held(hub.id, { collectionPinAttempts: 5, collectionVerificationStatus: 'FAILED' });
+    expect((await post(manager.cookies, `terminal/shipments/${s.id}/request-unlock`, { note: 'ID checked.' })).status).toBe(201);
+    expect((await reads(manager.cookies, s)).lookup.collectionUnlockRequested).toBe(true);
+
+    expect((await post(operateAdminCookies, `admin/logistics/shipments/${s.id}/unlock-collection`, { note: 'Confirmed.' })).status).toBe(201);
+    await ctx.prisma.shipment.update({ where: { id: s.id }, data: { collectionPinAttempts: 5 } });
+    expect((await reads(manager.cookies, s)).lookup.collectionUnlockRequested).toBe(false);
+  });
+
+  it('marks a parcel whose release is locked as locked where it sits', async () => {
+    const { hub, company, loc } = await makeCompanyWithLocation();
+    const manager = await inviteAndAccept(company.id, [loc.id], 'MANAGER');
+    const s = await ctx.prisma.shipment.create({ data: { reference: `REL-${uniq()}`, service: 'DOOR_TO_DOOR', status: 'EXCEPTION' } });
+    await ctx.prisma.shipmentLeg.create({
+      data: { shipmentId: s.id, sequence: 1, kind: 'LAST_MILE', mode: 'LAND', status: 'EXCEPTION', originHubId: hub.id },
+    });
+    await ctx.prisma.custodyEvent.create({ data: { shipmentId: s.id, toHolder: 'HUB', hubId: hub.id } });
+
+    const custody = await get(manager.cookies, 'terminal/custody');
+    expect(custody.body.items.find((i: { shipmentId: string }) => i.shipmentId === s.id)).toMatchObject({
+      locked: true,
+      collectionPinAttemptsRemaining: null,
+    });
+  });
+});
+
+describe('SHIP-D10: a collection that locks tells the logistics admins', () => {
+  it('sends one alert on the fifth wrong code, none before, and never the code', async () => {
+    const { hub, company, loc } = await makeCompanyWithLocation();
+    const clerk = await inviteAndAccept(company.id, [loc.id], 'OPERATOR');
+    const s = await makeLockedShipmentAt(hub.id);
+    await ctx.prisma.shipment.update({ where: { id: s.id }, data: { collectionPin: '736251', collectionPinAttempts: 3, collectionVerificationStatus: 'PENDING' } });
+    const guess = () => post(clerk.cookies, `terminal/shipments/${s.id}/collect`, { collectedByName: 'Someone', code: '000000' });
+    const alerts = () => ctx.prisma.notification.findMany({ where: { event: 'SHIPMENT_EXCEPTION' }, include: { recipients: true } });
+
+    expect((await guess()).status).toBe(400);
+    expect(await alerts()).toHaveLength(0);
+    expect((await guess()).status).toBe(400);
+    expect((await guess()).status).toBe(403);
+    const sent = await alerts();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.category).toBe('ADMIN_ALERT');
+    expect(sent[0]!.recipients.map((r) => r.userId)).toContain(readAdminUserId);
+    expect(JSON.stringify(sent)).not.toContain('736251');
+  });
+
+  // Both requests read 3 before either writes: the row lock holds their
+  // increments back, so the overlap is forced rather than hoped for.
+  it('still sends exactly one alert when two wrong codes race onto the cap', async () => {
+    const { hub, company, loc } = await makeCompanyWithLocation();
+    const clerk = await inviteAndAccept(company.id, [loc.id], 'OPERATOR');
+    const s = await makeLockedShipmentAt(hub.id);
+    await ctx.prisma.shipment.update({ where: { id: s.id }, data: { collectionPin: '736251', collectionPinAttempts: 3, collectionVerificationStatus: 'PENDING' } });
+    // supertest sends only once awaited or then-ed.
+    const guess = () => post(clerk.cookies, `terminal/shipments/${s.id}/collect`, { collectedByName: 'Someone', code: '000000' }).then((r) => r.status);
+
+    let racing: Promise<number[]> | undefined;
+    await ctx.prisma.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT id FROM shipments WHERE id = ${s.id} FOR UPDATE`;
+        racing = Promise.all([guess(), guess()]);
+        await new Promise((r) => setTimeout(r, 2000));
+      },
+      { timeout: 15_000 },
+    );
+    expect(await racing).toEqual([400, 400]);
+
+    expect((await ctx.prisma.shipment.findUniqueOrThrow({ where: { id: s.id } })).collectionPinAttempts).toBe(5);
+    expect(await ctx.prisma.notification.count({ where: { event: 'SHIPMENT_EXCEPTION', data: { path: ['shipmentId'], equals: s.id } } })).toBe(1);
+  });
+});

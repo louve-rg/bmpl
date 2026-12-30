@@ -932,6 +932,8 @@ paths:
       tags: [TerminalStaff]
       summary: Look up a shipment by its customer-facing reference (what a customer actually hands a counter clerk)
       description: >-
+        Also carries collectionPinAttemptsRemaining, collectionUnlockRequested and
+        locked, with the same meanings as on TerminalCustodyItem.
         Two distinct refusals, never a quiet empty 200: no shipment with
         this reference anywhere -> 404; a real shipment that never touches
         one of my hubs (any leg's origin OR destination, not only the
@@ -1199,6 +1201,9 @@ components:
         action: { type: string, enum: [DEPART, ARRIVE, HANDOFF, RELEASE_TO_COURIER, COLLECT] }
         legId: { type: string, description: Present on DEPART/ARRIVE/HANDOFF/RELEASE_TO_COURIER. }
         shipmentId: { type: string, description: Present on COLLECT only. }
+        collectionPinAttemptsRemaining: { type: integer, nullable: true, description: "COLLECT only. Collection code tries left; 0 is locked. Null when the parcel is not waiting to be collected with a code. From the attempt count, not the status." }
+        collectionUnlockRequested: { type: boolean, description: An unlock request is standing for this lock. }
+        locked: { type: boolean, description: "True when the collection code is locked, or a release to a courier from your hub is on hold. On HANDOFF queue rows it keeps its existing meaning (the leg is on hold)." }
         hubId: { type: string }
         reference: { type: string }
         parcel: { type: string, description: The shipment's own description, or a piece-count fallback. }
@@ -1269,6 +1274,9 @@ components:
     TerminalCustodyItem:
       type: object
       properties:
+        collectionPinAttemptsRemaining: { type: integer, nullable: true, description: "Collection code tries left; 0 is locked. Null when the parcel is not waiting to be collected with a code. From the attempt count, not the status." }
+        collectionUnlockRequested: { type: boolean, description: An unlock request is standing for this lock. }
+        locked: { type: boolean, description: "True when the collection code is locked, or a release to a courier from your hub is on hold. On HANDOFF queue rows it keeps its existing meaning (the leg is on hold)." }
         shipmentId: { type: string }
         hubId: { type: string }
         reference: { type: string }
