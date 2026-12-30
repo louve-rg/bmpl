@@ -152,3 +152,16 @@ describe('UnlinkedDeliveryCode — reveal step', () => {
     expect(el.querySelector('input')).toBeTruthy();
   });
 });
+
+describe('UnlinkedDeliveryCode — a reload must not strand the emailed code', () => {
+  it('offers the entry box without sending a new email, which would replace the code already in their inbox', async () => {
+    const el = await mount();
+    expect(el.querySelector('input')).toBeNull();
+
+    await clickAndFlush(findButton(el, 'I already have a code from my email')!);
+
+    expect(el.querySelector('input')).not.toBeNull();
+    expect(el.textContent).not.toContain('we’ve sent');
+    expect(requestDeliveryCodeEmail).not.toHaveBeenCalled();
+  });
+});

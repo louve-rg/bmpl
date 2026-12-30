@@ -340,3 +340,17 @@ describe('UnlinkedCollectionCode — the resend cooldown survives a reload (MDF-
     expect(reloaded.textContent).not.toMatch(/You can request another token in/);
   });
 });
+
+describe('UnlinkedCollectionCode — a reload must not strand the emailed token', () => {
+  it('offers the entry box without sending a new email, which would replace the token already in their inbox', async () => {
+    const el = await mount('ENTRY-TOK');
+    expect(el.querySelector('input')).toBeNull();
+
+    await clickAndFlush(findButton(el, 'I already have a token from my email')!);
+
+    expect(el.querySelector('input')).not.toBeNull();
+    expect(el.textContent).not.toContain('we’ve sent');
+    expect(requestCollectionCodeEmail).not.toHaveBeenCalled();
+    expect(el.textContent).toContain('never give it to a terminal clerk');
+  });
+});
