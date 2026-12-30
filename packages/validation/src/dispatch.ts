@@ -70,19 +70,6 @@ export const confirmDeliverySchema = z.object({
 });
 export type ConfirmDeliveryInput = z.infer<typeof confirmDeliverySchema>;
 
-/**
- * Admin override for delivery confirmation (MDF-1837) — requires a reason,
- * no PIN. Same shape as `pickupOverrideSchema` above (reason only); unlike
- * the driver's own `confirmDeliverySchema`, `recipientName` is optional —
- * an administrator resolving this by phone does not always have it
- * confirmed, and the existing value on the row (if any) is kept when omitted.
- */
-export const deliveryOverrideSchema = z.object({
-  reason,
-  recipientName: z.string().trim().min(1, 'Recipient name is required.').max(160).optional(),
-});
-export type DeliveryOverrideInput = z.infer<typeof deliveryOverrideSchema>;
-
 /** Attach proof-of-delivery photo keys (uploaded via presign) before completion. */
 export const podConfirmSchema = z.object({
   photoKeys: z.array(storageKey).min(1).max(6),
