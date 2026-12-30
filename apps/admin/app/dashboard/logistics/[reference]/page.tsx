@@ -593,14 +593,14 @@ export default function ShipmentOpsPage() {
                * entirely for a read-only viewer (same `canOperate &&` gate
                * every other write affordance on this page uses — not
                * CSS-hidden, not merely disabled) and never renders at all
-               * unless the status is actually FAILED, matching the server's
-               * own refusal ("not locked, nothing to unlock").
+               * unless no attempts remain. Locked is read from that count, not the
+               * status: a parcel can use every try and still say PENDING (SHIP-D9).
                */}
               {s.collectionVerificationStatus && (
                 <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-emerald-200 pt-3">
                   <Badge
                     tone={
-                      s.collectionVerificationStatus === 'FAILED'
+                      s.collectionPinAttemptsRemaining === 0
                         ? 'warning'
                         : s.collectionVerificationStatus === 'VERIFIED'
                           ? 'success'
@@ -608,7 +608,7 @@ export default function ShipmentOpsPage() {
                     }
                   >
                     Collection code:{' '}
-                    {s.collectionVerificationStatus === 'FAILED'
+                    {s.collectionPinAttemptsRemaining === 0
                       ? 'Locked'
                       : s.collectionVerificationStatus === 'VERIFIED'
                         ? 'Verified'
@@ -619,7 +619,7 @@ export default function ShipmentOpsPage() {
                       {s.collectionPinAttemptsRemaining} attempt{s.collectionPinAttemptsRemaining === 1 ? '' : 's'} remaining
                     </span>
                   )}
-                  {s.collectionVerificationStatus === 'FAILED' && canOperate && (
+                  {s.collectionPinAttemptsRemaining === 0 && canOperate && (
                     <Button
                       variant="outline"
                       size="sm"
