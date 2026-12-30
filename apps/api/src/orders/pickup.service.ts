@@ -1,6 +1,7 @@
 import { randomInt } from 'node:crypto';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import type { ConfirmPickupInput, PickupOverrideInput } from '@bmpl/validation';
+import { DELIVERY_PIN_MAX_ATTEMPTS } from '@bmpl/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -16,7 +17,9 @@ interface Actor {
   sessionId?: string | null;
 }
 
-const PICKUP_PIN_MAX_ATTEMPTS = 5;
+// MDF-1880: was its own PICKUP_PIN_MAX_ATTEMPTS = 5, the same rule stated
+// twice — folded into the one shared constant the delivery-side siblings
+// already use.
 
 /**
  * Pickup fulfilment (M18.1). Gives PICKUP vendor-orders a real completion signal —
@@ -117,13 +120,37 @@ export class PickupService {
   private async verifyPin(actorId: string, vendorOrderId: string, submitted: string) {
     const vo = await this.prisma.vendorOrder.findUniqueOrThrow({ where: { id: vendorOrderId }, select: { pickupPin: true, pickupPinAttempts: true } });
     if (!vo.pickupPin) throw new BadRequestException('No pickup code is set for this order.');
-    if (vo.pickupPinAttempts >= PICKUP_PIN_MAX_ATTEMPTS) throw new BadRequestException('Too many incorrect attempts. Ask an admin to confirm this pickup.');
-    if (!timingSafeEqualStr(submitted, vo.pickupPin)) {
-      const next = vo.pickupPinAttempts + 1;
-      await this.prisma.vendorOrder.update({ where: { id: vendorOrderId }, data: { pickupPinAttempts: next } });
-      await this.audit.record({ action: 'VENDOR_ORDER_PICKUP_PIN_FAILED', actorId, newValue: { vendorOrderId, attempts: next } });
-      throw new BadRequestException(next >= PICKUP_PIN_MAX_ATTEMPTS ? 'Incorrect code. This order is now locked; ask an admin to confirm.' : 'Incorrect pickup code. Please try again.');
-    }
+    // Cheap fast-path on the stale read above — real enforcement is the
+    // atomic claim below, whose WHERE clause re-checks the live row.
+    if (vo.pickupPinAttempts >= DELIVERY_PIN_MAX_ATTEMPTS) throw new BadRequestException('Too many incorrect attempts. Ask an admin to confirm this pickup.');
+
+    /*
+     * MDF-1880: this used to read pickupPinAttempts, compute next = attempts + 1
+     * in JS, and write that absolute value back — so N concurrent wrong
+     * guesses all read the same stale count and all wrote the same count + 1,
+     * costing ONE attempt against the cap no matter how many guesses raced
+     * (measured: 20 concurrent wrong guesses, counter landed at 2-4). Fixed
+     * with the same atomic UPDATE ... RETURNING, CASE-gated-by-the-live-row
+     * shape #1379 (SHIP-D15) established for the shipment-side PIN sites: the
+     * WHERE clause binds against the real, current attempts column, not the
+     * `vo` read above, so only one racer's claim can ever land once the cap
+     * is reached, right code or wrong.
+     */
+    const codeMatches = timingSafeEqualStr(submitted, vo.pickupPin);
+    const claimed = await this.prisma.$queryRaw<{ pickupPinAttempts: number }[]>`
+      UPDATE vendor_orders
+      SET "pickupPinAttempts" = CASE WHEN ${codeMatches} THEN "pickupPinAttempts" ELSE "pickupPinAttempts" + 1 END
+      WHERE id = ${vendorOrderId} AND "pickupPinAttempts" < ${DELIVERY_PIN_MAX_ATTEMPTS}
+      RETURNING "pickupPinAttempts"
+    `;
+    const [row] = claimed;
+    if (!row) throw new BadRequestException('Too many incorrect attempts. Ask an admin to confirm this pickup.');
+    if (codeMatches) return;
+
+    await this.audit.record({ action: 'VENDOR_ORDER_PICKUP_PIN_FAILED', actorId, newValue: { vendorOrderId, attempts: row.pickupPinAttempts } });
+    throw new BadRequestException(
+      row.pickupPinAttempts >= DELIVERY_PIN_MAX_ATTEMPTS ? 'Incorrect code. This order is now locked; ask an admin to confirm.' : 'Incorrect pickup code. Please try again.',
+    );
   }
 
   /**
