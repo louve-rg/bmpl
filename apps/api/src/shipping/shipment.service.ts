@@ -6528,6 +6528,7 @@ export class ShipmentService {
       const finalLeg = [...s.legs].sort((a, b) => b.sequence - a.sequence)[0];
       return finalLeg?.destinationHubId != null && hubIds.includes(finalLeg.destinationHubId);
     });
+    const locks = await this.counterLocks(collectAtMyHubs.map((s) => s.id), hubIds);
     const items = [
       ...departing.map((l) => ({
         action: 'DEPART' as const,
@@ -6602,9 +6603,58 @@ export class ShipmentService {
         reference: s.reference,
         parcel: this.parcelLabel(s),
         isTest: s.isTest,
+        ...locks.get(s.id)!,
       })),
     ];
     return { items, hasMore };
+  }
+
+  /**
+   * SHIP-D10/D11: what a counter needs to see about a held parcel's lock, the
+   * one shape the queue, lookup and custody reads all carry. The collection
+   * lock is read from the ATTEMPT COUNT because that is what the counter
+   * enforces; the status can lag it. `locked` also covers a parcel whose
+   * release to a courier from one of these hubs is on hold. Never a code.
+   */
+  private async counterLocks(shipmentIds: string[], hubIds: string[]) {
+    const rows = await this.prisma.shipment.findMany({
+      where: { id: { in: shipmentIds } },
+      select: {
+        id: true,
+        status: true,
+        collectedAt: true,
+        collectionPinAttempts: true,
+        collectionPinGrandfathered: true,
+        legs: { select: { status: true, originHubId: true } },
+      },
+    });
+    const states = rows.map((r) => {
+      const remaining =
+        r.status === 'AWAITING_COLLECTION' && !r.collectedAt && !r.collectionPinGrandfathered
+          ? Math.max(0, DELIVERY_PIN_MAX_ATTEMPTS - r.collectionPinAttempts)
+          : null;
+      const releaseHeld = r.legs.some((l) => l.status === 'EXCEPTION' && l.originHubId != null && hubIds.includes(l.originHubId));
+      return { id: r.id, collectionPinAttemptsRemaining: remaining, locked: remaining === 0 || releaseHeld };
+    });
+    const shut = states.filter((x) => x.collectionPinAttemptsRemaining === 0).map((x) => x.id);
+    // A request stands until the lock it was about is cleared, so the newest of
+    // the request and the unlock decides.
+    const events = shut.length
+      ? await this.prisma.auditLog.findMany({
+          where: {
+            action: { in: ['SHIPMENT_COLLECTION_UNLOCK_REQUESTED', 'SHIPMENT_LEG_EXCEPTION_RESOLVED'] },
+            OR: shut.map((id) => ({ newValue: { path: ['shipmentId'], equals: id } })),
+          },
+          orderBy: { createdAt: 'desc' },
+          select: { action: true, newValue: true },
+        })
+      : [];
+    const requested = (id: string) =>
+      events.find((e) => {
+        const v = e.newValue as { shipmentId?: string; kind?: string } | null;
+        return v?.shipmentId === id && v.kind === 'collection';
+      })?.action === 'SHIPMENT_COLLECTION_UNLOCK_REQUESTED';
+    return new Map(states.map(({ id, ...state }) => [id, { ...state, collectionUnlockRequested: requested(id) }]));
   }
 
   /** Shared with terminalInbound/terminalOutbound/terminalCustody below. */
@@ -6772,7 +6822,10 @@ export class ShipmentService {
     });
     const held = latest.filter((e) => e.toHolder === 'HUB' && e.hubId != null && hubIds.includes(e.hubId));
     const hasMore = held.length > limit;
-    const items = held.slice(0, limit).map((e) => ({
+    const shown = held.slice(0, limit);
+    const locks = await this.counterLocks(shown.map((e) => e.shipmentId), hubIds);
+    const items = shown.map((e) => ({
+      ...locks.get(e.shipmentId)!,
       shipmentId: e.shipmentId,
       hubId: e.hubId!,
       reference: e.shipment.reference,
@@ -6997,7 +7050,9 @@ export class ShipmentService {
       },
     });
     if (!shipment) throw new NotFoundException('No shipment with that reference.');
+    const locks = await this.counterLocks([shipment.id], hubIds);
     return {
+      ...locks.get(shipment.id)!,
       shipmentId: shipment.id,
       reference: shipment.reference,
       status: shipment.status,

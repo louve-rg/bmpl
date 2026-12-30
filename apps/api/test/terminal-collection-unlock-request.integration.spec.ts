@@ -277,3 +277,69 @@ describe('MDF-718: terminal-initiated collection unlock REQUEST', () => {
     });
   });
 });
+
+describe('SHIP-D10/D11: the counter can SEE that a code is locked', () => {
+  /** The same parcel on all three reads a clerk uses. */
+  async function reads(cookies: string[], s: { id: string; reference: string }) {
+    const queue = await get(cookies, 'terminal/queue');
+    const lookup = await get(cookies, `terminal/shipments/${s.reference}`);
+    const custody = await get(cookies, 'terminal/custody');
+    for (const r of [queue, lookup, custody]) expect(r.status).toBe(200);
+    const mine = (i: { shipmentId?: string }) => i.shipmentId === s.id;
+    return { queue: queue.body.find(mine), lookup: lookup.body, custody: custody.body.items.find(mine), all: [queue.body, lookup.body, custody.body] };
+  }
+
+  async function held(hubId: string, data: { collectionPinAttempts: number; collectionVerificationStatus?: 'PENDING' | 'FAILED' }) {
+    const made = await makeLockedShipmentAt(hubId);
+    // Lookup upper-cases what the clerk types; real references are upper-case.
+    const s = await ctx.prisma.shipment.update({ where: { id: made.id }, data: { reference: made.reference.toUpperCase(), collectionPin: '736251', collectionVerificationStatus: 'PENDING', ...data } });
+    await ctx.prisma.custodyEvent.create({ data: { shipmentId: s.id, toHolder: 'HUB', hubId } });
+    return s;
+  }
+
+  it('reports the tries left, from the attempt count and not the status, and whether an unlock was asked for', async () => {
+    const { hub, company, loc } = await makeCompanyWithLocation();
+    const manager = await inviteAndAccept(company.id, [loc.id], 'MANAGER');
+    const fresh = await held(hub.id, { collectionPinAttempts: 2 });
+    // Five tries used but never marked FAILED: the counter still refuses it.
+    const stuck = await held(hub.id, { collectionPinAttempts: 5 });
+
+    const open = await reads(manager.cookies, fresh);
+    for (const view of [open.queue, open.lookup, open.custody]) {
+      expect(view).toMatchObject({ collectionPinAttemptsRemaining: 3, collectionUnlockRequested: false, locked: false });
+    }
+    const shut = await reads(manager.cookies, stuck);
+    for (const view of [shut.queue, shut.lookup, shut.custody]) {
+      expect(view).toMatchObject({ collectionPinAttemptsRemaining: 0, locked: true });
+    }
+    expect(JSON.stringify(shut.all)).not.toContain('736251');
+  });
+
+  it('remembers a request until the lock is cleared', async () => {
+    const { hub, company, loc } = await makeCompanyWithLocation();
+    const manager = await inviteAndAccept(company.id, [loc.id], 'MANAGER');
+    const s = await held(hub.id, { collectionPinAttempts: 5, collectionVerificationStatus: 'FAILED' });
+    expect((await post(manager.cookies, `terminal/shipments/${s.id}/request-unlock`, { note: 'ID checked.' })).status).toBe(201);
+    expect((await reads(manager.cookies, s)).lookup.collectionUnlockRequested).toBe(true);
+
+    expect((await post(operateAdminCookies, `admin/logistics/shipments/${s.id}/unlock-collection`, { note: 'Confirmed.' })).status).toBe(201);
+    await ctx.prisma.shipment.update({ where: { id: s.id }, data: { collectionPinAttempts: 5 } });
+    expect((await reads(manager.cookies, s)).lookup.collectionUnlockRequested).toBe(false);
+  });
+
+  it('marks a parcel whose release is locked as locked where it sits', async () => {
+    const { hub, company, loc } = await makeCompanyWithLocation();
+    const manager = await inviteAndAccept(company.id, [loc.id], 'MANAGER');
+    const s = await ctx.prisma.shipment.create({ data: { reference: `REL-${uniq()}`, service: 'DOOR_TO_DOOR', status: 'EXCEPTION' } });
+    await ctx.prisma.shipmentLeg.create({
+      data: { shipmentId: s.id, sequence: 1, kind: 'LAST_MILE', mode: 'LAND', status: 'EXCEPTION', originHubId: hub.id },
+    });
+    await ctx.prisma.custodyEvent.create({ data: { shipmentId: s.id, toHolder: 'HUB', hubId: hub.id } });
+
+    const custody = await get(manager.cookies, 'terminal/custody');
+    expect(custody.body.items.find((i: { shipmentId: string }) => i.shipmentId === s.id)).toMatchObject({
+      locked: true,
+      collectionPinAttemptsRemaining: null,
+    });
+  });
+});
