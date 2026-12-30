@@ -1132,48 +1132,13 @@ describe('collecting from a terminal', () => {
         expect(withFresh.status).toBe(201);
       });
 
-      /**
-       * MDF-1859 (SHIP-D9): before #1379, the cap check in
-       * verifyCollectionPinOrThrow read a stale `collectionPinAttempts`, so
-       * two concurrent wrong guesses could both read "not yet at cap" and
-       * both write — landing the real count AT or OVER the cap while
-       * NEITHER ever wrote collectionVerificationStatus: 'FAILED'. Before
-       * this fix, that left a parcel with no way out at all: the fast-path
-       * cap check (reading the live column) correctly refused every
-       * further guess with 403, but `unlockCollection` refused too, because
-       * its only idea of "locked" was the status column, which this exact
-       * race left at PENDING. Simulated directly (not by racing #1379's own
-       * already-fixed guard) — the point under test is the unlock's own
-       * recovery widening, not the race that used to produce this row.
-       */
-      it("MDF-1859: a shipment stuck at the cap with the status still PENDING (the pre-#1379 race's own leftover) can still be unlocked", async () => {
-        const s = await awaitingCollection();
-        const real = await collectionCodeOf(s.id);
-        await ctx.prisma.shipment.update({
-          where: { id: s.id },
-          data: { collectionPinAttempts: 5 }, // status deliberately left PENDING — the exact discrepancy the race produced
-        });
-        const orphaned = await ctx.prisma.shipment.findUniqueOrThrow({ where: { id: s.id } });
-        expect(orphaned.collectionPinAttempts).toBe(5);
-        expect(orphaned.collectionVerificationStatus).toBe('PENDING');
-
-        // Confirms the row really is stuck before the fix is credited with
-        // anything: the right code is refused by the fast-path cap guard,
-        // which reads the live column, not the (never-set) status.
-        const refused = await post(admin, `admin/logistics/shipments/${s.id}/collect`, { collectedByName: 'Maria Cruz', code: real });
-        expect(refused.status).toBe(403);
-
-        const unlock = await post(admin, `admin/logistics/shipments/${s.id}/unlock-collection`, { note: 'Recovering a parcel stuck by the pre-#1379 race.' });
-        expect(unlock.status).toBe(201);
-
-        const after = await ctx.prisma.shipment.findUniqueOrThrow({ where: { id: s.id } });
-        expect(after.collectionVerificationStatus).toBe('PENDING');
-        expect(after.collectionPinAttempts).toBe(0);
-
-        const fresh = await collectionCodeOf(s.id);
-        const collect = await post(admin, `admin/logistics/shipments/${s.id}/collect`, { collectedByName: 'Maria Cruz', code: fresh });
-        expect(collect.status).toBe(201);
-      });
+      // MDF-1859 (SHIP-D9): the "stuck at the cap with status still PENDING"
+      // recovery scenario (a pre-#1379 race's own leftover) is NOT tested
+      // here — that widening of "locked" lives on #1359, not this branch,
+      // to avoid two PRs fighting over the same lines in
+      // loadLockedShipmentOrThrow/unlockCollection (god's call, 2026-12-30:
+      // keep it on #1359, which is already open and ahead in the queue, and
+      // already carries its own dedicated spec covering exactly this).
 
       it('the unlock is audited, with the actor and the required reason', async () => {
         const { s } = await locked();

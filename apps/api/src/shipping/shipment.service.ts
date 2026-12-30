@@ -1215,6 +1215,21 @@ export class ShipmentService {
     return String(randomInt(0, 10 ** DELIVERY_PIN_LENGTH)).padStart(DELIVERY_PIN_LENGTH, '0');
   }
 
+  /**
+   * MDF-1859 (SHIP-D9): a rotation whose whole point is invalidating a
+   * possibly-compromised code must not reuse it. `genPin()` alone draws from
+   * the same 10,000-value space the old code came from, so one rotation in
+   * 10,000 would silently leave the old, just-attacked code still live while
+   * every caller believes a new one was issued. Loops rather than rejecting
+   * the 1-in-10,000 case outright, since the caller has no fallback value to
+   * offer instead.
+   */
+  private genDifferentPin(previous: string | null): string {
+    let next = this.genPin();
+    while (next === previous) next = this.genPin();
+    return next;
+  }
+
   /** Short, unambiguous, and checked for collision rather than assumed unique. */
   private async uniqueReference(tx: Prisma.TransactionClient): Promise<string> {
     const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no I/O/0/1
@@ -3028,8 +3043,8 @@ export class ShipmentService {
       const pickupPinWasLocked = leg.pickupPinAttempts >= DELIVERY_PIN_MAX_ATTEMPTS;
       // Generated outside the write below (pure, no DB) — only actually used
       // when its own `WasLocked` flag is true.
-      const newHandoffPin = handoffPinWasLocked ? this.genPin() : null;
-      const newPickupPin = pickupPinWasLocked ? this.genPin() : null;
+      const newHandoffPin = handoffPinWasLocked ? this.genDifferentPin(leg.handoffPin) : null;
+      const newPickupPin = pickupPinWasLocked ? this.genDifferentPin(leg.pickupPin) : null;
 
       if (input.resolution === 'RESUME') {
         restored = leg.startedAt ? 'IN_PROGRESS' : 'READY';
@@ -4560,31 +4575,28 @@ export class ShipmentService {
    * (apps/api `CLAUDE.md` §3: a second caller means extract, not copy) —
    * MDF-718 added the second caller.
    *
-   * MDF-1859 (SHIP-D9): "locked" used to mean only
-   * `collectionVerificationStatus === 'FAILED'` — but before #1379, the
-   * counter's own cap check (`verifyCollectionPinOrThrow`) read a stale
-   * `attempts` value, so two concurrent wrong guesses could both compute
-   * "not yet at cap" and both write, landing the real count AT or OVER the
-   * cap while neither ever wrote FAILED (Holly's D9: right code 403 — the
-   * fast-path cap check reads the live column and correctly refuses —
-   * admin unlock 400 "not locked", admin collect 403, admin cancel 400;
-   * truly nothing could move it). #1379 closes the race that produces this
-   * going forward, but cannot retroactively fix a row already stuck in it,
-   * and a defensive check costs nothing. Recognizing `collectionPinAttempts
-   * >= cap` as locked too, not only the derived status column, means a
-   * shipment in that exact discrepancy is unlockable either way — the same
-   * resilience the leg path already had for free, because `flagException`
-   * there is reachable independently of which counter triggered it.
+   * MDF-1859 (SHIP-D9) deliberately does NOT widen "locked" here, even
+   * though Holly's D9 evidence (a stale-read race in
+   * `verifyCollectionPinOrThrow` that could strand a shipment at the cap
+   * with `collectionVerificationStatus` never flipped to FAILED) applies to
+   * this method too. #1359, already open and ahead of this branch in the
+   * queue, fixes that exact race AND carries the identical widening
+   * (`collectionVerificationStatus === 'FAILED' || collectionPinAttempts >=
+   * cap`) — landing it here too would conflict with that PR over the same
+   * lines for no benefit; one of the two must own it, and the race fix
+   * itself belongs with #1359, not here. `collectionPin` is selected
+   * for this card's own reason: `unlockCollection` below needs the OLD
+   * value to rotate away from.
    */
   private async loadLockedShipmentOrThrow(id: string) {
     const s = await this.prisma.shipment.findUnique({
       where: { id },
-      select: { id: true, reference: true, collectedAt: true, cancelledAt: true, collectionVerificationStatus: true, collectionPinAttempts: true },
+      select: { id: true, reference: true, collectedAt: true, cancelledAt: true, collectionVerificationStatus: true, collectionPin: true },
     });
     if (!s) throw new NotFoundException('Shipment not found.');
     if (s.collectedAt) throw new BadRequestException('That shipment has already been collected.');
     if (s.cancelledAt) throw new BadRequestException('That shipment was cancelled.');
-    if (s.collectionVerificationStatus !== 'FAILED' && s.collectionPinAttempts < DELIVERY_PIN_MAX_ATTEMPTS) {
+    if (s.collectionVerificationStatus !== 'FAILED') {
       throw new BadRequestException('This collection code is not locked, so there is nothing to unlock.');
     }
     return s;
@@ -4612,11 +4624,9 @@ export class ShipmentService {
    *
    * Conditional update, not an update by id: two operators looking at the
    * same locked shipment, exactly one unlock may land — same shape
-   * `resolveException`'s own claim does. The condition matches
-   * `loadLockedShipmentOrThrow`'s own widened "locked" check above, so an
-   * already-stuck shipment (attempts at cap, status never flipped to
-   * FAILED by the pre-#1379 race) is claimable by this update too, not
-   * just by a freshly-FAILED one.
+   * `resolveException`'s own claim does. Matches
+   * `loadLockedShipmentOrThrow`'s own (deliberately un-widened — see that
+   * method's comment) "locked" check above.
    *
    * Still admin-only (`ShippingController.unlockCollection`,
    * `logistics.operate`) — MDF-718 adds a terminal-facing REQUEST for this,
@@ -4626,12 +4636,9 @@ export class ShipmentService {
    */
   async unlockCollection(id: string, note: string, actor: { userId: string }) {
     const s = await this.loadLockedShipmentOrThrow(id);
-    const newPin = this.genPin();
+    const newPin = this.genDifferentPin(s.collectionPin);
     const claimed = await this.prisma.shipment.updateMany({
-      where: {
-        id: s.id,
-        OR: [{ collectionVerificationStatus: 'FAILED' }, { collectionPinAttempts: { gte: DELIVERY_PIN_MAX_ATTEMPTS } }],
-      },
+      where: { id: s.id, collectionVerificationStatus: 'FAILED' },
       data: { collectionPin: newPin, collectionPinAttempts: 0, collectionVerificationStatus: 'PENDING' },
     });
     if (claimed.count === 0) throw new BadRequestException('This collection code was already unlocked.');
