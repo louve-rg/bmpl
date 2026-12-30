@@ -7,7 +7,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
-import { bootApp, cookiesOf, resetDb, seedRoles, seedSuperAdmin, seedLimitedAdmin, type TestContext } from './helpers';
+import { bootApp, cookiesOf, raceWithRequiredOverlap, resetDb, seedRoles, seedSuperAdmin, seedLimitedAdmin, type TestContext } from './helpers';
 
 let ctx: TestContext;
 let adminCookies: string[];
@@ -324,5 +324,70 @@ describe('pickup fulfilment', () => {
       expect(voAfter.status).toBe('PICKED_UP');
       expect(voAfter.inventoryFinalizedAt).not.toBeNull();
     });
+  });
+});
+
+describe('pickup PIN attempt cap under a real race (MDF-1822)', () => {
+  /**
+   * The attempt cap counts BURSTS, not guesses.
+   *
+   * `PickupService.verifyPin` (apps/api/src/orders/pickup.service.ts:117) reads
+   * `pickupPinAttempts`, then computes `next = vo.pickupPinAttempts + 1` in
+   * JavaScript and writes it back as an ABSOLUTE value. Concurrent wrong
+   * guesses all read the same count and all write the same count + 1, so N
+   * simultaneous wrong guesses cost ONE attempt. The 5-attempt cap is the only
+   * PER-ORDER defence on a 4-digit code (DELIVERY_PIN_LENGTH = 4, so 10,000
+   * values); `@StrictThrottle()`'s 10-per-60s bucket is keyed per IP, a
+   * different scope, so it bounds the rate but not this counter.
+   *
+   * Three sibling counters in shipment.service.ts (:1617 recipientClaimAttempts,
+   * :2786 handoff/pickup leg PINs, :4441 collectionPinAttempts) already use the
+   * atomic `{ increment: 1 }` that this site does not, so the correct idiom is
+   * established here and these two order-side sites diverged from it.
+   *
+   * WHAT IS ASSERTED, and why it is an invariant rather than a count: the audit
+   * trail is an independent witness, because every refused guess writes its own
+   * `VENDOR_ORDER_PICKUP_PIN_FAILED` row and that row is not derived from the
+   * stale read. So the test asserts the two AGREE. A fixed implementation can
+   * legitimately land anywhere between a handful and all twenty increments
+   * depending on how the burst interleaves with the cap guard — pinning an
+   * exact number would make a correct fix look broken — but in every one of
+   * those interleavings an increment and an audit row are written together.
+   * The unfixed code is the only state where they can disagree, and it
+   * disagrees loudly: twenty recorded failures against one counted attempt.
+   */
+  it('counts every concurrent wrong code, not one per burst', async () => {
+    const vendor = await makeVendor();
+    const o = await makePickupOrder(vendor, 1);
+    await post(vendor.cookies, `vendor/orders/${o.vendorOrderId}/ready-for-pickup`).expect(201);
+
+    // Derive a code that is certainly wrong instead of hardcoding one: a fixed
+    // guess is the real code once in every 10,000 runs.
+    const real = (await get(o.customerCookies, `orders/vendor-orders/${o.vendorOrderId}/pickup-pin`)).body.pickupPin as string;
+    const wrong = String((Number(real) + 1) % 10_000).padStart(4, '0');
+    expect(wrong).not.toBe(real);
+
+    const racers = 20;
+    const probe = await raceWithRequiredOverlap(
+      ctx.prisma,
+      Array.from({ length: racers }, () => () => post(vendor.cookies, `vendor/orders/${o.vendorOrderId}/confirm-pickup`, { pin: wrong })),
+    );
+
+    // Positive control: every racer actually ran and was actually refused.
+    // Without it, a counter stuck at 1 would be equally consistent with
+    // nineteen requests never arriving.
+    expect(probe.responses).toHaveLength(racers);
+    for (const r of probe.responses) expect(r.status).toBe(400);
+
+    const failures = await ctx.prisma.auditLog.count({
+      where: { action: 'VENDOR_ORDER_PICKUP_PIN_FAILED', newValue: { path: ['vendorOrderId'], equals: o.vendorOrderId } },
+    });
+    // The burst has to have landed more than one guess for the comparison below
+    // to mean anything at all.
+    expect(failures).toBeGreaterThanOrEqual(2);
+
+    const after = await ctx.prisma.vendorOrder.findUniqueOrThrow({ where: { id: o.vendorOrderId } });
+    expect(after.pickupPinAttempts).toBe(failures);
+    expect(after.status).toBe('READY_FOR_PICKUP'); // no wrong code ever collected the order
   });
 });
