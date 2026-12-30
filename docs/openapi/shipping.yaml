@@ -3028,10 +3028,10 @@ paths:
                 note: { type: string, minLength: 4, maxLength: 500 }
       responses:
         "201":
-          description: The updated shipment, staff audience
+          description: The updated shipment, staff audience, plus whether RESUME rotated a locked leg's PIN
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/ShipmentView" }
+              schema: { $ref: "#/components/schemas/ShipmentViewWithCodeRotated" }
         "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -3274,16 +3274,17 @@ paths:
   /admin/logistics/shipments/{id}/unlock-collection:
     post:
       tags: [AdminLogistics]
-      summary: Clear a locked collection-code attempt counter (logistics.operate)
+      summary: Clear a locked collection-code attempt counter and rotate the code (logistics.operate)
       description: >-
         The way back out of a locked collection code (TERM-12 follow-up) —
-        clears `collectionPinAttempts` and flips verification back to
-        PENDING; the code itself is never changed, since there is no reason
-        to believe it was wrong, only that too many guesses were spent
-        finding that out. Refused with 400 if the shipment was already
-        collected or cancelled, if the collection code is not actually
-        locked (`collectionVerificationStatus !== 'FAILED'`), or if a
-        concurrent unlock already claimed it (`ShipmentService.unlockCollection`).
+        clears `collectionPinAttempts`, flips verification back to PENDING,
+        AND rotates the collection code itself (MDF-1859): five wrong
+        guesses is the same signal a 4-digit code may be compromised or
+        under active attack, so the previous code stops working once this
+        unlocks. Refused with 400 if the shipment was already collected or
+        cancelled, if the collection code is not actually locked
+        (`collectionVerificationStatus !== 'FAILED'`), or if a concurrent
+        unlock already claimed it (`ShipmentService.unlockCollection`).
       parameters: [ { $ref: "#/components/parameters/shipmentId" } ]
       requestBody:
         required: true
@@ -3305,6 +3306,12 @@ paths:
                   shipmentId: { type: string }
                   reference: { type: string }
                   collectionVerificationStatus: { type: string, enum: [PENDING] }
+                  collectionPinRotated:
+                    type: boolean
+                    enum: [true]
+                    description: >-
+                      Always true on this success path (MDF-1886) — says a
+                      new code was issued, never the value itself.
         "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -3957,6 +3964,21 @@ components:
               role: { type: string, enum: [SENDER, RECIPIENT] }
               startTime: { type: string, example: "09:00" }
               endTime: { type: string, example: "17:00" }
+    ShipmentViewWithCodeRotated:
+      description: >-
+        `POST /admin/logistics/legs/{id}/resolve-exception` only — ShipmentView
+        plus whether RESUME rotated a PIN-locked leg's code (MDF-1859/MDF-1886):
+        the fact, never the value, mirroring `unlockCollection`'s
+        `collectionPinRotated` for the shipment-level code.
+      allOf:
+        - $ref: "#/components/schemas/ShipmentView"
+        - type: object
+          properties:
+            codeRotated:
+              type: object
+              properties:
+                pickup: { type: boolean }
+                handoff: { type: boolean }
     ShipmentRef:
       type: object
       description: "BMPL-367. A pointer to the shipment that settled this one's return or reroute."

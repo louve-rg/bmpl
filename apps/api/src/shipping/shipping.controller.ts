@@ -1054,7 +1054,9 @@ export class AdminLogisticsController {
   /**
    * The way back out of a locked collection code (TERM-12 follow-up) —
    * `logistics.operate`, the same tier `/collect` and `/resolve-exception`
-   * already use. Clears the attempt counter, not the code itself.
+   * already use. MDF-1859: clears the attempt counter AND rotates the code
+   * itself — five wrong guesses is the signal it may be compromised, so the
+   * old code stops working once this unlocks.
    */
   @RequirePermission('logistics.operate')
   @Post('shipments/:id/unlock-collection')

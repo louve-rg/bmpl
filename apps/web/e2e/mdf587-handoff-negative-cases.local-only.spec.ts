@@ -926,11 +926,20 @@ test('negative case: after unlock, the CORRECT collection code completes the col
   expect(customerBefore.body.collectionCode, 'CUSTOMER must see their own real collection code while awaiting collection').toBeTruthy();
   expect(customerBefore.body.collectionVerificationStatus, 'CUSTOMER audience must never see verification status').toBeNull();
   expect(customerBefore.body.collectionPinAttemptsRemaining, 'CUSTOMER audience must never see attempts-remaining').toBeNull();
-  const realCode = customerBefore.body.collectionCode!;
+  const codeBeforeLockout = customerBefore.body.collectionCode!;
 
   for (let i = 1; i <= 5; i++) await collect(adminPage, shipmentId, '0000', undefined, '10.99.9.1');
   const unlocked = await unlockCollection(adminPage, shipmentId, 'Verified by phone with the sender, clearing to recollect.');
   expect(unlocked.status).toBe(201);
+
+  // MDF-1859: unlocking rotates the code -- the old one is compromised (it's
+  // the value an attacker was just burning guesses against), so collecting
+  // with it must still fail. The code to use afterwards has to be read again.
+  const realCode = (
+    await getJson<{ collectionCode: string | null }>(customerPage, `/shipping/${encodeURIComponent(reference)}`)
+  ).body.collectionCode!;
+  expect(realCode, 'CUSTOMER must see a real collection code after unlock').toBeTruthy();
+  expect(realCode, 'unlock must rotate the code, not just clear the lockout').not.toBe(codeBeforeLockout);
 
   const before = await custodyChainOf(adminPage, reference);
   const success = await collect(adminPage, shipmentId, realCode, 'Recovered Collection', '10.99.9.1');
