@@ -216,6 +216,11 @@ export interface CustodyEntry {
   occurredAt: string;
 }
 
+export interface RecipientInstructionsResult {
+  outcome: 'SENT' | 'COOLDOWN' | 'SEND_FAILED';
+  retryAfter: string | null;
+}
+
 export interface ShipmentView {
   id: string;
   reference: string;
@@ -514,6 +519,9 @@ export const shippingApi = {
     api.post<ShipmentView>('/shipping', body, { 'idempotency-key': idempotencyKey }),
   mine: () => api.get<ShipmentView[]>('/shipping'),
   track: (reference: string) => api.get<ShipmentView>(`/shipping/${encodeURIComponent(reference)}`),
+  /** MDF-1837: email the recipient the tracking link and how to get their code. */
+  sendRecipientInstructions: (reference: string) =>
+    api.post<RecipientInstructionsResult>(`/shipping/${encodeURIComponent(reference)}/recipient-instructions`, {}),
   cancel: (id: string, reason: string) => api.post<ShipmentView>(`/shipping/${id}/cancel`, { reason }),
   /**
    * Whatever staff has prepared and is awaiting this customer's own

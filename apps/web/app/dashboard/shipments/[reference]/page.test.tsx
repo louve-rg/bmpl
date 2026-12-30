@@ -22,6 +22,7 @@ vi.mock('next/link', () => ({
 vi.mock('../../../../components/shipping/ShipmentJourney', () => ({ ShipmentJourney: () => null }));
 vi.mock('../../../../components/shipping/ShareTrackingLink', () => ({ ShareTrackingLink: () => null }));
 vi.mock('../../../../components/shipping/SenderCollectionCode', () => ({ SenderCollectionCode: () => null }));
+vi.mock('../../../../components/shipping/RecipientInstructions', () => ({ RecipientInstructions: () => null }));
 vi.mock('../../../../components/shipping/AvailabilityWindows', () => ({ AvailabilityWindows: () => null }));
 vi.mock('../../../../components/shipping/RoutingProposalConfirm', () => ({ RoutingProposalConfirm: () => null }));
 
