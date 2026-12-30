@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useSearchParams } from 'next/navigation';
 import { shippingApi, type ShipmentView } from '../../../../lib/shipping';
 import { ShipmentJourney } from '../../../../components/shipping/ShipmentJourney';
 import { ShareTrackingLink } from '../../../../components/shipping/ShareTrackingLink';
@@ -24,6 +24,8 @@ import { cancelShipmentSchema } from '@bmpl/validation';
 export default function TrackShipmentPage() {
   const params = useParams<{ reference: string }>();
   const reference = decodeURIComponent(String(params.reference ?? ''));
+  /** Set by the booking form's redirect, so the sender is told what comes next. */
+  const justBooked = useSearchParams().get('booked') === '1';
 
   const [shipment, setShipment] = useState<ShipmentView | null>(null);
   const [loading, setLoading] = useState(true);
@@ -103,7 +105,7 @@ export default function TrackShipmentPage() {
 
       {shipment && (
         <div className="mt-4 space-y-4">
-          <ShipmentJourney shipment={shipment} onRefreshHours={refreshHours} />
+          <ShipmentJourney shipment={shipment} onRefreshHours={refreshHours} justBooked={justBooked} />
 
           {/* A proposal (staff-prepared return/reroute) can only exist while
               the leg it's against reads EXCEPTION — gating the fetch on that

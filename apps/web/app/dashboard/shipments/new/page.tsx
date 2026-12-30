@@ -357,7 +357,7 @@ export default function NewShipmentPage() {
       } catch {
         // Nothing to degrade to here -- we are leaving the page regardless.
       }
-      router.push(`/dashboard/shipments/${encodeURIComponent(created.reference)}`);
+      router.push(`/dashboard/shipments/${encodeURIComponent(created.reference)}?booked=1`);
     } catch (e) {
       // DO NOT auto-retry and DO NOT try to infer success from the failure
       // shape here — a server-told error (isApiError) is shown as the

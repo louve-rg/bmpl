@@ -271,3 +271,33 @@ describe('ShipmentJourney — hub hours (HUB-HOURS-NO-CONSUMER)', () => {
     expect(() => mount(raw as unknown as ShipmentView)).not.toThrow();
   });
 });
+
+describe('ShipmentJourney — telling the sender about their pickup code (MDF-1883)', () => {
+  const booked = (justBooked: boolean, pickupPin: string | null) => {
+    const el = document.createElement('div');
+    document.body.appendChild(el);
+    const r = createRoot(el);
+    act(() => r.render(<ShipmentJourney shipment={shipment({ legs: [leg({ pickupPin })] })} justBooked={justBooked} />));
+    const text = el.textContent ?? '';
+    act(() => r.unmount());
+    el.remove();
+    return text;
+  };
+
+  it('says to read the current code from this page, because a code can be replaced', () => {
+    const el = mount(shipment({ legs: [leg({ pickupPin: '4821' })] }));
+    expect(el.textContent).toContain('The code can change, so read it from this page at the time rather than from a copy you saved earlier.');
+  });
+
+  it('prompts a sender who has just booked to expect the code', () => {
+    expect(booked(true, '4821')).toContain('Shipment booked. The driver will need a code from you at collection.');
+  });
+
+  it('does not prompt on a later visit', () => {
+    expect(booked(false, '4821')).not.toContain('Shipment booked.');
+  });
+
+  it('does not promise a code to a sender who has none, such as a terminal drop-off', () => {
+    expect(booked(true, null)).not.toContain('Shipment booked.');
+  });
+});

@@ -447,7 +447,7 @@ describe('NewShipmentPage idempotency key survives a reload (WEB-BOOKING-NO-IDEM
 
       expect(createMock).toHaveBeenCalledTimes(1);
       expect(idempotencyKeyOf(createMock.mock.calls[0]!)).toBeTruthy();
-      expect(router.push).toHaveBeenCalledWith('/dashboard/shipments/BML-TEST0014');
+      expect(router.push).toHaveBeenCalledWith('/dashboard/shipments/BML-TEST0014?booked=1');
     } finally {
       if (originalDescriptor) Object.defineProperty(window, 'sessionStorage', originalDescriptor);
     }

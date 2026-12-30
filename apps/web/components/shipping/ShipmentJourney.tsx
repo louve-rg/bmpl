@@ -170,7 +170,15 @@ function LegRow({ leg, isLast, onRefreshHours }: { leg: ShipmentLegView; isLast:
   );
 }
 
-export function ShipmentJourney({ shipment, onRefreshHours }: { shipment: ShipmentView; onRefreshHours?: () => unknown }) {
+export function ShipmentJourney({
+  shipment,
+  onRefreshHours,
+  justBooked = false,
+}: {
+  shipment: ShipmentView;
+  onRefreshHours?: () => unknown;
+  justBooked?: boolean;
+}) {
   // MDF-1040: the API no longer sends the recipient's own delivery code to
   // the sender — `handoffPinIssued` says only that one currently exists.
   // Falls back to the old field's mere presence when `handoffPinIssued` is
@@ -221,10 +229,18 @@ export function ShipmentJourney({ shipment, onRefreshHours }: { shipment: Shipme
           sender can confirm it's the right driver, not the other way round. */}
       {pickupCode && (
         <div className="rounded-bmpl-xl border border-blue-300 bg-blue-50 p-4">
+          {justBooked && (
+            <p role="status" className="mb-2 text-sm text-slate-700">
+              Shipment booked. The driver will need a code from you at collection. You can find it again under All shipments.
+            </p>
+          )}
           <p className="text-sm font-medium text-slate-900">Your pickup code</p>
           <p className="mt-1 font-mono text-3xl font-bold tracking-[0.3em] text-belize-blue">{pickupCode}</p>
           <p className="mt-2 text-xs text-slate-600">
             Read this to the driver when they collect the parcel from you.
+          </p>
+          <p className="mt-1 text-xs text-slate-600">
+            The code can change, so read it from this page at the time rather than from a copy you saved earlier.
           </p>
         </div>
       )}
