@@ -24,6 +24,7 @@
  * message here, in the code's own spot, is the fix.
  */
 import { CollectionHoldMessageText } from './CollectionHoldMessage';
+import { CopyCodeButton } from './CopyCodeButton';
 
 export function SenderCollectionCode({ code, holdMessage }: { code: string | null; holdMessage?: string | null }) {
   if (!code && !holdMessage) return null;
@@ -36,6 +37,9 @@ export function SenderCollectionCode({ code, holdMessage }: { code: string | nul
             Whoever is collecting this parcel will need this code — pass it on to them.
           </p>
           <p className="mt-3 text-center text-3xl font-bold tracking-[0.3em] text-belize-navy">{code}</p>
+          <div className="mt-2 flex justify-center">
+            <CopyCodeButton code={code} />
+          </div>
         </>
       ) : (
         <p className="mt-1 text-sm text-slate-600">
