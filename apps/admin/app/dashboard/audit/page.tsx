@@ -1,5 +1,6 @@
+import { AUDIT_ACTIONS } from '@bmpl/shared';
 import { serverGet } from '../../../lib/server-api';
-import { EmptyState, PageHeader } from '../../../components/ui';
+import { Button, ButtonLink, Card, EmptyState, Field, Input, PageHeader, Select } from '../../../components/ui';
 import { AccessNotice } from '../../../components/AccessNotice';
 import { adminCrumbs } from '../../../lib/admin-nav';
 
@@ -17,16 +18,30 @@ interface AuditRow {
 }
 interface AuditResult {
   total: number;
+  page: number;
+  pageSize: number;
   items: AuditRow[];
 }
 
 export default async function AuditPage({
   searchParams,
 }: {
-  searchParams: { targetUserId?: string };
+  searchParams: { targetUserId?: string; page?: string; shipment?: string; action?: string };
 }) {
-  const q = searchParams.targetUserId ? `?targetUserId=${searchParams.targetUserId}` : '';
-  const res = await serverGet<AuditResult>(`/admin/audit${q}`);
+  const requested = Number(searchParams.page);
+  const page = Number.isInteger(requested) && requested > 0 ? requested : 1;
+  const shipment = searchParams.shipment?.trim().slice(0, 64) ?? '';
+  // The API refuses an unknown action outright, which would take the page down.
+  const action = AUDIT_ACTIONS.find((a) => a === searchParams.action) ?? '';
+  const filtered = !!(shipment || action);
+  const query = (p: number) => {
+    const q = new URLSearchParams({ page: String(p) });
+    if (searchParams.targetUserId) q.set('targetUserId', searchParams.targetUserId);
+    if (shipment) q.set('shipment', shipment);
+    if (action) q.set('action', action);
+    return q.toString();
+  };
+  const res = await serverGet<AuditResult>(`/admin/audit?${query(page)}`);
   // Refused is not the same as empty (BMPL-144) — and for the AUDIT log in
   // particular, "no entries yet" to a refused reader would be exactly wrong.
   if (!res.ok) {
@@ -37,13 +52,49 @@ export default async function AuditPage({
       </div>
     );
   }
-  const items = res.data.items;
+  const { items, total, pageSize } = res.data;
+  const lastPage = Math.max(1, Math.ceil(total / pageSize));
 
   return (
     <div>
       <PageHeader breadcrumbs={adminCrumbs('Audit Log')} eyebrow="Governance" title="Audit Log" />
-      {items.length === 0 ? (
+      <Card className="mb-4 p-3">
+        {/* A plain GET form: the filter lives in the address, so it can be shared. */}
+        <form action="/dashboard/audit" className="flex flex-wrap items-end gap-3">
+          {searchParams.targetUserId && <input type="hidden" name="targetUserId" value={searchParams.targetUserId} />}
+          <Field label="Shipment reference" htmlFor="audit-shipment">
+            <Input id="audit-shipment" name="shipment" defaultValue={shipment} maxLength={64} />
+          </Field>
+          <Field label="Action" htmlFor="audit-action">
+            <Select id="audit-action" name="action" defaultValue={action}>
+              <option value="">All</option>
+              {AUDIT_ACTIONS.map((a) => (
+                <option key={a} value={a}>
+                  {a.replace(/_/g, ' ').toLowerCase()}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Button type="submit" variant="outline">
+            Filter
+          </Button>
+          {filtered && (
+            <ButtonLink href="/dashboard/audit" variant="outline">
+              Clear filters
+            </ButtonLink>
+          )}
+        </form>
+      </Card>
+      {total === 0 && filtered ? (
+        <EmptyState title="No matching entries" description="Nothing in the log matches those filters." />
+      ) : total === 0 ? (
         <EmptyState title="No audit entries yet" description="Administrative actions across the platform will be recorded here." />
+      ) : items.length === 0 ? (
+        <EmptyState
+          title="No entries on this page"
+          description="The log ends before this page."
+          action={<ButtonLink href={`/dashboard/audit?${query(lastPage)}`} variant="outline" size="sm">Go to the oldest entries</ButtonLink>}
+        />
       ) : (
         // data-theme="light" resets the adaptive-token scope for this card.
         // It's a literal bg-white surface inside AdminShell's data-theme="glass"
@@ -85,6 +136,25 @@ export default async function AuditPage({
               ))}
             </tbody>
           </table>
+        </div>
+      )}
+      {items.length > 0 && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm text-[color:var(--bmpl-text-muted-strong)]">
+          <span>
+            Showing {(page - 1) * pageSize + 1}–{(page - 1) * pageSize + items.length} of {total}
+          </span>
+          <div className="flex gap-2">
+            {page > 1 && (
+              <ButtonLink href={`/dashboard/audit?${query(page - 1)}`} variant="outline" size="sm">
+                Newer
+              </ButtonLink>
+            )}
+            {page < lastPage && (
+              <ButtonLink href={`/dashboard/audit?${query(page + 1)}`} variant="outline" size="sm">
+                Older
+              </ButtonLink>
+            )}
+          </div>
         </div>
       )}
     </div>
