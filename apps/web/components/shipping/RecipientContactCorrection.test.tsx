@@ -85,7 +85,7 @@ describe('RecipientContactCorrection', () => {
 
     expect(update).toHaveBeenCalledWith('BML-ABCD2345', { email: 'ana@example.com' });
     expect(onUpdated).toHaveBeenCalledWith(updated);
-    expect(container.textContent).toContain('We have not sent them anything');
+    expect(container.textContent).toContain('Saved. Share the tracking link with them so they can ask for their code. We may also have emailed it to them.');
     expect(field('email')).toBeNull();
   });
 

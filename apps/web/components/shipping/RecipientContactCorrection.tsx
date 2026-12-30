@@ -11,8 +11,8 @@ import type { ApiError } from '../../lib/api';
  * The sender's way to add or correct the recipient's name, phone or email after
  * booking (PATCH /shipping/:reference/recipient-contact). The API never sends
  * the recipient's email back to the sender, so that field always starts blank
- * and blank means "leave it as it is". Saving sends nothing to the recipient,
- * and the copy says so.
+ * and blank means "leave it as it is". Saving may email the recipient the
+ * tracking link (never a code), so the copy does not claim nothing was sent.
  */
 export function RecipientContactCorrection({
   shipment,
@@ -77,7 +77,7 @@ export function RecipientContactCorrection({
 
       {saved && (
         <Alert tone="success" className="mt-3">
-          Saved. We have not sent them anything — share the tracking link with them so they can ask for their code.
+          Saved. Share the tracking link with them so they can ask for their code. We may also have emailed it to them.
         </Alert>
       )}
 
