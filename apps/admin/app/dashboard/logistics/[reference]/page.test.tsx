@@ -1925,7 +1925,7 @@ describe('ShipmentOpsPage — reason on departure (MDF-1177)', () => {
     }));
     await mount();
     const field = document.body.querySelector('input[id$="-depart-reason"]') as HTMLInputElement;
-    await act(async () => {
+    if (field) await act(async () => {
       Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(field, reason);
       field.dispatchEvent(new Event('input', { bubbles: true }));
     });
@@ -1941,11 +1941,10 @@ describe('ShipmentOpsPage — reason on departure (MDF-1177)', () => {
     expect(await depart(' Confirmed by phone ')).toEqual([{ reason: 'Confirmed by phone' }]);
   });
 
-  // An API without the flag drops a typed reason, so no box may be offered.
-  it('offers no reason box unless the API says the carrier has not accepted', async () => {
-    stubFetch(['logistics.operate']);
-    await mount();
-    expect(buttonTexts()).toContain('Mark departed');
+  // An API without the flag drops a typed reason, so no box may be offered. Absent is what that API serves.
+  it.each([{}, { awaitingCarrierAcceptance: false }])('offers no reason box when the flag is not true (%o)', async (flag) => {
+    const shipment = { ...SHIPMENT, legs: SHIPMENT.legs.map((l) => ({ ...l, ...flag })) };
+    await depart('', shipment);
     expect(document.body.querySelector('input[id$="-depart-reason"]')).toBeNull();
   });
 
