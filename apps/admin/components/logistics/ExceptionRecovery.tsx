@@ -38,11 +38,48 @@ type Resolution = ResolveLegExceptionInput['resolution'];
 export type Action = Resolution | 'RECOVER_STRANDED';
 
 /**
+ * Which codes a RESUME replaced, as the server reports it (MDF-1886). Booleans
+ * only: no admin surface shows a code. Absent on an older API.
+ */
+export interface CodeRotated {
+  pickup?: boolean;
+  handoff?: boolean;
+  lineHaulPropagated?: boolean;
+}
+
+type LegKind = 'FIRST_MILE' | 'LINE_HAUL' | 'LAST_MILE' | 'DIRECT';
+
+const DESK = 'Someone with the logistics.verify permission can reveal it at the handoff desk.';
+
+function replacedCodes(legKind: LegKind | undefined, rotated: CodeRotated | undefined): string[] {
+  if (!rotated) return [];
+  const replaced = 'was replaced and the old one no longer works. Nothing was sent.';
+  const lines: string[] = [];
+  if (rotated.pickup) {
+    const sender = legKind === 'FIRST_MILE' || legKind === 'DIRECT' ? ' The sender can see the new one on their shipment page.' : '';
+    lines.push(`The pickup code ${replaced}${sender}`);
+  }
+  if (rotated.handoff) {
+    const who =
+      legKind === 'LINE_HAUL'
+        ? ` ${DESK}`
+        : legKind === 'FIRST_MILE'
+          ? ' The courier can see the new one in their app.'
+          : legKind === 'LAST_MILE' || legKind === 'DIRECT'
+            ? ' The recipient must open their parcel or tracking page and ask for it again.'
+            : '';
+    lines.push(`The ${legKind === 'LAST_MILE' || legKind === 'DIRECT' ? 'delivery' : 'handoff'} code ${replaced}${who}`);
+  }
+  if (rotated.lineHaulPropagated) lines.push(`The next line-haul code ${replaced} ${DESK}`);
+  return lines;
+}
+
+/**
  * The confirmation for a recovery. Exported because the leg usually leaves
  * EXCEPTION on the reload that follows, which unmounts the panel below — the
  * page has to keep saying what happened (MDF-1844).
  */
-export function RecoveryNotice({ done }: { done: Action }) {
+export function RecoveryNotice({ done, legKind, rotated }: { done: Action; legKind?: LegKind; rotated?: CodeRotated }) {
   return (
     <Alert
       tone="success"
@@ -53,6 +90,11 @@ export function RecoveryNotice({ done }: { done: Action }) {
         : done === 'RELEASE_DRIVER'
           ? 'The driver was released and the leg is back in the dispatch pool.'
           : 'This leg is no longer stranded. Any driver assignment on it was released, and it is now closed out administratively — nothing was charged.'}
+      {replacedCodes(legKind, rotated).map((line) => (
+        <p key={line} className="mt-1">
+          {line}
+        </p>
+      ))}
     </Alert>
   );
 }
@@ -75,12 +117,13 @@ export function ExceptionRecovery({
    * the shipment this panel cannot see on its own.
    */
   stranded: boolean;
-  onResolved: (done: Action) => Promise<void>;
+  onResolved: (done: Action, rotated?: CodeRotated) => Promise<void>;
 }) {
   const [action, setAction] = useState<Action | null>(null);
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState<Action | null>(null);
+  const [rotated, setRotated] = useState<CodeRotated>();
   const [err, setErr] = useState<string | null>(null);
 
   function reset() {
@@ -105,9 +148,10 @@ export function ExceptionRecovery({
     setErr(null);
     try {
       const path = action === 'RECOVER_STRANDED' ? 'recover-stranded' : 'resolve-exception';
-      await api.post(`/admin/logistics/legs/${legId}/${path}`, check.data);
+      const res = await api.post<{ codeRotated?: CodeRotated } | undefined>(`/admin/logistics/legs/${legId}/${path}`, check.data);
+      setRotated(res?.codeRotated);
       setDone(action);
-      await onResolved(action);
+      await onResolved(action, res?.codeRotated);
     } catch (e) {
       setErr((e as ApiError).message ?? 'That action was refused.');
     } finally {
@@ -115,7 +159,7 @@ export function ExceptionRecovery({
     }
   }
 
-  if (done) return <RecoveryNotice done={done} />;
+  if (done) return <RecoveryNotice done={done} legKind={legKind} rotated={rotated} />;
 
   if (action === null) {
     if (stranded) {

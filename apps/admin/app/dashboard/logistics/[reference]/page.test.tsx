@@ -1160,6 +1160,32 @@ describe('ShipmentOpsPage — collection-code lockout visibility and unlock (TER
     return posted;
   }
 
+  it.each([
+    [true, true],
+    [undefined, false],
+  ])('after an unlock, collectionPinRotated=%s shows the replaced-code notice: %s (MDF-1886)', async (flag, shown) => {
+    stubFetchLocked(['logistics.operate']);
+    const base = globalThis.fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+        String(input).includes('/unlock-collection') ? jsonResponse(200, { collectionPinRotated: flag }) : base(input, init),
+      ),
+    );
+    vi.stubGlobal('prompt', () => 'Recipient showed ID at the desk');
+    await mount();
+    await act(async () => {
+      Array.from(document.body.querySelectorAll('button'))
+        .find((b) => b.textContent?.trim() === 'Unlock collection code')!
+        .click();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    expect(document.body.textContent?.includes('The collection code was replaced')).toBe(shown);
+  });
+
   it('shows Locked plus attempts remaining, and an operator sees the unlock control', async () => {
     stubFetchLocked(['logistics.operate']);
     await mount();

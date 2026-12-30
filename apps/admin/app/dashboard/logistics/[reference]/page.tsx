@@ -8,7 +8,7 @@ import { adminCrumbs } from '../../../../lib/admin-nav';
 import { relativeTime } from '../../../../lib/notifications';
 import { Alert, Badge, Button, Card, Field, Input, PageHeader, Select, Spinner } from '../../../../components/ui';
 import { ExceptionResolution } from '../../../../components/logistics/ExceptionResolution';
-import { ExceptionRecovery, RecoveryNotice, type Action as RecoveryAction } from '../../../../components/logistics/ExceptionRecovery';
+import { ExceptionRecovery, RecoveryNotice, type Action as RecoveryAction, type CodeRotated } from '../../../../components/logistics/ExceptionRecovery';
 import { LegAssignModal } from '../../../../components/logistics/LegAssignModal';
 import { ShipmentCancelPanel } from '../../../../components/logistics/ShipmentCancelPanel';
 import { AddressMapPreview } from '../../../../components/maps/AddressMapPreview';
@@ -269,7 +269,8 @@ export default function ShipmentOpsPage() {
   const [loading, setLoading] = useState(true);
   // What was last done to each leg's exception, so it stays on screen after the
   // reload that takes the leg out of EXCEPTION (MDF-1844).
-  const [recovered, setRecovered] = useState<Record<string, RecoveryAction>>({});
+  const [recovered, setRecovered] = useState<Record<string, { done: RecoveryAction; rotated?: CodeRotated }>>({});
+  const [collectionCodeReplaced, setCollectionCodeReplaced] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [handoff, setHandoff] = useState<Record<string, { pin: string; who: string }>>({});
@@ -458,7 +459,8 @@ export default function ShipmentOpsPage() {
     setBusy('unlock-collection');
     setErr(null);
     try {
-      await api.post(`/admin/logistics/shipments/${s.id}/unlock-collection`, { note });
+      const res = await api.post<{ collectionPinRotated?: boolean } | undefined>(`/admin/logistics/shipments/${s.id}/unlock-collection`, { note });
+      setCollectionCodeReplaced(res?.collectionPinRotated === true);
       await load();
     } catch (e) {
       setErr((e as ApiError).message ?? 'Could not unlock that collection code.');
@@ -635,6 +637,13 @@ export default function ShipmentOpsPage() {
                 </div>
               )}
             </Card>
+          )}
+
+          {collectionCodeReplaced && (
+            <Alert tone="success" title="Collection code unlocked">
+              The collection code was replaced and the old one no longer works. Nothing was sent. The sender can see the new one on their
+              shipment page; the recipient must open their parcel or tracking page and ask for it again.
+            </Alert>
           )}
 
           <Card className="p-4">
@@ -1051,7 +1060,7 @@ export default function ShipmentOpsPage() {
                      * `s.status !== 'RETURNED'` hid BOTH panels for it and
                      * left nothing in their place.
                      */}
-                    {leg.status !== 'EXCEPTION' && recovered[leg.id] && <RecoveryNotice done={recovered[leg.id]!} />}
+                    {leg.status !== 'EXCEPTION' && recovered[leg.id] && <RecoveryNotice done={recovered[leg.id]!.done} legKind={leg.kind} rotated={recovered[leg.id]!.rotated} />}
                     {canOperate && leg.status === 'EXCEPTION' && (() => {
                       const stranded = s.status === 'RETURNED' || s.status === 'REROUTED';
                       return (
@@ -1061,8 +1070,8 @@ export default function ShipmentOpsPage() {
                             legId={leg.id}
                             legKind={leg.kind}
                             stranded={stranded}
-                            onResolved={async (done) => {
-                              setRecovered((prev) => ({ ...prev, [leg.id]: done }));
+                            onResolved={async (done, rotated) => {
+                              setRecovered((prev) => ({ ...prev, [leg.id]: { done, rotated } }));
                               await load();
                             }}
                           />
