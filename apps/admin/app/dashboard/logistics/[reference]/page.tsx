@@ -433,6 +433,9 @@ export default function ShipmentOpsPage() {
       await api.post(`/admin/logistics/shipments/${s.id}/collect`, { code, collectedByName });
       await load();
     } catch (e) {
+      // A refused code spends a try and the fifth one locks the parcel, so re-read
+      // before showing the refusal (load() clears the error when it succeeds).
+      await load();
       setErr((e as ApiError).message ?? 'Could not record that collection.');
     } finally {
       setBusy(null);

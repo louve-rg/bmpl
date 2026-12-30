@@ -1351,6 +1351,41 @@ describe('ShipmentOpsPage — recordCollection sends the code the backend requir
     promptSpy.mockRestore();
   });
 
+  it('re-reads the shipment after a refused code, so a fifth wrong one shows the lock and the unlock control, and keeps the refusal on screen', async () => {
+    let refused = false;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('/api/me')) return jsonResponse(200, { adminPermissions: ['logistics.operate'] });
+        if (url.includes('/collect') && init?.method === 'POST') {
+          refused = true;
+          return jsonResponse(403, { message: 'Too many incorrect codes. That was the last try.' });
+        }
+        if (url.includes('/api/admin/logistics/shipments/SHP-1001')) {
+          return jsonResponse(200, {
+            ...SHIPMENT,
+            collectionVerificationStatus: refused ? 'FAILED' : 'PENDING',
+            collectionPinAttemptsRemaining: refused ? 0 : 1,
+          });
+        }
+        return jsonResponse(404, { message: 'not mocked: ' + url });
+      }),
+    );
+    const promptSpy = vi.spyOn(window, 'prompt').mockReturnValueOnce('4821').mockReturnValueOnce('Ana Cruz');
+    await mount();
+
+    await clickRecordCollection();
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    expect(document.body.textContent).toMatch(/Collection code:\s*Locked/);
+    expect(document.body.textContent).toContain('Unlock collection code');
+    expect(document.body.textContent).toContain('That was the last try.');
+    promptSpy.mockRestore();
+  });
+
   it('sends no request when the code is valid but the name prompt is dismissed', async () => {
     const posted = stubFetchCollect(['logistics.operate']);
     const promptSpy = vi.spyOn(window, 'prompt').mockReturnValueOnce('4821').mockReturnValueOnce(null);
