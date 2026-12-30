@@ -1,6 +1,7 @@
 'use client';
 
 import { etaLine, showsEta, type LinkedRecipientTrackingView, type RecipientTrackingView } from '../../lib/shipping';
+import { PhotoThumbs } from './PhotoThumbs';
 import { destinationLine, recipientHeadline, stepTone } from '../../lib/recipient-tracking';
 
 /**
@@ -120,18 +121,9 @@ export function RecipientTracking({ view }: { view: RecipientTrackingView | Link
                         from ShipmentJourney's LegRow — one thumbnail set,
                         never a gallery, never a placeholder implying one
                         exists before it does. */}
-                    {'pickupPhotoUrls' in step && step.pickupPhotoUrls.length > 0 && (
-                      <div className="mt-2 flex flex-wrap gap-2">
-                        {step.pickupPhotoUrls.map((url, i) => (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            key={i}
-                            src={url}
-                            alt={`Pickup photo ${i + 1}`}
-                            className="h-16 w-16 rounded-bmpl-md border border-slate-200 object-cover"
-                          />
-                        ))}
-                      </div>
+                    {'pickupPhotoUrls' in step && <PhotoThumbs urls={step.pickupPhotoUrls} label="Pickup photo" />}
+                    {'podPhotoUrls' in step && (
+                      <PhotoThumbs urls={step.podPhotoUrls} label="Proof of delivery photo" caption="Proof of delivery" />
                     )}
                   </div>
                 </li>

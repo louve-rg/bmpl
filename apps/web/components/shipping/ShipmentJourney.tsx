@@ -16,6 +16,7 @@ import {
 } from '../../lib/shipping';
 import { useLiveHubHours } from '../../lib/use-live-hub-hours';
 import { DriverCard } from '../DeliveryTracker';
+import { PhotoThumbs } from './PhotoThumbs';
 
 /**
  * One journey, told once.
@@ -140,19 +141,8 @@ function LegRow({ leg, isLast, onRefreshHours }: { leg: ShipmentLegView; isLast:
             photo(s) for THIS leg — never a sibling leg's. Absent means
             nothing attached yet, same as empty; never rendered as a
             placeholder that would reveal a photo exists before it does. */}
-        {leg.pickupPhotoUrls && leg.pickupPhotoUrls.length > 0 && (
-          <div className="mt-2 flex flex-wrap gap-2">
-            {leg.pickupPhotoUrls.map((url, i) => (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                key={i}
-                src={url}
-                alt={`Pickup photo ${i + 1}`}
-                className="h-16 w-16 rounded-bmpl-md border border-slate-200 object-cover"
-              />
-            ))}
-          </div>
-        )}
+        <PhotoThumbs urls={leg.pickupPhotoUrls} label="Pickup photo" />
+        <PhotoThumbs urls={leg.podPhotoUrls} label="Proof of delivery photo" caption="Proof of delivery" />
         {leg.exceptionReason && (
           <p className="mt-1 rounded-bmpl-md bg-amber-50 px-2 py-1 text-xs text-amber-800">{leg.exceptionReason}</p>
         )}

@@ -271,3 +271,17 @@ describe('ShipmentJourney — hub hours (HUB-HOURS-NO-CONSUMER)', () => {
     expect(() => mount(raw as unknown as ShipmentView)).not.toThrow();
   });
 });
+
+describe('ShipmentJourney — proof of delivery (MDF-1840)', () => {
+  it('shows the sender the proof photo on its leg', () => {
+    const el = mount(shipment({ legs: [leg({ podPhotoUrls: ['https://files.example/pod1.jpg'] })] }));
+    const img = el.querySelector('img[alt="Proof of delivery photo 1"]');
+    expect(img?.getAttribute('src')).toBe('https://files.example/pod1.jpg');
+    expect(el.textContent).toContain('Proof of delivery');
+  });
+
+  it('shows nothing when the leg has no proof photo', () => {
+    const el = mount(shipment({ legs: [leg()] }));
+    expect(el.textContent).not.toContain('Proof of delivery');
+  });
+});

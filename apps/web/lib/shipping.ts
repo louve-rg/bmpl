@@ -152,6 +152,8 @@ export interface ShipmentLegView {
    * same as an empty array, never a crash.
    */
   pickupPhotoUrls?: string[];
+  /** MDF-1840: proof-of-delivery photos for this leg. Optional for the same reason as above. */
+  podPhotoUrls?: string[];
 }
 
 /**
@@ -355,6 +357,8 @@ export interface RecipientTrackingView {
  */
 export interface LinkedRecipientTrackingStep extends RecipientTrackingStep {
   pickupPhotoUrls: string[];
+  /** Linked recipients only, like the pickup photos. Optional: the web can deploy before the API sends it. */
+  podPhotoUrls?: string[];
 }
 export interface LinkedRecipientTrackingView extends RecipientTrackingView {
   steps: LinkedRecipientTrackingStep[];
