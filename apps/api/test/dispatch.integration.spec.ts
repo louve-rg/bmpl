@@ -655,7 +655,7 @@ describe('driver job workflow + verification', () => {
     expect(row.pickupVerificationStatus).toBe('FAILED');
   });
 
-  it('delivery PIN locks after too many attempts; admin can confirm delivery without it (MDF-1837)', async () => {
+  it('delivery PIN locks at the door, the driver raises it as an exception, and admin can confirm delivery without the code (MDF-1837)', async () => {
     const { vendor, order, driver } = await assignedDelivery();
     await post(driver.cookies, `driver/jobs/${order.deliveryId}/accept`);
     const ppin = (await get(vendor.vendorCookies, `vendor/deliveries/${order.deliveryId}/pickup-pin`)).body.pickupPin;
@@ -673,14 +673,22 @@ describe('driver job workflow + verification', () => {
     expect(row.deliveryVerificationStatus).toBe('FAILED');
     expect(row.status).toBe('ARRIVING'); // never auto-escalated to EXCEPTION by a lockout alone
 
-    // Before MDF-1837's fix, this was the dead end: the lockout check reads the
-    // attempt count BEFORE the pin match, so even the genuinely correct code
-    // is refused once locked, and nothing else in this module could ever clear
-    // the counter or complete the delivery another way - the only admin action
-    // reachable from here was /cancel.
-    const correctPin = (await get(order.customerCookies, `deliveries/${order.deliveryId}/pin`)).body.deliveryPin;
-    const stillLocked = await post(driver.cookies, `driver/jobs/${order.deliveryId}/confirm-delivery`, { pin: correctPin, recipientName: 'X' });
-    expect(stillLocked.status).toBe(400);
+    // god's ruling (conv-51226b): ARRIVING alone is Nellie's MDF-1839
+    // overridePin to resolve (gated on deliveryVerificationStatus, not
+    // lifecycle status) — a driver still at the door can act for themselves.
+    // adminConfirmDelivery only reaches EXCEPTION, so confirming here must
+    // still be refused even though the PIN is locked.
+    const tooEarly = await post(adminCookies, `admin/deliveries/${order.deliveryId}/confirm-delivery`, { reason: 'phoned the driver' });
+    expect(tooEarly.status).toBe(400);
+
+    // The driver raises it as an exception — the one case neither the normal
+    // confirm flow nor Nellie's overridePin can resolve, since EXCEPTION has
+    // no forward edge of its own (RAISE_EXCEPTION's own comment).
+    const flagged = await post(driver.cookies, `driver/jobs/${order.deliveryId}/report-exception`, { reason: 'Code is locked and the recipient has no way to reset it; I am at the door.' });
+    expect(flagged.status).toBe(201);
+    row = await ctx.prisma.orderDelivery.findUniqueOrThrow({ where: { id: order.deliveryId } });
+    expect(row.status).toBe('EXCEPTION');
+    expect(row.arrivingAt).not.toBeNull();
 
     // deliveries.verify (the pin-reveal tier) is not enough on its own - the
     // override needs deliveries.manage, same tier as /cancel.
@@ -699,6 +707,10 @@ describe('driver job workflow + verification', () => {
     row = await ctx.prisma.orderDelivery.findUniqueOrThrow({ where: { id: order.deliveryId } });
     expect(row.deliveryVerificationStatus).toBe('OVERRIDDEN');
     expect(row.status).toBe('DELIVERED');
+    // god's ruling: the exception record is kept, not erased — the only
+    // row-level account of why this delivery failed before the override.
+    expect(row.exceptionReason).toBe('Code is locked and the recipient has no way to reset it; I am at the door.');
+    expect(row.exceptionAt).not.toBeNull();
 
     const auditRow = await ctx.prisma.auditLog.findFirst({
       where: { action: 'DELIVERY_COMPLETED', newValue: { path: ['deliveryId'], equals: order.deliveryId } },
@@ -716,6 +728,18 @@ describe('driver job workflow + verification', () => {
   it('admin confirm-delivery override is refused before the driver ever reached the recipient (MDF-1837)', async () => {
     const { order, driver } = await assignedDelivery();
     await post(driver.cookies, `driver/jobs/${order.deliveryId}/accept`); // still DRIVER_ACCEPTED - never reached ARRIVING
+    const res = await post(adminCookies, `admin/deliveries/${order.deliveryId}/confirm-delivery`, { reason: 'too early' });
+    expect(res.status).toBe(400);
+  });
+
+  it('admin confirm-delivery override is refused for an exception raised before the driver ever reached the door (MDF-1837)', async () => {
+    const { order, driver } = await assignedDelivery();
+    await post(driver.cookies, `driver/jobs/${order.deliveryId}/accept`);
+    const flagged = await post(driver.cookies, `driver/jobs/${order.deliveryId}/report-exception`, { reason: 'Could not even collect the parcel.' });
+    expect(flagged.status).toBe(201);
+    const row = await ctx.prisma.orderDelivery.findUniqueOrThrow({ where: { id: order.deliveryId } });
+    expect(row.status).toBe('EXCEPTION');
+    expect(row.arrivingAt).toBeNull(); // never reached the door
     const res = await post(adminCookies, `admin/deliveries/${order.deliveryId}/confirm-delivery`, { reason: 'too early' });
     expect(res.status).toBe(400);
   });

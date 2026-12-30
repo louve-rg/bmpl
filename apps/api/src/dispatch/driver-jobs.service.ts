@@ -860,19 +860,27 @@ export class DriverJobService {
    * notifications), only the PIN check skipped, and an audited reason in its
    * place.
    *
-   * Scoped to ARRIVING, or EXCEPTION with `arrivingAt` already set — never a
-   * bare EXCEPTION. An exception raised earlier in the journey (PICKUP_CONFIRMED
-   * or IN_TRANSIT, e.g. a bad address or a flat tyre) never reached the
-   * recipient at all; completing THAT to DELIVERED would assert a handoff that
-   * never happened. `arrivingAt` is an append-only lifecycle timestamp (never
-   * cleared by RAISE_EXCEPTION) — its presence is what actually tells us the
-   * driver reached the door, not the bare status.
+   * Scoped to EXCEPTION with `arrivingAt` already set — never ARRIVING alone,
+   * and never a bare EXCEPTION. `arrivingAt` is an append-only lifecycle
+   * timestamp (never cleared by RAISE_EXCEPTION) — its presence is what
+   * actually tells us the driver reached the door before raising the
+   * exception, not the bare status. god's ruling (MDF-1837, conv-51226b):
+   * narrowed from an original ARRIVING-or-EXCEPTION-with-arrivingAt gate —
+   * ARRIVING alone overlapped Nellie's MDF-1839 overridePin (gated on
+   * deliveryVerificationStatus === 'FAILED', not lifecycle status) in the
+   * one case where both could fire (a locked PIN at the door), and there an
+   * administrator asserting a handoff they did not witness, for a driver
+   * who is still standing at the door and can still act, is the worse of
+   * the two paths. EXCEPTION is terminal by design (RAISE_EXCEPTION's own
+   * comment; shared/dispatch.ts has no forward edge from it) — that is the
+   * one case Nellie's path cannot reach at all, since clearing a PIN lock
+   * leads nowhere once the delivery itself is EXCEPTION, not ARRIVING.
    */
   async adminConfirmDelivery(actor: Actor, deliveryId: string, dto: DeliveryOverrideInput) {
     const d = await this.core.loadOrThrow(deliveryId);
     if (d.status === 'DELIVERED') return this.core.serialize(d, 'ADMIN'); // idempotent
     const fromStatus = d.status;
-    if (fromStatus !== 'ARRIVING' && !(fromStatus === 'EXCEPTION' && d.arrivingAt != null)) {
+    if (!(fromStatus === 'EXCEPTION' && d.arrivingAt != null)) {
       throw new BadRequestException(`Cannot confirm delivery for a ${fromStatus} delivery.`);
     }
 
@@ -885,8 +893,13 @@ export class DriverJobService {
           deliveryVerifiedAt: new Date(),
           deliveryVerificationStatus: 'OVERRIDDEN',
           recipientName: dto.recipientName ?? d.recipientName,
-          exceptionAt: null,
-          exceptionReason: null,
+          // god's ruling: keep exceptionAt/exceptionReason — they are the
+          // only row-level record of why the delivery failed before this
+          // override resolved it, on the exact audit surface directive
+          // section 5 is about. The timeline entry (below) already kept
+          // fromStatus but not the reason; DELIVERED + OVERRIDDEN now
+          // carries the resolution alongside the preserved exception record,
+          // not instead of it.
         },
       });
       if (claimed.count === 0) return false;
