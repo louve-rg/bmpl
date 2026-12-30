@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
+import Link from 'next/link';
 import type { Coordinates } from '@bmpl/shared';
 import { api, type ApiError } from '../../../../lib/api';
 import { adminCrumbs } from '../../../../lib/admin-nav';
@@ -292,6 +293,9 @@ export default function HubsPage() {
                     <span className="break-words text-sm text-[color:var(--bmpl-text)]">{h.name}</span>
                     <Badge tone={h.isActive ? 'success' : 'neutral'}>{h.isActive ? 'Active' : 'Inactive'}</Badge>
                     {h.isTest && <Badge tone="neutral">Simulation</Badge>}
+                    <Link href={`/dashboard/logistics/hubs/${h.id}/custody`} className="text-sm font-medium text-[color:var(--bmpl-link)] hover:underline">
+                      Custody
+                    </Link>
                   </div>
                   <p className="mt-1 text-xs text-[color:var(--bmpl-text-muted)]">
                     {h.city}, {h.district.replace(/_/g, ' ')} · {h.type.replace(/_/g, ' ').toLowerCase()} · {h.modes.join(', ')}
