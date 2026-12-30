@@ -363,4 +363,29 @@ describe('SHIP-D10: a collection that locks tells the logistics admins', () => {
     expect(sent[0]!.recipients.map((r) => r.userId)).toContain(readAdminUserId);
     expect(JSON.stringify(sent)).not.toContain('736251');
   });
+
+  // Both requests read 3 before either writes: the row lock holds their
+  // increments back, so the overlap is forced rather than hoped for.
+  it('still sends exactly one alert when two wrong codes race onto the cap', async () => {
+    const { hub, company, loc } = await makeCompanyWithLocation();
+    const clerk = await inviteAndAccept(company.id, [loc.id], 'OPERATOR');
+    const s = await makeLockedShipmentAt(hub.id);
+    await ctx.prisma.shipment.update({ where: { id: s.id }, data: { collectionPin: '736251', collectionPinAttempts: 3, collectionVerificationStatus: 'PENDING' } });
+    // supertest sends only once awaited or then-ed.
+    const guess = () => post(clerk.cookies, `terminal/shipments/${s.id}/collect`, { collectedByName: 'Someone', code: '000000' }).then((r) => r.status);
+
+    let racing: Promise<number[]> | undefined;
+    await ctx.prisma.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT id FROM shipments WHERE id = ${s.id} FOR UPDATE`;
+        racing = Promise.all([guess(), guess()]);
+        await new Promise((r) => setTimeout(r, 2000));
+      },
+      { timeout: 15_000 },
+    );
+    expect(await racing).toEqual([400, 400]);
+
+    expect((await ctx.prisma.shipment.findUniqueOrThrow({ where: { id: s.id } })).collectionPinAttempts).toBe(5);
+    expect(await ctx.prisma.notification.count({ where: { event: 'SHIPMENT_EXCEPTION', data: { path: ['shipmentId'], equals: s.id } } })).toBe(1);
+  });
 });

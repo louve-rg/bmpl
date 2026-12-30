@@ -4435,8 +4435,9 @@ export class ShipmentService {
     const codeMatches = !!s.collectionPin && timingSafeEqualStr(code, s.collectionPin);
     if (!codeMatches) {
       const nextAttempts = s.collectionPinAttempts + 1;
-      await this.prisma.shipment.update({
+      const { collectionPinAttempts: countedAttempts } = await this.prisma.shipment.update({
         where: { id: s.id },
+        select: { collectionPinAttempts: true },
         data: {
           collectionPinAttempts: { increment: 1 },
           ...(nextAttempts >= DELIVERY_PIN_MAX_ATTEMPTS ? { collectionVerificationStatus: 'FAILED' } : {}),
@@ -4454,7 +4455,9 @@ export class ShipmentService {
         newValue: { shipmentId: s.id, reference: s.reference, kind: 'collection' },
       });
       // SHIP-D10: the leg-level lock alerts admins (flagException, MDF-96); this one must too.
-      if (nextAttempts === DELIVERY_PIN_MAX_ATTEMPTS) {
+      // Gated on the value the increment returned, never on the read above: racing
+      // calls each get a different value, so exactly one of them sees the cap.
+      if (countedAttempts === DELIVERY_PIN_MAX_ATTEMPTS) {
         await this.notifications.notifyAdmins('logistics.read', {
           type: 'SECURITY',
           category: 'ADMIN_ALERT',
