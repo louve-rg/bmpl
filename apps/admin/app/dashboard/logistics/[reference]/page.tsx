@@ -80,6 +80,8 @@ interface Leg {
    * no carrier organization assigned yet, not "the API doesn't know".
    */
   operatedByProviderId?: string | null;
+  /** The carrier was offered this leg and has not accepted, or rejected it. Absent from older API builds. */
+  awaitingCarrierAcceptance?: boolean;
   operatorName?: string | null;
   /**
    * MDF-624/DISPATCH-2: the SAME field the ops board reads, one computation
@@ -805,14 +807,16 @@ export default function ShipmentOpsPage() {
                                 onChange={(e) => setDepartForm({ ...departForm, [leg.id]: { ...d, carrierBookingRef: e.target.value } })}
                               />
                             </Field>
-                            <Field label="Reason" htmlFor={`${leg.id}-depart-reason`} hint="Required if the carrier has not accepted this leg.">
-                              <Input
-                                id={`${leg.id}-depart-reason`}
-                                value={d.reason}
-                                maxLength={500}
-                                onChange={(e) => setDepartForm({ ...departForm, [leg.id]: { ...d, reason: e.target.value } })}
-                              />
-                            </Field>
+                            {leg.awaitingCarrierAcceptance && (
+                              <Field label="Reason" htmlFor={`${leg.id}-depart-reason`} hint="Required: the carrier has not accepted this leg.">
+                                <Input
+                                  id={`${leg.id}-depart-reason`}
+                                  value={d.reason}
+                                  maxLength={500}
+                                  onChange={(e) => setDepartForm({ ...departForm, [leg.id]: { ...d, reason: e.target.value } })}
+                                />
+                              </Field>
+                            )}
                           </div>
                         )}
                         <div className="flex flex-wrap gap-2">

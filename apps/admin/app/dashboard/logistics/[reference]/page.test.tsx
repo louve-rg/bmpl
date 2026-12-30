@@ -1912,11 +1912,14 @@ describe('ShipmentOpsPage — admin shipment cancel wiring (MDF-SHIP-CANCEL)', (
 
 /** MDF-1177: departing a leg the carrier has not accepted needs a reason, which the API audits. */
 describe('ShipmentOpsPage — reason on departure (MDF-1177)', () => {
-  async function depart(reason: string) {
+  const AWAITING = { ...SHIPMENT, legs: SHIPMENT.legs.map((l) => ({ ...l, awaitingCarrierAcceptance: true })) };
+
+  async function depart(reason: string, shipment: unknown = AWAITING) {
     stubFetch(['logistics.operate']);
     const inner = globalThis.fetch;
     const bodies: unknown[] = [];
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith('/shipments/SHP-1001')) return new Response(JSON.stringify(shipment), { status: 200, headers: { 'Content-Type': 'application/json' } });
       if (String(input).includes('/depart')) bodies.push(JSON.parse(String(init?.body ?? '{}')));
       return inner(input, init);
     }));
@@ -1936,6 +1939,14 @@ describe('ShipmentOpsPage — reason on departure (MDF-1177)', () => {
 
   it('sends the reason with the departure', async () => {
     expect(await depart(' Confirmed by phone ')).toEqual([{ reason: 'Confirmed by phone' }]);
+  });
+
+  // An API without the flag drops a typed reason, so no box may be offered.
+  it('offers no reason box unless the API says the carrier has not accepted', async () => {
+    stubFetch(['logistics.operate']);
+    await mount();
+    expect(buttonTexts()).toContain('Mark departed');
+    expect(document.body.querySelector('input[id$="-depart-reason"]')).toBeNull();
   });
 
   it('sends no reason when none is typed', async () => {
