@@ -16,6 +16,7 @@ import { isSelfAction } from '@bmpl/authorization';
 import type { Prisma } from '@bmpl/database';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
+import type { AuditQueryInput } from '@bmpl/validation';
 import { NotificationsService } from '../notifications/notifications.service';
 import { StorageService } from '../storage/storage.service';
 
@@ -74,7 +75,7 @@ export class AdminService {
       this.prisma.user.count({ where }),
       this.prisma.user.findMany({
         where,
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip: (params.page - 1) * params.pageSize,
         take: params.pageSize,
         select: {
@@ -538,10 +539,36 @@ export class AdminService {
 
   // ---- Audit + permissions --------------------------------------------------
 
-  async listAudit(params: { targetUserId?: string; page: number; pageSize: number }) {
-    const where: Prisma.AuditLogWhereInput = params.targetUserId
-      ? { targetUserId: params.targetUserId }
-      : {};
+  /**
+   * Audit rows have no shipment column: depending on who wrote them they carry
+   * `shipmentId`, the tracking `reference`, or only a `legId`, in newValue or
+   * previousValue. All of them are matched. Rows that record only a payment or
+   * hold id are not reachable from a shipment.
+   */
+  private async auditShipmentFilter(key: string): Promise<Prisma.AuditLogWhereInput[]> {
+    const shipment = await this.prisma.shipment.findFirst({
+      where: { OR: [{ id: key }, { reference: key }] },
+      select: { id: true, reference: true, legs: { select: { id: true } } },
+    });
+    if (!shipment) return [];
+    const matches: [string, string][] = [
+      ['shipmentId', shipment.id],
+      ['reference', shipment.reference],
+      ...shipment.legs.map((l): [string, string] => ['legId', l.id]),
+    ];
+    return matches.flatMap(([field, value]) => [
+      { newValue: { path: [field], equals: value } },
+      { previousValue: { path: [field], equals: value } },
+    ]);
+  }
+
+  async listAudit(params: AuditQueryInput) {
+    const where: Prisma.AuditLogWhereInput = {
+      targetUserId: params.targetUserId,
+      action: params.action,
+      // An empty OR matches nothing, so an unknown shipment returns no rows.
+      ...(params.shipment ? { OR: await this.auditShipmentFilter(params.shipment) } : {}),
+    };
     const [total, items] = await Promise.all([
       this.prisma.auditLog.count({ where }),
       this.prisma.auditLog.findMany({
