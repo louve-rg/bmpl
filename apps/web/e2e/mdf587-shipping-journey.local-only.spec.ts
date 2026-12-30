@@ -121,7 +121,7 @@ test('MDF-587 customer -> courier -> admin shipping journey', async ({ page, bro
   await page.waitForURL((u) => u.pathname.startsWith('/dashboard/shipments/') && u.pathname !== '/dashboard/shipments/new', {
     timeout: 15_000,
   });
-  reference = decodeURIComponent(page.url().split('/').pop() ?? '');
+  reference = decodeURIComponent(new URL(page.url()).pathname.split('/').pop() ?? '');
   expect(reference, 'no shipment reference in the post-booking URL').toBeTruthy();
   console.log('STEP 5 BOOKED, reference:', reference);
 

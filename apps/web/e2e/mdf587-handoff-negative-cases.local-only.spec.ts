@@ -155,7 +155,7 @@ async function bookDoorToDoor(page: Page, recipientLabel: string, destinationPho
   await page.waitForURL((u) => u.pathname.startsWith('/dashboard/shipments/') && u.pathname !== '/dashboard/shipments/new', {
     timeout: 15_000,
   });
-  const reference = decodeURIComponent(page.url().split('/').pop() ?? '');
+  const reference = decodeURIComponent(new URL(page.url()).pathname.split('/').pop() ?? '');
   expect(reference, 'no shipment reference in the post-booking URL').toBeTruthy();
   return reference;
 }
