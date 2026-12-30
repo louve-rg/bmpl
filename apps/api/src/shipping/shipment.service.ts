@@ -5013,7 +5013,18 @@ export class ShipmentService {
     await this.audit.record({
       action: 'SHIPMENT_RECIPIENT_CONTACT_UPDATED',
       actorId: userId,
+      // MDF-1844: a sender who controls the address can obtain the code, so
+      // this records the change rather than blocking it (a sender may properly
+      // be their own recipient). Addresses stay in the audit log only.
+      previousValue: emailChanged ? { email: shipment.destinationEmail } : undefined,
       newValue: {
+        ...(emailChanged
+          ? {
+              email: input.email,
+              unlockCodeHadBeenSent:
+                !!shipment.destinationEmail && !!(shipment.deliveryCodeRevealRequestedAt || shipment.collectionCodeRevealRequestedAt),
+            }
+          : {}),
         shipmentId: shipment.id,
         reference: shipment.reference,
         fieldsChanged: Object.keys(input),

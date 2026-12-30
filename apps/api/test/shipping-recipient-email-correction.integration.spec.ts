@@ -89,3 +89,29 @@ describe('correcting the recipient email', () => {
     expect(after.deliveryCodeRevealRequestedAt).toEqual(before.deliveryCodeRevealRequestedAt);
   });
 });
+
+describe('the audit record of an address change', () => {
+  const lastAudit = (shipmentId: string) =>
+    ctx.prisma.auditLog.findFirstOrThrow({
+      where: { action: 'SHIPMENT_RECIPIENT_CONTACT_UPDATED', newValue: { path: ['shipmentId'], equals: shipmentId } },
+      orderBy: { createdAt: 'desc' },
+    });
+
+  it('names who, both addresses, and that an unlock code had already gone out', async () => {
+    const s = await shipment('first@example.bz');
+    await track(s.recipientToken!, 'delivery-code/request').expect(201);
+    const res = await correct(s.reference, { email: 'second@example.bz' }).expect(200);
+
+    const audit = await lastAudit(s.id);
+    expect(audit.actorId).toBe(sender.userId);
+    expect(audit.previousValue).toEqual({ email: 'first@example.bz' });
+    expect(audit.newValue).toMatchObject({ email: 'second@example.bz', unlockCodeHadBeenSent: true });
+    expect(JSON.stringify(res.body)).not.toContain('first@example.bz');
+  });
+
+  it('says no code had gone out when none had', async () => {
+    const s = await shipment('quiet@example.bz');
+    await correct(s.reference, { email: 'other@example.bz' }).expect(200);
+    expect((await lastAudit(s.id)).newValue).toMatchObject({ unlockCodeHadBeenSent: false });
+  });
+});
