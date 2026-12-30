@@ -332,6 +332,27 @@ describe('admin cancel and the read additions: authorization and validation', ()
     expect(res.body.status).toBe('CANCELLED');
   });
 
+  it('M - the delivery-level cancel does not touch payment, and says so; the order-level cancel (A) is still the one that releases it (MDF-1844 D3)', async () => {
+    const vendor = await makeVendor();
+    const { orderId, delivery } = await dispatched(vendor, 'PENDING_ASSIGNMENT');
+
+    const res = await post(adminCookies, `admin/deliveries/${delivery.id}/cancel`, { reason: 'Customer changed their mind.' });
+    expect(res.status).toBe(201);
+    expect(res.body.status).toBe('CANCELLED');
+    expect(res.body.orderId).toBe(orderId);
+    expect(res.body.fundsStillHeld).toBe(true);
+    expect((await orderRow(orderId)).payment!.status).toBe('AUTHORIZED'); // unmoved, same as the read says
+
+    const read = (await get(adminCookies, `admin/deliveries/${delivery.id}`)).body;
+    expect(read.orderId).toBe(orderId);
+    expect(read.fundsStillHeld).toBe(true);
+
+    // The actual release path (test A's own subject) still works on this order afterwards.
+    expect((await cancel(orderId)).status).toBe(201);
+    const after = (await get(adminCookies, `admin/deliveries/${delivery.id}`)).body;
+    expect(after.fundsStillHeld).toBe(false);
+  });
+
   it('I - the read states what a live order is holding, and what may be done to it', async () => {
     const vendor = await makeVendor();
     const { orderId } = await checkout(vendor, 'DELIVERY');

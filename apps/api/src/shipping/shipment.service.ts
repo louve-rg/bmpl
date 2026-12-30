@@ -4786,10 +4786,32 @@ export class ShipmentService {
       // phantom job this block exists to prevent — listed in the driver's feed
       // (which filters on courierStatus alone), impossible to work, impossible
       // to decline. Completed legs stay completed, as ever.
+      //
+      // D4 (MDF-1844): a driver who already has PHYSICAL custody of the
+      // parcel (courierStatus PICKUP_CONFIRMED/IN_TRANSIT/ARRIVING, or
+      // EXCEPTION reached from one of those — courierStatusBeforeException)
+      // is a different case from the one this block's comment above
+      // describes. Nulling `assignedDriverProfileId` here did not just close
+      // their queue entry — it also made DriverShippingController's
+      // `ownedLeg()` 404 the leg outright (`assignedDriverProfileId !==
+      // profileId`), so a driver physically holding a cancelled parcel lost
+      // even read access to find out what happened to it. Same custody split
+      // `custodyTransferred` above already uses for the refund decision:
+      // preserve the assignment on exactly those legs so the driver can still
+      // open the job and see it is cancelled; `courierStatus`/`status` are
+      // CANCELLED either way below, so `canPerform()` refuses every further
+      // action on it regardless of whether the assignment stayed.
+      const HAS_CUSTODY = ['PICKUP_CONFIRMED', 'IN_TRANSIT', 'ARRIVING'];
+      const hadCustody = (l: (typeof s.legs)[number]) =>
+        (l.courierStatus != null && HAS_CUSTODY.includes(l.courierStatus)) ||
+        (l.courierStatus === 'EXCEPTION' && l.courierStatusBeforeException != null && HAS_CUSTODY.includes(l.courierStatusBeforeException));
+      const legIdsWithCustody = s.legs.filter(hadCustody).map((l) => l.id);
+
       await tx.shipmentLeg.updateMany({
         where: {
           shipmentId: id,
           status: { in: ['PENDING', 'READY', 'IN_PROGRESS', 'EXCEPTION'] },
+          id: { notIn: legIdsWithCustody },
           OR: [{ assignedDriverProfileId: { not: null } }, { courierStatus: { not: null } }],
         },
         data: {
@@ -4800,6 +4822,12 @@ export class ShipmentService {
           driverQueuePosition: null,
         },
       });
+      if (legIdsWithCustody.length > 0) {
+        await tx.shipmentLeg.updateMany({
+          where: { id: { in: legIdsWithCustody } },
+          data: { courierStatus: 'CANCELLED', offerExpiresAt: null, driverQueuePosition: null },
+        });
+      }
 
       await tx.shipmentLeg.updateMany({
         where: { shipmentId: id, status: { in: ['PENDING', 'READY', 'IN_PROGRESS', 'EXCEPTION'] } },
