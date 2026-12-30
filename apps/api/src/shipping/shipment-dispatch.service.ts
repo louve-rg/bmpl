@@ -675,6 +675,43 @@ export class ShipmentDispatchService {
     return excluded;
   }
 
+  /**
+   * MDF-1838: the courier-leg counterpart to DeliveryCoreService.assignmentHistory
+   * (`GET admin/deliveries/:id/history`). ShipmentLegOffer has carried this exact
+   * shape — driver, vehicle, status, assignedAt/respondedAt/endedAt, declineReason,
+   * resolution (DECLINED_BY_DRIVER vs EXPIRED) — since EDW-P3, written on every
+   * offer, decline and expiry (dispatchLeg, DriverService.decline, the offer
+   * sweeper), and never read back anywhere. A staff console could see a leg's
+   * CURRENT holder but had no way to see who it was offered to before that, who
+   * declined, or why — exactly the "driver assignment and reassignment" history
+   * gap the delivery side already closed. Pure read: no eligibility or dispatch
+   * outcome changes, no new table.
+   */
+  async offerHistoryForLeg(legId: string) {
+    const leg = await this.prisma.shipmentLeg.findUnique({ where: { id: legId }, select: { id: true } });
+    if (!leg) throw new NotFoundException('Shipment leg not found.');
+    const offers = await this.prisma.shipmentLegOffer.findMany({
+      where: { shipmentLegId: legId },
+      orderBy: { assignedAt: 'asc' },
+      include: {
+        driverProfile: { select: { displayName: true, user: { select: { firstName: true, lastName: true } } } },
+        vehicle: { select: { make: true, model: true, licencePlate: true } },
+      },
+    });
+    return offers.map((o) => ({
+      id: o.id,
+      driverProfileId: o.driverProfileId,
+      driver: o.driverProfile.displayName || `${o.driverProfile.user.firstName} ${o.driverProfile.user.lastName}`,
+      vehicle: o.vehicle ? { make: o.vehicle.make, model: o.vehicle.model, licencePlate: o.vehicle.licencePlate } : null,
+      status: o.status,
+      assignedAt: o.assignedAt,
+      respondedAt: o.respondedAt,
+      endedAt: o.endedAt,
+      declineReason: o.declineReason,
+      resolution: o.resolution,
+    }));
+  }
+
   async adminAssign(actor: { userId: string }, legId: string, dto: AssignShipmentLegInput) {
     return this.assignManual(actor, legId, dto.driverProfileId, dto.vehicleId, null, 'ASSIGN');
   }

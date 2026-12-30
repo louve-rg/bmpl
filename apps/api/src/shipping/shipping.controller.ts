@@ -836,6 +836,18 @@ export class AdminLogisticsController {
     return this.legDispatch.excludedDriversForLeg(id);
   }
 
+  /**
+   * MDF-1838: the courier-leg counterpart to `GET admin/deliveries/:id/history`
+   * — logistics.read, the same tier as that route's deliveries.read, because
+   * this is a read of who a leg was offered to and declined by, not an
+   * operate-tier action. See ShipmentDispatchService.offerHistoryForLeg.
+   */
+  @RequirePermission('logistics.read')
+  @Get('legs/:id/offer-history')
+  offerHistory(@Param('id') id: string) {
+    return this.legDispatch.offerHistoryForLeg(id);
+  }
+
   @RequirePermission('logistics.operate')
   @Post('legs/:id/assign')
   assignLeg(@CurrentUser() u: AuthContext, @Param('id') id: string, @Body(ZodBody(assignShipmentLegSchema)) dto: AssignShipmentLegInput) {
