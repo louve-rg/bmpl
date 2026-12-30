@@ -134,11 +134,13 @@ export function checkAction(action: LegAction, code: string, receivedBy: string)
   return null;
 }
 
-export function actionBody(action: LegAction, code: string, receivedBy: string): Record<string, string> {
+export function actionBody(action: LegAction, code: string, receivedBy: string, podPhotoKeys: string[] = []): Record<string, string | string[]> {
   if (!action.needsCode) return {};
   return {
     pin: code.trim(),
     ...(action.needsReceivedBy ? { receivedByName: receivedBy.trim() } : {}),
+    // Proof of delivery rides on the handover call only, and only when there is one.
+    ...(action.path === 'handoff' && podPhotoKeys.length > 0 ? { podPhotoKeys } : {}),
   };
 }
 

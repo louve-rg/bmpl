@@ -23,6 +23,7 @@ import {
 } from '../../lib/driver-legs';
 import { useLiveHubHours } from '../../lib/use-live-hub-hours';
 import { PickupPhotos } from '../../components/pickup-photos';
+import { HandoffPhotos } from '../../components/handoff-photos';
 import { Banner, Button, Card, SectionLabel, colors } from '../../components/ui';
 
 const api = driverApi(mobileApi);
@@ -124,6 +125,7 @@ export default function LegDetail() {
   const [uncertain, setUncertain] = useState<string | null>(null);
   const [code, setCode] = useState('');
   const [receivedBy, setReceivedBy] = useState('');
+  const [podKeys, setPodKeys] = useState<string[]>([]);
   const [ownCode, setOwnCode] = useState<string | null>(null);
   const [ownCodeFailed, setOwnCodeFailed] = useState(false);
   /** Bumped when the driver asks again: the code is otherwise fetched only when the job or moment changes. */
@@ -235,10 +237,11 @@ export default function LegDetail() {
     }
     void write(
       action.label,
-      () => api.act(job.id, action.path, actionBody(action, code, receivedBy)),
+      () => api.act(job.id, action.path, actionBody(action, code, receivedBy, podKeys)),
       () => {
         setCode('');
         setReceivedBy('');
+        setPodKeys([]);
       },
     );
   }
@@ -376,6 +379,7 @@ export default function LegDetail() {
               {action.needsReceivedBy ? (
                 <TextInput value={receivedBy} onChangeText={setReceivedBy} placeholder="Who took it" style={inputStyle} />
               ) : null}
+              {action.path === 'handoff' ? <HandoffPhotos legId={job.id} keys={podKeys} onChange={setPodKeys} /> : null}
             </Card>
           ) : null}
 

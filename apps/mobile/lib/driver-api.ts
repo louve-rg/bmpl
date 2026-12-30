@@ -35,7 +35,7 @@ export function driverApi(api: Pick<ApiClient, 'get' | 'post' | 'patch'>) {
     leg: (id: string) => api.get<LegJob>(`/driver/shipping-jobs/${id}`),
     ownCode: (id: string) =>
       api.get<{ kind: string; code: string | null; attempts: number }>(`/driver/shipping-jobs/${id}/code`),
-    act: (id: string, action: LegAction['path'], body: Record<string, string> = {}) =>
+    act: (id: string, action: LegAction['path'], body: Record<string, string | string[]> = {}) =>
       api.post<unknown>(`/driver/shipping-jobs/${id}/${action}`, body),
     decline: (id: string, reason: string) =>
       api.post<unknown>(`/driver/shipping-jobs/${id}/decline`, { reason }),
