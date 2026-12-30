@@ -4190,6 +4190,12 @@ model PropertyListing {
   viewCount          Int                     @default(0)
   createdAt          DateTime                @default(now())
   updatedAt          DateTime                @updatedAt
+  // MDF-1827 (round 4): same lock-free CAS shape as JobSeekerProfile.resumeCount
+  // (see that field's own comment) — replaces confirmImage()'s FOR UPDATE +
+  // COUNT cap, which serialized every concurrent confirm through one
+  // interactive transaction and failed almost instantly under a real 20-way
+  // burst, not at any timeout. See PropertiesService.confirmImage.
+  imageCount         Int                     @default(0)
 
   amenities        PropertyAmenity[]
   utilities        PropertyUtility[]

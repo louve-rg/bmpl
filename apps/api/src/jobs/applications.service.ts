@@ -221,10 +221,10 @@ export class ApplicationsService {
     // application. Under a genuine 20-way burst (this method's own race test) that
     // serializes 20 queued critical sections through ONE row, Prisma's default 5000ms
     // interactive-transaction timeout can expire on whichever caller is last in the
-    // queue once the Postgres this runs against is under real load — confirmed by the
-    // identical failure the sibling confirmResume()/confirmImage() hit, and reproduced
-    // locally here the same way (a brief artificial delay after the lock, 20 × 300ms >
-    // 5000ms) before this fix.
+    // queue once the Postgres this runs against is under real load — reproduced locally
+    // here (a brief artificial delay after the lock, 20 × 300ms > 5000ms) before this fix.
+    // Unlike confirmResume()/confirmImage(), this guards a status-transition idempotency
+    // check with no counter to race, so it stays on lock+timeout rather than moving to CAS.
     await this.prisma.$transaction(async (tx) => {
       // MDF-1827: a closed-status check has no marker to claim, so lock the parent
       // application row first and keep the whole read-check-create-transition sequence
