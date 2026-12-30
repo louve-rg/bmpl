@@ -6,6 +6,7 @@ import { api } from '../../../lib/api';
 import { loadErrorMessage } from '../../../lib/load-error';
 import { StatusBadge } from '../../../components/StatusBadge';
 import { Alert, Badge, EmptyState, Field, PageHeader, Select, Spinner } from '../../../components/ui';
+import { CappedListNotice } from '../../../components/CappedListNotice';
 import { adminCrumbs } from '../../../lib/admin-nav';
 
 interface DriverRow {
@@ -104,6 +105,8 @@ export default function DriversPage() {
           </Select>
         </Field>
       </div>
+
+      {!loading && <CappedListNotice count={rows.length} cap={300} order="newest first" advice="Filter by district, availability or role status to find others." />}
 
       {loading ? (
         <div className="flex items-center gap-2 text-sm text-slate-500">

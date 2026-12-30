@@ -5,6 +5,7 @@ import { api, type ApiError } from '../../../lib/api';
 import { relativeTime } from '../../../lib/notifications';
 import { StatusBadge } from '../../../components/StatusBadge';
 import { Alert, Badge, Button, EmptyState, PageHeader, Spinner, Textarea } from '../../../components/ui';
+import { CappedListNotice } from '../../../components/CappedListNotice';
 import { adminCrumbs } from '../../../lib/admin-nav';
 
 /**
@@ -107,6 +108,8 @@ function formatBytes(bytes: number): string {
 export default function SupportPage() {
   const [filter, setFilter] = useState<StatusFilter>('ALL');
   const [items, setItems] = useState<SupportListItem[]>([]);
+  // Each status feed is capped separately, so "All" is cut off when either one is.
+  const [feedSize, setFeedSize] = useState(0);
   const [listState, setListState] = useState<'loading' | 'ready' | 'error' | 'forbidden'>('loading');
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -123,8 +126,10 @@ export default function SupportPage() {
           api.get<SupportListItem[]>('/admin/support?status=CLOSED'),
         ]);
         rows = [...open, ...closed];
+        setFeedSize(Math.max(open.length, closed.length));
       } else {
         rows = await api.get<SupportListItem[]>(`/admin/support?status=${filter}`);
+        setFeedSize(rows.length);
       }
       rows.sort((a, b) => {
         const at = a.lastMessageAt ?? a.createdAt;
@@ -172,6 +177,8 @@ export default function SupportPage() {
           );
         })}
       </div>
+
+      {listState === 'ready' && <CappedListNotice count={feedSize} cap={200} order="most recently active first" advice="Quieter conversations are not listed." />}
 
       {listState === 'forbidden' ? (
         <Alert tone="warning" title="Access restricted">
