@@ -1289,6 +1289,10 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
+  /admin/logistics/hubs/{id}/custody:
+    get: { tags: [Logistics], summary: "What a hub is holding now ({ items, hasMore })", parameters: [ { name: id, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [] }], responses: { "200": { description: OK }, "404": { description: Unknown hub } }, description: "Requires logistics.read. Read only." }
+  /admin/logistics/hubs/{id}/custody/history:
+    get: { tags: [Logistics], summary: "Custody transfers at a hub ({ items, nextCursor })", parameters: [ { name: id, in: path, required: true, schema: { type: string } }, { name: cursor, in: query, schema: { type: string } }, { name: limit, in: query, schema: { type: integer, maximum: 100 } } ], security: [{ cookieAuth: [] }], responses: { "200": { description: OK }, "404": { description: Unknown hub } }, description: "Requires logistics.read. Read only." }
   /admin/logistics/hubs/{id}:
     patch:
       tags: [AdminLogistics]
