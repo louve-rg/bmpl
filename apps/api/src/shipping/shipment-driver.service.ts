@@ -15,6 +15,7 @@ import {
   type DeliveryStatus,
   type DriverJobKind,
   type LegView,
+  REPORTABLE_COURIER_STATUSES,
 } from '@bmpl/shared';
 import { MAX_PICKUP_PHOTO_KEYS } from '@bmpl/validation';
 import type { LegExceptionInput, LegHandoffInput, LegPickupInput, LegPickupPhotoInput } from '@bmpl/validation';
@@ -35,22 +36,6 @@ interface Actor {
   ipAddress?: string | null;
   sessionId?: string | null;
 }
-
-/**
- * Every courierStatus a driver may call `reportIssue` from, once they have
- * genuinely committed to the job (accepted it) — see `reportIssue`'s own
- * comment for the two shapes this covers. Positive allow-list, not "not yet
- * delivered or cancelled": the same discipline apps/api/CLAUDE.md §6 asks for
- * everywhere else in this class. `ASSIGNED` is deliberately absent — a driver
- * who has only been offered the job, not accepted it, already has `DECLINE`.
- *
- * `DRIVER_ACCEPTED` — a FAILED COLLECTION report: the driver accepted but
- * cannot get the parcel (sender unavailable, parcel not ready, wrong pickup
- * location, or another obstacle). Before this, `CONFIRM_PICKUP` was the only
- * driver-reachable edge out of `DRIVER_ACCEPTED`, so a driver stuck at a
- * locked door had no way to say so (owner's section 4, found by Dwight).
- */
-const REPORTABLE_COURIER_STATUSES: readonly DeliveryStatus[] = ['DRIVER_ACCEPTED', 'PICKUP_CONFIRMED', 'IN_TRANSIT', 'ARRIVING'];
 
 /** A hub end is a public place — always safe to show in full, exact coordinates included. */
 const HUB_SELECT = {
@@ -516,7 +501,7 @@ export class ShipmentDriverService {
   async reportIssue(actor: Actor, legId: string, input: LegExceptionInput) {
     const { leg } = await this.ownedLeg(actor.userId, legId);
     const status = leg.courierStatus ?? 'PENDING_ASSIGNMENT';
-    if (!REPORTABLE_COURIER_STATUSES.includes(status)) {
+    if (!(REPORTABLE_COURIER_STATUSES as readonly DeliveryStatus[]).includes(status)) {
       throw new BadRequestException(`Cannot report an issue while the job is "${DELIVERY_STATUS_LABELS[status]}".`);
     }
     await this.shipments.flagException(legId, input, { userId: actor.userId, label: 'Driver' });

@@ -6,6 +6,7 @@ import {
   isAwaitingTerminalStaff,
   isExceptionBlocked,
   showsOwnHandoffCode,
+  REPORTABLE_COURIER_STATUSES,
 } from './driver-leg-actions';
 
 const act = (jobKind: 'FIRST_MILE' | 'LAST_MILE', status: string, extra = {}) =>
@@ -64,5 +65,14 @@ describe('report and decline windows', () => {
     expect(canReportLegIssue({ status: 'ASSIGNED' })).toBe(false);
     expect(canDeclineLeg({ status: 'ASSIGNED' })).toBe(true);
     expect(canDeclineLeg({ status: 'DRIVER_ACCEPTED' })).toBe(false);
+  });
+});
+
+describe('MDF-1844: the reportable window', () => {
+  it('includes DRIVER_ACCEPTED, the failed-collection case, and the button follows the list exactly', () => {
+    expect([...REPORTABLE_COURIER_STATUSES]).toEqual(['DRIVER_ACCEPTED', 'PICKUP_CONFIRMED', 'IN_TRANSIT', 'ARRIVING']);
+    for (const status of ['PENDING_ASSIGNMENT', 'ASSIGNED', 'DELIVERED', 'CANCELLED', ...REPORTABLE_COURIER_STATUSES]) {
+      expect(canReportLegIssue({ status }), status).toBe((REPORTABLE_COURIER_STATUSES as readonly string[]).includes(status));
+    }
   });
 });
