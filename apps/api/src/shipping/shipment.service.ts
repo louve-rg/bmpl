@@ -5865,6 +5865,14 @@ export class ShipmentService {
         // to the driver who collects FROM them, so the sender holding it is
         // correct, not the bug MDF-1040 closes.
         pickupPin: this.pickupPinFor(l, opts.audience, startsAtHub),
+        // MDF-1837: whether the sender's handover was verified, so the screen
+        // can say so once `pickupPin` goes null. Not derivable from `status`:
+        // a staff start and a pre-code leg both move on with it still PENDING.
+        // Null on a leg the sender hands nothing over on.
+        pickupVerification:
+          !startsAtHub && (l.kind === 'FIRST_MILE' || l.kind === 'DIRECT')
+            ? { status: l.pickupVerificationStatus, verifiedAt: l.pickupVerifiedAt }
+            : null,
         // Per-leg, never pooled: a pickup photo belongs to the leg it was taken
         // on and must not appear on any sibling leg of the same shipment.
         pickupPhotoUrls: await this.photoUrls(l.handoffPhotoKeys),

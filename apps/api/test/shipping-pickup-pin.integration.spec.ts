@@ -267,6 +267,33 @@ describe('a leg that enforces a pickup code fails closed; one that does not keep
     expect(after.status).toBe('IN_PROGRESS');
   });
 
+  it('5c · MDF-1837: the sender can SEE whether collection was verified, which the leg status alone cannot say', async () => {
+    const sender = await fundedSender();
+    const courier = await makeCourier('STANN_CREEK');
+    const shipment = await book(sender.cookies);
+    const { firstMile, lastMile } = await journey(shipment.id);
+    const viewLegs = async () => {
+      const view = await request(ctx.server).get(`/api/shipping/${shipment.reference}`).set('Cookie', sender.cookies);
+      expect(view.status).toBe(200);
+      const of = (id: string) => view.body.legs.find((l: { id: string }) => l.id === id);
+      return { first: of(firstMile.id), last: of(lastMile.id) };
+    };
+
+    const before = await viewLegs();
+    expect(before.first.pickupVerification).toEqual({ status: 'PENDING', verifiedAt: null });
+    // A leg the sender hands nothing over on has no sender verification at all.
+    expect(before.last.pickupVerification).toBeNull();
+
+    await assignedAndAccepted(courier, firstMile.id);
+    const pin = await pickupPinOf(firstMile.id);
+    expect((await post(courier.cookies, `driver/shipping-jobs/${firstMile.id}/pickup`, { pin })).status).toBe(201);
+
+    const after = (await viewLegs()).first;
+    expect(after.pickupVerification.status).toBe('VERIFIED');
+    expect(after.pickupVerification.verifiedAt).toBe((await legRow(firstMile.id)).pickupVerifiedAt!.toISOString());
+    expect(after.pickupPin).toBeNull();
+  });
+
   it('6 · lockout: 5 wrong attempts lock the leg into EXCEPTION, same as handoff — and staff RESUME clears exactly this counter', async () => {
     const sender = await fundedSender();
     const courier = await makeCourier('STANN_CREEK');
