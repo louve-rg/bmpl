@@ -61,9 +61,9 @@ interface SupportParticipant {
 type RelatedType = 'ORDER' | 'VENDOR_ORDER' | 'DELIVERY' | 'SHIPMENT';
 
 /**
- * The record a case was raised about. The id comes from the requester's own
- * client and ownership is never checked, so it is a lead, not proof — and it
- * only becomes a link when it looks like an id, never a path.
+ * The record a case was raised about, as the requester chose it. The API checks
+ * they are a party to it, not that it is the right one. The id still comes from
+ * their client, so it only becomes a link when it looks like an id, never a path.
  */
 function RelatedRecord({ type, id, reference }: { type: RelatedType; id: string; reference?: string | null }) {
   const label = { ORDER: 'Order', VENDOR_ORDER: 'Vendor order', DELIVERY: 'Delivery', SHIPMENT: 'Shipment' }[type];
@@ -80,7 +80,7 @@ function RelatedRecord({ type, id, reference }: { type: RelatedType; id: string;
       ) : (
         <span>{label} <span className="break-all font-mono">{id}</span></span>
       )}{' '}
-      <span className="text-xs">(as sent by the requester, not verified)</span>
+      <span className="text-xs">(chosen by the requester)</span>
     </p>
   );
 }

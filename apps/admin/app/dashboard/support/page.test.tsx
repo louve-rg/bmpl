@@ -374,16 +374,16 @@ describe('admin support case — what it is about', () => {
   it.each([
     ['ORDER', '/dashboard/orders/abc123'],
     ['DELIVERY', '/dashboard/dispatch/abc123'],
-  ])('links a %s case to it, and says the link is unverified', async (relatedType, href) => {
+  ])('links a %s case to it, and says the requester chose it', async (relatedType, href) => {
     const { text, links } = await open({ relatedType, relatedId: 'abc123' });
     expect(links).toContain(href);
-    expect(text).toContain('not verified');
+    expect(text).toContain('chosen by the requester');
   });
 
   it('links a SHIPMENT case by its tracking reference, not its id', async () => {
     const { text, links } = await open({ relatedType: 'SHIPMENT', relatedId: 'abc123', relatedReference: 'BML-REF-1' });
     expect(links).toContain('/dashboard/logistics/BML-REF-1');
-    expect(text).toContain('not verified');
+    expect(text).toContain('chosen by the requester');
   });
 
   it('shows a SHIPMENT id as text when the API found no shipment for it', async () => {
@@ -398,7 +398,7 @@ describe('admin support case — what it is about', () => {
     expect(links.filter((h) => h?.startsWith('/dashboard/'))).toEqual([]);
   });
 
-  // The id is whatever the requester's client sent.
+  // The id comes from the requester's client, so it never shapes a path.
   it.each(['..', '../users', 'a/b', 'a?x=1'])('never builds a link from the id %s', async (relatedId) => {
     const { links } = await open({ relatedType: 'ORDER', relatedId });
     expect(links.filter((h) => h?.startsWith('/dashboard/'))).toEqual([]);
@@ -406,6 +406,6 @@ describe('admin support case — what it is about', () => {
 
   it.each([{}, { relatedType: null, relatedId: null }])('shows nothing when the case has no link (%o)', async (related) => {
     const { text } = await open(related);
-    expect(text).not.toContain('not verified');
+    expect(text).not.toContain('chosen by the requester');
   });
 });
