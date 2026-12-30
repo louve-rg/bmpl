@@ -781,6 +781,47 @@ describe('cancellation with an exception on board', () => {
     expect((await request(ctx.server).get(`/api/driver/shipping-jobs/${legId}`).set('Cookie', driver.cookies)).status).toBe(404);
   });
 
+  /**
+   * MDF-1844 (D4): the test above proves the RIGHT behaviour for a driver who
+   * only ever held the OFFER (accepted, never picked up) — the job really is
+   * a phantom to them, and 404 is correct. This test is the other half: a
+   * driver who had ALREADY collected the parcel (confirmed pickup before the
+   * exception) still physically holds it after staff cancels. Losing
+   * `assignedDriverProfileId` made DriverShippingController's `ownedLeg()`
+   * 404 that driver too — not "job removed from queue," but "this job never
+   * existed," with no way for the driver to even see it was cancelled.
+   * The money side is deliberately untouched and unasserted differently here
+   * than the existing "does not refund the fee..." test already covers
+   * (shipment-payments.integration.spec.ts) — that gap is the separate, open
+   * MDF-1179, not this card.
+   */
+  it('a driver who already collected the parcel can still open the job after staff cancels (MDF-1844 D4)', async () => {
+    const driver = await makeDriver();
+    const { shipment, legId } = await bookedWithAssignedFirstMile(driver);
+    expect((await post(driver.cookies, `driver/shipping-jobs/${legId}/accept`)).status).toBe(201);
+    expect((await post(driver.cookies, `driver/shipping-jobs/${legId}/pickup`, { pin: await pickupPinFor(legId) })).status).toBe(201);
+    expect((await flag(legId, 'Road washed out; cannot continue.')).status).toBe(201);
+
+    const r = await post(admin, `admin/logistics/shipments/${shipment.id}/cancel`, { reason: 'Unresolvable; stopping the run.' });
+    expect(r.status).toBe(201);
+
+    const leg = await ctx.prisma.shipmentLeg.findUniqueOrThrow({ where: { id: legId } });
+    expect(leg.status).toBe('CANCELLED');
+    expect(leg.courierStatus).toBe('CANCELLED');
+    // The one line that differs from the accept-only test above: this driver
+    // physically held the parcel, so the assignment is preserved, not nulled.
+    expect(leg.assignedDriverProfileId).toBe(driver.driverProfileId);
+
+    // The driver can still open the job and see it is cancelled.
+    const page = await request(ctx.server).get(`/api/driver/shipping-jobs/${legId}`).set('Cookie', driver.cookies);
+    expect(page.status).toBe(200);
+    expect(page.body.status).toBe('CANCELLED');
+
+    // But every forward action is still refused — preserving the assignment
+    // did not reopen the job, only its visibility.
+    expect((await post(driver.cookies, `driver/shipping-jobs/${legId}/in-transit`)).status).toBe(400);
+  });
+
   it('a customer cannot self-cancel a moving shipment because its leg was flagged', async () => {
     const driver = await makeDriver();
     const { shipment, legId } = await bookedWithAssignedFirstMile(driver);

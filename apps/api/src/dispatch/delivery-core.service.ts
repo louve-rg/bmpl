@@ -498,6 +498,18 @@ export class DeliveryCoreService {
       assignmentHistory: this.assignmentHistory(d),
       payment: order.payment ? { status: order.payment.status, amountMinor: money(order.payment.amountMinor), currency: order.payment.currency } : null,
       orderStatus: order.status,
+      // MDF-1844 (D3): DispatchService.cancel() only ever moves delivery
+      // state — it has no order-wide view to decide whether releasing this
+      // order's payment is safe (a sibling vendor-order can still be live),
+      // so it never has and still does not touch `payment` here. Before
+      // this field, an admin saw `status: CANCELLED` and nothing telling
+      // them the customer's funds are still AUTHORIZED and that a SEPARATE
+      // admin order cancel (already correct, already tested) is the one
+      // action that actually releases them — the same silent-outcome shape
+      // flagged elsewhere tonight. No money moves to compute this; it is
+      // read directly off fields this payload already carries.
+      orderId: order.id,
+      fundsStillHeld: d.status === 'CANCELLED' && order.payment?.status === 'AUTHORIZED',
     };
   }
 
