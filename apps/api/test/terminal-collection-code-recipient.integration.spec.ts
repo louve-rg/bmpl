@@ -536,3 +536,131 @@ describe('MDF-941: the lockout branch alone spares the reveal token, so it survi
   });
 });
 
+
+describe('MDF-1875: correcting a recipient cuts off a linked account that no longer matches', () => {
+  async function linkedByEmail() {
+    const net = await makeNetwork();
+    const sender = await fundedSender();
+    const wrongEmail = `wrong_${uniq()}@example.com`;
+    const booked = await bookDoorToHub(sender, net, wrongEmail);
+    const linked = await registerUser(wrongEmail);
+    expect((await post(linked.cookies, `shipping/track/${booked.recipientTrackingToken}/claim`, {})).status).toBe(201);
+    const correct = (body: object) =>
+      request(ctx.server).patch(`/api/shipping/${booked.reference}/recipient-contact`).set('Cookie', sender).send(body);
+    const read = () => get(linked.cookies, `shipping/incoming/${booked.reference}/collection-code`);
+    const linkedId = async () => (await ctx.prisma.shipment.findUniqueOrThrow({ where: { id: booked.id } })).recipientUserId;
+    return { booked, linked, correct, read, linkedId };
+  }
+
+  it('unlinks the wrong account, which can no longer read the code, and lets the right one link', async () => {
+    const { booked, linked, correct, read } = await linkedByEmail();
+    const rightEmail = `right_${uniq()}@example.com`;
+    expect((await correct({ email: rightEmail })).status).toBe(200);
+    await driveToAwaitingCollection(booked.id);
+    expect((await read()).status).toBe(404);
+    expect((await post(linked.cookies, `shipping/track/${booked.recipientTrackingToken}/claim`, {})).status).toBe(400);
+    const right = await registerUser(rightEmail);
+    expect((await post(right.cookies, `shipping/track/${booked.recipientTrackingToken}/claim`, {})).status).toBe(201);
+    const audit = (await ctx.prisma.auditLog.findMany({ where: { action: 'SHIPMENT_RECIPIENT_CONTACT_UPDATED' } })).find(
+      (a) => (a.newValue as { shipmentId?: string }).shipmentId === booked.id,
+    );
+    expect((audit!.newValue as { unlinkedRecipientUserId?: string }).unlinkedRecipientUserId).toBe(linked.userId);
+  });
+
+  it('keeps an account that still matches on phone, and ignores a name-only or case-only change', async () => {
+    const { linked, correct, linkedId } = await linkedByEmail();
+    expect((await correct({ name: 'New Name' })).status).toBe(200);
+    const email = (await ctx.prisma.user.findUniqueOrThrow({ where: { id: linked.userId } })).email;
+    expect((await correct({ email: email.toUpperCase() })).status).toBe(200);
+    expect(await linkedId()).toBe(linked.userId);
+    await ctx.prisma.user.update({ where: { id: linked.userId }, data: { phone: '501-4445555' } });
+    expect((await correct({ email: `other_${uniq()}@example.com` })).status).toBe(200);
+    expect(await linkedId()).toBe(linked.userId);
+  });
+});
+
+describe('MDF-1875: unlinking a recipient also replaces the codes they could read', () => {
+  const codes = async (shipmentId: string) => {
+    const s = await ctx.prisma.shipment.findUniqueOrThrow({ where: { id: shipmentId }, include: { legs: true } });
+    return {
+      s,
+      collection: s.collectionPin,
+      delivery: s.legs.find((l) => l.kind === 'LAST_MILE' || l.kind === 'DIRECT')?.handoffPin,
+      pickup: s.legs.map((l) => l.pickupPin),
+    };
+  };
+  const inbox = async (email: string) => (await request(ctx.server).get('/api/dev/emails/latest').query({ email })).body?.body as string | undefined;
+  const audits = async (shipmentId: string, action: 'SHIPMENT_RECIPIENT_UNLINKED' | 'SHIPMENT_RECIPIENT_INSTRUCTION_SENT') =>
+    (await ctx.prisma.auditLog.findMany({ where: { action } })).filter((a) => (a.newValue as { shipmentId?: string }).shipmentId === shipmentId);
+
+  async function doorToDoorLinked() {
+    const net = await makeNetwork();
+    const sender = await fundedSender();
+    const wrongEmail = `wrongd_${uniq()}@example.com`;
+    const r = await post(sender, 'shipping', {
+      service: 'DOOR_TO_DOOR',
+      origin: { district: 'BELIZE', city: net.originCity, address: '10 Barrier Reef Drive', name: 'Sender', phone: '501-2223333' },
+      destination: { district: 'BELIZE', city: net.destinationCity, address: '5 Front Street', name: 'Recipient', phone: '501-4445555', email: wrongEmail },
+      preferredMode: 'SEA',
+      description: 'One box',
+      payWithWallet: true,
+    });
+    expect(r.status).toBe(201);
+    const wrong = await registerUser(wrongEmail);
+    expect((await post(wrong.cookies, `shipping/track/${r.body.recipientTrackingToken}/claim`, {})).status).toBe(201);
+    const read = () => get(wrong.cookies, `shipping/incoming/${r.body.reference}/delivery-code`);
+    const correct = (body: object) => request(ctx.server).patch(`/api/shipping/${r.body.reference}/recipient-contact`).set('Cookie', sender).send(body);
+    return { booked: r.body, sender, wrong, wrongEmail, read, correct };
+  }
+
+  it('automatic: new delivery and collection codes, pickup code and counters untouched, instruction sent, audited as the system', async () => {
+    const { booked, read, correct } = await doorToDoorLinked();
+    const before = await codes(booked.id);
+    expect((await read()).body.deliveryCode).toBe(before.delivery);
+    await ctx.prisma.shipmentLeg.updateMany({ where: { shipmentId: booked.id }, data: { handoffPinAttempts: 3 } });
+    await ctx.prisma.shipment.update({ where: { id: booked.id }, data: { collectionPinAttempts: 2 } });
+
+    const rightEmail = `rightd_${uniq()}@example.com`;
+    expect((await correct({ email: rightEmail })).status).toBe(200);
+
+    const after = await codes(booked.id);
+    expect(after.delivery).not.toBe(before.delivery);
+    expect(after.collection).not.toBe(before.collection);
+    expect(after.pickup).toEqual(before.pickup);
+    expect(after.s.collectionPinAttempts).toBe(2);
+    expect(after.s.legs.every((l) => l.handoffPinAttempts === 3)).toBe(true);
+    expect((await read()).status).toBe(404);
+
+    const mail = await inbox(rightEmail);
+    expect(mail).toContain(`/track/${booked.recipientTrackingToken}`);
+    expect(findPinLeak(mail, after.delivery!)).toBeNull();
+    const [row] = await audits(booked.id, 'SHIPMENT_RECIPIENT_UNLINKED');
+    expect(row!.actorId).toBeNull();
+    expect(row!.newValue).toMatchObject({ cause: 'SENDER_CONTACT_CHANGE', deliveryCodeReplaced: true, collectionCodeReplaced: true });
+    expect((await audits(booked.id, 'SHIPMENT_RECIPIENT_INSTRUCTION_SENT'))[0]!.newValue).toMatchObject({ outcome: 'simulated' });
+  });
+
+  it('staff: clears the link and the contact that matched, so the same account cannot link again', async () => {
+    const { booked, sender, wrong, read } = await doorToDoorLinked();
+    const before = await codes(booked.id);
+    const unlink = (cookies: string[], body: object) => post(cookies, `admin/logistics/shipments/${booked.id}/unlink-recipient`, body);
+    expect((await unlink(sender, { note: 'Wrong person.' })).status).toBe(403);
+    expect((await unlink(wrong.cookies, { note: 'Let me off.' })).status).toBe(403);
+    expect((await unlink(admin, {})).status).toBe(400);
+
+    const res = await unlink(admin, { note: 'Sender reports a stranger linked this parcel.' });
+    expect(res.status).toBe(201);
+    expect(res.body).toEqual({ shipmentId: booked.id, reference: booked.reference, instructionSent: false });
+    const after = await codes(booked.id);
+    expect(after.s.recipientUserId).toBeNull();
+    expect(after.s.destinationEmail).toBeNull();
+    expect(after.s.destinationPhone).toBe('501-4445555'); // not what matched
+    expect(after.delivery).not.toBe(before.delivery);
+    expect((await read()).status).toBe(404);
+    expect((await post(wrong.cookies, `shipping/track/${booked.recipientTrackingToken}/claim`, {})).status).toBe(400);
+    const [row] = await audits(booked.id, 'SHIPMENT_RECIPIENT_UNLINKED');
+    expect(row!.actorId).not.toBeNull();
+    expect(row!.reason).toBe('Sender reports a stranger linked this parcel.');
+    expect((await unlink(admin, { note: 'Again, to check.' })).status).toBe(400);
+  });
+});

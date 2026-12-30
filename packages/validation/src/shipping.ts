@@ -668,6 +668,12 @@ export const unlockShipmentCollectionSchema = z.object({
 });
 export type UnlockShipmentCollectionInput = z.infer<typeof unlockShipmentCollectionSchema>;
 
+/** MDF-1875: staff removing a wrong linked recipient must say why. */
+export const unlinkShipmentRecipientSchema = z.object({
+  note: z.string().trim().min(4, 'Say why this account is being removed.').max(500),
+});
+export type UnlinkShipmentRecipientInput = z.infer<typeof unlinkShipmentRecipientSchema>;
+
 /**
  * MDF-718 (TERM-UNLOCK-REQ): the terminal-facing REQUEST counterpart to
  * `unlockShipmentCollectionSchema` above — same shape, because the one

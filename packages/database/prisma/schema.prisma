@@ -581,6 +581,10 @@ enum AuditAction {
   // handoffPin/collectionPin — this action never reads either, only writes
   // destinationName/destinationPhone/destinationEmail.
   SHIPMENT_RECIPIENT_CONTACT_UPDATED
+  // MDF-1875: a linked recipient was removed (their codes replaced), and the
+  // recipient on file was then told where to get the current one.
+  SHIPMENT_RECIPIENT_UNLINKED
+  SHIPMENT_RECIPIENT_INSTRUCTION_SENT
 }
 
 // ---- Reviews & Ratings (Phase 4 · M19) --------------------------------------
