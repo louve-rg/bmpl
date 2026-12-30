@@ -343,3 +343,24 @@ describe('SHIP-D10/D11: the counter can SEE that a code is locked', () => {
     });
   });
 });
+
+describe('SHIP-D10: a collection that locks tells the logistics admins', () => {
+  it('sends one alert on the fifth wrong code, none before, and never the code', async () => {
+    const { hub, company, loc } = await makeCompanyWithLocation();
+    const clerk = await inviteAndAccept(company.id, [loc.id], 'OPERATOR');
+    const s = await makeLockedShipmentAt(hub.id);
+    await ctx.prisma.shipment.update({ where: { id: s.id }, data: { collectionPin: '736251', collectionPinAttempts: 3, collectionVerificationStatus: 'PENDING' } });
+    const guess = () => post(clerk.cookies, `terminal/shipments/${s.id}/collect`, { collectedByName: 'Someone', code: '000000' });
+    const alerts = () => ctx.prisma.notification.findMany({ where: { event: 'SHIPMENT_EXCEPTION' }, include: { recipients: true } });
+
+    expect((await guess()).status).toBe(400);
+    expect(await alerts()).toHaveLength(0);
+    expect((await guess()).status).toBe(400);
+    expect((await guess()).status).toBe(403);
+    const sent = await alerts();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.category).toBe('ADMIN_ALERT');
+    expect(sent[0]!.recipients.map((r) => r.userId)).toContain(readAdminUserId);
+    expect(JSON.stringify(sent)).not.toContain('736251');
+  });
+});

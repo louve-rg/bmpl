@@ -4453,6 +4453,17 @@ export class ShipmentService {
         actorId: actor.userId,
         newValue: { shipmentId: s.id, reference: s.reference, kind: 'collection' },
       });
+      // SHIP-D10: the leg-level lock alerts admins (flagException, MDF-96); this one must too.
+      if (nextAttempts === DELIVERY_PIN_MAX_ATTEMPTS) {
+        await this.notifications.notifyAdmins('logistics.read', {
+          type: 'SECURITY',
+          category: 'ADMIN_ALERT',
+          event: 'SHIPMENT_EXCEPTION',
+          title: `Shipment ${s.reference} needs attention`,
+          body: 'The collection code is locked after too many wrong tries.',
+          data: { shipmentId: s.id, reference: s.reference },
+        });
+      }
       const left = DELIVERY_PIN_MAX_ATTEMPTS - nextAttempts;
       throw new BadRequestException(
         left > 0 ? `That code is not right. ${left} ${left === 1 ? 'try' : 'tries'} left.` : 'That code is not right, and that was the last try.',
