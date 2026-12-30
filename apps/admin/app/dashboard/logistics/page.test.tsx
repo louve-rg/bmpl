@@ -451,3 +451,82 @@ describe('LogisticsOpsPage — the LegAssignModal trigger is gated on logistics.
     expect(buttonTexts()).toContain('Assign driver');
   });
 });
+
+/**
+ * MDF-1843: the board asked for no page, so the API answered with its first 20
+ * shipments and nothing on screen said there were more.
+ */
+describe('LogisticsOpsPage — paging', () => {
+  const requested: URLSearchParams[] = [];
+
+  function stubPaged(total: number) {
+    requested.length = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/me')) return jsonResponse(200, { adminPermissions: ['logistics.read'] });
+        if (url.includes('/api/admin/logistics/shipments')) {
+          const q = new URL(url, 'http://x').searchParams;
+          requested.push(q);
+          const page = Number(q.get('page') ?? '1');
+          const count = Math.max(0, Math.min(20, total - (page - 1) * 20));
+          const rows = Array.from({ length: count }, (_, i) => ({ ...ROW, id: `s${page}_${i}`, reference: `BML-${page}-${i}` }));
+          return jsonResponse(200, { rows, total });
+        }
+        return jsonResponse(404, { message: 'not mocked: ' + url });
+      }),
+    );
+  }
+
+  const button = (label: string) =>
+    Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.trim() === label);
+
+  async function press(label: string) {
+    await act(async () => {
+      button(label)!.click();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+  }
+
+  it('says how many there are and reaches the ones past the first 20', async () => {
+    stubPaged(45);
+    await mount();
+    expect(document.body.textContent).toContain('Showing 1–20 of 45');
+    expect(button('Previous')).toBeUndefined();
+
+    await press('Next');
+    expect(requested.at(-1)!.get('page')).toBe('2');
+    expect(document.body.textContent).toContain('Showing 21–40 of 45');
+
+    await press('Next');
+    expect(document.body.textContent).toContain('Showing 41–45 of 45');
+    expect(button('Next')).toBeUndefined();
+  });
+
+  it('returns to the first page when a filter changes', async () => {
+    stubPaged(45);
+    await mount();
+    await press('Next');
+    const box = Array.from(document.body.querySelectorAll('input[type="checkbox"]'))[0] as HTMLInputElement;
+    await act(async () => {
+      box.click();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(requested.at(-1)!.get('includeTest')).toBe('true');
+    expect(requested.at(-1)!.get('page')).toBe('1');
+  });
+
+  it('steps back when the page it is on has emptied', async () => {
+    stubPaged(21);
+    await mount();
+    await press('Next');
+    stubPaged(20);
+    await press('Refresh');
+    expect(document.body.textContent).toContain('Showing 1–20 of 20');
+  });
+});

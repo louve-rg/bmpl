@@ -125,6 +125,8 @@ const STATUSES = [
 ];
 
 
+const PAGE_SIZE = 20;
+
 export default function LogisticsOpsPage() {
   const [rows, setRows] = useState<OpsRow[]>([]);
   const [status, setStatus] = useState('');
@@ -135,6 +137,8 @@ export default function LogisticsOpsPage() {
   // with. Unchecked (the default) is today's fully unfiltered behavior —
   // the param is additive and simply omitted, same pattern as includeTest.
   const [needsDriverOnly, setNeedsDriverOnly] = useState(false);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [assigning, setAssigning] = useState<{ leg: OpsLeg; mode: 'assign' | 'reassign' } | null>(null);
@@ -156,12 +160,19 @@ export default function LogisticsOpsPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const qs = new URLSearchParams();
+      const qs = new URLSearchParams({ page: String(page), pageSize: String(PAGE_SIZE) });
       if (status) qs.set('status', status);
       if (includeTest) qs.set('includeTest', 'true');
       if (needsDriverOnly) qs.set('needsDriver', 'true');
       const res = await api.get<{ rows: OpsRow[]; total: number }>(`/admin/logistics/shipments?${qs}`);
+      // The page on screen can empty under the operator (a shipment leaves the
+      // filter). Step back rather than call a non-empty board empty.
+      if (res.rows.length === 0 && res.total > 0 && page > 1) {
+        setPage(Math.ceil(res.total / PAGE_SIZE));
+        return;
+      }
       setRows(res.rows);
+      setTotal(res.total);
       setErr(null);
       // An empty board with the simulation filter on can be hiding the very
       // shipment somebody is walking through UAT with. One cheap count answers
@@ -179,7 +190,7 @@ export default function LogisticsOpsPage() {
     } finally {
       setLoading(false);
     }
-  }, [status, includeTest, needsDriverOnly]);
+  }, [status, includeTest, needsDriverOnly, page]);
 
   useEffect(() => {
     void load();
@@ -218,7 +229,7 @@ export default function LogisticsOpsPage() {
       <Card className="mt-4 p-3">
         <div className="flex flex-wrap items-end gap-3">
           <Field label="Status">
-            <Select value={status} onChange={(e) => setStatus(e.target.value)}>
+            <Select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
               <option value="">All</option>
               {STATUSES.map((s) => (
                 <option key={s} value={s}>
@@ -228,12 +239,12 @@ export default function LogisticsOpsPage() {
             </Select>
           </Field>
           <label className="flex min-h-[40px] items-center gap-2 text-sm text-[color:var(--bmpl-text-muted-strong)]">
-            <input type="checkbox" checked={includeTest} onChange={(e) => setIncludeTest(e.target.checked)} />
+            <input type="checkbox" checked={includeTest} onChange={(e) => { setIncludeTest(e.target.checked); setPage(1); }} />
             {/* Off by default so the board reflects real work. */}
             Include simulation shipments
           </label>
           <label className="flex min-h-[40px] items-center gap-2 text-sm text-[color:var(--bmpl-text-muted-strong)]">
-            <input type="checkbox" checked={needsDriverOnly} onChange={(e) => setNeedsDriverOnly(e.target.checked)} />
+            <input type="checkbox" checked={needsDriverOnly} onChange={(e) => { setNeedsDriverOnly(e.target.checked); setPage(1); }} />
             {/* A VIEW, not a ranking — this selects which shipments show up,
                 it does not claim the rest of the board is ordered by urgency. */}
             Only shipments needing a driver
@@ -259,7 +270,7 @@ export default function LogisticsOpsPage() {
             }
             action={
               needsDriverOnly ? undefined : hiddenSimulation > 0 ? (
-                <Button variant="outline" onClick={() => setIncludeTest(true)}>
+                <Button variant="outline" onClick={() => { setIncludeTest(true); setPage(1); }}>
                   Show simulation shipments
                 </Button>
               ) : undefined
@@ -391,6 +402,26 @@ export default function LogisticsOpsPage() {
         );
         })}
       </div>
+
+      {!loading && !err && rows.length > 0 && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm text-[color:var(--bmpl-text-muted-strong)]">
+          <span>
+            Showing {(page - 1) * PAGE_SIZE + 1}–{(page - 1) * PAGE_SIZE + rows.length} of {total}
+          </span>
+          <div className="flex gap-2">
+            {page > 1 && (
+              <Button size="sm" variant="outline" onClick={() => setPage((p) => p - 1)}>
+                Previous
+              </Button>
+            )}
+            {page * PAGE_SIZE < total && (
+              <Button size="sm" variant="outline" onClick={() => setPage((p) => p + 1)}>
+                Next
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
 
       {assigning && (
         <LegAssignModal
