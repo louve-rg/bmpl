@@ -138,3 +138,18 @@ describe('RecipientTracking — proof of delivery (MDF-1840)', () => {
     expect(el.textContent).not.toContain('Proof of delivery');
   });
 });
+
+describe('RecipientTracking — what a recipient without an account is told after delivery (MDF-1841)', () => {
+  it('says it was delivered and when, on the token view shape, with no photo', () => {
+    const el = mount(baseView({ status: 'DELIVERED', statusLabel: 'Delivered', deliveredAt: '2026-10-02T18:30:00.000Z' }));
+    // The formatted date follows the machine's time zone, so only the day-independent parts are pinned.
+    const line = Array.from(el.querySelectorAll('p')).find((p) => p.textContent?.startsWith('Delivered '));
+    expect(line?.textContent).toMatch(/^Delivered .*2026.*\d:30/);
+    expect(el.querySelector('img')).toBeNull();
+  });
+
+  it('says nothing about delivery before there is a delivery time', () => {
+    const el = mount(baseView({ deliveredAt: null }));
+    expect(Array.from(el.querySelectorAll('p')).some((p) => p.textContent?.startsWith('Delivered '))).toBe(false);
+  });
+});
