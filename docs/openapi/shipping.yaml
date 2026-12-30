@@ -751,6 +751,8 @@ paths:
         "400": { $ref: "#/components/responses/ValidationError" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /shipping/{reference}/recipient-instructions:
+    post: { tags: [Shipping], summary: "Sender sends or resends the recipient how to get their code", parameters: [ { name: reference, in: path, required: true, schema: { type: string } } ], security: [{ cookieAuth: [], csrfToken: [] }], responses: { "201": { description: "{ outcome: SENT|COOLDOWN|SEND_FAILED, retryAfter: ISO string or null }" }, "400": { description: "Finished shipment or no recipient email" }, "404": { description: "Not your shipment" } }, description: "Sender only. Never carries a code. One send per shipment per 5 minutes." }
   /shipping/{reference}:
     get:
       tags: [Shipping]

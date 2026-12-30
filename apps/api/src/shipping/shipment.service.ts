@@ -4311,6 +4311,61 @@ export class ShipmentService {
   }
 
   /**
+   * MDF-1837: the SENDER's send or resend of the recipient's verification
+   * instructions. Unlike `requestDeliveryCodeEmail` this mints nothing: the
+   * email is the tracking link plus how to ask for a code, so nothing the
+   * sender can trigger or read carries a code or a one-time token.
+   */
+  async sendRecipientInstructions(userId: string, reference: string) {
+    const s = await this.prisma.shipment.findUnique({
+      where: { reference },
+      select: { id: true, reference: true, service: true, status: true, customerUserId: true, destinationEmail: true, recipientToken: true },
+    });
+    if (!s || s.customerUserId !== userId) throw new NotFoundException('No shipment with that reference.');
+    if (!RECIPIENT_CONTACT_EDITABLE_STATUSES.includes(s.status)) {
+      throw new BadRequestException('This shipment is finished, so there is nothing left for the recipient to verify.');
+    }
+    if (!s.destinationEmail) throw new BadRequestException("Add the recipient's email address before sending instructions.");
+    if (!s.recipientToken) throw new BadRequestException('This shipment has no recipient tracking link.');
+
+    const cooldownMs = DELIVERY_CODE_REVEAL_COOLDOWN_MINUTES * 60_000;
+    const now = new Date();
+    // The claim is the write, so two simultaneous requests cannot both send.
+    const claimed = await this.prisma.shipment.updateMany({
+      where: {
+        id: s.id,
+        OR: [{ recipientInstructionsSentAt: null }, { recipientInstructionsSentAt: { lte: new Date(now.getTime() - cooldownMs) } }],
+      },
+      data: { recipientInstructionsSentAt: now },
+    });
+    if (claimed.count === 0) {
+      const row = await this.prisma.shipment.findUnique({ where: { id: s.id }, select: { recipientInstructionsSentAt: true } });
+      const last = row?.recipientInstructionsSentAt ?? now;
+      return { outcome: 'COOLDOWN' as const, retryAfter: new Date(last.getTime() + cooldownMs).toISOString() };
+    }
+
+    const code = needsLastMile(s.service) ? 'delivery code' : 'collection code';
+    const link = `${this.env.NEXT_PUBLIC_SITE_URL}/track/${s.recipientToken}`;
+    const sendResult = await this.email.sendDetailed({
+      to: s.destinationEmail,
+      subject: `How to get your ${code} for shipment ${s.reference}`,
+      body: `You are receiving a parcel (shipment ${s.reference}) and will need your ${code} to take it. Open your tracking page and request the code: ${link}\n\nThis email does not contain your code.`,
+    });
+    // Nothing went out, so the sender may try again at once.
+    if (!sendResult.delivered) {
+      await this.prisma.shipment.updateMany({ where: { id: s.id, recipientInstructionsSentAt: now }, data: { recipientInstructionsSentAt: null } });
+    }
+    await this.audit.record({
+      action: 'SHIPMENT_RECIPIENT_INSTRUCTIONS_SENT',
+      actorId: userId,
+      newValue: { shipmentId: s.id, reference: s.reference, delivered: sendResult.delivered, outcome: sendResult.outcome },
+    });
+    return sendResult.delivered
+      ? { outcome: 'SENT' as const, retryAfter: new Date(now.getTime() + cooldownMs).toISOString() }
+      : { outcome: 'SEND_FAILED' as const, retryAfter: null };
+  }
+
+  /**
    * BMPL-345, owner ruling 11: tell the customer when the shipment's OWN eta
    * has moved by at least `env.SHIPMENT_ETA_CHANGE_THRESHOLD_MINUTES` from the
    * last instant they were told about — `shipment.etaBaselineAt`, loaded by

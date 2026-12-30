@@ -393,6 +393,13 @@ export class ShippingController {
     return this.shipments.listMine(u.userId);
   }
 
+  /** MDF-1837: the sender (re)sends the recipient how to verify. Ownership is checked in the service. */
+  @StrictThrottle()
+  @Post(':reference/recipient-instructions')
+  recipientInstructions(@CurrentUser() u: AuthContext, @Param('reference') reference: string) {
+    return this.shipments.sendRecipientInstructions(u.userId, reference);
+  }
+
   /** Tracking by reference. A customer only ever resolves their own. */
   @Get(':reference')
   track(@CurrentUser() u: AuthContext, @Param('reference') reference: string) {
