@@ -203,3 +203,13 @@ describe('TrackShipmentPage — cancel pop-up', () => {
     expect(el.textContent).not.toContain('Cancel this shipment');
   });
 });
+
+describe('TrackShipmentPage — help with this shipment (MDF-1843)', () => {
+  it('links to the support form with the shipment id attached, not the reference', async () => {
+    track.mockResolvedValue(shipment());
+    const el = await mount();
+
+    const link = Array.from(el.querySelectorAll('a')).find((a) => a.textContent === 'Get help with this shipment');
+    expect(link?.getAttribute('href')).toBe('/dashboard/messages?support=SHIPMENT&id=ship1&ref=SHP-0001');
+  });
+});

@@ -11,6 +11,7 @@ import { AvailabilityWindows } from '../../../../components/shipping/Availabilit
 import { RoutingProposalConfirm } from '../../../../components/shipping/RoutingProposalConfirm';
 import { Alert, Button, Field, LoadingRow, Textarea } from '../../../../components/ui';
 import { ConfirmDialog } from '../../../../components/ConfirmDialog';
+import { SupportLink } from '../../../../components/messaging/SupportLink';
 import type { ApiError } from '../../../../lib/api';
 import { cancelShipmentSchema } from '@bmpl/validation';
 
@@ -126,6 +127,8 @@ export default function TrackShipmentPage() {
           <SenderCollectionCode code={shipment.collectionCode} holdMessage={shipment.collectionHoldMessage} />
 
           {!shipment.cancelledAt && <AvailabilityWindows shipment={shipment} onUpdated={setShipment} />}
+
+          <SupportLink type="SHIPMENT" id={shipment.id} reference={shipment.reference} label="Get help with this shipment" />
 
           {canCancel && (
             <div className="mt-4">
