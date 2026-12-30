@@ -1711,4 +1711,22 @@ describe('the driver payload says which code is locked (SHIP-D13-API)', () => {
     await ctx.prisma.shipmentLeg.update({ where: { id }, data: { handoffPinAttempts: 5 } });
     expect(await read()).toMatchObject({ pinAttemptsRemaining: 0, lockedCode: 'HANDOFF' });
   });
+
+  it('says who stopped the job: the code lock, the driver, or staff', async () => {
+    const locked = await accepted();
+    expect(await locked.read()).toMatchObject({ issueSource: null });
+    const miss = wrong(await pickupPinFor(locked.id));
+    for (let i = 0; i < 5; i++) await post(locked.driver.cookies, `driver/shipping-jobs/${locked.id}/pickup`, { pin: miss });
+    expect(await locked.read()).toMatchObject({ issueSource: 'CODE_LOCK' });
+
+    const own = await accepted();
+    await post(own.driver.cookies, `driver/shipping-jobs/${own.id}/report-issue`, { reason: 'Sender not answering the door.' });
+    expect(await own.read()).toMatchObject({ issueSource: 'DRIVER_REPORT' });
+
+    const held = await accepted();
+    expect((await post(admin, `admin/logistics/legs/${held.id}/exception`, { reason: 'Operator hold pending a call.' })).status).toBe(201);
+    const body = await held.read();
+    expect(body).toMatchObject({ legStatus: 'EXCEPTION', issueSource: 'STAFF_HOLD' });
+    expect(JSON.stringify(body)).not.toContain('Operator hold');
+  });
 });

@@ -775,6 +775,8 @@ export class ShipmentDriverService {
     const pickupTries = requiresPickupPin ? Math.max(0, DELIVERY_PIN_MAX_ATTEMPTS - leg.pickupPinAttempts) : null;
     const handoffTries = Math.max(0, DELIVERY_PIN_MAX_ATTEMPTS - leg.handoffPinAttempts);
     const open = leg.status !== 'COMPLETED' && leg.status !== 'CANCELLED';
+    const lockedCode = !open ? null : pickupTries === 0 ? 'PICKUP' : handoffTries === 0 ? 'HANDOFF' : null;
+    const issueSource = lockedCode ? 'CODE_LOCK' : leg.status === 'EXCEPTION' ? await this.whoFlagged(leg) : null;
 
     return {
       id: leg.id,
@@ -832,7 +834,9 @@ export class ShipmentDriverService {
       pickupPinAttemptsRemaining: pickupTries,
       // SHIP-D13-API: derived from the counters, never the free-text exception
       // reason — staff, drivers and recipients can write anything into that.
-      lockedCode: !open ? null : pickupTries === 0 ? 'PICKUP' : handoffTries === 0 ? 'HANDOFF' : null,
+      lockedCode,
+      // Who stopped the job, never why: the reason is free text.
+      issueSource,
       // SHIPPING-E2E: true only on a leg that genuinely enforces a pickup
       // code (kind FIRST_MILE/DIRECT, service needsFirstMile), has not
       // already satisfied it, and was not grandfathered in on migration day
@@ -857,6 +861,17 @@ export class ShipmentDriverService {
 
   /** Short-lived signed URLs for stored pickup-photo keys. A dangling/deleted
    *  key is dropped rather than surfaced as an error — same as delivery POD. */
+  /** Reads who raised the leg's latest exception from the audit trail. */
+  private async whoFlagged(leg: { id: string; assignedDriverProfileId: string | null }) {
+    const flag = await this.prisma.auditLog.findFirst({
+      where: { action: 'SHIPMENT_LEG_EXCEPTION', newValue: { path: ['legId'], equals: leg.id } },
+      orderBy: { createdAt: 'desc' },
+      select: { actor: { select: { driverProfile: { select: { id: true } } } } },
+    });
+    const byThisDriver = !!leg.assignedDriverProfileId && flag?.actor?.driverProfile?.id === leg.assignedDriverProfileId;
+    return byThisDriver ? ('DRIVER_REPORT' as const) : ('STAFF_HOLD' as const);
+  }
+
   private async photoUrls(keys: string[]): Promise<string[]> {
     const urls = await Promise.all(
       keys.map(async (k) => {

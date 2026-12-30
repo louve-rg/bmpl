@@ -4509,6 +4509,12 @@ components:
           description: >-
             SHIP-D13-API. Which code has run out of tries and needs an
             administrator. Null for every other open issue.
+        issueSource:
+          type: [string, "null"]
+          enum: [CODE_LOCK, DRIVER_REPORT, STAFF_HOLD, null]
+          description: >-
+            SHIP-D13-API. WHO stopped the job, not WHY. Null when nothing has
+            stopped it. Carries no reason text and nothing about any code.
         requiresPickupPin:
           type: boolean
           description: >-
