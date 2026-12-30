@@ -380,6 +380,18 @@ describe('admin support case — what it is about', () => {
     expect(text).toContain('not verified');
   });
 
+  it('links a SHIPMENT case by its tracking reference, not its id', async () => {
+    const { text, links } = await open({ relatedType: 'SHIPMENT', relatedId: 'abc123', relatedReference: 'BML-REF-1' });
+    expect(links).toContain('/dashboard/logistics/BML-REF-1');
+    expect(text).toContain('not verified');
+  });
+
+  it('shows a SHIPMENT id as text when the API found no shipment for it', async () => {
+    const { text, links } = await open({ relatedType: 'SHIPMENT', relatedId: 'abc123', relatedReference: null });
+    expect(text).toContain('Shipment abc123');
+    expect(links.filter((h) => h?.startsWith('/dashboard/'))).toEqual([]);
+  });
+
   it('names a vendor order without linking, since the console has no screen for one', async () => {
     const { text, links } = await open({ relatedType: 'VENDOR_ORDER', relatedId: 'abc123' });
     expect(text).toContain('abc123');

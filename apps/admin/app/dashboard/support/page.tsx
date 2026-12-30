@@ -58,19 +58,23 @@ interface SupportParticipant {
   canSend: boolean;
 }
 
+type RelatedType = 'ORDER' | 'VENDOR_ORDER' | 'DELIVERY' | 'SHIPMENT';
+
 /**
  * The record a case was raised about. The id comes from the requester's own
  * client and ownership is never checked, so it is a lead, not proof — and it
  * only becomes a link when it looks like an id, never a path.
  */
-function RelatedRecord({ type, id }: { type: 'ORDER' | 'VENDOR_ORDER' | 'DELIVERY'; id: string }) {
-  const label = type === 'ORDER' ? 'Order' : type === 'DELIVERY' ? 'Delivery' : 'Vendor order';
-  const base = type === 'ORDER' ? '/dashboard/orders' : type === 'DELIVERY' ? '/dashboard/dispatch' : null;
+function RelatedRecord({ type, id, reference }: { type: RelatedType; id: string; reference?: string | null }) {
+  const label = { ORDER: 'Order', VENDOR_ORDER: 'Vendor order', DELIVERY: 'Delivery', SHIPMENT: 'Shipment' }[type];
+  // The shipment screen is keyed on the tracking reference; no reference means the API found no such shipment.
+  const base = { ORDER: '/dashboard/orders', VENDOR_ORDER: null, DELIVERY: '/dashboard/dispatch', SHIPMENT: '/dashboard/logistics' }[type];
+  const key = type === 'SHIPMENT' ? reference : id;
   return (
     <p className="mt-1 text-sm text-[color:var(--bmpl-text-muted-strong)]">
       Raised about:{' '}
-      {base && /^[A-Za-z0-9_-]+$/.test(id) ? (
-        <Link href={`${base}/${id}`} className="font-semibold text-[color:var(--bmpl-link)] hover:underline">
+      {base && key && /^[A-Za-z0-9_-]+$/.test(key) ? (
+        <Link href={`${base}/${key}`} className="font-semibold text-[color:var(--bmpl-link)] hover:underline">
           Open the {label.toLowerCase()}
         </Link>
       ) : (
@@ -87,8 +91,9 @@ interface SupportDetail {
   subject: string;
   contextLabel: string | null;
   /** What the requester said the case is about. Optional: older API builds omit both. */
-  relatedType?: 'ORDER' | 'VENDOR_ORDER' | 'DELIVERY' | null;
+  relatedType?: RelatedType | null;
   relatedId?: string | null;
+  relatedReference?: string | null;
   status: SupportStatus;
   viewerRole: string | null;
   canSend: boolean;
@@ -452,7 +457,7 @@ function ConversationDetail({ id, onChanged }: { id: string; onChanged: () => vo
             <StatusBadge status={detail.status} />
           </div>
           {detail.contextLabel && <p className="mt-1 text-xs font-medium text-[color:var(--bmpl-text-muted-strong)]">{detail.contextLabel}</p>}
-          {detail.relatedType && detail.relatedId && <RelatedRecord type={detail.relatedType} id={detail.relatedId} />}
+          {detail.relatedType && detail.relatedId && <RelatedRecord type={detail.relatedType} id={detail.relatedId} reference={detail.relatedReference} />}
           <p className="mt-1 text-sm text-slate-500">
             {requester ? requester.name : 'Requester'}
             {detail.viewerRole && <span className="ml-2 text-xs text-[color:var(--bmpl-text-muted-strong)]">· You: {detail.viewerRole.replace(/_/g, ' ')}</span>}
