@@ -261,10 +261,11 @@ export class MessagingService {
    * The customer and driver never need this: `ensureShipmentLegThread`
    * already seeds them as initial participants the moment a driver accepts
    * the leg, so they reach it through the ordinary conversation list. A
-   * recipient is never an initial member (the courier writing first is what else adds them, see `addLinkedRecipient`) (claiming happens independently,
-   * often after acceptance), so without this they would have no discovery
-   * path at all even once `authorize()` recognises them — a correct
-   * permission check with nothing that leads to it is still a missing
+   * recipient is never an initial member (claiming happens independently,
+   * often after acceptance) and is otherwise added only when the courier
+   * writes first (`addLinkedRecipient`), so without this they would have no
+   * way to START the conversation even once `authorize()` recognises them — a
+   * correct permission check with nothing that leads to it is still a missing
    * feature from where they are standing.
    *
    * "Current leg" starts from the SAME definition `recipientView()` already
