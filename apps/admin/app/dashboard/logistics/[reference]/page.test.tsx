@@ -1909,3 +1909,36 @@ describe('ShipmentOpsPage — admin shipment cancel wiring (MDF-SHIP-CANCEL)', (
     expect(buttonTexts()).not.toContain('Cancel shipment');
   });
 });
+
+/** MDF-1177: departing a leg the carrier has not accepted needs a reason, which the API audits. */
+describe('ShipmentOpsPage — reason on departure (MDF-1177)', () => {
+  async function depart(reason: string) {
+    stubFetch(['logistics.operate']);
+    const inner = globalThis.fetch;
+    const bodies: unknown[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/depart')) bodies.push(JSON.parse(String(init?.body ?? '{}')));
+      return inner(input, init);
+    }));
+    await mount();
+    const field = document.body.querySelector('input[id$="-depart-reason"]') as HTMLInputElement;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!.call(field, reason);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const button = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent === 'Mark departed')!;
+    await act(async () => {
+      button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    return bodies;
+  }
+
+  it('sends the reason with the departure', async () => {
+    expect(await depart(' Confirmed by phone ')).toEqual([{ reason: 'Confirmed by phone' }]);
+  });
+
+  it('sends no reason when none is typed', async () => {
+    expect(await depart('')).toEqual([{}]);
+  });
+});
