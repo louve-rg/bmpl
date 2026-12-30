@@ -1928,7 +1928,7 @@ describe('ShipmentOpsPage — who stopped a leg (MDF-1874)', () => {
   it.each([
     ['CODE_LOCK', 'Stopped by: code lock'],
     ['DRIVER_REPORT', 'Stopped by: driver report'],
-    ['STAFF_HOLD', 'Stopped by: staff hold'],
+    ['STAFF_HOLD', 'Stopped by: other hold'],
   ])('labels %s', async (source, label) => {
     expect(await show(source)).toContain(label);
   });

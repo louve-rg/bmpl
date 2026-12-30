@@ -154,7 +154,8 @@ interface Leg {
 const ISSUE_SOURCE_LABELS: Record<string, string> = {
   CODE_LOCK: 'code lock',
   DRIVER_REPORT: 'driver report',
-  STAFF_HOLD: 'staff hold',
+  // The API's catch-all: a staff hold, an earlier driver's flag, or no record of who.
+  STAFF_HOLD: 'other hold',
 };
 
 interface EligibleOperator {
