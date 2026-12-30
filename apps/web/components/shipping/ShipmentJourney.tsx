@@ -231,7 +231,7 @@ export function ShipmentJourney({
         <div className="rounded-bmpl-xl border border-blue-300 bg-blue-50 p-4">
           {justBooked && (
             <p role="status" className="mb-2 text-sm text-slate-700">
-              Shipment booked. The driver will need a code from you at collection. You can find it again under All shipments.
+              Shipment booked. The driver will need a code from you at collection. It is here on this shipment page; later, open it from All shipments.
             </p>
           )}
           <p className="text-sm font-medium text-slate-900">Your pickup code</p>

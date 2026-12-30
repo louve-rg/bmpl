@@ -290,7 +290,7 @@ describe('ShipmentJourney — telling the sender about their pickup code (MDF-18
   });
 
   it('prompts a sender who has just booked to expect the code', () => {
-    expect(booked(true, '4821')).toContain('Shipment booked. The driver will need a code from you at collection.');
+    expect(booked(true, '4821')).toContain('Shipment booked. The driver will need a code from you at collection. It is here on this shipment page; later, open it from All shipments.');
   });
 
   it('does not prompt on a later visit', () => {
