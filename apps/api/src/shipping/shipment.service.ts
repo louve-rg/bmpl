@@ -4300,7 +4300,7 @@ export class ShipmentService {
       return;
     }
     if (!r.destinationEmail || !r.recipientToken) return;
-    const link = `${this.env.NEXT_PUBLIC_SITE_URL}/track/${r.recipientToken}`;
+    const link = this.trackingLink(r.recipientToken);
     const subject = `Shipment ${r.reference} is ready for collection`;
     const body = `Your parcel (shipment ${r.reference}) has arrived and is ready for collection. Visit your tracking page to get your collection code: ${link}\n\nThis email does not contain your collection code — it only links to the tracking page where you can see it.`;
     const sendResult = await this.email.sendDetailed({ to: r.destinationEmail, subject, body });
@@ -5291,7 +5291,7 @@ export class ShipmentService {
       // harmless but equally loose): this token is NOT the delivery code
       // either — same "enter it on the tracking page to reveal the real
       // code" shape as the collection-code email above.
-      const body = `Enter this code on your shipment's tracking page to see your delivery code: ${revealToken}\n\nThis is NOT the code to give your driver — it only unlocks your tracking page so you can see your own delivery code there. It expires in ${DELIVERY_CODE_REVEAL_TTL_MINUTES} minutes and can only be used once. If you did not request this, you can ignore this email.`;
+      const body = `Enter this code on your shipment's tracking page to see your delivery code: ${revealToken}\n\nYour tracking page: ${this.trackingLink(token)}\n\nThis is NOT the code to give your driver — it only unlocks your tracking page so you can see your own delivery code there. It expires in ${DELIVERY_CODE_REVEAL_TTL_MINUTES} minutes and can only be used once. If you did not request this, you can ignore this email.`;
       // MDF-709 follow-up: the dev mailbox capture lives inside
       // EmailService.sendDetailed itself now, for every caller — this is
       // the flow whose absence from it was the actual root cause of the
@@ -5381,6 +5381,16 @@ export class ShipmentService {
     return { reference: s.reference, deliveryCode };
   }
 
+  /**
+   * MDF-1840: the unlock emails must say where the tracking page is, so the
+   * link deliberately travels with the unlock token. An obscure URL is not a
+   * security control (the token is single-use and expires), while an
+   * instruction nobody can follow fails every time. Do not remove it.
+   */
+  private trackingLink(recipientToken: string): string {
+    return `${this.env.NEXT_PUBLIC_SITE_URL}/track/${recipientToken}`;
+  }
+
   private generateDeliveryCodeRevealToken(): string {
     const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no I/O/0/1 — same alphabet recipientToken uses
     return Array.from({ length: 10 }, () => alphabet[randomInt(0, alphabet.length)]).join('');
@@ -5433,7 +5443,7 @@ export class ShipmentService {
       // own email would permanently lock a shipment nobody at the
       // counter could clear. Never say "counter" or imply this token is
       // presentable to staff.
-      const body = `Enter this code on your shipment's tracking page to see your collection code: ${revealToken}\n\nThis is NOT your collection code — never give it to a terminal clerk. It only unlocks your tracking page so you can see your own collection code there. It expires in ${DELIVERY_CODE_REVEAL_TTL_MINUTES} minutes and can only be used once. If you did not request this, you can ignore this email.`;
+      const body = `Enter this code on your shipment's tracking page to see your collection code: ${revealToken}\n\nYour tracking page: ${this.trackingLink(token)}\n\nThis is NOT your collection code — never give it to a terminal clerk. It only unlocks your tracking page so you can see your own collection code there. It expires in ${DELIVERY_CODE_REVEAL_TTL_MINUTES} minutes and can only be used once. If you did not request this, you can ignore this email.`;
       // Same centralized dev-mailbox capture (EmailService.sendDetailed) as
       // requestDeliveryCodeEmail above — this flow had never been recorded
       // anywhere before, which is exactly how the counter/clerk wording
