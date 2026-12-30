@@ -1045,7 +1045,7 @@ describe('cap/CAS guards under a real race (MDF-1827)', () => {
   it('twenty concurrent résumé confirms only let one claim the last slot', { repeats: 4 }, async () => {
     const mark = diagMark('resume-cap-race');
     mark('start', serverState(ctx.server));
-    const seeker = await diagOp('makeSeekerWithResume', 0, () => makeSeekerWithResume());
+    const seeker = await diagOp('makeSeekerWithResume', 0, () => makeSeekerWithResume(), () => serverState(ctx.server));
     mark('seeker+first-resume');
     const profile = await ctx.prisma.jobSeekerProfile.findUniqueOrThrow({ where: { userId: seeker.userId } });
     await ctx.prisma.jobSeekerResume.createMany({
@@ -1059,10 +1059,11 @@ describe('cap/CAS guards under a real race (MDF-1827)', () => {
       const t0 = Date.now();
       const pre = await diagOp('presign', i, () =>
         post(seeker.cookies, 'job-seeker/resumes/presign', { fileName, contentType: 'application/pdf', sizeBytes: PDF.length }),
+        () => serverState(ctx.server),
       );
       const tPre = Date.now();
       expect(pre.status).toBe(201);
-      const status = await diagOp('minio-put', i, () => putToPresigned(pre.body.uploadUrl, PDF, 'application/pdf'));
+      const status = await diagOp('minio-put', i, () => putToPresigned(pre.body.uploadUrl, PDF, 'application/pdf'), () => serverState(ctx.server));
       expect(status).toBe(200);
       mark(`upload-${i}`, `presign=${tPre - t0}ms put=${Date.now() - tPre}ms`);
       return pre.body.key as string;

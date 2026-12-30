@@ -1487,10 +1487,11 @@ describe('confirmImage() image-count cap under a real race (MDF-1827)', () => {
       const t0 = Date.now();
       const pre = await diagOp('presign', i, () =>
         post(owner.cookies, `property-owner/listings/${id}/images/presign`, { fileName, contentType: 'image/png', sizeBytes: PNG.length }),
+        () => serverState(ctx.server),
       );
       const tPre = Date.now();
       expect(pre.status).toBe(201);
-      const status = await diagOp('minio-put', i, () => putToPresigned(pre.body.uploadUrl, PNG, 'image/png'));
+      const status = await diagOp('minio-put', i, () => putToPresigned(pre.body.uploadUrl, PNG, 'image/png'), () => serverState(ctx.server));
       expect(status).toBe(200);
       mark(`upload-${i}`, `presign=${tPre - t0}ms put=${Date.now() - tPre}ms`);
       return pre.body.key as string;
