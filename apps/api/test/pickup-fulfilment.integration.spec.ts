@@ -129,9 +129,15 @@ describe('pickup fulfilment', () => {
     const cust2 = await register(`c2_${uniq()}@example.bz`);
     await post(vendor.cookies, `vendor/orders/${o.vendorOrderId}/ready-for-pickup`).expect(201);
     expect((await get(cust2.cookies, `orders/vendor-orders/${o.vendorOrderId}/pickup-pin`)).status).toBe(404);
-    // attempt cap: 5 wrong PINs → locked
-    for (let i = 0; i < 5; i += 1) await post(vendor.cookies, `vendor/orders/${o.vendorOrderId}/confirm-pickup`, { pin: '0001' });
-    const locked = await post(vendor.cookies, `vendor/orders/${o.vendorOrderId}/confirm-pickup`, { pin: '0001' });
+    // attempt cap: 5 wrong PINs → locked. The wrong code is DERIVED from the
+    // real one, not hardcoded: a fixed four-digit guess is the real code once
+    // in every 10,000 runs, which would silently turn this into a passing
+    // confirmation instead of a refused guess (MDF-1880).
+    const realPin = (await get(o.customerCookies, `orders/vendor-orders/${o.vendorOrderId}/pickup-pin`)).body.pickupPin as string;
+    const wrongPin = String((Number(realPin) + 1) % 10_000).padStart(4, '0');
+    expect(wrongPin).not.toBe(realPin);
+    for (let i = 0; i < 5; i += 1) await post(vendor.cookies, `vendor/orders/${o.vendorOrderId}/confirm-pickup`, { pin: wrongPin });
+    const locked = await post(vendor.cookies, `vendor/orders/${o.vendorOrderId}/confirm-pickup`, { pin: wrongPin });
     expect(locked.status).toBe(400);
     expect(locked.body.message).toMatch(/locked|too many/i);
     // VENDOR-ORDER-PICKUP-CONTEXT: the admin order read exposes the attempt
