@@ -42,6 +42,29 @@ export async function bootApp(): Promise<TestContext> {
     .map((o) => o.trim());
   app.enableCors({ origin: origins, credentials: true });
   await app.init();
+  // MDF-1827: BIND the server, rather than handing supertest an unbound one.
+  //
+  // supertest only closes a server it started ITSELF: `serverAddress()` sets
+  // `this._server` only when `app.address()` was null (lib/test.js:60-63), and
+  // `end()` closes THAT server on EVERY request completion (lib/test.js:125-150).
+  // With an unbound server, twenty concurrent requests share one ephemeral
+  // listener and each completion closes it — so in a race where nineteen callers
+  // finish fast and one is still reading its response, that close resets the
+  // straggler and its siblings. Under Linux the reset surfaces as
+  // `Error: read ECONNRESET`; under Windows it does not, which is why this only
+  // ever appeared in CI and why nine local probe shapes could not reproduce it.
+  //
+  // Measured in a Linux container (node 24.12.0, plain http.Server + supertest
+  // 7.2.2, 20 trials per arm), nineteen fast 400s plus one slow 201:
+  //   unbound  — 247 read-mode resets / 400 requests, 153 of 400 responses arrived
+  //   BOUND    —   0 resets          / 400 requests, 400 of 400 responses arrived
+  // Twenty equal slow 201s never reset either way, which is why the sibling race
+  // at jobs.integration.spec.ts:1015 was always green.
+  //
+  // Bound to loopback on an OS-assigned port. Every spec's `afterAll` already
+  // calls `ctx.app.close()`, which closes this listener via
+  // NestApplication.dispose() -> httpAdapter.close() — so no teardown changes.
+  await app.listen(0, '127.0.0.1');
   return { app, prisma, server: app.getHttpServer() as Server };
 }
 
