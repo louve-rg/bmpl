@@ -4048,6 +4048,10 @@ components:
       type: object
       properties:
         id: { type: string }
+        issueSource:
+          type: [string, "null"]
+          enum: [CODE_LOCK, DRIVER_REPORT, STAFF_HOLD, null]
+          description: "Staff reads only (null otherwise). WHO stopped the leg, never why."
         sequence: { type: integer }
         kind: { $ref: "#/components/schemas/LegKind" }
         mode: { $ref: "#/components/schemas/TransportMode" }
@@ -4497,7 +4501,24 @@ components:
         pickedUpAt: { type: [string, "null"], format: date-time }
         completedAt: { type: [string, "null"], format: date-time }
         queuePosition: { type: [integer, "null"] }
-        pinAttemptsRemaining: { type: integer }
+        pinAttemptsRemaining: { type: integer, description: "Handoff code tries left" }
+        pickupPinAttemptsRemaining:
+          type: [integer, "null"]
+          description: >-
+            SHIP-D13-API. Pickup code tries left. Null when this leg has no
+            pickup code to enter, including once it is collected.
+        lockedCode:
+          type: [string, "null"]
+          enum: [PICKUP, HANDOFF, null]
+          description: >-
+            SHIP-D13-API. Which code has run out of tries and needs an
+            administrator. Null for every other open issue.
+        issueSource:
+          type: [string, "null"]
+          enum: [CODE_LOCK, DRIVER_REPORT, STAFF_HOLD, null]
+          description: >-
+            SHIP-D13-API. WHO stopped the job, not WHY. Null when nothing has
+            stopped it. Carries no reason text and nothing about any code.
         requiresPickupPin:
           type: boolean
           description: >-

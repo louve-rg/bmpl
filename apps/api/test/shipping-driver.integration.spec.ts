@@ -1674,3 +1674,71 @@ describe('a courier reports a failed delivery or collection attempt (MDF-96)', (
     expect(after.inTransitAt).toBeNull();
   });
 });
+
+/** SHIP-D13-API: the phone can tell a code lockout from any other open issue. */
+describe('the driver payload says which code is locked (SHIP-D13-API)', () => {
+  async function accepted() {
+    const driver = await makeDriver();
+    const s = await book();
+    const id = (await legs(s.id)).find((l) => l.kind === 'FIRST_MILE')!.id;
+    await post(driver.cookies, `driver/shipping-jobs/${id}/accept`);
+    const read = async () => (await get(driver.cookies, `driver/shipping-jobs/${id}`)).body;
+    return { driver, id, read };
+  }
+  const wrong = (pin: string) => (pin === '0000' ? '1111' : '0000');
+
+  it('counts pickup tries down and names the pickup lock after the fifth miss', async () => {
+    const { driver, id, read } = await accepted();
+    expect(await read()).toMatchObject({ pickupPinAttemptsRemaining: 5, lockedCode: null });
+    const miss = wrong(await pickupPinFor(id));
+    await post(driver.cookies, `driver/shipping-jobs/${id}/pickup`, { pin: miss });
+    expect(await read()).toMatchObject({ pickupPinAttemptsRemaining: 4, lockedCode: null });
+    for (let i = 0; i < 4; i++) await post(driver.cookies, `driver/shipping-jobs/${id}/pickup`, { pin: miss });
+    expect(await read()).toMatchObject({ legStatus: 'EXCEPTION', pickupPinAttemptsRemaining: 0, lockedCode: 'PICKUP' });
+  });
+
+  it('shows no lock for an ordinary reported issue, and no pickup counter once collected', async () => {
+    const { driver, id, read } = await accepted();
+    await post(driver.cookies, `driver/shipping-jobs/${id}/pickup`, { pin: await pickupPinFor(id) });
+    expect(await read()).toMatchObject({ pickupPinAttemptsRemaining: null, lockedCode: null });
+    await post(driver.cookies, `driver/shipping-jobs/${id}/report-issue`, { reason: 'Flat tyre on the way to the terminal.' });
+    expect(await read()).toMatchObject({ legStatus: 'EXCEPTION', lockedCode: null });
+  });
+
+  it('names a handoff lock', async () => {
+    const { driver, id, read } = await accepted();
+    await post(driver.cookies, `driver/shipping-jobs/${id}/pickup`, { pin: await pickupPinFor(id) });
+    await ctx.prisma.shipmentLeg.update({ where: { id }, data: { handoffPinAttempts: 5 } });
+    expect(await read()).toMatchObject({ pinAttemptsRemaining: 0, lockedCode: 'HANDOFF' });
+  });
+
+  it('says who stopped the job: the code lock, the driver, or staff', async () => {
+    const locked = await accepted();
+    expect(await locked.read()).toMatchObject({ issueSource: null });
+    const miss = wrong(await pickupPinFor(locked.id));
+    for (let i = 0; i < 5; i++) await post(locked.driver.cookies, `driver/shipping-jobs/${locked.id}/pickup`, { pin: miss });
+    expect(await locked.read()).toMatchObject({ issueSource: 'CODE_LOCK' });
+
+    const own = await accepted();
+    await post(own.driver.cookies, `driver/shipping-jobs/${own.id}/report-issue`, { reason: 'Sender not answering the door.' });
+    expect(await own.read()).toMatchObject({ issueSource: 'DRIVER_REPORT' });
+
+    const held = await accepted();
+    expect((await post(admin, `admin/logistics/legs/${held.id}/exception`, { reason: 'Operator hold pending a call.' })).status).toBe(201);
+    const body = await held.read();
+    expect(body).toMatchObject({ legStatus: 'EXCEPTION', issueSource: 'STAFF_HOLD' });
+    expect(JSON.stringify(body)).not.toContain('Operator hold');
+  });
+
+  it('gives staff the same answer per leg on the admin shipment read, and the sender nothing', async () => {
+    const own = await accepted();
+    await post(own.driver.cookies, `driver/shipping-jobs/${own.id}/report-issue`, { reason: 'Sender not answering the door.' });
+    const { shipment } = await ctx.prisma.shipmentLeg.findUniqueOrThrow({ where: { id: own.id }, include: { shipment: true } });
+    const staff = await get(admin, `admin/logistics/shipments/${shipment.reference}`);
+    const sources = Object.fromEntries(staff.body.legs.map((l: { id: string; issueSource: string | null }) => [l.id, l.issueSource]));
+    expect(sources[own.id]).toBe('DRIVER_REPORT');
+    expect(Object.values(sources).filter((v) => v !== null)).toHaveLength(1);
+    const sender = await get(customer, `shipping/${shipment.reference}`);
+    expect(sender.body.legs.every((l: { issueSource: string | null }) => l.issueSource === null)).toBe(true);
+  });
+});

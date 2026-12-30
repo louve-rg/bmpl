@@ -25,6 +25,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { MessagingService } from '../messaging/messaging.service';
 import { StorageService } from '../storage/storage.service';
 import { UploadIngestService } from '../storage/upload-ingest.service';
+import { legIssueSource, legLockedCode, requiresPickupPin } from './leg-issue-source';
 import { ShipmentService } from './shipment.service';
 import { ShipmentDispatchService, legOriginCity, legOriginDistrict } from './shipment-dispatch.service';
 import { DriverService } from '../driver/driver.service';
@@ -767,6 +768,11 @@ export class ShipmentDriverService {
     routeStops.push(addressPlace(recipientEnd, recipientIsMine, committed));
 
     const pickupPhotoUrls = await this.photoUrls(leg.handoffPhotoKeys);
+    const needsPickupPin = requiresPickupPin(leg, s.service);
+    const pickupTries = needsPickupPin ? Math.max(0, DELIVERY_PIN_MAX_ATTEMPTS - leg.pickupPinAttempts) : null;
+    const handoffTries = Math.max(0, DELIVERY_PIN_MAX_ATTEMPTS - leg.handoffPinAttempts);
+    const lockedCode = legLockedCode(leg, s.service);
+    const issueSource = await legIssueSource(this.prisma, leg, s.service);
 
     return {
       id: leg.id,
@@ -820,18 +826,20 @@ export class ShipmentDriverService {
       pickedUpAt: leg.pickedUpAt,
       completedAt: leg.completedAt,
       queuePosition: leg.driverQueuePosition,
-      pinAttemptsRemaining: Math.max(0, DELIVERY_PIN_MAX_ATTEMPTS - leg.handoffPinAttempts),
+      pinAttemptsRemaining: handoffTries,
+      pickupPinAttemptsRemaining: pickupTries,
+      // SHIP-D13-API: derived from the counters, never the free-text exception
+      // reason — staff, drivers and recipients can write anything into that.
+      lockedCode,
+      // Who stopped the job, never why: the reason is free text.
+      issueSource,
       // SHIPPING-E2E: true only on a leg that genuinely enforces a pickup
       // code (kind FIRST_MILE/DIRECT, service needsFirstMile), has not
       // already satisfied it, and was not grandfathered in on migration day
       // — mirrors requiresPickupPin on the marketplace delivery view
       // (delivery-core.service.ts). The PIN value itself is never in this
       // payload, same rule as handoffPin.
-      requiresPickupPin:
-        (kind === 'FIRST_MILE' || kind === 'DIRECT') &&
-        needsFirstMile(s.service) &&
-        leg.pickupVerificationStatus === 'PENDING' &&
-        !leg.pickupPinGrandfathered,
+      requiresPickupPin: needsPickupPin,
       pickupPhotoUrls,
       // SHIP-B: only the role(s) THIS leg's own task is governed by — a
       // FIRST_MILE/DIRECT leg collects, so only SENDER matters to it; a

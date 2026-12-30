@@ -63,6 +63,7 @@ import type { CustodyHolder, LegStatus, ShipmentStatus } from '@bmpl/database';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { legIssueSource } from './leg-issue-source';
 import { LogisticsNetworkService, type HubHoursStatusOut } from './logistics-network.service';
 import { PaymentsService } from '../payments/payments.service';
 import { SettlementService } from '../settlement/settlement.service';
@@ -5804,6 +5805,7 @@ export class ShipmentService {
         // uses `include`, not `select`, so every leg scalar is present),
         // unlike listForOps which had to add it explicitly.
         awaitingHandoff: legAwaitingHandoff(l),
+        issueSource: opts.audience === 'STAFF' ? await legIssueSource(this.prisma, l, s.service) : null,
         // The carrier org operating this LINE_HAUL leg, staff-only — see the
         // batched resolution just above `legs` for why operatorName always
         // travels with the id rather than the admin console showing a bare one.
