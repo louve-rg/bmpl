@@ -364,7 +364,7 @@ export default function LegDetail() {
 
           {locked ? (
             <Banner tone="error">
-              This handover is locked after too many wrong codes. Contact BMPL staff; they can unlock it.
+              This handover is locked after too many wrong codes. Contact BML staff; they can unlock it.
             </Banner>
           ) : null}
 
